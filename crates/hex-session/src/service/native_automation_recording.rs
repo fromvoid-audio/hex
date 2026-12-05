@@ -2,6 +2,7 @@
 //! receipts and retains a batch until Session acknowledges its admission.
 //! The disk worker seals the file independently of callback and UI lifetimes.
 use super::Session;
+mod failed_copy;
 mod native_recovery;
 pub use native_recovery::{
     MAX_NATIVE_RECOVERY_CONTINUATION_EVENTS, NativeRecoveryContinuation, NativeRecoveryTerminal,
@@ -13,19 +14,22 @@ pub use plugin_observation::{
     copy_failed_plugin_with_receipt_on_control, prepare_failed_plugin_continuation,
 };
 mod recovery;
+mod types;
 use super::automation_draft::{
-    DeviceDraftInput, DraftProvenance, DraftWorker, DraftWorkerOutcome, GroupDraftEvent,
-    RecoveryCopyReceipt, RecoveryCopyWorker, Vst3CaptureTarget, Vst3GroupCaptureTarget,
-    Vst3ParameterApplication,
+    DeviceDraftInput, DraftProvenance, DraftWorker, DraftWorkerOutcome, RecoveryCopyReceipt,
+    RecoveryCopyWorker, Vst3CaptureTarget,
 };
+#[cfg(test)]
+use super::automation_draft::{GroupDraftEvent, Vst3GroupCaptureTarget};
 use super::automation_take::{
     CompletedAutomationTake, prepare_device_take_adoption_on_control,
     prepare_group_take_adoption_on_control,
 };
-use hex_engine::{AudioSourceContext, NativeParameterApplication, NativeParameterInputTarget};
+use hex_engine::{AudioSourceContext, NativeParameterApplication};
+#[cfg(test)]
+use hex_storage::automation_draft::CaptureClock;
 use hex_storage::automation_draft::{
-    CaptureClock, CompletedGroupedDraft, DraftAbortReason, DraftClock, DraftReadLimits,
-    DraftTerminal,
+    CompletedGroupedDraft, DraftAbortReason, DraftReadLimits, DraftTerminal,
 };
 pub use recovery::{
     AutomationRecoveryFileIdentity, SealedAutomationRecoveryFile,
@@ -40,240 +44,11 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
-
-/// Closed capture kinds share one exclusive draft/worker and adoption owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceCaptureTarget {
-    Native(NativeParameterInputTarget),
-    Vst3(Vst3CaptureTarget),
-    Vst3Group(Vst3GroupCaptureTarget),
-}
-impl DeviceCaptureTarget {
-    /// Durable target identity; this does not grant live worker admission.
-    pub fn draft_target(self) -> super::automation_draft::DraftTarget {
-        use super::automation_draft::DraftTarget;
-        match self {
-            Self::Native(target) => DraftTarget::Device {
-                device: target.device(),
-                target: target.target(),
-            },
-            Self::Vst3(target) => DraftTarget::Device {
-                device: target.device,
-                target: hex_project::DeviceAutomationTarget::Vst3 {
-                    parameter: target.parameter,
-                },
-            },
-            Self::Vst3Group(target) => DraftTarget::Vst3Group(target.draft),
-        }
-    }
-
-    pub fn native(self) -> Option<NativeParameterInputTarget> {
-        match self {
-            Self::Native(target) => Some(target),
-            Self::Vst3(_) | Self::Vst3Group(_) => None,
-        }
-    }
-}
-impl From<NativeParameterInputTarget> for DeviceCaptureTarget {
-    fn from(target: NativeParameterInputTarget) -> Self {
-        Self::Native(target)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeviceAutomationTakeScope {
-    pub target: DeviceCaptureTarget,
-    pub stamp: DraftProvenance,
-}
-
-impl DeviceAutomationTakeScope {
-    pub(super) fn context(self) -> AudioSourceContext {
-        AudioSourceContext {
-            project_generation: self.stamp.project_generation,
-            editor_revision: self.stamp.editor_revision,
-        }
-    }
-}
-
-/// Publication needs the native preparation identity or foreign confirmation,
-/// not the historical live worker binding embedded in a capture receipt.
-#[derive(Clone, Copy)]
-pub(super) enum TakePublication {
-    Native(NativeParameterInputTarget),
-    Vst3,
-}
-impl TakePublication {
-    pub(super) fn native(self) -> Option<NativeParameterInputTarget> {
-        match self {
-            Self::Native(target) => Some(target),
-            Self::Vst3 => None,
-        }
-    }
-}
-impl From<DeviceCaptureTarget> for TakePublication {
-    fn from(target: DeviceCaptureTarget) -> Self {
-        match target {
-            DeviceCaptureTarget::Native(target) => Self::Native(target),
-            DeviceCaptureTarget::Vst3(_) | DeviceCaptureTarget::Vst3Group(_) => Self::Vst3,
-        }
-    }
-}
-
-/// Copied observation of the applied and playing resident output. The
-/// callback still checks the actual source and epoch when admitting Begin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeviceAutomationSource {
-    pub target: DeviceCaptureTarget,
-    pub sample_rate: u32,
-    pub output_identity: u64,
-    pub audio_revision: u64,
-    pub transport_epoch: u64,
-    pub section_loop: Option<hex_project::LoopRegion>,
-}
-
-impl DeviceAutomationSource {
-    fn matches(self, scope: DeviceAutomationTakeScope) -> bool {
-        self.target == scope.target
-            && self.sample_rate == scope.stamp.sample_rate
-            && self.output_identity == scope.stamp.output_identity
-            && self.audio_revision == scope.stamp.audio_revision
-            && self.transport_epoch == scope.stamp.transport_epoch
-    }
-
-    fn capture_clock(self, project: &hex_project::Project) -> CaptureClock {
-        CaptureClock {
-            sample_rate: self.sample_rate,
-            loop_region: self
-                .section_loop
-                .or_else(|| project.loop_region().filter(|region| region.enabled())),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum DeviceAutomationTakeAction {
-    Begin,
-    /// Per-take deterministic writer refusal, available only in explicit fixtures.
-    #[cfg(feature = "recording-fault-test-support")]
-    InjectWriterFailure,
-    Append(Arc<[(u64, NativeParameterApplication)]>),
-    Finish(NativeParameterApplication),
-    AppendVst3(Arc<[(u64, Vst3ParameterApplication)]>),
-    FinishVst3(Vst3ParameterApplication),
-    /// Group rows carry actual Main clocks in delivery order, with one SDK
-    /// gesture per member and an independent file ordinal.
-    AppendVst3Group(Arc<[GroupDraftEvent]>),
-    FinishVst3Group(DraftClock),
-    /// Original SDK/final-output observation. Retain it until Appended or
-    /// Sealing; Backpressured does not consume its sequence or original clock.
-    PluginObservation(Box<super::PluginParameterObservation>),
-    Abort(DraftAbortReason),
-    Interrupt,
-    /// Poll without waiting for disk. A sealed matching take commits during
-    /// this request through the ordinary Session edit transaction.
-    Poll,
-    /// Poll without waiting for disk, queuing a validated commit for later
-    /// adoption while concurrent audio or MIDI recording owns the audio source.
-    PollDeferred,
-    /// Commit the next queued deferred take once concurrent recording finishes.
-    CommitDeferred,
-    /// Start a non-adoptable checkpoint of the retained failed writer custody.
-    CopyFailed {
-        destination: PathBuf,
-        max_events: u64,
-    },
-    /// Copy failed VST3 custody together with the quiesced SDK observations.
-    /// Session obtains observations from their owner rather than the caller.
-    CopyFailedPlugin {
-        destination: PathBuf,
-        max_events: u64,
-    },
-    /// Poll the one failed-writer copy without waiting for disk.
-    PollFailedCopy,
-    /// Retrieve the last successful VST3 copy's identity without releasing custody.
-    InspectFailedPluginCopy,
-    /// Adopt a verified failed VST3 copy on its unchanged live source.
-    AdoptFailedPluginCopy {
-        max_events: u64,
-    },
-    /// Explicitly keep the verified copy instead of adopting its trajectory.
-    /// Release original memory custody only after revalidation; keep both files.
-    KeepFailedPluginCopy {
-        path: PathBuf,
-        receipt: RecoveryCopyReceipt,
-        max_events: u64,
-    },
-    /// Quiesce an exact native writer after its caller has retired the input.
-    /// Repeat while Pending; this never adopts the outcome or drops custody.
-    PrepareNativeRecovery,
-    /// Copy the retained writer and the caller's bounded, quiescent continuation.
-    CopyNativeRecovery {
-        destination: PathBuf,
-        max_events: u64,
-        continuation: NativeRecoveryContinuation,
-    },
-    /// Resolve only the exact verified copy selected by the caller. Both files
-    /// remain durable; no canonical edit is made.
-    KeepNativeRecoveryCopy {
-        path: PathBuf,
-        receipt: RecoveryCopyReceipt,
-        max_events: u64,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DeviceAutomationTakeProgress {
-    Started,
-    Appended,
-    Backpressured,
-    Sealing,
-    Pending,
-    /// The take sealed cleanly and its validated edit is queued until
-    /// concurrent recording ends.
-    Deferred,
-    /// The original editor scope ended without a confirmed point or edit.
-    Unchanged,
-    Committed,
-    /// The edit committed but a custody recheck refused release.
-    CommittedWithRetainedCustody(PathBuf),
-    /// No failed VST3 writer or SDK custody is currently retained.
-    FailedPluginUnavailable,
-    /// Original custody has not yet become quiescent.
-    FailedPluginPending,
-    /// Exact retained identity; querying it never changes custody.
-    FailedPluginCustody {
-        scope: Box<DeviceAutomationTakeScope>,
-        path: PathBuf,
-    },
-    /// Fully validated identity of a selected finished durable file.
-    SealedFile(Box<SealedAutomationRecoveryFile>),
-    /// An ordered observation found no automation or retiring editor custody.
-    CloseSafe,
-    /// Device automation custody is active, retained or being copied.
-    CloseBlocked,
-    /// The Session is still needed to dispose of a retiring editor source.
-    CloseRetiringEditor(super::RetiringEditorCloseBlocker),
-    ClosePluginEditor(super::PluginEditorCloseAdmission),
-    Retained(PathBuf),
-    /// Poll found a failed native writer that still owns original observations.
-    /// Retain the caller's exact take scope for explicit recovery.
-    NativeWriterRetained {
-        path: PathBuf,
-        reason: String,
-    },
-    VerifiedCopy {
-        path: PathBuf,
-        receipt: RecoveryCopyReceipt,
-    },
-    /// Original memory custody was resolved by keeping the verified durable copy.
-    CopyKept(PathBuf),
-    Refused,
-}
-
-pub struct DeviceAutomationTakeCompletion {
-    pub request_id: u64,
-    pub progress: DeviceAutomationTakeProgress,
-}
+pub(super) use types::TakePublication;
+pub use types::{
+    DeviceAutomationSource, DeviceAutomationTakeAction, DeviceAutomationTakeCompletion,
+    DeviceAutomationTakeProgress, DeviceAutomationTakeScope, DeviceCaptureTarget,
+};
 
 const MAX_DEFERRED_AUTOMATION_TAKES: usize = 64;
 
@@ -317,28 +92,6 @@ struct VerifiedPluginCopy {
     observations: Vec<super::PluginParameterObservation>,
 }
 
-fn same_plugin_observation(
-    left: &super::PluginParameterObservation,
-    right: &super::PluginParameterObservation,
-) -> bool {
-    use super::PluginParameterObservation::{Delivered, Restored};
-    if left != right {
-        return false;
-    }
-    match (left, right) {
-        (Delivered(a), Delivered(b)) | (Restored(a), Restored(b)) => {
-            match (a.application.value, b.application.value) {
-                (
-                    super::automation_draft::Vst3ApplicationValue::Value(a),
-                    super::automation_draft::Vst3ApplicationValue::Value(b),
-                ) => a.to_bits() == b.to_bits(),
-                _ => true,
-            }
-        }
-        _ => true,
-    }
-}
-
 struct Active {
     scope: DeviceAutomationTakeScope,
     source: DeviceAutomationSource,
@@ -358,133 +111,6 @@ impl Lane {
             && self.deferred.is_empty()
             && self.failed.is_none()
             && self.copy_destination.is_none()
-    }
-    pub(super) fn failed_plugin_identity(&self) -> Option<(DeviceAutomationTakeScope, &Path)> {
-        let failed = self.failed.as_ref()?;
-        matches!(
-            failed.scope.target,
-            DeviceCaptureTarget::Vst3(_) | DeviceCaptureTarget::Vst3Group(_)
-        )
-        .then_some((failed.scope, failed.outcome.path.as_path()))
-    }
-
-    pub(super) fn failed_source(
-        &self,
-        scope: DeviceAutomationTakeScope,
-    ) -> Result<DeviceAutomationSource, String> {
-        let failed = self
-            .failed
-            .as_ref()
-            .ok_or("no failed device automation custody is available")?;
-        if failed.scope != scope || !failed.source.matches(scope) {
-            return Err("device automation recovery belongs to another take".into());
-        }
-        Ok(failed.source)
-    }
-
-    pub(super) fn failed_outcome(
-        &self,
-        scope: DeviceAutomationTakeScope,
-    ) -> Result<&Arc<DraftWorkerOutcome>, String> {
-        self.failed_source(scope)?;
-        self.failed
-            .as_ref()
-            .map(|failed| &failed.outcome)
-            .ok_or_else(|| "no failed device automation custody is available".into())
-    }
-
-    pub(super) fn copy_failed_plugin(
-        &mut self,
-        scope: DeviceAutomationTakeScope,
-        destination: &Path,
-        max_events: u64,
-        observations: Vec<super::PluginParameterObservation>,
-    ) -> Result<Step, String> {
-        let source = self.failed_source(scope)?;
-        if !matches!(
-            scope.target,
-            DeviceCaptureTarget::Vst3(_) | DeviceCaptureTarget::Vst3Group(_)
-        ) || max_events > hex_project::MAX_DEVICE_AUTOMATION_POINTS as u64
-            || observations.len() > MAX_FAILED_PLUGIN_EDITOR_OBSERVATIONS
-        {
-            return Err("invalid VST3 recovery target or budget".into());
-        }
-        let failed = self
-            .failed
-            .as_ref()
-            .ok_or("no failed device automation custody is available")?;
-        let destination = super::recovery::absolute_document_path(destination)?;
-        let copy_path = destination.clone();
-        let copied_observations = observations.clone();
-        self.failed_copy
-            .start_with_receipt(&failed.outcome, move |outcome| {
-                copy_failed_plugin_with_receipt_on_control(
-                    outcome,
-                    &copy_path,
-                    DraftReadLimits {
-                        max_source_bytes: hex_storage::MAX_PROJECT_DOCUMENT_BYTES as u64,
-                    },
-                    max_events,
-                    scope,
-                    source,
-                    &copied_observations,
-                )
-            })?;
-        self.copy_destination = Some(PendingCopy::Plugin {
-            path: destination,
-            observations,
-        });
-        Ok(Step::Progress(DeviceAutomationTakeProgress::Pending))
-    }
-
-    pub(super) fn inspect_failed_plugin_copy(
-        &self,
-        scope: DeviceAutomationTakeScope,
-        observations: &[super::PluginParameterObservation],
-    ) -> Result<Step, String> {
-        self.failed_source(scope)?;
-        if self.copy_destination.is_some() {
-            return Err("automation recovery copy is still pending".into());
-        }
-        let copy = self
-            .verified_plugin_copy
-            .as_ref()
-            .ok_or("no verified VST3 recovery copy is available")?;
-        if copy.observations.len() != observations.len()
-            || !copy
-                .observations
-                .iter()
-                .zip(observations)
-                .all(|(a, b)| same_plugin_observation(a, b))
-        {
-            return Err("retained VST3 observations changed after recovery copy".into());
-        }
-        Ok(Step::Progress(DeviceAutomationTakeProgress::VerifiedCopy {
-            path: copy.path.clone(),
-            receipt: copy.receipt,
-        }))
-    }
-
-    pub(super) fn release_failed_plugin_copy(
-        &mut self,
-        scope: DeviceAutomationTakeScope,
-        path: &Path,
-        receipt: RecoveryCopyReceipt,
-        observations: &[super::PluginParameterObservation],
-    ) -> Result<(), String> {
-        let Step::Progress(DeviceAutomationTakeProgress::VerifiedCopy {
-            path: found,
-            receipt: identity,
-        }) = self.inspect_failed_plugin_copy(scope, observations)?
-        else {
-            return Err("verified VST3 recovery copy is unavailable".into());
-        };
-        if found != path || identity != receipt {
-            return Err("verified VST3 recovery copy changed".into());
-        }
-        self.verified_plugin_copy = None;
-        self.failed = None;
-        Ok(())
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
