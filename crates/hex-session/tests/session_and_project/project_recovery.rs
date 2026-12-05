@@ -62,6 +62,10 @@ fn wait_for_checkpoint(path: &Path, expected: &Project) {
             Ok(_) => {} // The previous complete checkpoint is still visible.
             Err(hex_storage::StorageError::Io(error))
                 if error.kind() == std::io::ErrorKind::NotFound => {}
+            // The background recovery worker may atomically replace the journal
+            // slot between metadata capture and read verification; retry until
+            // the deadline rather than failing on a transient concurrent publish.
+            Err(hex_storage::StorageError::Conflict { .. }) => {}
             Err(error) => panic!("invalid recovery checkpoint at {}: {error}", path.display()),
         }
         assert!(
