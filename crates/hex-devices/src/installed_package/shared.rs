@@ -143,10 +143,14 @@ pub(super) fn encode_param_wrapped_state(
     params: &[(u32, f32)],
     raw_state: &[u8],
 ) -> Result<Vec<u8>, DeviceContractError> {
+    let param_count =
+        u16::try_from(params.len()).map_err(|_| DeviceContractError::MalformedState)?;
+    let raw_len =
+        u16::try_from(raw_state.len()).map_err(|_| DeviceContractError::MalformedState)?;
     let mut inner = Vec::with_capacity(8 + params.len() * 8 + raw_state.len());
     inner.extend_from_slice(&PARAM_TABLE_MAGIC);
-    inner.extend_from_slice(&(params.len() as u16).to_le_bytes());
-    inner.extend_from_slice(&(raw_state.len() as u16).to_le_bytes());
+    inner.extend_from_slice(&param_count.to_le_bytes());
+    inner.extend_from_slice(&raw_len.to_le_bytes());
     for &(id, val) in params {
         inner.extend_from_slice(&id.to_le_bytes());
         inner.extend_from_slice(&val.to_le_bytes());

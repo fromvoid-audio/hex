@@ -312,3 +312,266 @@ fn installed_effect_runtime_tracks_declared_tail_frames_for_quiescence() {
     rt.reset();
     assert!(rt.committed_is_quiescent());
 }
+
+fn compile_inline_fixture(tmp: &TempDir, name: &str, source: &str) -> PathBuf {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let inc = repo_root.join("third_party/hex-device-abi-qual/include");
+    let src = tmp.0.join(format!("{name}.c"));
+    std::fs::write(&src, source).unwrap();
+    let out = tmp.0.join(format!("lib{name}.dylib"));
+    let res = Command::new("clang")
+        .args([
+            "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+        ])
+        .arg("-I")
+        .arg(&inc)
+        .arg(&src)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "clang failed: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    out
+}
+
+#[test]
+fn installed_effect_callback_avoids_state_io_and_fault_zeroes_all_trailing_chunks() {
+    let tmp = TempDir::new("effect_rt_and_fault");
+    let c_src = r#"
+#include "hex_device_abi_v1.h"
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct ProbeState {
+    float gain;
+    uint32_t process_calls;
+} ProbeState;
+
+static uint32_t g_get_state_calls = 0u;
+
+static void write_str(uint8_t* dst, size_t cap, const char* src, uint32_t* out_len) {
+    size_t len = strlen(src);
+    if (len > cap) len = cap;
+    memset(dst, 0, cap);
+    memcpy(dst, src, len);
+    *out_len = (uint32_t)len;
+}
+
+static int32_t probe_describe(HexAbiDescriptor* out) {
+    if (!out) return HEX_ABI_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    out->struct_size = (uint32_t)sizeof(HexAbiDescriptor);
+    out->magic = HEX_PACKAGE_ABI_MAGIC;
+    out->abi_version = HEX_PACKAGE_ABI_VERSION_V1;
+    out->device_kind = HEX_DEVICE_KIND_AUDIO_EFFECT;
+    out->state_version = 1u;
+    out->ui_version = 1u;
+    out->package_major = 1u;
+    out->capabilities = HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_ZERO_LATENCY;
+    out->parameter_count = 1u;
+    out->max_state_bytes = 0u;
+    write_str(out->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, "hex.pkg.rtprobe", &out->type_id_len);
+    return HEX_ABI_OK;
+}
+
+static int32_t probe_param_desc(uint32_t index, HexAbiParameterDescriptor* out) {
+    if (!out || index != 0u) return HEX_ABI_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    out->struct_size = (uint32_t)sizeof(HexAbiParameterDescriptor);
+    out->id = 1u;
+    out->min = 0.0f;
+    out->max = 4.0f;
+    out->default_value = 1.0f;
+    write_str(out->name, HEX_PACKAGE_ABI_MAX_PARAM_NAME_BYTES, "gain", &out->name_len);
+    return HEX_ABI_OK;
+}
+
+static int32_t probe_create(uint32_t sample_rate, void** out_instance) {
+    if (!out_instance || sample_rate < 8000u || sample_rate > 384000u) return HEX_ABI_INVALID_RATE;
+    ProbeState* st = (ProbeState*)calloc(1, sizeof(ProbeState));
+    if (!st) return HEX_ABI_ALLOCATION_FAILED;
+    st->gain = 1.0f;
+    *out_instance = st;
+    return HEX_ABI_OK;
+}
+
+static void probe_destroy(void* instance) { free(instance); }
+
+static int32_t probe_set_state(void* instance, const uint8_t* bytes, uint32_t len) {
+    (void)instance; (void)bytes; (void)len;
+    abort();
+}
+
+static int32_t probe_get_state(const void* instance, uint8_t* out_bytes, uint32_t capacity, uint32_t* out_len) {
+    (void)instance; (void)out_bytes; (void)capacity;
+    if (++g_get_state_calls > 1u) {
+        abort();
+    }
+    *out_len = 0u;
+    return HEX_ABI_OK;
+}
+
+static int32_t probe_process(
+    void* instance,
+    const HexAbiProcessContext* ctx,
+    const float* in_stereo,
+    float* out_stereo,
+    const HexAbiParamEvent* param_events,
+    const HexAbiNoteEvent* note_events
+) {
+    (void)note_events;
+    ProbeState* st = (ProbeState*)instance;
+    uint32_t ev_idx = 0u;
+    st->process_calls += 1u;
+    if (st->gain > 2.5f && st->process_calls > 1u) {
+        return HEX_ABI_INTERNAL_FAULT;
+    }
+    for (uint32_t i = 0u; i < ctx->frames; ++i) {
+        while (param_events && ev_idx < ctx->param_event_count && param_events[ev_idx].sample_offset <= i) {
+            if (param_events[ev_idx].parameter_id == 1u) {
+                st->gain = param_events[ev_idx].value;
+            }
+            ++ev_idx;
+        }
+        out_stereo[2u * i] = in_stereo[2u * i] * st->gain;
+        out_stereo[2u * i + 1u] = in_stereo[2u * i + 1u] * st->gain;
+    }
+    return HEX_ABI_OK;
+}
+
+int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* out_vtable) {
+    if (!out_vtable || requested_abi_version != HEX_PACKAGE_ABI_VERSION_V1) return HEX_ABI_UNSUPPORTED_ABI;
+    if (out_vtable->struct_size != sizeof(HexAbiVtableV1)) return HEX_ABI_SIZE_MISMATCH;
+    out_vtable->abi_version = HEX_PACKAGE_ABI_VERSION_V1;
+    out_vtable->describe = probe_describe;
+    out_vtable->parameter_descriptor = probe_param_desc;
+    out_vtable->create = probe_create;
+    out_vtable->destroy = probe_destroy;
+    out_vtable->set_state = probe_set_state;
+    out_vtable->get_state = probe_get_state;
+    out_vtable->process = probe_process;
+    return HEX_ABI_OK;
+}
+"#;
+    let dylib = compile_inline_fixture(&tmp, "rtprobe", c_src);
+    let def = InstalledPackageEffect::load_on_control(&dylib, "hex.factory", [0x44; 32]).unwrap();
+    let id = DeviceTypeId::new("hex.pkg.rtprobe").unwrap();
+    let defs: [&dyn NativeDeviceDefinition; 1] = [&def];
+    let reg = NativeDeviceRegistry::new(&defs).unwrap();
+    let state = reg.default_state(id).unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+
+    // 1. Exercise full callback lifecycle (including automation + rollback + reset) without ever
+    // calling control-only get_state/set_state (which would abort()).
+    let Some(PreparedProcessorFactory::Owned(factory)) =
+        def.prepare_runtime_factory(&state, &ctx).unwrap()
+    else {
+        panic!("expected owned factory");
+    };
+    let mut rt = factory.create_runtime().unwrap();
+
+    struct StepAutomation {
+        lanes: [ParameterId; 1],
+    }
+    impl hex_lattice::NativeParameterAutomation for StepAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.lanes
+        }
+
+        fn value_at(&self, parameter: ParameterId, sample_offset: usize) -> Option<ParameterValue> {
+            if parameter == ParameterId::from_static(1) {
+                Some(ParameterValue::Float(if sample_offset < 4 {
+                    2.0
+                } else {
+                    0.5
+                }))
+            } else {
+                None
+            }
+        }
+    }
+    let automation = StepAutomation {
+        lanes: [ParameterId::from_static(1)],
+    };
+    let mut auto_buf = [[0.5f32, -0.5f32]; 8];
+    rt.begin_block();
+    rt.process_block_with_automation(&mut auto_buf, None, &automation, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.commit_block();
+    assert!((auto_buf[0][0] - 1.0).abs() < 1e-6);
+    assert!((auto_buf[4][0] - 0.25).abs() < 1e-6);
+
+    // Next unautomated block restores the drifted slot back to base gain (1.0) at sample 0.
+    let mut plain_buf = [[0.5f32, -0.5f32]; 4];
+    rt.begin_block();
+    rt.process_block(&mut plain_buf, &EMPTY_DEVICE_RESOURCES);
+    rt.rollback_block();
+    assert!((plain_buf[0][0] - 0.5).abs() < 1e-6);
+
+    rt.reset();
+
+    // 2. Trigger a fault on chunk 1 of a 3-chunk (> 2 * PACKAGE_ABI_MAX_FRAMES) block and verify
+    // ALL trailing chunks are zeroed with no dry-audio leak.
+    let fault_state = reg
+        .patch_parameter(
+            &state,
+            ParameterId::from_static(1),
+            ParameterValue::Float(3.0),
+        )
+        .unwrap();
+    let Some(PreparedProcessorFactory::Owned(fault_factory)) =
+        def.prepare_runtime_factory(&fault_state, &ctx).unwrap()
+    else {
+        panic!("expected owned factory");
+    };
+    let mut fault_rt = fault_factory.create_runtime().unwrap();
+    let max_chunk = hex_lattice_contract::package_abi::PACKAGE_ABI_MAX_FRAMES as usize;
+    let total_frames = max_chunk * 2 + 64;
+    let mut frames = vec![[0.25f32, -0.25f32]; total_frames];
+    fault_rt.begin_block();
+    fault_rt.process_block(&mut frames, &EMPTY_DEVICE_RESOURCES);
+    fault_rt.commit_block();
+
+    // Chunk 0 succeeded with gain 3.0.
+    assert!((frames[0][0] - 0.75).abs() < 1e-6);
+    assert!((frames[max_chunk - 1][0] - 0.75).abs() < 1e-6);
+    // Chunk 1 faulted: chunk 1 AND trailing chunk 2 must be completely silent (zero dry leak).
+    assert!(
+        frames[max_chunk..].iter().all(|&f| f == [0.0, 0.0]),
+        "faulting chunk must silence all remaining trailing frames"
+    );
+}
+
+#[test]
+fn param_wrapped_state_rejects_raw_state_exceeding_u16_max() {
+    let identity = PackageIdentityEnvelope {
+        publisher_id: "hex.factory".to_owned(),
+        type_id: "hex.pkg.utility".to_owned(),
+        package_major: 1,
+        package_minor: 0,
+        package_patch: 0,
+        state_version: 1,
+        abi_version: 1,
+        ui_version: 1,
+        package_sha256: [0x11; 32],
+    };
+    let oversized = vec![0u8; usize::from(u16::MAX) + 1];
+    assert_eq!(
+        shared::encode_param_wrapped_state(&identity, &[], &oversized),
+        Err(DeviceContractError::MalformedState)
+    );
+}

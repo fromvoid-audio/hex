@@ -180,27 +180,17 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
     }
 
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
-        let mut committed = self
-            .module
-            .create_instance(self.sample_rate)
-            .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-        let mut speculative = self
+        let mut instance = self
             .module
             .create_instance(self.sample_rate)
             .map_err(|_| DeviceContractError::RuntimeAllocation)?;
         if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0
             && !self.initial_raw_state.is_empty()
         {
-            committed
-                .set_state(&self.initial_raw_state)
-                .map_err(|_| DeviceContractError::MalformedState)?;
-            speculative
+            instance
                 .set_state(&self.initial_raw_state)
                 .map_err(|_| DeviceContractError::MalformedState)?;
         }
-        let mut baseline_state = [0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize];
-        let baseline_len = self.initial_raw_state.len().min(baseline_state.len());
-        baseline_state[..baseline_len].copy_from_slice(&self.initial_raw_state[..baseline_len]);
         let mut param_descriptors = [ParameterDescriptor {
             id: ParameterId::from_static(1),
             label: "param",
@@ -215,9 +205,7 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
         let param_count = self.parameters.len().min(param_descriptors.len());
         param_descriptors[..param_count].copy_from_slice(&self.parameters[..param_count]);
         Ok(Box::new(InstalledEffectRuntime {
-            committed,
-            speculative,
-            has_state_persistence: (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0,
+            instance,
             supports_param_events: (self.descriptor.capabilities & CAP_PARAMETER_EVENTS) != 0,
             supports_borrowed_resources: (self.descriptor.capabilities & CAP_BORROWED_RESOURCES)
                 != 0,
@@ -226,9 +214,9 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
             base_values: self.base_values,
             committed_values: self.base_values,
             speculative_values: self.base_values,
-            baseline_state,
-            baseline_len,
-            state_scratch: [0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
+            // Sentinel NaN forces initial base_values synchronization via AbiParamEvent on the
+            // first rendered block (covering packages without CAP_STATE_PERSISTENCE too).
+            applied_values: [f32::NAN; PACKAGE_ABI_MAX_PARAMS as usize],
             param_scratch: [AbiParamEvent {
                 sample_offset: 0,
                 parameter_id: 0,
@@ -255,9 +243,10 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
 }
 
 struct InstalledEffectRuntime {
-    committed: PackageInstance,
-    speculative: PackageInstance,
-    has_state_persistence: bool,
+    /// Single live C ABI instance driven strictly via RT-safe `process()` and
+    /// `AbiParamEvent` updates; control-only `get_state`/`set_state` are NEVER
+    /// called on the audio callback thread.
+    instance: PackageInstance,
     supports_param_events: bool,
     supports_borrowed_resources: bool,
     param_count: usize,
@@ -265,9 +254,7 @@ struct InstalledEffectRuntime {
     base_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
     committed_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
     speculative_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
-    baseline_state: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
-    baseline_len: usize,
-    state_scratch: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
+    applied_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
     param_scratch: [AbiParamEvent; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
     audio_scratch: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
     tail_frames: u64,
@@ -287,16 +274,6 @@ impl InstalledEffectRuntime {
             } else {
                 self.speculative_tail_remaining = self.speculative_tail_remaining.saturating_sub(1);
             }
-        }
-    }
-    fn sync_instance(
-        has_state: bool,
-        src: &PackageInstance,
-        dst: &mut PackageInstance,
-        scratch: &mut [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
-    ) {
-        if has_state && let Ok(len) = src.get_state(scratch) {
-            let _ = dst.set_state(&scratch[..len]);
         }
     }
 
@@ -322,23 +299,30 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         if !self.supports_param_events {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }
-        // Validate all declared lane IDs before mutating any state or audio.
+        // Validate all declared lane IDs and build a fixed stack slot table once.
         let lane_ids = automation.parameter_ids();
+        let mut active_slots = [0usize; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut active_count = 0usize;
+        let mut lane_present = [false; PACKAGE_ABI_MAX_PARAMS as usize];
         for &id in lane_ids {
-            if self.param_index(id).is_none() {
-                return Err(DeviceContractError::UnknownParameter);
+            let slot = self
+                .param_index(id)
+                .ok_or(DeviceContractError::UnknownParameter)?;
+            if !lane_present[slot] {
+                lane_present[slot] = true;
+                active_slots[active_count] = slot;
+                active_count += 1;
             }
         }
         if frames.is_empty() {
             return Ok(());
         }
-        // Pre-validate every automated sample value so errors never partially mutate PCM.
+        // Pre-validate automated sample values so errors never partially mutate PCM.
         for sample_offset in 0..frames.len() {
-            for &id in lane_ids {
-                if let Some(val) = automation.value_at(id, sample_offset)
-                    && let Some(slot) = self.param_index(id)
-                {
-                    let _ = param_value_to_f32(self.param_descriptors[slot], val)?;
+            for &slot in &active_slots[..active_count] {
+                let desc = self.param_descriptors[slot];
+                if let Some(val) = automation.value_at(desc.id, sample_offset) {
+                    let _ = param_value_to_f32(desc, val)?;
                 }
             }
         }
@@ -350,16 +334,40 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         let max_chunk = PACKAGE_ABI_MAX_FRAMES as usize;
         let mut seg_start = 0usize;
         let mut pending_count = 0usize;
+
+        // Restore any unautomated parameter whose applied value drifted from base_values once at sample 0.
+        for (slot, &is_automated) in lane_present.iter().enumerate().take(self.param_count) {
+            if !is_automated {
+                let target = self.base_values[slot];
+                self.speculative_values[slot] = target;
+                if target.to_bits() != self.applied_values[slot].to_bits()
+                    && pending_count < self.param_scratch.len()
+                {
+                    self.applied_values[slot] = target;
+                    self.param_scratch[pending_count] = AbiParamEvent {
+                        sample_offset: 0,
+                        parameter_id: self.param_descriptors[slot].id.value(),
+                        value: target,
+                        reserved: 0,
+                    };
+                    pending_count += 1;
+                }
+            }
+        }
+
+        // Single pass per sample over only the active automated slots (no double inner loop).
+        let mut sample_changes = [(0usize, 0.0f32); PACKAGE_ABI_MAX_PARAMS as usize];
         for sample_offset in 0..frames.len() {
-            // Count how many parameter changes occur at this sample offset.
             let mut changes_at_sample = 0usize;
-            for slot in 0..self.param_count {
+            for &slot in &active_slots[..active_count] {
                 let desc = self.param_descriptors[slot];
                 let target = match automation.value_at(desc.id, sample_offset) {
                     Some(val) => param_value_to_f32(desc, val)?,
                     None => self.base_values[slot],
                 };
-                if target.to_bits() != self.speculative_values[slot].to_bits() {
+                self.speculative_values[slot] = target;
+                if target.to_bits() != self.applied_values[slot].to_bits() {
+                    sample_changes[changes_at_sample] = (slot, target);
                     changes_at_sample += 1;
                 }
             }
@@ -373,7 +381,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
                 let chunk = &mut frames[seg_start..sample_offset];
                 self.observe_tail_input(chunk);
                 if call_process_with_borrowed_resources(
-                    &mut self.speculative,
+                    &mut self.instance,
                     self.supports_borrowed_resources,
                     chunk,
                     &mut self.audio_scratch[..chunk.len()],
@@ -392,23 +400,16 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
                 pending_count = 0;
             }
             let local_offset = (sample_offset - seg_start) as u32;
-            for slot in 0..self.param_count {
-                let desc = self.param_descriptors[slot];
-                let target = match automation.value_at(desc.id, sample_offset) {
-                    Some(val) => param_value_to_f32(desc, val)?,
-                    None => self.base_values[slot],
-                };
-                if target.to_bits() != self.speculative_values[slot].to_bits() {
-                    self.speculative_values[slot] = target;
-                    if pending_count < self.param_scratch.len() {
-                        self.param_scratch[pending_count] = AbiParamEvent {
-                            sample_offset: local_offset,
-                            parameter_id: desc.id.value(),
-                            value: target,
-                            reserved: 0,
-                        };
-                        pending_count += 1;
-                    }
+            for &(slot, target) in &sample_changes[..changes_at_sample] {
+                self.applied_values[slot] = target;
+                if pending_count < self.param_scratch.len() {
+                    self.param_scratch[pending_count] = AbiParamEvent {
+                        sample_offset: local_offset,
+                        parameter_id: self.param_descriptors[slot].id.value(),
+                        value: target,
+                        reserved: 0,
+                    };
+                    pending_count += 1;
                 }
             }
         }
@@ -417,7 +418,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             let chunk = &mut frames[seg_start..];
             self.observe_tail_input(chunk);
             if call_process_with_borrowed_resources(
-                &mut self.speculative,
+                &mut self.instance,
                 self.supports_borrowed_resources,
                 chunk,
                 &mut self.audio_scratch[..chunk.len()],
@@ -443,12 +444,6 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     fn begin_block(&mut self) {
         self.speculative_values = self.committed_values;
         self.speculative_tail_remaining = self.committed_tail_remaining;
-        Self::sync_instance(
-            self.has_state_persistence,
-            &self.committed,
-            &mut self.speculative,
-            &mut self.state_scratch,
-        );
     }
 
     fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
@@ -456,35 +451,41 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             frames.fill([0.0; 2]);
             return;
         }
-        // Restore authored base parameters if a prior automated block left a different effective value.
+        // Restore authored base parameters via RT parameter events whenever the
+        // live C instance differs from base_values (e.g. after automation or reset).
         let mut pending_count = 0usize;
         for slot in 0..self.param_count {
-            if self.speculative_values[slot].to_bits() != self.base_values[slot].to_bits() {
-                self.speculative_values[slot] = self.base_values[slot];
-                if pending_count < self.param_scratch.len() {
-                    self.param_scratch[pending_count] = AbiParamEvent {
-                        sample_offset: 0,
-                        parameter_id: self.param_descriptors[slot].id.value(),
-                        value: self.base_values[slot],
-                        reserved: 0,
-                    };
-                    pending_count += 1;
-                }
+            let target = self.base_values[slot];
+            self.speculative_values[slot] = target;
+            if self.supports_param_events
+                && self.applied_values[slot].to_bits() != target.to_bits()
+                && pending_count < self.param_scratch.len()
+            {
+                self.applied_values[slot] = target;
+                self.param_scratch[pending_count] = AbiParamEvent {
+                    sample_offset: 0,
+                    parameter_id: self.param_descriptors[slot].id.value(),
+                    value: target,
+                    reserved: 0,
+                };
+                pending_count += 1;
             }
         }
         let max_chunk = PACKAGE_ABI_MAX_FRAMES as usize;
-        for (chunk_idx, chunk) in frames.chunks_mut(max_chunk).enumerate() {
-            let len = chunk.len();
-            self.observe_tail_input(chunk);
-            let events = if chunk_idx == 0 {
+        let mut offset = 0usize;
+        while offset < frames.len() {
+            let end = (offset + max_chunk).min(frames.len());
+            let len = end - offset;
+            self.observe_tail_input(&frames[offset..end]);
+            let events = if offset == 0 {
                 &self.param_scratch[..pending_count]
             } else {
                 &[]
             };
             if call_process_with_borrowed_resources(
-                &mut self.speculative,
+                &mut self.instance,
                 self.supports_borrowed_resources,
-                chunk,
+                &frames[offset..end],
                 &mut self.audio_scratch[..len],
                 events,
                 &[],
@@ -493,33 +494,24 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             .is_err()
             {
                 self.faulted = true;
-                chunk.fill([0.0; 2]);
+                // Silence the entire remaining buffer slice so unprocessed dry
+                // input from trailing chunks can never leak through on fault.
+                frames[offset..].fill([0.0; 2]);
                 return;
             }
-            chunk.copy_from_slice(&self.audio_scratch[..len]);
+            frames[offset..end].copy_from_slice(&self.audio_scratch[..len]);
+            offset = end;
         }
     }
 
     fn commit_block(&mut self) {
         self.committed_values = self.speculative_values;
         self.committed_tail_remaining = self.speculative_tail_remaining;
-        Self::sync_instance(
-            self.has_state_persistence,
-            &self.speculative,
-            &mut self.committed,
-            &mut self.state_scratch,
-        );
     }
 
     fn rollback_block(&mut self) {
         self.speculative_values = self.committed_values;
         self.speculative_tail_remaining = self.committed_tail_remaining;
-        Self::sync_instance(
-            self.has_state_persistence,
-            &self.committed,
-            &mut self.speculative,
-            &mut self.state_scratch,
-        );
     }
 
     fn reset(&mut self) {
@@ -528,14 +520,6 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         self.speculative_tail_remaining = 0;
         self.committed_values = self.base_values;
         self.speculative_values = self.base_values;
-        if self.has_state_persistence && self.baseline_len > 0 {
-            let _ = self
-                .committed
-                .set_state(&self.baseline_state[..self.baseline_len]);
-            let _ = self
-                .speculative
-                .set_state(&self.baseline_state[..self.baseline_len]);
-        }
     }
 
     fn committed_is_quiescent(&self) -> bool {
