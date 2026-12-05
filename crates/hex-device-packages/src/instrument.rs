@@ -485,7 +485,7 @@ impl InstalledInstrumentRuntime {
                 Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_CC,
-                    note: 74,
+                    note: NOTE_EVENT_CC_TIMBRE,
                     channel: pitch,
                     reserved0: 0,
                     velocity: f32::from(value) / 127.0,
@@ -498,7 +498,7 @@ impl InstalledInstrumentRuntime {
                 Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_PITCH_BEND,
-                    note: 0xFF,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
                     channel: 0,
                     reserved0: 0,
                     velocity: 0.0,
@@ -520,7 +520,7 @@ impl InstalledInstrumentRuntime {
                 NativeInstrumentExpression::PitchBend(_) => Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_PITCH_BEND,
-                    note: 0xFF,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
                     channel: 0,
                     reserved0: 0,
                     velocity: 0.0,
@@ -530,7 +530,7 @@ impl InstalledInstrumentRuntime {
                 NativeInstrumentExpression::ChannelPressure(_) => Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_PRESSURE,
-                    note: 0xFF,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
                     channel: 0,
                     reserved0: 0,
                     velocity: expression.normalized(),
@@ -940,7 +940,7 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
             self.note_scratch[count] = AbiNoteEvent {
                 sample_offset: 0,
                 kind: NOTE_EVENT_ALL_NOTES_OFF,
-                note: 0xFF,
+                note: NOTE_EVENT_CHANNEL_WIDE,
                 channel: 0,
                 reserved0: 0,
                 velocity: 0.0,

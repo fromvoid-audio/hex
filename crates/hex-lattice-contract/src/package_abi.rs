@@ -152,6 +152,13 @@ pub const NOTE_EVENT_PITCH_BEND: u32 = 3;
 pub const NOTE_EVENT_PRESSURE: u32 = 4;
 pub const NOTE_EVENT_CC: u32 = 5;
 pub const NOTE_EVENT_ALL_NOTES_OFF: u32 = 6;
+/// Sentinel value in [`AbiNoteEvent::note`] indicating a channel-wide target
+/// rather than a single MIDI note (valid for [`NOTE_EVENT_PITCH_BEND`],
+/// [`NOTE_EVENT_PRESSURE`], and [`NOTE_EVENT_ALL_NOTES_OFF`]).
+pub const NOTE_EVENT_CHANNEL_WIDE: u8 = 0xFF;
+/// MIDI CC 74 (MPE / per-note timbre), which may carry either a MIDI channel
+/// (`0..=15`) or target note pitch (`0..=127`) in [`AbiNoteEvent::channel`].
+pub const NOTE_EVENT_CC_TIMBRE: u8 = 74;
 
 /// Wire command opcodes for contained-runner IPC transport.
 pub const WIRE_OP_DESCRIBE: u32 = 1;
@@ -342,6 +349,16 @@ pub struct AbiParamEvent {
 }
 
 /// Sample-offset note event delivered to instrument `process`.
+///
+/// Per-`kind` field invariants enforced by [`AbiNoteEvent::validate`]:
+/// - [`NOTE_EVENT_ON`] / [`NOTE_EVENT_OFF`]: `note <= 127`, `channel <= 15`.
+/// - [`NOTE_EVENT_PITCH_BEND`] / [`NOTE_EVENT_PRESSURE`] /
+///   [`NOTE_EVENT_ALL_NOTES_OFF`]: `note <= 127 || note == NOTE_EVENT_CHANNEL_WIDE`,
+///   `channel <= 15`.
+/// - [`NOTE_EVENT_CC`]: `note <= 127` (MIDI CC number); when
+///   `note == NOTE_EVENT_CC_TIMBRE` (CC74), `channel <= 127` (carries target
+///   MIDI note pitch `0..=127` for per-note timbre or MIDI channel `0..=15`);
+///   for all other CCs, `channel <= 15`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AbiNoteEvent {
@@ -353,6 +370,39 @@ pub struct AbiNoteEvent {
     pub velocity: f32,
     pub detune_cents: f32,
     pub reserved1: u32,
+}
+
+impl AbiNoteEvent {
+    /// Validate one C ABI v1 note or expressive event against a block of `frames`.
+    pub fn validate(&self, frames: u32) -> Result<(), AbiStatus> {
+        if self.sample_offset >= frames
+            || self.reserved0 != 0
+            || self.reserved1 != 0
+            || !self.velocity.is_finite()
+            || !self.detune_cents.is_finite()
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        let valid_target = match self.kind {
+            NOTE_EVENT_ON | NOTE_EVENT_OFF => self.note <= 127 && self.channel <= 15,
+            NOTE_EVENT_PITCH_BEND | NOTE_EVENT_PRESSURE | NOTE_EVENT_ALL_NOTES_OFF => {
+                (self.note <= 127 || self.note == NOTE_EVENT_CHANNEL_WIDE) && self.channel <= 15
+            }
+            NOTE_EVENT_CC => {
+                self.note <= 127
+                    && if self.note == NOTE_EVENT_CC_TIMBRE {
+                        self.channel <= 127
+                    } else {
+                        self.channel <= 15
+                    }
+            }
+            _ => false,
+        };
+        if !valid_target {
+            return Err(AbiStatus::InvalidArg);
+        }
+        Ok(())
+    }
 }
 
 /// Per-block C ABI process context header.
@@ -892,6 +942,106 @@ mod tests {
         assert_eq!(
             PackageIdentityEnvelope::decode_with_raw_state(&encoded_env[..10]),
             Err(DeviceContractError::MalformedState)
+        );
+    }
+
+    #[test]
+    fn abi_note_event_validate_enforces_per_kind_sentinel_and_timbre_rules() {
+        let base = AbiNoteEvent {
+            sample_offset: 0,
+            kind: NOTE_EVENT_ON,
+            note: 60,
+            channel: 0,
+            reserved0: 0,
+            velocity: 0.75,
+            detune_cents: 0.0,
+            reserved1: 0,
+        };
+        assert_eq!(base.validate(8), Ok(()));
+        assert_eq!(
+            AbiNoteEvent {
+                note: NOTE_EVENT_CHANNEL_WIDE,
+                ..base
+            }
+            .validate(8),
+            Err(AbiStatus::InvalidArg)
+        );
+        assert_eq!(
+            AbiNoteEvent {
+                kind: NOTE_EVENT_OFF,
+                note: NOTE_EVENT_CHANNEL_WIDE,
+                ..base
+            }
+            .validate(8),
+            Err(AbiStatus::InvalidArg)
+        );
+
+        for kind in [
+            NOTE_EVENT_PITCH_BEND,
+            NOTE_EVENT_PRESSURE,
+            NOTE_EVENT_ALL_NOTES_OFF,
+        ] {
+            assert_eq!(
+                AbiNoteEvent {
+                    kind,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
+                    ..base
+                }
+                .validate(8),
+                Ok(())
+            );
+            assert_eq!(
+                AbiNoteEvent {
+                    kind,
+                    note: 128,
+                    ..base
+                }
+                .validate(8),
+                Err(AbiStatus::InvalidArg)
+            );
+            assert_eq!(
+                AbiNoteEvent {
+                    kind,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
+                    channel: 16,
+                    ..base
+                }
+                .validate(8),
+                Err(AbiStatus::InvalidArg)
+            );
+        }
+
+        // CC74 NoteTimbre encodes target MIDI pitch (0..=127) in `channel`.
+        assert_eq!(
+            AbiNoteEvent {
+                kind: NOTE_EVENT_CC,
+                note: NOTE_EVENT_CC_TIMBRE,
+                channel: 60,
+                ..base
+            }
+            .validate(8),
+            Ok(())
+        );
+        assert_eq!(
+            AbiNoteEvent {
+                kind: NOTE_EVENT_CC,
+                note: NOTE_EVENT_CC_TIMBRE,
+                channel: 128,
+                ..base
+            }
+            .validate(8),
+            Err(AbiStatus::InvalidArg)
+        );
+        // Non-CC74 CCs still require MIDI channel 0..=15.
+        assert_eq!(
+            AbiNoteEvent {
+                kind: NOTE_EVENT_CC,
+                note: 1,
+                channel: 16,
+                ..base
+            }
+            .validate(8),
+            Err(AbiStatus::InvalidArg)
         );
     }
 }

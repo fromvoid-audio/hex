@@ -5,9 +5,9 @@
 use crate::{BorrowedAbiPcm, BorrowedAbiResource};
 use hex_lattice_contract::package_abi::{
     AbiDescriptor, AbiNoteEvent, AbiParamEvent, AbiParameterDescriptor, AbiProcessContext,
-    AbiResourceDescriptor, AbiStatus, CAP_BORROWED_RESOURCES, NOTE_EVENT_ALL_NOTES_OFF,
-    NOTE_EVENT_ON, PACKAGE_ABI_MAX_RESOURCES, PACKAGE_ABI_VERSION_V1, RESOURCE_LAYOUT_MONO,
-    RESOURCE_LAYOUT_STEREO_INTERLEAVED, validate_pcm_output,
+    AbiResourceDescriptor, AbiStatus, CAP_BORROWED_RESOURCES, PACKAGE_ABI_MAX_RESOURCES,
+    PACKAGE_ABI_VERSION_V1, RESOURCE_LAYOUT_MONO, RESOURCE_LAYOUT_STEREO_INTERLEAVED,
+    validate_pcm_output,
 };
 use std::ffi::{CString, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -177,16 +177,8 @@ fn validate_process_inputs(
     }
     let mut prev_note_offset = 0u32;
     for (idx, event) in note_events.iter().enumerate() {
-        if event.sample_offset >= frames
-            || (idx > 0 && event.sample_offset < prev_note_offset)
-            || !(NOTE_EVENT_ON..=NOTE_EVENT_ALL_NOTES_OFF).contains(&event.kind)
-            || event.note > 127
-            || event.channel > 15
-            || event.reserved0 != 0
-            || !event.velocity.is_finite()
-            || !event.detune_cents.is_finite()
-            || event.reserved1 != 0
-        {
+        event.validate(frames)?;
+        if idx > 0 && event.sample_offset < prev_note_offset {
             return Err(AbiStatus::InvalidArg);
         }
         prev_note_offset = event.sample_offset;
@@ -433,20 +425,45 @@ impl RawPackageInstance {
         note_events: &[AbiNoteEvent],
     ) -> Result<(), AbiStatus> {
         if input.len() != output.len() {
+            output.fill([0.0; 2]);
             return Err(AbiStatus::InvalidFrames);
         }
         let ctx = AbiProcessContext::new(
             self.sample_rate,
-            u32::try_from(output.len()).map_err(|_| AbiStatus::InvalidFrames)?,
-            u32::try_from(param_events.len()).map_err(|_| AbiStatus::InvalidArg)?,
-            u32::try_from(note_events.len()).map_err(|_| AbiStatus::InvalidArg)?,
+            match u32::try_from(output.len()) {
+                Ok(n) => n,
+                Err(_) => {
+                    output.fill([0.0; 2]);
+                    return Err(AbiStatus::InvalidFrames);
+                }
+            },
+            match u32::try_from(param_events.len()) {
+                Ok(n) => n,
+                Err(_) => {
+                    output.fill([0.0; 2]);
+                    return Err(AbiStatus::InvalidArg);
+                }
+            },
+            match u32::try_from(note_events.len()) {
+                Ok(n) => n,
+                Err(_) => {
+                    output.fill([0.0; 2]);
+                    return Err(AbiStatus::InvalidArg);
+                }
+            },
         );
-        ctx.validate()?;
+        if let Err(err) = ctx.validate() {
+            output.fill([0.0; 2]);
+            return Err(err);
+        }
         if let Err(err) = validate_process_inputs(ctx.frames, input, param_events, note_events) {
             output.fill([0.0; 2]);
             return Err(err);
         }
-        let f = self.lease.vtable.process.ok_or(AbiStatus::UnsupportedAbi)?;
+        let Some(f) = self.lease.vtable.process else {
+            output.fill([0.0; 2]);
+            return Err(AbiStatus::UnsupportedAbi);
+        };
         let p_ptr = if param_events.is_empty() {
             std::ptr::null()
         } else {
@@ -488,33 +505,62 @@ impl RawPackageInstance {
         resources: &[BorrowedAbiResource<'_>],
     ) -> Result<(), AbiStatus> {
         if input.len() != output.len() {
+            output.fill([0.0; 2]);
             return Err(AbiStatus::InvalidFrames);
         }
         if resources.len() > PACKAGE_ABI_MAX_RESOURCES as usize {
+            output.fill([0.0; 2]);
             return Err(AbiStatus::InvalidArg);
         }
         let ctx = AbiProcessContext::new(
             self.sample_rate,
-            u32::try_from(output.len()).map_err(|_| AbiStatus::InvalidFrames)?,
-            u32::try_from(param_events.len()).map_err(|_| AbiStatus::InvalidArg)?,
-            u32::try_from(note_events.len()).map_err(|_| AbiStatus::InvalidArg)?,
+            match u32::try_from(output.len()) {
+                Ok(n) => n,
+                Err(_) => {
+                    output.fill([0.0; 2]);
+                    return Err(AbiStatus::InvalidFrames);
+                }
+            },
+            match u32::try_from(param_events.len()) {
+                Ok(n) => n,
+                Err(_) => {
+                    output.fill([0.0; 2]);
+                    return Err(AbiStatus::InvalidArg);
+                }
+            },
+            match u32::try_from(note_events.len()) {
+                Ok(n) => n,
+                Err(_) => {
+                    output.fill([0.0; 2]);
+                    return Err(AbiStatus::InvalidArg);
+                }
+            },
         );
-        ctx.validate()?;
+        if let Err(err) = ctx.validate() {
+            output.fill([0.0; 2]);
+            return Err(err);
+        }
         if let Err(err) = validate_process_inputs(ctx.frames, input, param_events, note_events) {
             output.fill([0.0; 2]);
             return Err(err);
         }
-        let f = self
+        let Some(f) = self
             .lease
             .resource_vtable
             .and_then(|rv| rv.process_with_resources)
-            .ok_or(AbiStatus::UnsupportedAbi)?;
+        else {
+            output.fill([0.0; 2]);
+            return Err(AbiStatus::UnsupportedAbi);
+        };
         let mut raw_views = [AbiResourceViewRaw {
             meta: AbiResourceDescriptor::empty(),
             samples: std::ptr::null(),
         }; PACKAGE_ABI_MAX_RESOURCES as usize];
         for (dst, src) in raw_views.iter_mut().zip(resources.iter()) {
-            src.meta.validate()?;
+            if let Err(err) = src.meta.validate() {
+                output.fill([0.0; 2]);
+                return Err(err);
+            }
             let (ptr, expected_layout, actual_frames) = match src.pcm {
                 BorrowedAbiPcm::Mono(slice) => (slice.as_ptr(), RESOURCE_LAYOUT_MONO, slice.len()),
                 BorrowedAbiPcm::Stereo(slice) => (
@@ -526,6 +572,7 @@ impl RawPackageInstance {
             if src.meta.channel_layout != expected_layout
                 || u64::try_from(actual_frames).ok() != Some(src.meta.frame_count)
             {
+                output.fill([0.0; 2]);
                 return Err(AbiStatus::InvalidArg);
             }
             *dst = AbiResourceViewRaw {
@@ -577,6 +624,10 @@ impl RawPackageInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hex_lattice_contract::package_abi::{
+        NOTE_EVENT_ALL_NOTES_OFF, NOTE_EVENT_CC, NOTE_EVENT_CC_TIMBRE, NOTE_EVENT_CHANNEL_WIDE,
+        NOTE_EVENT_ON, NOTE_EVENT_PITCH_BEND, NOTE_EVENT_PRESSURE,
+    };
 
     #[test]
     fn validate_process_inputs_rejects_nonfinite_pcm_and_malformed_events() {
@@ -597,8 +648,51 @@ mod tests {
             detune_cents: 0.0,
             reserved1: 0,
         };
+        let expressive_events = [
+            valid_note,
+            AbiNoteEvent {
+                sample_offset: 3,
+                kind: NOTE_EVENT_PITCH_BEND,
+                note: NOTE_EVENT_CHANNEL_WIDE,
+                channel: 0,
+                reserved0: 0,
+                velocity: 0.0,
+                detune_cents: 100.0,
+                reserved1: 0,
+            },
+            AbiNoteEvent {
+                sample_offset: 4,
+                kind: NOTE_EVENT_PRESSURE,
+                note: NOTE_EVENT_CHANNEL_WIDE,
+                channel: 0,
+                reserved0: 0,
+                velocity: 0.6,
+                detune_cents: 0.0,
+                reserved1: 0,
+            },
+            AbiNoteEvent {
+                sample_offset: 5,
+                kind: NOTE_EVENT_CC,
+                note: NOTE_EVENT_CC_TIMBRE,
+                channel: 60,
+                reserved0: 0,
+                velocity: 0.5,
+                detune_cents: 0.0,
+                reserved1: 0,
+            },
+            AbiNoteEvent {
+                sample_offset: 6,
+                kind: NOTE_EVENT_ALL_NOTES_OFF,
+                note: NOTE_EVENT_CHANNEL_WIDE,
+                channel: 0,
+                reserved0: 0,
+                velocity: 0.0,
+                detune_cents: 0.0,
+                reserved1: 0,
+            },
+        ];
         assert_eq!(
-            validate_process_inputs(8, &valid_pcm, &[valid_param], &[valid_note]),
+            validate_process_inputs(8, &valid_pcm, &[valid_param], &expressive_events),
             Ok(())
         );
 
