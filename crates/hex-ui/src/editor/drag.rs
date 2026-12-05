@@ -2,6 +2,7 @@
 
 mod browser_audio;
 mod clip;
+mod drop;
 mod geometry;
 mod hit_test;
 mod logic;
