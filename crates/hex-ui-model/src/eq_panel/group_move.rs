@@ -1,5 +1,5 @@
 //! Pure EQ graph coordinates and grouped-node movement; no gesture custody.
-use crate::eq::{Node, NodeKind};
+use hex_devices::eq::{Node, NodeKind};
 
 /// Cut and notch nodes edit Q vertically; other shapes edit gain.
 pub fn edits_q(kind: NodeKind) -> bool {

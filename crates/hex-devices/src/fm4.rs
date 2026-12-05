@@ -383,7 +383,7 @@ fn prepared_steps(
     pitch: u8,
     ratios: &[f64; OPERATORS],
 ) -> Result<[u64; OPERATORS], Invalid> {
-    if !(8_000..=192_000).contains(&sample_rate) || pitch > 127 {
+    if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) || pitch > 127 {
         return Err(Invalid("invalid fm sample rate or pitch"));
     }
     let frequency = 440.0 * 2.0_f64.powf((f64::from(pitch) - 69.0) / 12.0);
@@ -394,7 +394,10 @@ fn prepared_steps_frequency(
     frequency: f64,
     ratios: &[f64; OPERATORS],
 ) -> Result<[u64; OPERATORS], Invalid> {
-    if !(8_000..=192_000).contains(&sample_rate) || !frequency.is_finite() || frequency <= 0.0 {
+    if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+        || !frequency.is_finite()
+        || frequency <= 0.0
+    {
         return Err(Invalid("invalid fm sample rate or frequency"));
     }
     let mut steps = [0; OPERATORS];
@@ -593,7 +596,7 @@ impl PreparedFm4 {
         routing: Routing,
         envelope: Envelope,
     ) -> Result<Self, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || pitch > 127
             || !(1..=127).contains(&velocity)
         {

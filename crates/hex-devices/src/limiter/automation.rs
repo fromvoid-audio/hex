@@ -108,7 +108,7 @@ pub(super) fn prepare_fixed_factory(
     rate: u32,
     ids: &[ParameterId],
 ) -> Result<Factory, DeviceContractError> {
-    if !(8000..=192000).contains(&rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
         return Err(DeviceContractError::InvalidParameterValue);
     }
     if ids.windows(2).any(|w| w[0] >= w[1]) {
@@ -132,7 +132,7 @@ pub(super) fn prepare(
     ids: &[ParameterId],
 ) -> Result<PreparedRuntimeDevice, DeviceContractError> {
     state.require_asset_free_processing()?;
-    if !(8000..=192000).contains(&context.sample_rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(context.sample_rate) {
         return Err(DeviceContractError::InvalidParameterValue);
     }
     if ids.is_empty() || ids.windows(2).any(|w| w[0] >= w[1]) {

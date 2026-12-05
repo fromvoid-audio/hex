@@ -61,7 +61,7 @@ pub struct Sample<'a> {
 
 impl<'a> Sample<'a> {
     pub fn new(frames: &'a [StereoFrame], sample_rate: u32) -> Result<Self, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || frames.is_empty()
             || frames.len() > MAX_SAMPLE_FRAMES
             || frames.iter().flatten().any(|value| !value.is_finite())

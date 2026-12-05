@@ -160,7 +160,7 @@ impl Settings {
     }
     pub(crate) fn prepare(self, rate: u32) -> Result<Prepared, DeviceContractError> {
         self.validate()?;
-        if !(8000..=192000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         self.prepare_at_rate(rate)
@@ -170,7 +170,7 @@ impl Settings {
         self,
         host_rate: u32,
     ) -> Result<Prepared, DeviceContractError> {
-        if !(8000..=192000).contains(&host_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(host_rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         self.validate()?;

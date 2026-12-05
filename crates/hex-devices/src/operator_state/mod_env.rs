@@ -78,7 +78,7 @@ impl Machine {
         beat: Option<u64>,
         running: Option<bool>,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(Error::InvalidEventBatch);
         }
         let to_frames = |seconds: f32| -> u32 {

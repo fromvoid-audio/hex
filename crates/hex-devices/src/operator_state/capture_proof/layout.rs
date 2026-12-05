@@ -225,16 +225,15 @@ pub(super) struct Payload {
     ranges: [u32; 4],
     modes: [u32; 4],
 }
-#[allow(dead_code)]
 pub(super) struct Context {
-    configuration: crate::fm4::PreparedOperatorConfiguration,
-    authored: hex_lattice_contract::NativeDeviceState,
-    effective_levels: [f64; 4],
-    format: hex_lattice::analytic::AnalyticContinuationFormat,
-    sine: &'static crate::SineTable,
-    normalization: [f64; 4],
-    source_format: u32,
-    reserved: u32,
+    _configuration: crate::fm4::PreparedOperatorConfiguration,
+    _authored: hex_lattice_contract::NativeDeviceState,
+    _effective_levels: [f64; 4],
+    _format: hex_lattice::analytic::AnalyticContinuationFormat,
+    _sine: &'static crate::SineTable,
+    _normalization: [f64; 4],
+    _source_format: u32,
+    _reserved: u32,
 }
 pub(super) fn context_bytes() -> usize {
     size_of::<Context>() + size_of::<Payload>() + 2 * size_of::<usize>()

@@ -36,7 +36,6 @@ pub mod device_view;
 pub mod drum_rack_drop;
 pub mod eq8;
 pub use eq8::flexible as eq;
-pub mod eq_panel;
 pub mod eq_three;
 pub mod erosion;
 pub mod external_audio_effect;
@@ -355,7 +354,7 @@ impl NativeInstrumentDefinition for SineInstrumentDefinition {
     ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
         let sample_rate = context.sample_rate;
         let tuning = context.tuning;
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         // Materialize the immutable lookup table on the control side before
@@ -506,7 +505,7 @@ impl SineTable {
         pitch: u8,
         velocity: u8,
     ) -> Result<PreparedVoice, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || pitch > 127
             || !(1..=127).contains(&velocity)
         {
@@ -521,7 +520,9 @@ impl SineTable {
         frequency: f64,
         velocity: u8,
     ) -> Result<PreparedVoice, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate) || !(1..=127).contains(&velocity) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+            || !(1..=127).contains(&velocity)
+        {
             return Err(Invalid("invalid instrument sample rate or velocity"));
         }
         if !frequency.is_finite() || frequency <= 0.0 || frequency >= f64::from(sample_rate) * 0.5 {

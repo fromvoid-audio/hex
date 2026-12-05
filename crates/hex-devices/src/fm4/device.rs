@@ -446,7 +446,7 @@ impl NativeInstrumentDefinition for Fm4Definition {
     ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
         let sample_rate = context.sample_rate;
         let tuning = context.tuning;
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let settings = Fm4Settings::from_state(state)?;

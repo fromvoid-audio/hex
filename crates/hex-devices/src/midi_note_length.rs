@@ -429,7 +429,7 @@ impl NativeMidiProcessorDefinition for NoteLengthMidiProcessorDefinition {
         state: &NativeDeviceState,
         sample_rate: u32,
     ) -> Result<Box<dyn PreparedNativeMidiProcessor>, DeviceContractError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let settings = NoteLengthSettings::decode(state)?;
@@ -475,7 +475,7 @@ impl PreparedNoteLengthMidiProcessor {
         max_work_units: usize,
     ) -> Result<Self, DeviceContractError> {
         settings.validate()?;
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || max_input_events == 0
             || max_output_events == 0
             || max_active_occurrences == 0

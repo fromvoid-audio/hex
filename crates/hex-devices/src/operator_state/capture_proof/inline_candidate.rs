@@ -9,7 +9,6 @@ mod store;
 #[path = "inline_candidate/root_leases.rs"]
 mod root_leases;
 #[path = "inline_candidate/root_refs.rs"]
-#[allow(dead_code)] // Layout proof; no production store hooks.
 mod root_refs;
 #[path = "inline_candidate/root_tests.rs"]
 mod root_tests;

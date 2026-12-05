@@ -72,7 +72,7 @@ pub(super) fn prepared_steps_with_table(
     tuning: &[OperatorTuning; OPERATORS],
     table: Option<&hex_lattice::TuningTable>,
 ) -> Result<NoteSteps, Invalid> {
-    if !(8_000..=192_000).contains(&sample_rate) || pitch > 127 {
+    if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) || pitch > 127 {
         return Err(Invalid("invalid operator sample rate or pitch"));
     }
     let note_hz = match table {

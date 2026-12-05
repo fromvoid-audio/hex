@@ -1,5 +1,5 @@
 //! View-local selection transitions shared by the editor and sandbox.
-use crate::eq::NodeId;
+use hex_devices::eq::NodeId;
 
 /// Select a pressed node and retain a possible group-collapse intent until
 /// release. The caller validates node availability and owns gesture custody.

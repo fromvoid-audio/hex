@@ -1,6 +1,6 @@
 //! Shared GPUI-free EQ node coordinates and edge-creation classification.
 use super::{axes, group_move::edits_q};
-use crate::eq::{Node, NodeKind};
+use hex_devices::eq::{Node, NodeKind};
 
 /// Normalized graph position, matching the editor's inverse drag mapping.
 pub fn node_position(node: &Node, rate: u32) -> [f32; 2] {

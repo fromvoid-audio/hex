@@ -401,7 +401,7 @@ fn alpha(hz: f32, rate: f32) -> f32 {
 }
 impl PreparedReverb {
     pub(super) fn new(rate: u32, settings: Settings) -> Result<Self, DeviceContractError> {
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let factor = rate.div_ceil(48_000);

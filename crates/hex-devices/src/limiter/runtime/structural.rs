@@ -219,7 +219,7 @@ impl PreparedStructuralLimiter {
         ids: &[ParameterId],
     ) -> Result<Self, Error> {
         state.require_asset_free_processing()?;
-        if !(8000..=192000).contains(&rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate)
             || ids.is_empty()
             || ids.len() > COUNT
             || ids.windows(2).any(|w| w[0] >= w[1])

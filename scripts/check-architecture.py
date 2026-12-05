@@ -48,8 +48,8 @@ ALLOWED = {
     'hex-library': {'hex-pcm'},
     'hex-preferences': {'hex-diagnostics'},
     'hex-widgets': set(),
-    # Pure GPUI-free UI geometry, viewport, musical time, MIDI/section models, and display-handoff state math.
-    'hex-ui-model': {'hex-project'},
+    # Pure GPUI-free UI geometry, viewport, musical time, MIDI/section/EQ models, and display-handoff state math.
+    'hex-ui-model': {'hex-project', 'hex-devices'},
     # Reusable product-themed GPUI chrome, fonts, assets, meters, EQ display adapters, and section surfaces shared by hex-ui and hex-sandbox.
     'hex-ui-kit': {'hex-preferences', 'hex-project', 'hex-text', 'hex-ui-model', 'hex-widgets'},
     # Disposable native preview mounts the production UI owners via Cargo edges, without audio/session.
