@@ -348,20 +348,20 @@ impl State {
             let DeviceAutomationTakeAction::PluginObservation(observation) = pending else {
                 return Err("vst3 recovery has an unsupported pending action".into());
             };
-            observations.push(**observation);
+            observations.push((**observation).clone());
         }
         if let Some(tail) = &failed.failed_editor {
             if failed.failed_observations.iter().any(Option::is_some) {
                 return Err("vst3 recovery has two observation owners".into());
             }
-            observations.extend(tail.iter().copied());
+            observations.extend(tail.iter().cloned());
             return Ok(observations);
         }
         let mut gap = false;
-        for observation in failed.failed_observations {
+        for observation in &failed.failed_observations {
             match observation {
                 Some(_) if gap => return Err("vst3 recovery observation custody has a gap".into()),
-                Some(observation) => observations.push(observation),
+                Some(observation) => observations.push(observation.clone()),
                 None => gap = true,
             }
         }
@@ -371,7 +371,7 @@ impl State {
     pub(super) fn terminal_for(&self, snapshot: Option<GestureSnapshot>) -> Option<GestureRequest> {
         let snapshot = snapshot
             .filter(|snapshot| self.owns(Some(*snapshot)) || self.retired == Some(snapshot.key))?;
-        self.terminal.or_else(|| {
+        self.terminal.clone().or_else(|| {
             Some(GestureRequest::CommitPlugin {
                 key: snapshot.key,
                 sequence: snapshot.sequence.max(1),
@@ -390,7 +390,7 @@ impl State {
     pub(super) fn actor_began(&mut self) {
         self.retired = None;
     }
-    pub(super) fn attempt(&mut self, request: GestureRequest) {
+    pub(super) fn attempt(&mut self, request: &GestureRequest) {
         if self.retired == Some(request.key())
             && matches!(
                 request.phase(),
@@ -400,7 +400,7 @@ impl State {
         {
             self.retired = None;
         }
-        if self.terminal.is_some_and(|pending| {
+        if self.terminal.as_ref().is_some_and(|pending| {
             pending.key() == request.key()
                 && pending.phase() == request.phase()
                 && pending.sequence() == request.sequence()
@@ -417,13 +417,16 @@ impl State {
         }
     }
     pub(super) fn ready(&self) -> Option<GestureRequest> {
-        self.terminal.filter(|request| {
-            self.active.as_ref().is_none_or(|active| {
-                active.key != request.key()
-                    || active.outcome.is_some()
-                    || (!active.sealing && active.pending.is_none())
+        self.terminal
+            .as_ref()
+            .filter(|request| {
+                self.active.as_ref().is_none_or(|active| {
+                    active.key != request.key()
+                        || active.outcome.is_some()
+                        || (!active.sealing && active.pending.is_none())
+                })
             })
-        })
+            .cloned()
     }
     pub(super) fn pending(&self) -> bool {
         self.active.is_some()
@@ -698,7 +701,7 @@ impl Preparation<'_> {
             pending: None,
             released: false,
             ended: false,
-            failed_observations: [None; 2],
+            failed_observations: [const { None }; 2],
             failed_editor: None,
             editor_request: None,
             editor_start_error: None,
@@ -898,7 +901,7 @@ impl Preparation<'_> {
                 let Some(observation) = sink.take_plugin_parameter_observation() else {
                     break;
                 };
-                Self::observe_failed(active, observation);
+                Self::observe_failed(active, &observation);
                 if let Some(tail) = active.failed_editor.as_mut() {
                     tail.push(observation);
                 }
@@ -915,7 +918,7 @@ impl Preparation<'_> {
             let Some(observation) = sink.take_plugin_parameter_observation() else {
                 break;
             };
-            Self::observe_failed(active, observation);
+            Self::observe_failed(active, &observation);
             active.failed_observations[index] = Some(observation);
             if active.ended {
                 break;
@@ -923,8 +926,8 @@ impl Preparation<'_> {
         }
     }
 
-    fn observe_failed(active: &mut Active, observation: PluginParameterObservation) {
-        let matches = |point: PluginParameterDelivery| {
+    fn observe_failed(active: &mut Active, observation: &PluginParameterObservation) {
+        let matches = |point: &PluginParameterDelivery| {
             DeviceAutomationTakeScope::from_plugin_ready(
                 active.scope.context(),
                 &PluginParameterObservation::Ready {
@@ -964,7 +967,7 @@ impl Preparation<'_> {
                 active.ended = true;
             }
             PluginParameterObservation::Unchanged { key }
-                if key == active.key && !active.has_points =>
+                if *key == active.key && !active.has_points =>
             {
                 active.ended = true;
             }
@@ -977,10 +980,10 @@ impl Preparation<'_> {
             } if DeviceAutomationTakeScope::from_plugin_ready(
                 active.scope.context(),
                 &PluginParameterObservation::Ready {
-                    key,
-                    context,
-                    target,
-                    source,
+                    key: *key,
+                    context: *context,
+                    target: *target,
+                    source: *source,
                 },
             )
             .is_ok_and(|scope| scope == active.scope) =>

@@ -122,7 +122,9 @@ pub(super) fn intent(
 }
 pub(super) fn accept(h: &mut Harness, edit: SamplerReplacementEdit) -> Arc<ViewState> {
     let old = h.audio.as_ref().unwrap().control.output_identity().unwrap();
-    let before = h.run(Request::SamplerEdit(SamplerEdit::Replacement(edit)));
+    let before = h.run(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+        edit,
+    ))));
     assert!(before.sampler_edit_complete.is_none());
     h.render();
     let accepted = h.next();
@@ -371,10 +373,8 @@ fn sampler_replacement_commits_one_new_original_preserves_controls_resets_bounds
     // A repeated import retains the previous unused four-frame original. Its
     // additional bank+native overlap exceeds24, rather than silently collecting it.
     let cells = h.observation.lock().unwrap().gain_cells.len();
-    h.run(Request::SamplerEdit(SamplerEdit::Replacement(intent(
-        &restored,
-        track,
-        path.clone(),
+    h.run(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+        intent(&restored, track, path.clone()),
     ))));
     h.render();
     let refused = h.next();
@@ -433,7 +433,9 @@ fn sampler_replacement_stale_cancel_corrupt_postseal_and_tight_frames_preserve_o
                 h.service
                     .as_ref()
                     .unwrap()
-                    .submit(Request::SamplerEdit(SamplerEdit::Replacement(edit)))
+                    .submit(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                        edit,
+                    ))))
                     .unwrap();
                 let refused = h.next();
                 assert!(refused.error.is_some());
@@ -442,8 +444,8 @@ fn sampler_replacement_stale_cancel_corrupt_postseal_and_tight_frames_preserve_o
             let corrupt = files.0.join("corrupt.wav");
             fs::write(&corrupt, b"not wave").unwrap();
             for path in [corrupt, files.0.join("missing.wav")] {
-                h.run(Request::SamplerEdit(SamplerEdit::Replacement(intent(
-                    &before, track, path,
+                h.run(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                    intent(&before, track, path),
                 ))));
                 h.render();
                 let refused = h.next();
@@ -456,10 +458,8 @@ fn sampler_replacement_stale_cancel_corrupt_postseal_and_tight_frames_preserve_o
                 .control
                 .command(PlaybackCommand::Play)
                 .unwrap();
-            h.run(Request::SamplerEdit(SamplerEdit::Replacement(intent(
-                &before,
-                track,
-                path.clone(),
+            h.run(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                intent(&before, track, path.clone()),
             ))));
             assert_eq!(h.render()[0], [0.125, -0.25]);
             let refused = h.next();
@@ -475,13 +475,17 @@ fn sampler_replacement_stale_cancel_corrupt_postseal_and_tight_frames_preserve_o
             h.render();
             let pending = intent(&before, track, path.clone());
             let cancel = Arc::clone(&pending.cancel);
-            h.run(Request::SamplerEdit(SamplerEdit::Replacement(pending)));
+            h.run(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                pending,
+            ))));
             let mut next = intent(&before, track, path.clone());
             next.request_id = 74;
             h.service
                 .as_ref()
                 .unwrap()
-                .submit(Request::SamplerEdit(SamplerEdit::Replacement(next)))
+                .submit(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                    next,
+                ))))
                 .unwrap();
             let refused = h.next();
             assert!(
@@ -500,7 +504,9 @@ fn sampler_replacement_stale_cancel_corrupt_postseal_and_tight_frames_preserve_o
             gain::unchanged(&before, &refused);
             let edit = intent(&before, track, path.clone());
             h.observation.lock().unwrap().cancel_edit_after_seal = Some(Arc::clone(&edit.cancel));
-            h.run(Request::SamplerEdit(SamplerEdit::Replacement(edit)));
+            h.run(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                edit,
+            ))));
             h.render();
             let refused = h.next();
             assert!(refused.error.as_ref().unwrap().contains("cancelled"));
@@ -508,8 +514,8 @@ fn sampler_replacement_stale_cancel_corrupt_postseal_and_tight_frames_preserve_o
             assert!(h.observation.lock().unwrap().gain_prepared.is_some());
             assert!(h.observation.lock().unwrap().gain_cells.is_empty());
         } else {
-            h.run(Request::SamplerEdit(SamplerEdit::Replacement(intent(
-                &before, track, path,
+            h.run(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                intent(&before, track, path),
             ))));
             h.render();
             let refused = h.next();
@@ -532,10 +538,8 @@ fn sampler_replacement_unsupported_mode_refuses_before_media_decode_or_audio_fen
         h.service
             .as_ref()
             .unwrap()
-            .submit(Request::SamplerEdit(SamplerEdit::Replacement(intent(
-                &before,
-                track,
-                files.0.join("never-created.wav"),
+            .submit(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+                intent(&before, track, files.0.join("never-created.wav")),
             ))))
             .unwrap();
         let refused = h.next();
@@ -738,7 +742,9 @@ fn unassigned_sampler_replacement_commits_and_undoes_through_private_fence() {
     h.service
         .as_ref()
         .unwrap()
-        .submit(Request::SamplerEdit(SamplerEdit::Replacement(cancelled)))
+        .submit(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
+            cancelled,
+        ))))
         .unwrap();
     let refused = h.next();
     assert!(refused.error.is_some());

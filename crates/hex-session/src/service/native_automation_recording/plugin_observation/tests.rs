@@ -895,7 +895,12 @@ fn failed_plugin_continuation_refuses_mismatched_or_unordered_receipts() {
             scope,
             source,
             Some(previous),
-            &[Observation::Delivered(good); 4]
+            &[
+                Observation::Delivered(good),
+                Observation::Delivered(good),
+                Observation::Delivered(good),
+                Observation::Delivered(good),
+            ]
         )
         .is_err()
     );

@@ -277,9 +277,10 @@ fn postcommit_open_failure(kind: FailedEdit) {
         ));
         (before, request, 1.0)
     } else if matches!(kind, FailedEdit::Replacement) {
-        let request = Request::SamplerEdit(hex_session::service::SamplerEdit::Replacement(
-            super::replacement::intent(&before, track, super::replacement::incoming(&files)),
-        ));
+        let request =
+            Request::SamplerEdit(hex_session::service::SamplerEdit::Replacement(Box::new(
+                super::replacement::intent(&before, track, super::replacement::incoming(&files)),
+            )));
         (before, request, 1.0)
     } else if matches!(kind, FailedEdit::ReplacementHistory) {
         let changed = super::replacement::accept(

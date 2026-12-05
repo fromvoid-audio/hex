@@ -227,18 +227,20 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
         Ok(fixture.active)
     }
 
-    #[allow(clippy::result_large_err)]
     fn publish_resident_transition(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        _: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        metadata_limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-        inputs: ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        let crate::service::ResidentPublicationRequest {
+            playback,
+            resources,
+            metadata,
+            policy,
+            metadata_limit,
+            inputs,
+            ..
+        } = request;
         let result = (|| {
             let captured = resources
                 .ok_or("missing fixture resources")?
@@ -250,11 +252,11 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
             )])
         })();
         if let Err(error) = result {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         if let ResidentPublicationPolicy::DeviceInsert {
             confirmation: Some(refused),
@@ -262,11 +264,11 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
         } = policy
             && self.offer_device_insert_consent(refused).is_none()
         {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: ResidentPublicationFailure::Other,
                 playback,
                 error: "device insert confirmation is no longer current".into(),
-            });
+            }));
         }
         let mut fixture = self.lock().unwrap();
         if fixture.no_output && !matches!(policy, ResidentPublicationPolicy::DeviceInsert { .. }) {
@@ -2009,16 +2011,11 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
         }
         fn publish_resident(
             &mut self,
-            _playback: crate::service::Playback,
-            _resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-            _observation: Arc<hex_engine::PreparedPlaybackObservation>,
-            _metadata: ResidentPublicationMetadata,
-            _policy: ResidentPublicationPolicy,
-            _metadata_limit: usize,
+            _request: crate::service::ResidentPublicationRequest<'_>,
             _admit: &mut dyn FnMut(
                 &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
             ) -> Result<(), String>,
-        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
             self.next_revision += 1;
             Ok(ResidentPublicationAcceptance::Submitted {
                 output_identity: 1,

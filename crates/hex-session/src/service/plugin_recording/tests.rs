@@ -100,7 +100,7 @@ fn active(scope: DeviceAutomationTakeScope, source: DeviceAutomationSource) -> S
             pending: None,
             released: false,
             ended: false,
-            failed_observations: [None; 2],
+            failed_observations: [const { None }; 2],
             failed_editor: None,
             editor_request: None,
             editor_start_error: None,
@@ -265,9 +265,9 @@ fn failed_custody_query_preserves_original_identity_and_rejects_mismatch() {
         sequence: 1,
         value: PluginParameterValue::new(0.25).unwrap(),
     };
-    state.defer(pending);
+    state.defer(pending.clone());
     assert!(!state.close_safe());
-    state.attempt(pending);
+    state.attempt(&pending);
     assert!(state.close_safe());
     assert_eq!(
         failed_custody(&state, &empty, false).unwrap(),
@@ -725,7 +725,7 @@ fn original_points_and_restoration_reach_the_shared_writer_before_terminal_is_re
         prep.drive(&session, scope.context(), &mut sink);
     }
     assert_eq!(session.project(), &before);
-    state.defer(request);
+    state.defer(request.clone());
     // A ready retry before SDK release may send the actual Commit, but cannot
     // adopt the writer while it has no confirmed exclusive restoration.
     assert!(state.active.as_ref().unwrap().outcome.is_none());
@@ -1243,7 +1243,7 @@ fn retiring_a_source_preserves_its_deferred_terminal_until_the_exact_attempt() {
         sequence: 7,
         value: PluginParameterValue::new(0.75).unwrap(),
     };
-    state.defer(request);
+    state.defer(request.clone());
     let active = state.active.as_mut().unwrap();
     active.source_lost = true;
     active.ended = true;
@@ -1302,7 +1302,7 @@ fn retiring_a_source_preserves_its_deferred_terminal_until_the_exact_attempt() {
         .is_some(),
         "a new Begin must not overwrite an admitted terminal still awaiting its attempt"
     );
-    state.attempt(request);
+    state.attempt(&request);
     assert!(state.ready().is_none());
     Preparation {
         state: &mut state,
@@ -1457,9 +1457,9 @@ fn grouped_editor_writer_failure_retains_late_restorations_until_explicit_keep()
         for (slot, row) in batch.iter_mut().zip(rows) {
             *slot = Some(*row);
         }
-        observe(Vst3EditorGroupReceipt::Applied(
+        observe(Vst3EditorGroupReceipt::Applied(Box::new(
             Vst3EditorGroupRows::new(batch, rows[0].clock.performance_frame + 9).unwrap(),
-        ))
+        )))
     };
     let mut state = State::default();
     let mut lane = Lane::default();

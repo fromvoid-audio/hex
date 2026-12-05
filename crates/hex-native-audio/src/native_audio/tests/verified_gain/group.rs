@@ -242,7 +242,13 @@ fn check(verified: bool) {
         token: 1,
     };
     let mut applied = h.revision();
-    gesture(&mut h, GestureRequest::BeginTrackGains { key, group });
+    gesture(
+        &mut h,
+        GestureRequest::BeginTrackGains {
+            key,
+            group: Box::new(group),
+        },
+    );
     let changed = gesture(
         &mut h,
         GestureRequest::Change {
@@ -268,7 +274,13 @@ fn check(verified: bool) {
         generation,
         token: 2,
     };
-    gesture(&mut h, GestureRequest::BeginTrackGains { key, group });
+    gesture(
+        &mut h,
+        GestureRequest::BeginTrackGains {
+            key,
+            group: Box::new(group),
+        },
+    );
     gesture(
         &mut h,
         GestureRequest::Change {

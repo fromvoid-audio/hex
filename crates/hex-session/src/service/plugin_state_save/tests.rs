@@ -936,23 +936,18 @@ fn clipboard_copy_cut_duplicate_preserve_live_vst3_state_and_keep_originals_on_c
         }
         fn publish_resident(
             &mut self,
-            _playback: Playback,
-            _resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-            _observation: Arc<hex_engine::PreparedPlaybackObservation>,
-            metadata: ResidentPublicationMetadata,
-            _policy: ResidentPublicationPolicy,
-            _metadata_limit: usize,
+            request: crate::service::ResidentPublicationRequest<'_>,
             _admit: &mut dyn FnMut(
                 &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
             ) -> Result<(), String>,
-        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
             self.next_audio_revision += 1;
             let audio_revision = self.next_audio_revision;
             self.latest_submission = Some(ResidentRuntimeLoop {
                 source_origin: ResidentSourceOrigin::Unknown,
                 output_identity: 1,
                 audio_revision,
-                source_context: Some(metadata.context),
+                source_context: Some(request.metadata.context),
                 section_loop: None,
             });
             Ok(ResidentPublicationAcceptance::Submitted {

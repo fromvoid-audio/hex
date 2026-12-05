@@ -168,18 +168,12 @@ impl WorkerAudioSink for StoppedForeignHistorySink {
             hex_engine::ForeignProgramFrontier::Empty
         }
     }
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
     fn publish_resident_transition(
         &mut self,
-        _playback: Playback,
-        _resources: Option<&PreparedDeviceResources>,
-        _observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        _policy: ResidentPublicationPolicy,
-        _limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         _admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-        _inputs: ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        let metadata = request.metadata;
         let audio_revision = self
             .state
             .next_audio_revision

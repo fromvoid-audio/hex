@@ -435,21 +435,15 @@ impl WorkerAudioSink for ObservedSink {
     ) -> [hex_engine::native_device_resources::DeviceResourceAdmission<'_>; 3] {
         self.inner.resident_admission()
     }
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
     fn publish_resident(
         &mut self,
-        playback: hex_engine::playback::Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: hex_session::service::ResidentPublicationMetadata,
-        policy: hex_session::service::ResidentPublicationPolicy,
-        limit: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(
             &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
         ) -> Result<(), String>,
     ) -> Result<
         hex_session::service::ResidentPublicationAcceptance,
-        hex_session::service::ResidentPublicationRefusal,
+        Box<hex_session::service::ResidentPublicationRefusal>,
     > {
         let hook = self
             .observation
@@ -461,15 +455,7 @@ impl WorkerAudioSink for ObservedSink {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
         }
-        let result = self.inner.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            admit,
-        );
+        let result = self.inner.publish_resident(request, admit);
         self.record_resident_submission();
         result
     }

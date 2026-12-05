@@ -215,17 +215,20 @@ impl WorkerAudioSink for OfflineSink {
             DeviceResourceAdmission::default(),
         ]
     }
-    #[allow(clippy::result_large_err)] // Return the exact unpublished owner.
     fn publish_resident(
         &mut self,
-        mut playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        metadata_limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        let crate::service::ResidentPublicationRequest {
+            mut playback,
+            resources,
+            observation,
+            metadata,
+            policy,
+            metadata_limit,
+            ..
+        } = request;
         assert_eq!(
             playback.native_parameter_input_target(),
             observation.native_parameter_input_target(),
@@ -240,11 +243,11 @@ impl WorkerAudioSink for OfflineSink {
                     revision == metadata.context.editor_revision && remaining > 0
                 })
         {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: ResidentPublicationFailure::Other,
                 playback,
                 error: "playback publication already pending".into(),
-            });
+            }));
         }
         if metadata.device_preview.is_some()
             && let Some(gate) = self
@@ -261,11 +264,11 @@ impl WorkerAudioSink for OfflineSink {
         }
         if matches!(policy, ResidentPublicationPolicy::FreshIfUnchanged(_)) {
             self.observed.seek_attempts.fetch_add(1, Ordering::Release);
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: crate::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "fixture has no fresh output".into(),
-            });
+            }));
         }
         let result = (|| {
             let resources = resources
@@ -377,7 +380,7 @@ impl WorkerAudioSink for OfflineSink {
                     }
                 })
             }
-            Err(error) => Err(ResidentPublicationRefusal {
+            Err(error) => Err(Box::new(ResidentPublicationRefusal {
                 kind: if self.observed.refuse_native_source.load(Ordering::Acquire) {
                     crate::service::ResidentPublicationFailure::NativeSourceUnavailable
                 } else {
@@ -385,7 +388,7 @@ impl WorkerAudioSink for OfflineSink {
                 },
                 playback,
                 error,
-            }),
+            })),
         }
     }
     fn device_automation_source(
@@ -1537,7 +1540,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let reset = receive();
     assert!(reset.error.is_none(), "{:?}", reset.error);
     service
-        .submit(Request::SamplerEdit(SamplerEdit::Replacement(
+        .submit(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
             SamplerReplacementEdit {
                 request_id: 3,
                 project_generation: 0,
@@ -1548,7 +1551,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
                 path: files.source().to_owned(),
                 cancel: Arc::new(AtomicBool::new(false)),
             },
-        )))
+        ))))
         .unwrap();
     let replaced = receive();
     assert!(replaced.error.is_none(), "{:?}", replaced.error);

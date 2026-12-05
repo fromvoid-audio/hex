@@ -316,7 +316,10 @@ impl EditorView {
             self.wake_poll();
             return false;
         }
-        match self.service.submit(Request::device_gesture(gesture)) {
+        match self
+            .service
+            .submit(Request::device_gesture(gesture.clone()))
+        {
             Ok(()) => {
                 self.stage_capture_gesture(&gesture);
                 self.device_panel.gesture.mark_submitted();

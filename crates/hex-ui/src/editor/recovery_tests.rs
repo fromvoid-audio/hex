@@ -1478,14 +1478,17 @@ impl WorkerAudioSink for Sink {
     }
     fn publish_resident(
         &mut self,
-        mut playback: Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        observation: Arc<PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        _: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        let hex_session::service::ResidentPublicationRequest {
+            mut playback,
+            resources,
+            observation,
+            metadata,
+            policy,
+            ..
+        } = request;
         if let ResidentPublicationPolicy::FreshIfUnchanged(fence) = policy
             && self.seek_faults.foreign_acceptance.swap(false, AcqRel)
         {
@@ -1497,11 +1500,11 @@ impl WorkerAudioSink for Sink {
         if matches!(policy, ResidentPublicationPolicy::FreshIfUnchanged(_))
             && self.seek_faults.fail.swap(false, AcqRel)
         {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "fixture recovery preparation failed".into(),
-            });
+            }));
         }
         if matches!(policy, ResidentPublicationPolicy::FreshIfUnchanged(_))
             && self
@@ -1523,12 +1526,15 @@ impl WorkerAudioSink for Sink {
             replacement_metadata.seek_request = None;
             let ResidentPublicationAcceptance::Submitted { audio_revision, .. } = self
                 .publish_resident(
-                    replacement,
-                    resources,
-                    replacement_observation,
-                    replacement_metadata,
-                    ResidentPublicationPolicy::InstallFreshRuntime,
-                    0,
+                    hex_session::service::ResidentPublicationRequest {
+                        playback: replacement,
+                        resources,
+                        observation: replacement_observation,
+                        metadata: replacement_metadata,
+                        policy: ResidentPublicationPolicy::InstallFreshRuntime,
+                        metadata_limit: 0,
+                        inputs: Default::default(),
+                    },
                     admit,
                 )
                 .unwrap()
@@ -1553,11 +1559,11 @@ impl WorkerAudioSink for Sink {
         if matches!(policy, ResidentPublicationPolicy::InstallFreshRuntime)
             && self.reject_next_fresh.swap(false, AcqRel)
         {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "fixture refused stopped restoration".into(),
-            });
+            }));
         }
         let cancel_fresh = matches!(policy, ResidentPublicationPolicy::InstallFreshRuntime)
             && self.cancel_next_fresh.swap(false, AcqRel);
@@ -1577,11 +1583,11 @@ impl WorkerAudioSink for Sink {
             ResidentPublicationPolicy::InheritRuntime => PublicationPolicy::InheritRuntime,
             ResidentPublicationPolicy::InheritRuntimeAt(_)
             | ResidentPublicationPolicy::DeviceInsert { .. } => {
-                return Err(ResidentPublicationRefusal {
+                return Err(Box::new(ResidentPublicationRefusal {
                     kind: hex_session::service::ResidentPublicationFailure::Other,
                     playback,
                     error: "fixture does not capture resident loop witnesses".into(),
-                });
+                }));
             }
             ResidentPublicationPolicy::InstallFreshRuntime => {
                 if cancel_fresh {
@@ -1593,11 +1599,11 @@ impl WorkerAudioSink for Sink {
                 }
             }
             ResidentPublicationPolicy::RestorePluginState => {
-                return Err(ResidentPublicationRefusal {
+                return Err(Box::new(ResidentPublicationRefusal {
                     kind: hex_session::service::ResidentPublicationFailure::Other,
                     playback,
                     error: "fixture has no fresh native plugin restoration".into(),
-                });
+                }));
             }
             ResidentPublicationPolicy::FreshIfUnchanged(expected)
             | ResidentPublicationPolicy::QuantizedSeekWhenReady {
@@ -1611,11 +1617,11 @@ impl WorkerAudioSink for Sink {
                         && actual.output_fault_epoch() == expected.output_fault_epoch
                         && actual.consumed_stop_generation() == expected.consumed_stop_generation
                 }) else {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: "fixture fence changed".into(),
-                    });
+                    }));
                 };
                 match policy {
                     ResidentPublicationPolicy::QuantizedSeekWhenReady { quantization, .. } => {
@@ -1629,11 +1635,11 @@ impl WorkerAudioSink for Sink {
             }
             ResidentPublicationPolicy::ArrangementEdit => {
                 let Some((fence, None)) = self.section_fence else {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: "fixture arrangement fence unavailable".into(),
-                    });
+                    }));
                 };
                 if control.arrangement_edit_playing(fence) == Some(true) {
                     PublicationPolicy::InheritUnderArrangement(fence)
@@ -1642,11 +1648,11 @@ impl WorkerAudioSink for Sink {
                 }
             }
             ResidentPublicationPolicy::ReplaceDocument { .. } => {
-                return Err(ResidentPublicationRefusal {
+                return Err(Box::new(ResidentPublicationRefusal {
                     kind: hex_session::service::ResidentPublicationFailure::Other,
                     playback,
                     error: "fixture does not replace documents".into(),
-                });
+                }));
             }
         };
         let revision = if self.section_wait_observed.is_some() {
@@ -1676,28 +1682,32 @@ impl WorkerAudioSink for Sink {
                 },
             )
         }
-        .map_err(|error| match error {
-            AdmittedPublishError::Admission { reason, playback } => ResidentPublicationRefusal {
-                kind: hex_session::service::ResidentPublicationFailure::Other,
-                playback: *playback,
-                error: reason,
-            },
-            AdmittedPublishError::Publication(error) => {
-                let kind = match error.kind {
-                    hex_audio::prepared::PublishErrorKind::NativeSourceUnavailable => {
-                        hex_session::service::ResidentPublicationFailure::NativeSourceUnavailable
+        .map_err(|error| {
+            Box::new(match error {
+                AdmittedPublishError::Admission { reason, playback } => {
+                    ResidentPublicationRefusal {
+                        kind: hex_session::service::ResidentPublicationFailure::Other,
+                        playback: *playback,
+                        error: reason,
                     }
-                    hex_audio::prepared::PublishErrorKind::Other
-                    | hex_audio::prepared::PublishErrorKind::GraphPreparationBusy => {
-                        hex_session::service::ResidentPublicationFailure::Other
-                    }
-                };
-                ResidentPublicationRefusal {
-                    kind,
-                    playback: *error.playback,
-                    error: error.reason.into(),
                 }
-            }
+                AdmittedPublishError::Publication(error) => {
+                    let kind = match error.kind {
+                        hex_audio::prepared::PublishErrorKind::NativeSourceUnavailable => {
+                            hex_session::service::ResidentPublicationFailure::NativeSourceUnavailable
+                        }
+                        hex_audio::prepared::PublishErrorKind::Other
+                        | hex_audio::prepared::PublishErrorKind::GraphPreparationBusy => {
+                            hex_session::service::ResidentPublicationFailure::Other
+                        }
+                    };
+                    ResidentPublicationRefusal {
+                        kind,
+                        playback: *error.playback,
+                        error: error.reason.into(),
+                    }
+                }
+            })
         })?;
         if let Some((_, submitted)) = self.section_fence.as_mut() {
             *submitted = Some(revision);

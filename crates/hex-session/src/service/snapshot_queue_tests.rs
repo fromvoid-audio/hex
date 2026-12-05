@@ -20,9 +20,11 @@ fn snapshot_full_and_closed_queue_return_exact_inline_terminal_for_retry() {
         snapshot,
     };
     for _ in 0..REQUEST_CAPACITY {
-        assert!(try_submit(&tx, Request::device_gesture(terminal)).is_ok());
+        assert!(try_submit(&tx, Request::device_gesture(terminal.clone())).is_ok());
     }
-    let Err(SubmitError::Full(request)) = try_submit(&tx, Request::device_gesture(terminal)) else {
+    let Err(SubmitError::Full(request)) =
+        try_submit(&tx, Request::device_gesture(terminal.clone()))
+    else {
         panic!("full queue must return terminal");
     };
     let Request::DeviceGesture(retry) = *request else {
@@ -34,7 +36,8 @@ fn snapshot_full_and_closed_queue_return_exact_inline_terminal_for_retry() {
     );
     assert!(try_submit(&tx, Request::DeviceGesture(retry)).is_ok());
     drop(rx);
-    let Err(SubmitError::Closed(request)) = try_submit(&tx, Request::device_gesture(terminal))
+    let Err(SubmitError::Closed(request)) =
+        try_submit(&tx, Request::device_gesture(terminal.clone()))
     else {
         panic!("closed queue must return terminal");
     };

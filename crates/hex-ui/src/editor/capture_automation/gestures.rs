@@ -96,17 +96,20 @@ impl EditorView {
         if self.automation_capture_suppressed() {
             return;
         }
-        match *request {
+        match request {
             GestureRequest::Begin { key, target } => {
                 self.recording.capture_automation.active_gesture =
-                    Some(ActiveGestureContext::Single { key, target });
+                    Some(ActiveGestureContext::Single {
+                        key: *key,
+                        target: *target,
+                    });
             }
             GestureRequest::BeginTrackGains { key, group } => {
-                self.push_capture_gains(Some(key), group.entries());
+                self.push_capture_gains(Some(*key), group.entries());
                 self.recording.capture_automation.active_gesture =
                     Some(ActiveGestureContext::TrackGains {
-                        key,
-                        group: Box::new(group),
+                        key: *key,
+                        group: group.clone(),
                     });
             }
             GestureRequest::BeginPlugin {
@@ -114,10 +117,11 @@ impl EditorView {
                 origin,
                 recording,
             } => {
-                if recording {
+                if *recording {
                     self.recording.capture_automation.active_gesture = None;
                     return;
                 }
+                let (key, origin) = (*key, *origin);
                 let discrete =
                     crate::editor::device_panel::vst3_parameters::hosted_control_is_discrete(
                         self, origin,
@@ -141,12 +145,12 @@ impl EditorView {
                         discrete,
                     });
             }
-            GestureRequest::BeginSnapshot { key, device, .. } => {
+            &GestureRequest::BeginSnapshot { key, device, .. } => {
                 self.recording.capture_automation.active_gesture =
                     Some(ActiveGestureContext::Snapshot { key, device });
             }
-            GestureRequest::Change { key, value, .. }
-            | GestureRequest::Commit { key, value, .. } => {
+            &GestureRequest::Change { key, value, .. }
+            | &GestureRequest::Commit { key, value, .. } => {
                 // Borrow the frozen cohort while appending into the reusable
                 // submission buffer. Keep ownership until the worker settles.
                 let active = self.recording.capture_automation.active_gesture.take();
@@ -169,8 +173,8 @@ impl EditorView {
                 }
                 self.recording.capture_automation.active_gesture = active;
             }
-            GestureRequest::ChangePair { key, value, .. }
-            | GestureRequest::CommitPair { key, value, .. } => {
+            &GestureRequest::ChangePair { key, value, .. }
+            | &GestureRequest::CommitPair { key, value, .. } => {
                 if let Some(ActiveGestureContext::Single {
                     key: active_key,
                     target:
@@ -189,8 +193,8 @@ impl EditorView {
                     );
                 }
             }
-            GestureRequest::ChangePlugin { key, value, .. }
-            | GestureRequest::CommitPlugin { key, value, .. } => {
+            &GestureRequest::ChangePlugin { key, value, .. }
+            | &GestureRequest::CommitPlugin { key, value, .. } => {
                 if let Some(ActiveGestureContext::Plugin {
                     key: active_key,
                     target,
@@ -206,13 +210,13 @@ impl EditorView {
                     );
                 }
             }
-            GestureRequest::ChangeSnapshot {
+            &GestureRequest::ChangeSnapshot {
                 key,
                 touched_parameters,
                 snapshot,
                 ..
             }
-            | GestureRequest::CommitSnapshot {
+            | &GestureRequest::CommitSnapshot {
                 key,
                 touched_parameters,
                 snapshot,

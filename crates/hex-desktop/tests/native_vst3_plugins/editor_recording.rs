@@ -664,11 +664,11 @@ fn verify_group_recording(
             .unwrap()
             .iter()
             .filter_map(|observation| {
-                let Observation::Grouped(group) = *observation else {
+                let Observation::Grouped(group) = observation else {
                     panic!("group session consumed a single-target observation");
                 };
                 assert_eq!((group.key, group.context), (input.key, input.context));
-                match group.receipt {
+                match &group.receipt {
                     Vst3EditorGroupReceipt::Applied(rows) => {
                         let rows: Vec<_> = rows.rows().collect();
                         Some(rows)

@@ -51,7 +51,10 @@ fn group_preview_reverse_cancel_and_commit_have_one_atomic_history_boundary() {
         machine
             .handle(
                 &mut session,
-                GestureRequest::BeginTrackGains { key: key(1), group },
+                GestureRequest::BeginTrackGains {
+                    key: key(1),
+                    group: Box::new(group),
+                },
                 None,
                 0
             )
@@ -93,7 +96,10 @@ fn group_preview_reverse_cancel_and_commit_have_one_atomic_history_boundary() {
         machine
             .handle(
                 &mut session,
-                GestureRequest::BeginTrackGains { key: key(2), group },
+                GestureRequest::BeginTrackGains {
+                    key: key(2),
+                    group: Box::new(group),
+                },
                 None,
                 0
             )
@@ -135,7 +141,10 @@ fn stale_cohorts_refuse_together_and_failed_native_terminal_keeps_the_whole_prev
     let mut machine = GestureMachine::default();
     let rejected = machine.handle(
         &mut session,
-        GestureRequest::BeginTrackGains { key: key(1), group },
+        GestureRequest::BeginTrackGains {
+            key: key(1),
+            group: Box::new(group),
+        },
         None,
         0,
     );
@@ -147,7 +156,10 @@ fn stale_cohorts_refuse_together_and_failed_native_terminal_keeps_the_whole_prev
         machine
             .handle(
                 &mut session,
-                GestureRequest::BeginTrackGains { key: key(2), group },
+                GestureRequest::BeginTrackGains {
+                    key: key(2),
+                    group: Box::new(group),
+                },
                 None,
                 0
             )

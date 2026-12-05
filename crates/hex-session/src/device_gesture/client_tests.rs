@@ -274,7 +274,7 @@ fn coalesces_changes_and_preserves_final_value_until_terminal_ack() {
         client.change(ParameterValue::Float(5.0)),
         Err("device gesture is finishing")
     );
-    assert!(client.acknowledge(&ack(begin, true)));
+    assert!(client.acknowledge(&ack(begin.clone(), true)));
     let terminal = client.next_request().unwrap();
     assert_eq!(
         terminal,
@@ -301,7 +301,7 @@ fn admitted_terminal_cannot_be_replaced_before_its_ack() {
     client.begin(0, target, ParameterValue::Float(1.0)).unwrap();
     let begin = client.next_request().unwrap();
     client.mark_submitted();
-    assert!(client.acknowledge(&ack(begin, true)));
+    assert!(client.acknowledge(&ack(begin.clone(), true)));
     client.finish(ParameterValue::Float(2.0)).unwrap();
     let terminal = client.next_request().unwrap();
     client.mark_submitted();
@@ -334,7 +334,7 @@ fn queue_full_retry_keeps_exact_reserved_request_and_ignores_stale_ack() {
     };
     client.begin(2, target, ParameterValue::Float(1.0)).unwrap();
     let begin = client.next_request().unwrap();
-    assert_eq!(client.next_request(), Some(begin));
+    assert_eq!(client.next_request(), Some(begin.clone()));
     let wrong = GestureAck {
         preview_retained: false,
         source_lost: false,
@@ -348,7 +348,7 @@ fn queue_full_retry_keeps_exact_reserved_request_and_ignores_stale_ack() {
         reason: None,
     };
     assert!(!client.acknowledge(&wrong));
-    assert_eq!(client.next_request(), Some(begin));
+    assert_eq!(client.next_request(), Some(begin.clone()));
     client.mark_submitted();
     client.change(ParameterValue::Float(2.0)).unwrap();
     client.finish(ParameterValue::Float(3.0)).unwrap();
@@ -400,7 +400,7 @@ fn paired_client_coalesces_two_values_as_one_terminal_command() {
         client.change_pair(initial),
         Err("device gesture is finishing")
     );
-    assert!(client.acknowledge(&ack(begin, true)));
+    assert!(client.acknowledge(&ack(begin.clone(), true)));
     let terminal = client.next_request().unwrap();
     assert_eq!(
         terminal,
@@ -414,7 +414,7 @@ fn paired_client_coalesces_two_values_as_one_terminal_command() {
             },
         }
     );
-    assert_eq!(client.next_request(), Some(terminal));
+    assert_eq!(client.next_request(), Some(terminal.clone()));
     client.mark_submitted();
     assert!(client.acknowledge(&ack(terminal, true)));
     assert!(client.snapshot().is_none());
@@ -587,7 +587,7 @@ fn paired_client_suppresses_unchanged_samples_and_keeps_reversal_retry_invalidat
         .unwrap();
     let begin = client.next_request().unwrap();
     client.mark_submitted();
-    assert!(client.acknowledge(&ack(begin, true)));
+    assert!(client.acknowledge(&ack(begin.clone(), true)));
 
     // Meaningful first touch with identical initial values must still emit.
     assert_eq!(client.change_pair(initial).unwrap(), 1);

@@ -22,6 +22,16 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.playback.gesture_request = true;
             ctx.outcome.playback.gesture_protocol_ack = true;
             let mut deferred = false;
+            let gesture_phase = gesture.phase();
+            let is_begin_plugin = matches!(gesture, GestureRequest::BeginPlugin { .. });
+            let is_change = matches!(
+                gesture,
+                GestureRequest::Change { .. }
+                    | GestureRequest::ChangePlugin { .. }
+                    | GestureRequest::ChangePair { .. }
+                    | GestureRequest::ChangeSnapshot { .. }
+                    | GestureRequest::ChangeEqCreation { .. }
+            );
             let is_begin = matches!(
                 gesture,
                 GestureRequest::Begin { .. }
@@ -69,7 +79,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     );
                     let mut outcome = ctx.worker.devices.device_gesture.handle_prepared(
                         &mut ctx.worker.doc.session,
-                        gesture,
+                        gesture.clone(),
                         ctx.worker
                             .media
                             .compiled
@@ -86,7 +96,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 document_base: ctx.worker.doc.media_base.as_deref(),
                                 recovery: ctx.worker.doc.recovery.as_deref(),
                                 may_defer: matches!(
-                                    gesture.phase(),
+                                    gesture_phase,
                                     crate::device_gesture::GesturePhase::Commit
                                         | crate::device_gesture::GesturePhase::Cancel
                                 ),
@@ -157,7 +167,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .map(|(_, artifact)| artifact);
                     ctx.worker.devices.device_gesture.handle_verified(
                         &mut ctx.worker.doc.session,
-                        gesture,
+                        gesture.clone(),
                         previous,
                         ctx.worker.doc.project_generation,
                         |session, operation| {
@@ -178,7 +188,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 } else {
                     ctx.worker.devices.device_gesture.handle(
                         &mut ctx.worker.doc.session,
-                        gesture,
+                        gesture.clone(),
                         ctx.worker
                             .media
                             .compiled
@@ -190,7 +200,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             // Begin may renew a stopped native epoch before metadata
             // admission. Retain the new canonical resources even if
             // the subsequent target validation refuses this gesture.
-            if matches!(gesture, GestureRequest::BeginPlugin { .. })
+            if is_begin_plugin
                 && ctx.worker.media.resident_preview.is_none()
                 && let Some(snapshot) = ctx.worker.media.resident_snapshot.as_ref()
             {
@@ -201,7 +211,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
                 && outcome.ack.accepted
                 && matches!(
-                    gesture.phase(),
+                    gesture_phase,
                     crate::device_gesture::GesturePhase::Commit
                         | crate::device_gesture::GesturePhase::Cancel
                 );
@@ -225,7 +235,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.outcome.playback.gesture_protocol_ack = false;
                 ctx.outcome.playback.gesture_request = false;
             } else {
-                ctx.worker.io.plugin_recording.attempt(gesture);
+                ctx.worker.io.plugin_recording.attempt(&gesture);
                 ctx.outcome.playback.gesture_ack = Some(outcome.ack);
             }
             if let Some(prepared) = outcome.playback {
@@ -236,14 +246,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 if outcome.canonical_changed {
                     ctx.worker.doc.unsaved = true;
                     ctx.outcome.canonical.replacement_revision = Some(prepared);
-                } else if matches!(
-                    gesture,
-                    GestureRequest::Change { .. }
-                        | GestureRequest::ChangePlugin { .. }
-                        | GestureRequest::ChangePair { .. }
-                        | GestureRequest::ChangeSnapshot { .. }
-                        | GestureRequest::ChangeEqCreation { .. }
-                ) {
+                } else if is_change {
                     ctx.outcome.playback.preview_prepared = Some(prepared);
                     ctx.outcome.playback.preview_project = outcome.preview_project;
                 } else {

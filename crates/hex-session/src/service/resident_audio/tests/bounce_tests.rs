@@ -64,56 +64,33 @@ impl WorkerAudioSink for FenceSink {
     }
     fn publish_resident_transition(
         &mut self,
-        playback: Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-        _inputs: crate::service::audio_sink::ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        self.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            admit,
-        )
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        self.publish_resident(request, admit)
     }
     fn publish_resident(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        if matches!(policy, ResidentPublicationPolicy::ArrangementEdit) {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        if matches!(request.policy, ResidentPublicationPolicy::ArrangementEdit) {
             if self.playing.load(Ordering::Acquire) {
                 assert!(
-                    playback.live_restart_requested(),
+                    request.playback.live_restart_requested(),
                     "a playing bake restarts at the cursor, never carries tails"
                 );
             } else {
-                assert_eq!(playback.position(), 1, "keep the exact stopped cursor");
-                assert!(!playback.playing());
-                assert!(!playback.live_restart_requested());
+                assert_eq!(
+                    request.playback.position(),
+                    1,
+                    "keep the exact stopped cursor"
+                );
+                assert!(!request.playback.playing());
+                assert!(!request.playback.live_restart_requested());
             }
         }
-        self.inner.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            admit,
-        )
+        self.inner.publish_resident(request, admit)
     }
 }
 #[test]

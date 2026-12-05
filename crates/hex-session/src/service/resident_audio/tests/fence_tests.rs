@@ -56,26 +56,12 @@ impl WorkerAudioSink for StalledFence {
     fn cancel_section_edit(&mut self) {
         self.cancelled.fetch_add(1, Ordering::AcqRel);
     }
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
     fn publish_resident(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        self.inner.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            admit,
-        )
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        self.inner.publish_resident(request, admit)
     }
 }
 
@@ -564,26 +550,12 @@ impl WorkerAudioSink for PendingStoppedRestoreSink {
     fn cancel_stopped_playback_restore(&mut self) {
         self.cancelled.fetch_add(1, Ordering::AcqRel);
     }
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
     fn publish_resident(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        self.inner.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            admit,
-        )
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        self.inner.publish_resident(request, admit)
     }
 }
 

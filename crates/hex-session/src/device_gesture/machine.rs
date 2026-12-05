@@ -96,8 +96,8 @@ pub(crate) struct GestureMachine {
 }
 
 impl GestureRequest {
-    fn manual_edit(self) -> bool {
-        match self {
+    fn manual_edit(&self) -> bool {
+        match *self {
             Self::Change { .. } | Self::ChangePair { .. } | Self::ChangeSnapshot { .. } => true,
             Self::Commit { manual_edit, .. } | Self::CommitPair { manual_edit, .. } => manual_edit,
             Self::CommitSnapshot {
@@ -106,8 +106,8 @@ impl GestureRequest {
             _ => false,
         }
     }
-    pub fn key(self) -> GestureKey {
-        match self {
+    pub fn key(&self) -> GestureKey {
+        match *self {
             Self::Begin { key, .. }
             | Self::BeginTrackGains { key, .. }
             | Self::BeginPlugin { key, .. }
@@ -126,7 +126,7 @@ impl GestureRequest {
             | Self::Cancel { key } => key,
         }
     }
-    pub fn phase(self) -> GesturePhase {
+    pub fn phase(&self) -> GesturePhase {
         match self {
             Self::Begin { .. }
             | Self::BeginTrackGains { .. }
@@ -146,8 +146,8 @@ impl GestureRequest {
             Self::Cancel { .. } => GesturePhase::Cancel,
         }
     }
-    pub fn sequence(self) -> u64 {
-        match self {
+    pub fn sequence(&self) -> u64 {
+        match *self {
             Self::Change { sequence, .. }
             | Self::ChangePlugin { sequence, .. }
             | Self::CommitPlugin { sequence, .. }
@@ -278,6 +278,9 @@ impl GestureMachine {
             preview_project: None,
             canonical_changed: false,
         };
+        let request_key = request.key();
+        let request_phase = request.phase();
+        let request_sequence = request.sequence();
         let result = self.apply(
             session,
             request,
@@ -294,13 +297,13 @@ impl GestureMachine {
                 // before durable take publication refuses. Its completed SDK
                 // preview cannot be retained, and the source is still alive.
                 let recording_released = matches!(error, SessionError::PluginRecordingReleased(_))
-                    && matches!(request.phase(), GesturePhase::Commit | GesturePhase::Cancel)
+                    && matches!(request_phase, GesturePhase::Commit | GesturePhase::Cancel)
                     && self.active.as_ref().is_some_and(|active| {
                         matches!(active.kind, ActiveKind::Plugin { recording: true })
                     });
                 if (source_lost || recording_released)
                     && self.snapshot().is_some_and(|active| {
-                        active.key == request.key()
+                        active.key == request_key
                             && matches!(active.target, GestureTarget::PluginParameter { .. })
                     })
                 {
@@ -315,16 +318,16 @@ impl GestureMachine {
                 // Native terminal refusal keeps the actual accepted overlay. The legacy
                 // adapter retains its existing retirement behavior; stale keys own neither.
                 if retain_terminal
-                    && matches!(request.phase(), GesturePhase::Commit | GesturePhase::Cancel)
+                    && matches!(request_phase, GesturePhase::Commit | GesturePhase::Cancel)
                     && self
                         .snapshot()
-                        .is_some_and(|active| active.key == request.key())
+                        .is_some_and(|active| active.key == request_key)
                 {
                     outcome.ack.preview_retained = true;
-                } else if request.phase() == GesturePhase::Commit
-                    && request.sequence() != 0
+                } else if request_phase == GesturePhase::Commit
+                    && request_sequence != 0
                     && self.snapshot().is_some_and(|active| {
-                        active.key == request.key() && request.sequence() >= active.sequence
+                        active.key == request_key && request_sequence >= active.sequence
                     })
                 {
                     self.active = None;
@@ -362,7 +365,7 @@ impl GestureMachine {
                 self.apply_eq_creation(session, request, outcome, prepare)
             }
             GestureRequest::BeginTrackGains { group, .. } => {
-                self.apply_begin_track_gains(session, key, generation, group)
+                self.apply_begin_track_gains(session, key, generation, *group)
             }
             GestureRequest::BeginSnapshot {
                 device, snapshot, ..

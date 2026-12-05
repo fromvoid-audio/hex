@@ -1060,7 +1060,7 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
     assert!(created.error.is_none(), "{:?}", created.error);
     let files = sampler_export::tests::Files::new(false);
     let request = |state: &ViewState, id, cancel| {
-        Request::SamplerEdit(SamplerEdit::Replacement(SamplerReplacementEdit {
+        Request::SamplerEdit(SamplerEdit::Replacement(Box::new(SamplerReplacementEdit {
             request_id: id,
             project_generation: 0,
             revision: state.revision,
@@ -1069,7 +1069,7 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
             expected_state: state.project.device(device).unwrap().state().clone(),
             path: files.source().to_owned(),
             cancel: Arc::new(AtomicBool::new(cancel)),
-        }))
+        })))
     };
     service.submit(request(&created.state, 1, true)).unwrap();
     let cancelled = receive();

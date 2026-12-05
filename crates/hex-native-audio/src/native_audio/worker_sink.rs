@@ -628,63 +628,30 @@ impl WorkerAudioSink for NativeAudioSink {
         self.poll_resident_paused_notes(graph, admit)
     }
 
-    #[allow(clippy::result_large_err)] // Preserve the exact graph owner on refusal.
     fn publish_resident(
         &mut self,
-        playback: hex_engine::playback::Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: hex_session::service::ResidentPublicationMetadata,
-        policy: hex_session::service::ResidentPublicationPolicy,
-        metadata_limit: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(
             &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
         ) -> Result<(), String>,
     ) -> Result<
         hex_session::service::ResidentPublicationAcceptance,
-        hex_session::service::ResidentPublicationRefusal,
+        Box<hex_session::service::ResidentPublicationRefusal>,
     > {
-        self.publish_resident_transition(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            metadata_limit,
-            admit,
-            hex_session::service::ResidentPublicationInputs::default(),
-        )
+        self.publish_resident_transition(request, admit)
     }
 
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)] // Same graph custody, with borrowed factual file inputs.
     fn publish_resident_transition(
         &mut self,
-        playback: hex_engine::playback::Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: hex_session::service::ResidentPublicationMetadata,
-        policy: hex_session::service::ResidentPublicationPolicy,
-        metadata_limit: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(
             &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
         ) -> Result<(), String>,
-        inputs: hex_session::service::ResidentPublicationInputs<'_>,
     ) -> Result<
         hex_session::service::ResidentPublicationAcceptance,
-        hex_session::service::ResidentPublicationRefusal,
+        Box<hex_session::service::ResidentPublicationRefusal>,
     > {
-        self.sink_publish_resident_transition(
-            super::sink_resident::ResidentTransitionPublication {
-                playback,
-                resources,
-                observation,
-                metadata,
-                policy,
-                metadata_limit,
-                inputs,
-            },
-            admit,
-        )
+        self.sink_publish_resident_transition(request, admit)
     }
 
     fn finish_resident_document_replacement(&mut self) -> Result<(), String> {

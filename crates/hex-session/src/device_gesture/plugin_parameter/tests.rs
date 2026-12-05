@@ -96,7 +96,7 @@ fn values_and_coalesced_terminal_preserve_raw_zero_and_f64() {
     );
     client.change_plugin(value(0.3)).unwrap();
     client.change_plugin(precise).unwrap();
-    let mut stale = ack(begin, true);
+    let mut stale = ack(begin.clone(), true);
     stale.key.token += 1;
     assert!(!client.acknowledge(&stale));
     assert!(client.acknowledge(&ack(begin, true)));
@@ -116,7 +116,7 @@ fn values_and_coalesced_terminal_preserve_raw_zero_and_f64() {
         matches!(terminal, GestureRequest::CommitPlugin { sequence: 4, value, .. } if value == final_value)
     );
     client.mark_submitted();
-    let mut wrong = ack(terminal, true);
+    let mut wrong = ack(terminal.clone(), true);
     wrong.sequence -= 1;
     assert!(!client.acknowledge(&wrong));
     assert!(client.acknowledge(&ack(terminal, true)));
@@ -215,7 +215,7 @@ fn released_recording_refusal_ends_only_its_matching_terminal_without_source_los
             client.mark_submitted();
             let refused = machine.handle_prepared(
                 &mut session,
-                terminal,
+                terminal.clone(),
                 Some(&prepared),
                 9,
                 |_, operation| match operation {
@@ -788,7 +788,13 @@ fn output_restart_retires_unrecorded_plugin_preview_after_refused_commit() {
     client.finish_plugin(value(0.75)).unwrap();
     let commit = client.next_request().unwrap();
     client.mark_submitted();
-    let refused = machine.handle_prepared(&mut session, commit, Some(&prepared), 9, &mut prepare);
+    let refused = machine.handle_prepared(
+        &mut session,
+        commit.clone(),
+        Some(&prepared),
+        9,
+        &mut prepare,
+    );
     assert!(!refused.ack.accepted && refused.ack.preview_retained);
     assert!(client.acknowledge_with_snapshot(&refused.ack, machine.snapshot()));
     let retired = machine

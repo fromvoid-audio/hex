@@ -385,7 +385,9 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     let send = |h: &mut ResidentHarness, client: &mut GestureClient| {
         let request = client.next_request().unwrap();
         client.mark_submitted();
-        h.service.submit(Request::device_gesture(request)).unwrap();
+        h.service
+            .submit(Request::device_gesture(request.clone()))
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         let event = loop {
             h.pump();

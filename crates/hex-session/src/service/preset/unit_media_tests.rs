@@ -1,14 +1,11 @@
 use super::tests::{Directory, event, owner};
 use super::*;
 use crate::service::{
-    CanonicalAudioSourceSnapshot, Event, Playback, Request, ResidentPublicationAcceptance,
-    ResidentPublicationFailure, ResidentPublicationMetadata, ResidentPublicationPolicy,
-    ResidentPublicationReadiness, ResidentPublicationRefusal, SamplerLoadSlot, SamplerLoadTarget,
-    Service, WorkerAudioSink,
+    CanonicalAudioSourceSnapshot, Event, Request, ResidentPublicationAcceptance,
+    ResidentPublicationFailure, ResidentPublicationReadiness, ResidentPublicationRefusal,
+    SamplerLoadSlot, SamplerLoadTarget, Service, WorkerAudioSink,
 };
-use hex_engine::native_device_resources::{
-    DeviceResourceAdmission, PreparedDeviceResources, original_pcm_facts_on_control,
-};
+use hex_engine::native_device_resources::{DeviceResourceAdmission, original_pcm_facts_on_control};
 use hex_engine::{AudioStorageLedgerReservation, Frame};
 use hex_lattice_contract::{DeviceAutomationTarget, ParameterId, ParameterValue};
 use hex_project::{
@@ -63,30 +60,24 @@ impl WorkerAudioSink for ResidentTestSink {
         ]
     }
 
-    #[allow(clippy::result_large_err)]
     fn publish_resident(
         &mut self,
-        playback: Playback,
-        _resources: Option<&PreparedDeviceResources>,
-        _observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        _metadata: ResidentPublicationMetadata,
-        _policy: ResidentPublicationPolicy,
-        _metadata_limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
         if let Err(error) = admit(&[]) {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: ResidentPublicationFailure::Other,
-                playback,
+                playback: request.playback,
                 error,
-            });
+            }));
         }
         if self.state.refuse.load(Ordering::Acquire) {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: ResidentPublicationFailure::Other,
-                playback,
+                playback: request.playback,
                 error: "fixture sink refused resident publication".into(),
-            });
+            }));
         }
         self.state.publications.fetch_add(1, Ordering::AcqRel);
         Ok(ResidentPublicationAcceptance::OfflineRetained)

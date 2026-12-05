@@ -840,25 +840,24 @@ mod tests {
             self.finished.push((context, committed));
         }
 
-        #[allow(clippy::result_large_err)]
         fn publish_resident_transition(
             &mut self,
-            playback: Playback,
-            _: Option<&PreparedDeviceResources>,
-            _: Arc<hex_engine::PreparedPlaybackObservation>,
-            metadata: ResidentPublicationMetadata,
-            policy: ResidentPublicationPolicy,
-            _: usize,
+            request: crate::service::ResidentPublicationRequest<'_>,
             _: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-            _: ResidentPublicationInputs<'_>,
-        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+            let crate::service::ResidentPublicationRequest {
+                playback,
+                metadata,
+                policy,
+                ..
+            } = request;
             if self.refuse_next_publish {
                 self.refuse_next_publish = false;
-                return Err(ResidentPublicationRefusal {
+                return Err(Box::new(ResidentPublicationRefusal {
                     kind: ResidentPublicationFailure::Other,
                     playback,
                     error: "injected publication refusal".into(),
-                });
+                }));
             }
             self.revision += 1;
             self.published.push(metadata);

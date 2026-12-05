@@ -629,23 +629,17 @@ mod tests {
         }
         fn publish_resident_transition(
             &mut self,
-            playback: hex_engine::playback::Playback,
-            _: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-            _: Arc<hex_engine::PreparedPlaybackObservation>,
-            _: ResidentPublicationMetadata,
-            _: ResidentPublicationPolicy,
-            _: usize,
+            request: crate::service::ResidentPublicationRequest<'_>,
             _: &mut dyn FnMut(
                 &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
             ) -> Result<(), String>,
-            _: crate::service::ResidentPublicationInputs<'_>,
-        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
             self.publish_calls += 1;
-            Err(ResidentPublicationRefusal {
+            Err(Box::new(ResidentPublicationRefusal {
                 kind: crate::service::ResidentPublicationFailure::Other,
-                playback,
+                playback: request.playback,
                 error: "preparation boundary must never publish a graph".into(),
-            })
+            }))
         }
         fn poll(&mut self) {}
         fn close(&mut self) {}

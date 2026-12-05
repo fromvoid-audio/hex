@@ -413,7 +413,9 @@ fn vst3_drag_roundtrip(playing: bool, stopped: bool, changed_steps: bool) {
     let drive = |h: &mut ResidentHarness,
                  request: GestureRequest,
                  render_live: &mut dyn FnMut(&ResidentHarness)| {
-        h.service.submit(Request::device_gesture(request)).unwrap();
+        h.service
+            .submit(Request::device_gesture(request.clone()))
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             h.pump();
@@ -802,7 +804,9 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
     let send = |h: &mut ResidentHarness, client: &mut GestureClient| {
         let request = client.next_request().unwrap();
         client.mark_submitted();
-        h.service.submit(Request::device_gesture(request)).unwrap();
+        h.service
+            .submit(Request::device_gesture(request.clone()))
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             h.pump();

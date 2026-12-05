@@ -140,18 +140,20 @@ impl WorkerAudioSink for SinkHandle {
         Ok(self.0.lock().unwrap().active)
     }
 
-    #[allow(clippy::result_large_err)]
     fn publish_resident_transition(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        _: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        metadata_limit: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-        inputs: ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        let hex_session::service::ResidentPublicationRequest {
+            playback,
+            resources,
+            metadata,
+            policy,
+            metadata_limit,
+            inputs,
+            ..
+        } = request;
         let result = (|| {
             let captured = resources
                 .ok_or("missing fixture resources")?
@@ -163,11 +165,11 @@ impl WorkerAudioSink for SinkHandle {
             )])
         })();
         if let Err(error) = result {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         let mut fixture = self.0.lock().unwrap();
         fixture.revision += 1;
