@@ -162,6 +162,26 @@ fn native_source() -> String {
             "macos_worker_main_lane.hpp",
             include_bytes!("../../../hex-plugin-worker/native/macos_worker_main_lane.hpp"),
         ),
+        (
+            "macos_editor_frame.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_editor_frame.hpp"),
+        ),
+        (
+            "macos_instance_wire_framing.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_instance_wire_framing.hpp"),
+        ),
+        (
+            "macos_host_types.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_host_types.hpp"),
+        ),
+        (
+            "macos_host_dispatch.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_host_dispatch.hpp"),
+        ),
+        (
+            "macos_instance_lifecycle.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_instance_lifecycle.hpp"),
+        ),
     ];
     let mut h = Sha256::new();
     for (name, bytes) in inputs {
