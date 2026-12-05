@@ -12,6 +12,17 @@ impl EditorView {
             DeviceAutomationTarget::Parameter(parameter) => parameter,
             DeviceAutomationTarget::HostInputGain => hex_engine::DEVICE_INPUT_GAIN.id,
             DeviceAutomationTarget::HostOutputGain => hex_engine::DEVICE_OUTPUT_GAIN.id,
+            DeviceAutomationTarget::HostBypass => {
+                let bypassed = self
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.project.device(entry.target.device))
+                    .map_or(entry.base >= 0.5, |device| {
+                        self.device_panel
+                            .displayed_bypass(device.id(), device.bypassed())
+                    });
+                return if bypassed { 1.0 } else { 0.0 };
+            }
             DeviceAutomationTarget::Vst3 { parameter } => {
                 let Some(snapshot) = self.device_panel.gesture.snapshot() else {
                     return entry.base;

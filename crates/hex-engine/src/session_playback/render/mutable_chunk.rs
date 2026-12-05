@@ -286,7 +286,17 @@ pub(super) fn render_mutable_instrument_inner<
     let parameter_block = parameter_context.block_with_input(transient)?;
     let parameter_values = parameter_block
         .as_ref()
+        .filter(|values| !hex_lattice::NativeParameterAutomation::parameter_ids(*values).is_empty())
         .map(|values| values as &dyn hex_lattice::NativeParameterAutomation);
+    let instrument_bypass =
+        parameter_block
+            .as_ref()
+            .map(|block| crate::mutable_instrument::InstrumentBypassInput {
+                block,
+                offset: 0,
+                static_bypassed: track.instrument_bypassed,
+            });
+    let arrangement_clock = parameter_context.arrangement_clock();
     let clock = InstrumentClock {
         timing,
         start: performance_frame,
@@ -305,8 +315,10 @@ pub(super) fn render_mutable_instrument_inner<
                 crate::mutable_instrument::SegmentHostInputs {
                     suppressions,
                     clock: Some(&clock),
+                    arrangement_clock,
                     resources,
                     automation: parameter_values,
+                    instrument_bypass,
                 },
             )
             .map_err(crate::mutable_instrument::MutableInstrumentRuntimeError::render_error);
@@ -431,8 +443,10 @@ pub(super) fn render_mutable_instrument_inner<
             crate::mutable_instrument::SegmentHostInputs {
                 suppressions,
                 clock: Some(&clock),
+                arrangement_clock,
                 resources,
                 automation: parameter_values,
+                instrument_bypass,
             },
             &mut lookup,
         )

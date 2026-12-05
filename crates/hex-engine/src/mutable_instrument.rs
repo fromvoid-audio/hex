@@ -20,7 +20,7 @@ mod steal_tests;
 mod volume;
 pub(crate) use frozen_parameters::FrozenTailContext;
 pub(crate) use live::{ImportedLiveOccurrence, LiveInputId};
-pub(crate) use render::{SegmentHostInputs, TrackSegmentSpan};
+pub(crate) use render::{InstrumentBypassInput, SegmentHostInputs, TrackSegmentSpan};
 pub(crate) use volume::{VolumeLookup, VolumeSlice};
 mod budget;
 mod render;
@@ -129,6 +129,89 @@ pub(crate) const MAX_GRAPH_RUNTIME_PAIR_BYTES: usize =
 /// Retarget proof storage is independent of effect runtime payload size.
 pub(crate) const MAX_INSTRUMENT_RETARGET_PROOF_BYTES: usize = 4_096;
 
+#[derive(Clone, Copy)]
+pub(crate) struct InstrumentBypassState {
+    committed_bypassed: bool,
+    scratch_bypassed: bool,
+    committed_initialized: bool,
+    scratch_initialized: bool,
+    committed_ramp: hex_lattice::BypassRamp,
+    scratch_ramp: hex_lattice::BypassRamp,
+}
+
+impl InstrumentBypassState {
+    pub(crate) const fn new() -> Self {
+        Self {
+            committed_bypassed: false,
+            scratch_bypassed: false,
+            committed_initialized: false,
+            scratch_initialized: false,
+            committed_ramp: hex_lattice::BypassRamp::INACTIVE,
+            scratch_ramp: hex_lattice::BypassRamp::INACTIVE,
+        }
+    }
+
+    pub(crate) fn begin_block(&mut self) {
+        self.scratch_bypassed = self.committed_bypassed;
+        self.scratch_initialized = self.committed_initialized;
+        self.scratch_ramp = self.committed_ramp;
+    }
+
+    pub(crate) fn commit_block(&mut self) {
+        self.committed_bypassed = self.scratch_bypassed;
+        self.committed_initialized = self.scratch_initialized;
+        self.committed_ramp = self.scratch_ramp;
+    }
+
+    pub(crate) fn rollback_block(&mut self) {
+        self.scratch_bypassed = self.committed_bypassed;
+        self.scratch_initialized = self.committed_initialized;
+        self.scratch_ramp = self.committed_ramp;
+    }
+
+    pub(crate) fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    pub(crate) fn inherit_from(&mut self, previous: &Self) {
+        self.committed_bypassed = previous.committed_bypassed;
+        self.scratch_bypassed = previous.committed_bypassed;
+        self.committed_initialized = previous.committed_initialized;
+        self.scratch_initialized = previous.committed_initialized;
+        self.committed_ramp = previous.committed_ramp;
+        self.scratch_ramp = previous.committed_ramp;
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.committed_initialized || self.scratch_initialized
+    }
+
+    pub(crate) fn gain_at(&mut self, bypassed: bool, sample_rate: u32) -> f32 {
+        if !self.scratch_initialized {
+            self.scratch_bypassed = bypassed;
+            self.scratch_initialized = true;
+            self.scratch_ramp = hex_lattice::BypassRamp::INACTIVE;
+            return if bypassed { 0.0 } else { 1.0 };
+        }
+        if bypassed != self.scratch_bypassed {
+            self.scratch_ramp = hex_lattice::BypassRamp::inherited(
+                self.scratch_ramp,
+                self.scratch_bypassed,
+                bypassed,
+                sample_rate,
+            );
+            self.scratch_bypassed = bypassed;
+        }
+        if self.scratch_ramp.is_active() {
+            self.scratch_ramp.next(bypassed)
+        } else if bypassed {
+            0.0
+        } else {
+            1.0
+        }
+    }
+}
+
 /// Per-track mutable pair and transactional occurrence ledger. Both ledger
 /// buffers are reserved during control-side construction.
 pub(crate) struct MutableInstrumentTrackRuntime {
@@ -138,6 +221,7 @@ pub(crate) struct MutableInstrumentTrackRuntime {
     modulation: Option<Box<hex_lattice::ModulationRuntime>>,
     midi_processor: Option<Box<midi_processor::MidiProcessorStage>>,
     output_trim: Option<output_trim::OutputTrim>,
+    bypass_state: InstrumentBypassState,
     pub(crate) resources: Option<crate::native_device_resources::PreparedDeviceResourceLease>,
     pub(crate) expression_identity: Option<hex_project::DeviceId>,
     pub(crate) expression: Option<crate::live_expression::Snapshot>,

@@ -189,7 +189,7 @@ impl NativeRuntimeChain {
             {
                 return Err(DeviceContractError::ForeignProcessingUnavailable);
             }
-            if instance.automation.has_host_targets()
+            if instance.automation.has_host_gain_targets()
                 && (matches!(
                     instance.definition,
                     Some(PreparedProcessorFactory::Foreign(_))
@@ -357,6 +357,7 @@ impl NativeRuntimeChain {
                     return Err(DeviceContractError::UnsupportedProcessingClass);
                 }
             }
+            let has_host_bypass = instance.automation.has_host_bypass();
             entries.push(RuntimeEntry {
                 modulation,
                 automation: instance.automation,
@@ -388,6 +389,10 @@ impl NativeRuntimeChain {
                 device_type: instance.device_type,
                 matrix: instance.matrix,
                 bypassed: instance.bypassed,
+                committed_effective_bypassed: instance.bypassed,
+                scratch_effective_bypassed: instance.bypassed,
+                committed_bypass_initialized: !has_host_bypass,
+                scratch_bypass_initialized: !has_host_bypass,
                 powered_off,
                 removal_bypassing: false,
                 runtime_version,

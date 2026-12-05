@@ -278,6 +278,11 @@ pub(crate) fn apply(
         DeviceCommand::SetDeviceBypass { device, bypassed } => {
             project.edit_device(device, |d| {
                 d.bypassed = bypassed;
+                if let Some(lane) = d
+                    .automation_target_mut(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+                {
+                    lane.read_selection = crate::AutomationReadSelection::Base;
+                }
                 Ok(())
             })?;
             Ok(crate::Created::None)
@@ -285,6 +290,11 @@ pub(crate) fn apply(
         DeviceCommand::ToggleDeviceBypass { device } => {
             project.edit_device(device, |d| {
                 d.bypassed = !d.bypassed;
+                if let Some(lane) = d
+                    .automation_target_mut(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+                {
+                    lane.read_selection = crate::AutomationReadSelection::Base;
+                }
                 Ok(())
             })?;
             Ok(crate::Created::None)

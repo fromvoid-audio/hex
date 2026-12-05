@@ -216,6 +216,7 @@ impl MutableInstrumentTrackRuntime {
                         clock,
                         resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
                         automation: None,
+                        ..Default::default()
                     },
                     None,
                 )
@@ -230,6 +231,7 @@ impl MutableInstrumentTrackRuntime {
                         clock,
                         resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
                         automation: values,
+                        ..Default::default()
                     },
                     None,
                 )

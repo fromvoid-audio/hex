@@ -31,16 +31,13 @@ impl<'a> SourceAutomation<'a> {
             .tracks()
             .get(index)
             .ok_or(SessionPlaybackError::UnknownTrack)?;
-        if revision.session().instrument_automation_storage_bytes() == 0 {
-            return Ok(Self {
-                program: None,
-                clock: None,
-                frames,
-            });
-        }
-        let program = track
-            .instrument_id
-            .and_then(|device| revision.session().instrument_automation_at(index, device));
+        let program = if revision.session().instrument_automation_storage_bytes() == 0 {
+            None
+        } else {
+            track
+                .instrument_id
+                .and_then(|device| revision.session().instrument_automation_at(index, device))
+        };
         Ok(Self::with_program(
             program,
             revision.session().timing(),
@@ -56,20 +53,22 @@ impl<'a> SourceAutomation<'a> {
     ) -> Self {
         Self {
             program,
-            clock: origin
-                .arrangement
-                .filter(|_| program.is_some())
-                .map(|arrangement| {
-                    ArrangementEffectClock::session(
-                        timing,
-                        arrangement,
-                        origin.performance,
-                        origin.pass,
-                        origin.running,
-                    )
-                }),
+            clock: origin.arrangement.map(|arrangement| {
+                ArrangementEffectClock::session(
+                    timing,
+                    arrangement,
+                    origin.performance,
+                    origin.pass,
+                    origin.running,
+                )
+            }),
             frames,
         }
+    }
+    pub(super) fn arrangement_clock(&self) -> Option<&dyn hex_lattice::NativeInstrumentClock> {
+        self.clock
+            .as_ref()
+            .map(|clock| clock as &dyn hex_lattice::NativeInstrumentClock)
     }
     pub(super) fn block_with_input(
         &self,

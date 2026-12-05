@@ -26,6 +26,12 @@ pub(in crate::editor) fn render_midi_processor(
                 hex_session::service::text::lowercase_outside_verbatim(&error.to_string())
             })
         });
+    automation_playback::sample(
+        view,
+        device,
+        NativeDeviceClass::MidiProcessor,
+        device_view.as_ref().ok(),
+    );
     let leading = bypass_action(view, device, NativeDeviceClass::MidiProcessor, cx);
     let header_actions = device_actions(
         view,

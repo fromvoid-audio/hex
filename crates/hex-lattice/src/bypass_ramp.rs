@@ -280,7 +280,7 @@ pub(crate) fn copy_dry(
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BypassRamp {
+pub struct BypassRamp {
     from: f32,
     elapsed: u32,
     total: u32,
@@ -288,14 +288,14 @@ pub(crate) struct BypassRamp {
 }
 
 impl BypassRamp {
-    pub(crate) const INACTIVE: Self = Self {
+    pub const INACTIVE: Self = Self {
         from: 0.0,
         elapsed: 0,
         total: 0,
         dry_lead: 0,
     };
 
-    pub(crate) fn is_active(self) -> bool {
+    pub fn is_active(self) -> bool {
         self.elapsed < self.total
     }
 
@@ -307,7 +307,7 @@ impl BypassRamp {
         }
     }
 
-    pub(crate) fn inherited(old: Self, old_bypassed: bool, bypassed: bool, rate: u32) -> Self {
+    pub fn inherited(old: Self, old_bypassed: bool, bypassed: bool, rate: u32) -> Self {
         if old_bypassed == bypassed {
             return old;
         }
@@ -340,7 +340,7 @@ impl BypassRamp {
         (self.total.saturating_sub(self.elapsed) + self.dry_lead) as usize
     }
 
-    pub(crate) fn next(&mut self, bypassed: bool) -> f32 {
+    pub fn next(&mut self, bypassed: bool) -> f32 {
         if self.dry_lead > 0 {
             self.dry_lead -= 1;
             return self.from;
@@ -738,6 +738,183 @@ mod tests {
                         "cap={cap} len={len} drain={k}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn host_bypass_automation_ramps_smoothly_and_is_block_size_independent() {
+        use crate::{
+            DeviceResources, HostAutomationLane, NativeInstrumentClock, NativeProcessorRuntime,
+            ParameterAutomationPoint, PreparedNativeProcessor, PreparedParameterAutomation,
+            PreparedRuntimeInstance, StereoFrame,
+        };
+        use hex_lattice_contract::DeviceAutomationTarget;
+
+        struct DoubleWithLatency(u32);
+        struct DoubleRuntime {
+            delay: Vec<[f32; 2]>,
+            cursor: usize,
+        }
+        impl PreparedNativeProcessor for DoubleWithLatency {
+            fn runtime_version(&self) -> u32 {
+                1
+            }
+            fn declared_runtime_bytes(&self) -> usize {
+                std::mem::size_of::<DoubleRuntime>() + self.0 as usize * 8
+            }
+            fn algorithmic_latency_frames(&self) -> Option<u32> {
+                Some(self.0)
+            }
+            fn supports_latency_aligned_bypass(&self) -> bool {
+                self.0 > 0
+            }
+            fn create_runtime(&self) -> Box<dyn NativeProcessorRuntime> {
+                Box::new(DoubleRuntime {
+                    delay: vec![[0.0; 2]; self.0 as usize],
+                    cursor: 0,
+                })
+            }
+        }
+        impl NativeProcessorRuntime for DoubleRuntime {
+            fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn DeviceResources) {
+                for frame in frames {
+                    let input = *frame;
+                    let delayed = if self.delay.is_empty() {
+                        input
+                    } else {
+                        let out = self.delay[self.cursor];
+                        self.delay[self.cursor] = input;
+                        self.cursor = (self.cursor + 1) % self.delay.len();
+                        out
+                    };
+                    *frame = [delayed[0] * 2.0, delayed[1] * 2.0];
+                }
+            }
+            fn reset(&mut self) {
+                self.delay.fill([0.0; 2]);
+                self.cursor = 0;
+            }
+            fn can_copy_history_from(&self, other: &dyn NativeProcessorRuntime) -> bool {
+                other.as_any().is::<Self>()
+            }
+            fn copy_history_from(&mut self, other: &dyn NativeProcessorRuntime) {
+                if let Some(old) = other.as_any().downcast_ref::<Self>() {
+                    self.delay.clone_from(&old.delay);
+                    self.cursor = old.cursor;
+                }
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        struct LinearBeatClock {
+            start: u64,
+        }
+        impl NativeInstrumentClock for LinearBeatClock {
+            fn tempo_micro_bpm_at_offset(&self, _: usize) -> Option<u32> {
+                Some(120_000_000)
+            }
+            fn performance_frame_at_offset(&self, offset: usize) -> Option<u64> {
+                Some(self.start + offset as u64)
+            }
+            fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+                Some(self.start + offset as u64)
+            }
+            fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+                Some(self.start + offset as u64)
+            }
+        }
+
+        // 8000 Hz => 5ms ramp == 40 samples.
+        let sample_rate = 8_000_u32;
+        let program = PreparedParameterAutomation::new_with_host(
+            vec![],
+            vec![HostAutomationLane {
+                target: DeviceAutomationTarget::HostBypass,
+                points: 0..3,
+            }],
+            vec![
+                ParameterAutomationPoint {
+                    beat_raw: 0,
+                    normalized: 1.0,
+                    step: true,
+                    curve_tension_millis: 0,
+                },
+                ParameterAutomationPoint {
+                    beat_raw: 32,
+                    normalized: 0.0,
+                    step: true,
+                    curve_tension_millis: 0,
+                },
+                ParameterAutomationPoint {
+                    beat_raw: 100,
+                    normalized: 1.0,
+                    step: true,
+                    curve_tension_millis: 0,
+                },
+            ],
+        )
+        .unwrap();
+
+        for latency in [0_u32, 4_u32] {
+            let render = |chunk_size: usize| {
+                let kind = DeviceTypeId::from_static("hex.test.double");
+                let prepared = PreparedProcessorInstance {
+                    meter: Default::default(),
+                    owner: ProcessorChainOwner::Track(1),
+                    device_id: 1,
+                    device_type: kind,
+                    matrix: StereoMatrix::identity(),
+                    bypassed: false,
+                    sample_rate,
+                    configuration: Some(Arc::new(NativeDeviceState::new(kind, 1, vec![]).unwrap())),
+                    definition: Some(Arc::new(DoubleWithLatency(latency))),
+                };
+                let mut instance = PreparedRuntimeInstance::from(prepared);
+                instance.automation = program.clone();
+                let mut chain = NativeRuntimeChain::new_prepared(vec![instance]).unwrap();
+                let mut out = vec![[0.25_f32, -0.25_f32]; 160];
+                let mut pos = 0usize;
+                while pos < out.len() {
+                    let end = (pos + chunk_size).min(out.len());
+                    let clock = LinearBeatClock { start: pos as u64 };
+                    chain.begin_block();
+                    let mut scratch = out[pos..end].to_vec();
+                    chain
+                        .process_range_with_clock(0..1, &mut scratch, Some(&clock), Some(&clock))
+                        .unwrap();
+                    chain.rollback_block();
+
+                    chain.begin_block();
+                    chain
+                        .process_range_with_clock(
+                            0..1,
+                            &mut out[pos..end],
+                            Some(&clock),
+                            Some(&clock),
+                        )
+                        .unwrap();
+                    chain.commit_block();
+                    pos = end;
+                }
+                out
+            };
+
+            let ref_out = render(160);
+            for chunk in [1, 13, 32, 64] {
+                assert_eq!(render(chunk), ref_out, "latency={latency} chunk={chunk}");
+            }
+            for frame in &ref_out[(latency as usize)..32] {
+                assert!((frame[0] - 0.25).abs() < 1e-6);
+            }
+            assert!(ref_out[52][0] > 0.30 && ref_out[52][0] < 0.45);
+            for frame in &ref_out[76..100] {
+                assert!((frame[0] - 0.50).abs() < 1e-6);
+            }
+            for frame in &ref_out[145..160] {
+                assert!((frame[0] - 0.25).abs() < 1e-6);
             }
         }
     }

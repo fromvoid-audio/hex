@@ -1651,3 +1651,204 @@ fn shared_beat_ends_the_incoming_ramp_and_owns_the_outgoing_value() {
         );
     }
 }
+
+#[test]
+fn host_bypass_automation_works_on_all_device_classes_overrides_atomically_and_refuses_modulation()
+{
+    use crate::{
+        AutomationReadSelection, DeviceModulation, DeviceModulationRoute, ElementColor,
+        ModulationAmount, ModulationDestination, ModulationOutputId, ModulationRange,
+        ModulationRouteId, ModulationSourceId, Modulator,
+    };
+    use AutomationInterpolation::Step;
+
+    let (mut editor, track, track_effect) = fixture();
+    let Created::ReturnTrack(return_track) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "ret".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("return track");
+    };
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+        1,
+        vec![],
+    )
+    .unwrap();
+    let Created::Device(return_effect) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertReturnDevice {
+            return_track,
+            before: None,
+            state: state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("return effect");
+    };
+    let Created::Device(main_effect) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("main effect");
+    };
+    let Created::Track(midi_track) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi track");
+    };
+    let Created::Device(instrument) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track: midi_track,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("instrument");
+    };
+    let Created::Device(midi_proc) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+            track: midi_track,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi processor");
+    };
+    let vst3_state = hex_plugin_state::encode(hex_plugin_state::State {
+        identity: hex_plugin_state::Identity {
+            class: hex_plugin_state::ClassId::new([7; 16]).unwrap(),
+            binary: hex_plugin_state::BinaryIdentity {
+                executable_sha256: [1; 32],
+                info_sha256: [2; 32],
+            },
+        },
+        component: Some(b"vst3"),
+        controller: None,
+    })
+    .unwrap();
+    let Created::Device(vst3_effect) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: vst3_state,
+        }))
+        .unwrap()
+    else {
+        panic!("vst3 effect");
+    };
+
+    let points = vec![point(0, 0.0, Step), point(1, 1.0, Step)];
+    for device in [
+        track_effect,
+        return_effect,
+        main_effect,
+        instrument,
+        midi_proc,
+        vst3_effect,
+    ] {
+        editor
+            .execute(Command::from(
+                crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: points.clone(),
+                },
+            ))
+            .unwrap();
+        let entry = editor.project().device(device).unwrap();
+        assert!(entry.has_reading_host_bypass_automation());
+        assert_eq!(
+            entry
+                .automation_target(DeviceAutomationTarget::HostBypass)
+                .unwrap()
+                .vst3_class,
+            None
+        );
+    }
+
+    // Manual ToggleDeviceBypass switches HostBypass lane to Base atomically and Undo restores both.
+    let before_toggle = editor.project().clone();
+    editor
+        .execute(Command::from(crate::DeviceCommand::ToggleDeviceBypass {
+            device: track_effect,
+        }))
+        .unwrap();
+    let toggled = editor.project().device(track_effect).unwrap();
+    assert!(toggled.bypassed());
+    assert!(!toggled.has_reading_host_bypass_automation());
+    assert_eq!(
+        toggled
+            .automation_target(DeviceAutomationTarget::HostBypass)
+            .unwrap()
+            .read_selection,
+        AutomationReadSelection::Base
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before_toggle);
+    assert!(editor.redo());
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReenableDeviceAutomation,
+        ))
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .device(track_effect)
+            .unwrap()
+            .has_reading_host_bypass_automation()
+    );
+
+    // Modulation must explicitly refuse HostBypass as a destination.
+    let source = ModulationSourceId::new(1).unwrap();
+    let bad_modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: source,
+            color: ElementColor::Cyan,
+            enabled: true,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.mod.lfo"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(1).unwrap(),
+            source,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: editor
+                    .project()
+                    .device(track_effect)
+                    .unwrap()
+                    .state()
+                    .type_id(),
+                target: DeviceAutomationTarget::HostBypass,
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.5).unwrap(),
+            range: ModulationRange::default(),
+            enabled: true,
+        }],
+    );
+    assert!(bad_modulation.is_err());
+}

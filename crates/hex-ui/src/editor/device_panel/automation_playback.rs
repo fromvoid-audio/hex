@@ -44,7 +44,7 @@ impl Frame {
         })
     }
 
-    fn device(
+    fn device_any(
         &self,
         owner: DevicePanelOwner,
         id: DeviceId,
@@ -52,7 +52,26 @@ impl Frame {
         type_id: DeviceTypeId,
     ) -> Option<&Device> {
         let device = device_in_panel(owner, &self.project, id, class)?;
-        (device.state().type_id() == type_id && !device.bypassed()).then_some(device)
+        (device.state().type_id() == type_id).then_some(device)
+    }
+
+    fn effective_bypassed(&self, device: &Device) -> bool {
+        device
+            .automation_target(DeviceAutomationTarget::HostBypass)
+            .filter(|lane| lane.is_reading())
+            .and_then(|lane| lane.value_at(self.beat))
+            .map_or(device.bypassed(), |value| value.get() >= 0.5)
+    }
+
+    fn device(
+        &self,
+        owner: DevicePanelOwner,
+        id: DeviceId,
+        class: NativeDeviceClass,
+        type_id: DeviceTypeId,
+    ) -> Option<&Device> {
+        let device = self.device_any(owner, id, class, type_id)?;
+        (!self.effective_bypassed(device)).then_some(device)
     }
 }
 
@@ -61,6 +80,7 @@ pub(super) struct Values {
     frame: Option<Frame>,
     native: HashMap<ParameterKey, ParameterValue>,
     foreign: HashMap<(DeviceId, u32), ([u8; 16], f32)>,
+    bypass: HashMap<DeviceId, bool>,
 }
 
 pub(super) fn begin(view: &mut EditorView) {
@@ -69,6 +89,7 @@ pub(super) fn begin(view: &mut EditorView) {
     values.frame = frame;
     values.native.clear();
     values.foreign.clear();
+    values.bypass.clear();
 }
 
 /// Resolve ownership once per displayed card, then sample only its active
@@ -82,17 +103,28 @@ pub(super) fn sample(
     let Some(owner) = view.device_panel.owner else {
         return;
     };
-    if view.device_panel.collapsed.contains(&device.id()) {
-        return;
-    }
+    let collapsed = view.device_panel.collapsed.contains(&device.id());
     let values = &mut view.device_panel.playback_values;
     let Some(frame) = &values.frame else {
         return;
     };
     let id = device.id();
-    let Some(device) = frame.device(owner, id, class, device.state().type_id()) else {
+    let Some(device) = frame.device_any(owner, id, class, device.state().type_id()) else {
         return;
     };
+    let mut automated_bypass = None;
+    if let Some(lane) = device
+        .automation_target(DeviceAutomationTarget::HostBypass)
+        .filter(|lane| lane.is_reading())
+        && let Some(value) = lane.value_at(frame.beat)
+    {
+        let bypassed = value.get() >= 0.5;
+        values.bypass.insert(id, bypassed);
+        automated_bypass = Some(bypassed);
+    }
+    if collapsed || automated_bypass.unwrap_or(device.bypassed()) {
+        return;
+    }
     for lane in device.reading_automation() {
         let Some(value) = lane.value_at(frame.beat) else {
             continue;
@@ -122,12 +154,18 @@ pub(super) fn sample(
                     values.foreign.insert((id, parameter), (class, value.get()));
                 }
             }
-            DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {}
+            DeviceAutomationTarget::HostInputGain
+            | DeviceAutomationTarget::HostOutputGain
+            | DeviceAutomationTarget::HostBypass => {}
         }
     }
 }
 
 impl Values {
+    pub(super) fn bypass(&self, device: DeviceId) -> Option<bool> {
+        self.bypass.get(&device).copied()
+    }
+
     pub(super) fn native(&self, key: ParameterKey) -> Option<ParameterValue> {
         self.native.get(&key).copied()
     }

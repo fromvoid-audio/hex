@@ -49,6 +49,7 @@ pub enum NativeTransientValue {
     },
     HostInputGain(HostGain),
     HostOutputGain(HostGain),
+    HostBypass(bool),
 }
 impl NativeTransientValue {
     pub fn target(self) -> DeviceAutomationTarget {
@@ -56,6 +57,7 @@ impl NativeTransientValue {
             Self::Parameter { id, .. } => DeviceAutomationTarget::Parameter(id),
             Self::HostInputGain(_) => DeviceAutomationTarget::HostInputGain,
             Self::HostOutputGain(_) => DeviceAutomationTarget::HostOutputGain,
+            Self::HostBypass(_) => DeviceAutomationTarget::HostBypass,
         }
     }
 }
@@ -286,24 +288,32 @@ pub(crate) enum CanonicalValue {
         normalized: NormalizedAutomationValue,
         linear: f32,
     },
+    HostBypass(bool),
 }
 impl CanonicalValue {
     pub(crate) fn provider(self) -> Option<ParameterValue> {
         match self {
             Self::Provider(value) => Some(value),
-            Self::HostGain { .. } => None,
+            Self::HostGain { .. } | Self::HostBypass(_) => None,
         }
     }
     fn host_gain(self) -> Option<(NormalizedAutomationValue, f32)> {
         match self {
             Self::HostGain { normalized, linear } => Some((normalized, linear)),
-            Self::Provider(_) => None,
+            Self::Provider(_) | Self::HostBypass(_) => None,
+        }
+    }
+    fn host_bypass(self) -> Option<bool> {
+        match self {
+            Self::HostBypass(bypassed) => Some(bypassed),
+            Self::Provider(_) | Self::HostGain { .. } => None,
         }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mapping {
     HostGain,
+    HostBypass,
     Float {
         min: f64,
         max: f64,
@@ -353,7 +363,7 @@ impl Mapping {
         }
     }
     fn discrete(self) -> bool {
-        matches!(self, Self::Bool | Self::Choice { .. })
+        matches!(self, Self::Bool | Self::Choice { .. } | Self::HostBypass)
     }
     pub(crate) fn matches_descriptor(self, descriptor: ParameterDescriptor) -> bool {
         match (self, descriptor.kind) {
@@ -378,6 +388,7 @@ impl Mapping {
                 normalized: NormalizedAutomationValue(normalized),
                 linear: HostGain::from_normalized(normalized)?.linear(),
             },
+            Self::HostBypass => CanonicalValue::HostBypass(normalized >= 0.5),
             Self::Bool => CanonicalValue::Provider(ParameterValue::Bool(normalized >= 0.5)),
             Self::Choice { last } => CanonicalValue::Provider(ParameterValue::Choice(
                 (normalized * last as f32).round() as u32,

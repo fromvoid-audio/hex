@@ -649,6 +649,7 @@ impl PreparedRevision {
                                 Some(hex_lattice::PreparedProcessorFactory::Foreign(_))
                             )
                     }
+                    hex_lattice_contract::DeviceAutomationTarget::HostBypass => true,
                     hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. } => false,
                 }
         })

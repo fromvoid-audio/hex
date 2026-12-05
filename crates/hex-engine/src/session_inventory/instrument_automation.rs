@@ -139,10 +139,15 @@ fn quote_lanes(
                     .any(|lane| lane.target == DeviceAutomationTarget::Parameter(id))
         })
         .count();
-    let lanes = add_budget(
-        automation.len(),
+    let host_lanes = automation
+        .iter()
+        .filter(|lane| lane.target == DeviceAutomationTarget::HostBypass)
+        .count();
+    let provider_lanes = add_budget(
+        automation.len().saturating_sub(host_lanes),
         add_budget(usize::from(extra_armed), extra_external)?,
     )?;
+    let lanes = add_budget(provider_lanes, host_lanes)?;
     let points = automation
         .iter()
         .filter(|lane| lane.is_reading())
@@ -157,28 +162,36 @@ fn quote_lanes(
             n.checked_add(lane.touch.len())
                 .ok_or(Invalid("instrument automation touch count overflow"))
         })?;
-    let retained = PreparedParameterAutomation::quoted_storage_bytes(lanes, points)
-        .and_then(|n| {
-            n.checked_add(PreparedParameterAutomation::quoted_touch_storage_bytes(
-                touch,
-            )?)
-        })
-        .ok_or(Invalid("instrument automation storage overflow"))?;
-    let overlap = PreparedParameterAutomation::quoted_construction_overlap_bytes(lanes, points)
-        .and_then(|n| n.checked_add(retained)) // sequential Base-fallback insertion
-        .and_then(|n| {
-            n.checked_add(lanes.checked_mul(std::mem::size_of::<(
-                ParameterDescriptor,
-                hex_lattice_contract::ParameterSemantics,
-            )>())?)
-        })
-        .and_then(|n| {
-            n.checked_add(
-                hex_lattice_contract::MAX_PARAMETERS_PER_DEVICE
-                    .checked_mul(std::mem::size_of::<ParameterDescriptor>())?,
-            )
-        })
-        .ok_or(Invalid("instrument automation construction overflow"))?;
+    let retained = PreparedParameterAutomation::quoted_storage_bytes_with_host(
+        provider_lanes,
+        host_lanes,
+        points,
+    )
+    .and_then(|n| {
+        n.checked_add(PreparedParameterAutomation::quoted_touch_storage_bytes(
+            touch,
+        )?)
+    })
+    .ok_or(Invalid("instrument automation storage overflow"))?;
+    let overlap = PreparedParameterAutomation::quoted_construction_overlap_bytes_with_host(
+        provider_lanes,
+        host_lanes,
+        points,
+    )
+    .and_then(|n| n.checked_add(retained)) // sequential Base-fallback insertion
+    .and_then(|n| {
+        n.checked_add(lanes.checked_mul(std::mem::size_of::<(
+            ParameterDescriptor,
+            hex_lattice_contract::ParameterSemantics,
+        )>())?)
+    })
+    .and_then(|n| {
+        n.checked_add(
+            hex_lattice_contract::MAX_PARAMETERS_PER_DEVICE
+                .checked_mul(std::mem::size_of::<ParameterDescriptor>())?,
+        )
+    })
+    .ok_or(Invalid("instrument automation construction overflow"))?;
     if retained
         .checked_add(overlap)
         .is_none_or(|n| n > MAX_PROGRAM_BYTES)
@@ -229,23 +242,50 @@ fn prepare_lanes_with_input(
         return Ok(None);
     }
     let (retained, _) = quote_lanes(automation, armed, external)?;
-    let descriptors = hex_lattice_contract::validated_state_descriptors(definition, state)
-        .map_err(|_| Invalid("instrument automation metadata is invalid"))?;
-    let grants = factory.parameter_automation_descriptors();
-    if grants.len() > hex_lattice_contract::MAX_PARAMETERS_PER_DEVICE
-        || grants.windows(2).any(|pair| pair[0].id >= pair[1].id)
-        || grants
+    let has_provider_targets = armed.is_some()
+        || !external.is_empty()
+        || automation
             .iter()
-            .any(|descriptor| descriptor.validate_descriptor().is_err())
-    {
-        return Err(Invalid("instrument automation grants are invalid"));
-    }
+            .any(|lane| lane.target.provider_parameter().is_some());
+    let descriptors = if has_provider_targets {
+        hex_lattice_contract::validated_state_descriptors(definition, state)
+            .map_err(|_| Invalid("instrument automation metadata is invalid"))?
+    } else {
+        Vec::new()
+    };
+    let grants = if has_provider_targets {
+        let grants = factory.parameter_automation_descriptors();
+        if grants.len() > hex_lattice_contract::MAX_PARAMETERS_PER_DEVICE
+            || grants.windows(2).any(|pair| pair[0].id >= pair[1].id)
+            || grants
+                .iter()
+                .any(|descriptor| descriptor.validate_descriptor().is_err())
+        {
+            return Err(Invalid("instrument automation grants are invalid"));
+        }
+        grants
+    } else {
+        &[]
+    };
     let mut lanes = Vec::new();
+    let mut host = Vec::new();
     let mut points = Vec::new();
     let mut touch = Vec::new();
     lanes
-        .try_reserve_exact(automation.iter().filter(|lane| lane.is_reading()).count())
+        .try_reserve_exact(
+            automation
+                .iter()
+                .filter(|lane| lane.is_reading() && !lane.target.is_host())
+                .count(),
+        )
         .map_err(|_| Invalid("could not reserve instrument automation lanes"))?;
+    host.try_reserve_exact(
+        automation
+            .iter()
+            .filter(|lane| lane.is_reading() && lane.target.is_host())
+            .count(),
+    )
+    .map_err(|_| Invalid("could not reserve instrument host automation lanes"))?;
     let point_count = automation
         .iter()
         .filter(|lane| lane.is_reading())
@@ -263,10 +303,34 @@ fn prepare_lanes_with_input(
         .try_reserve_exact(touch_count)
         .map_err(|_| Invalid("could not reserve instrument automation touch ranges"))?;
     let mut retained_targets = Vec::new();
+    let mut retained_host_targets = Vec::new();
     retained_targets
-        .try_reserve_exact(automation.iter().filter(|lane| !lane.is_reading()).count())
+        .try_reserve_exact(
+            automation
+                .iter()
+                .filter(|lane| !lane.is_reading() && !lane.target.is_host())
+                .count(),
+        )
         .map_err(|_| Invalid("could not reserve retained instrument targets"))?;
     for lane in automation {
+        if lane.target == DeviceAutomationTarget::HostBypass {
+            if !lane.is_reading() {
+                retained_host_targets.push(DeviceAutomationTarget::HostBypass);
+                continue;
+            }
+            let start = points.len();
+            points.extend(lane.points.iter().map(|point| ParameterAutomationPoint {
+                beat_raw: point.beat.raw(),
+                normalized: point.value.get(),
+                step: point.outgoing == hex_project::AutomationInterpolation::Step,
+                curve_tension_millis: point.outgoing.curve_tension_millis(),
+            }));
+            host.push(hex_lattice::HostAutomationLane {
+                target: DeviceAutomationTarget::HostBypass,
+                points: start..points.len(),
+            });
+            continue;
+        }
         let DeviceAutomationTarget::Parameter(id) = lane.target else {
             return Err(Invalid("instrument automation target is unsupported"));
         };
@@ -326,12 +390,17 @@ fn prepare_lanes_with_input(
         }
     }
     let mut values =
-        PreparedParameterAutomation::new_with_host_and_touch(lanes, Vec::new(), points, touch)
+        PreparedParameterAutomation::new_with_host_and_touch(lanes, host, points, touch)
             .map_err(|_| Invalid("instrument automation program is invalid"))?;
     for (descriptor, semantics) in retained_targets {
         values
             .prepare_external_provider(descriptor, semantics)
             .map_err(|_| Invalid("retained instrument automation target is invalid"))?;
+    }
+    for host_target in retained_host_targets {
+        values
+            .prepare_external_host(host_target)
+            .map_err(|_| Invalid("retained instrument host automation target is invalid"))?;
     }
     if let Some(id) = armed {
         let descriptor = *descriptors

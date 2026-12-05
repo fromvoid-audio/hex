@@ -43,7 +43,7 @@ pub(super) fn prepare(
         .map_err(|_| Invalid("could not reserve eq8 automation conversion"))?;
     for row in entry.automation() {
         let id = match row.target {
-            Target::HostInputGain | Target::HostOutputGain => {
+            Target::HostInputGain | Target::HostOutputGain | Target::HostBypass => {
                 rows.push(row.clone());
                 continue;
             }

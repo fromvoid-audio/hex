@@ -47,7 +47,7 @@ mod powered_off_tests;
 #[cfg(test)]
 mod static_processing_tests;
 mod tail_split;
-pub use bypass_ramp::{MAX_MAIN_PASS_DELAY_FRAMES, MainPassDelay};
+pub use bypass_ramp::{BypassRamp, MAX_MAIN_PASS_DELAY_FRAMES, MainPassDelay};
 /// Borrowed foreign processor, automation, and dense modulation host contracts.
 pub mod foreign {
     pub use crate::foreign_modulation::{

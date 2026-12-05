@@ -230,7 +230,7 @@ fn prepare_source_effect_suffix_with_input(
 }
 
 pub(crate) fn compile_effect_devices(
-    source_devices: EffectPower<'_>,
+    mut source_devices: EffectPower<'_>,
     owner: hex_lattice::ProcessorChainOwner,
     arrangement: &hex_project::Project,
     context: &hex_lattice::DevicePreparationContext<'_>,
@@ -245,8 +245,8 @@ pub(crate) fn compile_effect_devices(
         .map_err(|_| Invalid("could not reserve prepared device chain"))?;
 
     let mut admission_matrix = hex_lattice::StereoMatrix::identity();
-    for entry in source_devices {
-        let (device, bypassed) = entry?;
+    while let Some(entry) = source_devices.next_with_automation() {
+        let (device, bypassed, bypass_override) = entry?;
         let authored = hex_lattice::ProcessorInstanceIdentity::new(owner, device.id().value())
             .map_err(|_| Invalid("invalid prepared device identity"))?;
         let identity = if is_foreign_effect_type(device.state().type_id()) {
@@ -285,13 +285,19 @@ pub(crate) fn compile_effect_devices(
                     "recorded native automation cannot target a foreign effect",
                 ));
             }
-            crate::device_automation::prepare_closed_effect(device, registry, native_input)?
+            crate::device_automation::prepare_closed_effect_with_bypass(
+                device,
+                registry,
+                native_input,
+                &bypass_override,
+            )?
         } else {
-            crate::device_automation::prepare_with_registry_inputs_and_external(
+            crate::device_automation::prepare_with_registry_inputs_external_and_bypass(
                 device,
                 registry,
                 native_input,
                 external_inputs,
+                &bypass_override,
             )?
         };
         let modulation = crate::device_modulation::EffectModulation::plan(
@@ -343,12 +349,9 @@ pub(crate) fn compile_effect_devices(
                 arrangement.tempo_map(),
                 arrangement.loop_region(),
             )? {
-                if !automation.is_empty() {
-                    return Err(Invalid(
-                        "vst3 playback does not support native parameter automation",
-                    ));
-                }
-                automation = hex_lattice::PreparedParameterAutomation::for_foreign(program);
+                automation = automation.with_foreign(program).map_err(|_| {
+                    Invalid("vst3 playback does not support native parameter automation")
+                })?;
             }
         } else if processor.is_some() && crate::foreign_automation::candidate::has_authored(device)
         {

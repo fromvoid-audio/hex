@@ -60,7 +60,15 @@ impl ForeignArrangement {
             .configuration
             .as_deref()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
-        let keyboard = (!node.bypassed)
+        let effective_bypassed = if node.automation.has_host_bypass() {
+            node.automation
+                .block(Some(clock), 1)
+                .host_bypass_at(0)
+                .unwrap_or(node.bypassed)
+        } else {
+            node.bypassed
+        };
+        let keyboard = (!effective_bypassed)
             .then(|| {
                 self.keyboard
                     .as_ref()
@@ -149,14 +157,14 @@ impl ForeignArrangement {
                 .loop_pass
                 .is_some_and(|pass| pass != context.loop_pass);
         let retimed_cursor = std::mem::take(&mut ledger.retimed_cursor);
-        if ledger.cut || wrapped || route_changed || node.bypassed {
+        if ledger.cut || wrapped || route_changed || effective_bypassed {
             for occurrence in ledger.notes.drain(..).filter(|note| !note.note_off_sent) {
                 emit(AuthoredGate::release_now(occurrence))
                     .map_err(|error| error.render_error())?;
             }
             ledger.cut = false;
         }
-        if context.playing && !node.bypassed {
+        if context.playing && !effective_bypassed {
             let id = track
                 .canonical_track_id()
                 .ok_or(SessionPlaybackError::RevisionTrackMismatch)?;
@@ -300,7 +308,9 @@ impl ForeignArrangement {
                 .map_err(|error| error.render_error())?;
         }
         for &routed in routed_notes {
-            if node.bypassed && !matches!(routed.kind, hex_lattice::foreign::ForeignNoteKind::Off) {
+            if effective_bypassed
+                && !matches!(routed.kind, hex_lattice::foreign::ForeignNoteKind::Off)
+            {
                 continue;
             }
             if events.len() >= events.capacity() {
@@ -333,7 +343,7 @@ impl ForeignArrangement {
             configuration,
             prepared,
             automation,
-            bypassed: node.bypassed,
+            bypassed: effective_bypassed,
             // The compensated generator merge owns the instrument output gain.
             input_gain: 1.0,
             output_gain: 1.0,

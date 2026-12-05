@@ -658,6 +658,7 @@ impl TrackAssembly {
                     instrument_state: None,
                     tuning_identity: Default::default(),
                     instrument_bypassed: false,
+                    instrument_bypass_lane: None,
                     instrument_input_gain: 1.0,
                     instrument_output_gain: 1.0,
                     instrument_latency: None,
@@ -719,6 +720,7 @@ impl TrackAssembly {
                 || t.ordered_suffix.is_some()
                 || t.instrument_position != 0
                 || t.instrument_bypassed
+                || t.instrument_bypass_lane.is_some()
                 || t.instrument_output_gain != 1.0
                 || t.track_id != r.id
                 || t.clips.len() != r.pairs.len()
@@ -778,6 +780,7 @@ impl TrackAssembly {
                 instrument_state: _,
                 tuning_identity: _,
                 instrument_bypassed: _,
+                instrument_bypass_lane: _,
                 instrument_input_gain: _,
                 instrument_output_gain: _,
                 instrument_latency: _,
@@ -1137,6 +1140,7 @@ impl TrackAssembly {
                     instrument_state,
                     tuning_identity: _,
                     instrument_bypassed: _,
+                    instrument_bypass_lane,
                     instrument_input_gain: _,
                     instrument_output_gain: _,
                     instrument_latency: _,
@@ -1149,6 +1153,7 @@ impl TrackAssembly {
                 if (!sampler.present() && (instrument.is_some() || *mutable_instrument))
                     || instrument_state.is_some()
                     || foreign_instrument.is_some()
+                    || instrument_bypass_lane.is_some()
                     || (!sampler.present() && *mutable_looping_source)
                     || midi_source_index.is_some()
                     || balance_envelope.is_some()

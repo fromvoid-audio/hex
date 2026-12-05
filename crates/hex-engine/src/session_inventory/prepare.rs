@@ -254,9 +254,12 @@ impl PreparedSessionInventory {
                     .map_err(|_| {
                         crate::Invalid("track midi processor state is unsupported or malformed")
                     })?;
+                let bypass_automation =
+                    crate::device_automation::prepare_host_bypass_only(midi_device)?;
                 Some(PreparedTrackMidiProcessor {
                     identity,
                     bypassed: midi_device.bypassed(),
+                    bypass_automation,
                     factory,
                 })
             } else {
@@ -274,7 +277,8 @@ impl PreparedSessionInventory {
                 .filter(|_| has_receiver)
                 .map(|prepared| Arc::clone(&prepared.config));
             let foreign_events = slot.is_some_and(|device| {
-                !device.bypassed() && crate::compile::is_vst3_instrument(device)
+                (!device.bypassed() || device.has_reading_host_bypass_automation())
+                    && crate::compile::is_vst3_instrument(device)
             });
             let mutable_limits = source_config
                 .as_ref()
@@ -356,7 +360,9 @@ impl PreparedSessionInventory {
                 device_id: slot.map(|device| device.id()),
                 tuning_identity: shared_contexts.tuning_identity(),
                 state: slot.map(|device| device.state().clone().without_host_gains()),
-                bypassed: slot.is_some_and(hex_project::Device::bypassed),
+                bypassed: slot.is_some_and(|device| {
+                    device.bypassed() && !device.has_reading_host_bypass_automation()
+                }),
                 note_bank: None,
                 midi_processor: if mutable_runtime.is_some() {
                     prepared_midi_processor

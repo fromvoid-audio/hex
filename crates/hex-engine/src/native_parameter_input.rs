@@ -271,6 +271,9 @@ impl NativeParameterCapture {
                 NativeTransientValue::HostInputGain(gain)
                 | NativeTransientValue::HostOutputGain(gain),
             ) => gain.normalized(),
+            NativeTransientOperation::Set(NativeTransientValue::HostBypass(bypassed)) => {
+                if bypassed { 1.0 } else { 0.0 }
+            }
         };
         Ok(Some(hex_project::AutomationValue::new(normalized)?))
     }

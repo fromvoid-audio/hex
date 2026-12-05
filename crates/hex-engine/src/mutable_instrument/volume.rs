@@ -377,8 +377,10 @@ impl MutableInstrumentTrackRuntime {
         let render::SegmentHostInputs {
             suppressions,
             clock,
+            arrangement_clock,
             resources,
             automation,
+            instrument_bypass,
         } = host;
         let source_end = source_start
             .checked_add(
@@ -481,8 +483,14 @@ impl MutableInstrumentTrackRuntime {
                 return Err(MutableInstrumentRuntimeError::InvalidSourceSpan);
             }
             let shifted = clock.map(|clock| OffsetClock { clock, offset });
+            let shifted_arrangement = arrangement_clock.map(|clock| OffsetClock { clock, offset });
             let shifted_values =
                 automation.map(|values| automation::OffsetValues { values, offset });
+            let shifted_bypass = instrument_bypass.map(|input| render::InstrumentBypassInput {
+                block: input.block,
+                offset: input.offset + offset,
+                static_bypassed: input.static_bypassed,
+            });
             self.process_segment_inner(
                 render::SegmentSpan {
                     track,
@@ -495,10 +503,14 @@ impl MutableInstrumentTrackRuntime {
                 render::SegmentHostInputs {
                     suppressions,
                     clock: shifted.as_ref().map(|c| c as &dyn NativeInstrumentClock),
+                    arrangement_clock: shifted_arrangement
+                        .as_ref()
+                        .map(|c| c as &dyn NativeInstrumentClock),
                     resources,
                     automation: shifted_values
                         .as_ref()
                         .map(|values| values as &dyn hex_lattice::NativeParameterAutomation),
+                    instrument_bypass: shifted_bypass,
                 },
                 lookup.as_deref_mut(),
             )?;

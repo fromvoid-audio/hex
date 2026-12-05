@@ -1,5 +1,7 @@
 //! Compiled track constructors, device/source builders, and mixer/automation queries.
 
+use std::sync::Arc;
+
 use super::{CompiledSend, InstrumentTrack, PreparedTrackMix, Track};
 use crate::{Clip, Frame, GainEnvelopeKnot, Invalid, clip_index, gain_envelope, shared_analytic};
 
@@ -53,6 +55,7 @@ impl Track {
             foreign_instrument: None,
             tuning_identity: Default::default(),
             instrument_bypassed: false,
+            instrument_bypass_lane: None,
             instrument_input_gain: 1.0,
             instrument_output_gain: 1.0,
             instrument_latency: Some(0),
@@ -121,6 +124,7 @@ impl Track {
             foreign_instrument: None,
             tuning_identity: Default::default(),
             instrument_bypassed: false,
+            instrument_bypass_lane: None,
             instrument_input_gain: 1.0,
             instrument_output_gain: 1.0,
             instrument_latency: Some(0),
@@ -168,6 +172,21 @@ impl Track {
         self
     }
 
+    pub(crate) fn with_instrument_bypass_lane(
+        mut self,
+        lane: Option<Arc<crate::mixer_envelope::PreparedBypassLane>>,
+    ) -> Self {
+        self.instrument_bypass_lane = lane;
+        if self.instrument_bypass_lane.is_some() {
+            self.source_mix = PreparedTrackMix {
+                channel_gain: [1.0; 2],
+                effects: None,
+                muted: false,
+            };
+        }
+        self
+    }
+
     pub(crate) fn with_instrument_latency(
         mut self,
         source: Option<u32>,
@@ -186,6 +205,7 @@ impl Track {
             && self.instrument_id == other.instrument_id
             && self.instrument_state == other.instrument_state
             && self.instrument_bypassed == other.instrument_bypassed
+            && self.instrument_bypass_lane == other.instrument_bypass_lane
     }
 
     /// A contributor retains its MIDI bank and local audio/effects, but only the
@@ -254,11 +274,14 @@ impl Track {
     }
 
     pub(crate) fn instrument_enabled(&self) -> bool {
-        self.instrument_id.is_some() && !self.instrument_bypassed && self.instrument.is_some()
+        self.instrument_id.is_some()
+            && (!self.instrument_bypassed || self.instrument_bypass_lane.is_some())
+            && self.instrument.is_some()
     }
 
     pub(crate) fn instrument_slot_enabled(&self) -> bool {
-        self.instrument_id.is_some() && !self.instrument_bypassed
+        self.instrument_id.is_some()
+            && (!self.instrument_bypassed || self.instrument_bypass_lane.is_some())
     }
 
     pub(crate) fn new_device_runtime(
@@ -320,7 +343,9 @@ impl Track {
 
     pub(crate) fn requires_ordered_processing(&self) -> bool {
         (self.instrument_id.is_some()
-            && (self.instrument_output_gain != 1.0 || self.instrument_input_gain != 1.0))
+            && (self.instrument_output_gain != 1.0
+                || self.instrument_input_gain != 1.0
+                || self.instrument_bypass_lane.is_some()))
             || self.mutable_instrument
             || self.midi_source_index.is_some()
             || self.has_device_chain()
@@ -329,7 +354,9 @@ impl Track {
     }
 
     pub(crate) fn apply_instrument_input_gain(&self, frames: &mut [Frame]) {
-        if !self.instrument_bypassed && self.instrument_input_gain != 1.0 {
+        if (!self.instrument_bypassed || self.instrument_bypass_lane.is_some())
+            && self.instrument_input_gain != 1.0
+        {
             for frame in frames {
                 frame[0] *= self.instrument_input_gain;
                 frame[1] *= self.instrument_input_gain;
@@ -337,7 +364,7 @@ impl Track {
         }
     }
     pub(crate) fn apply_instrument_output_gain(&self, frames: &mut [Frame]) {
-        if !self.instrument_bypassed {
+        if !self.instrument_bypassed || self.instrument_bypass_lane.is_some() {
             let gain = self.instrument_output_gain;
             if gain != 1.0 {
                 for frame in frames {

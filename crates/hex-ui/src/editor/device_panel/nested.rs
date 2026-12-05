@@ -120,10 +120,18 @@ pub(in crate::editor) fn ancestor_displayed_bypassed(
         let Some(ancestor) = project.device(parent) else {
             return false;
         };
+        let base_bypassed = if view.device_panel.bypass.has_pending(ancestor.id()) {
+            ancestor.bypassed()
+        } else {
+            view.device_panel
+                .playback_values
+                .bypass(ancestor.id())
+                .unwrap_or(ancestor.bypassed())
+        };
         if view
             .device_panel
             .bypass
-            .displayed(ancestor.id(), ancestor.bypassed())
+            .displayed(ancestor.id(), base_bypassed)
         {
             return true;
         }

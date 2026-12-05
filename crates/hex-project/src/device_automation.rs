@@ -304,7 +304,10 @@ impl Device {
         for lane in &self.automation {
             if !lane.touch.is_empty()
                 && state.type_id() == hex_plugin_state::TYPE_ID
-                && !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })
+                && !matches!(
+                    lane.target,
+                    DeviceAutomationTarget::Vst3 { .. } | DeviceAutomationTarget::HostBypass
+                )
             {
                 return Err(Invalid("recorded touch requires a native effect target"));
             }
@@ -329,6 +332,21 @@ impl Device {
             .ok()
             .map(|index| &self.automation[index])
     }
+    pub(crate) fn automation_target_mut(
+        &mut self,
+        target: DeviceAutomationTarget,
+    ) -> Option<&mut DeviceAutomation> {
+        self.automation
+            .binary_search_by_key(&target, |lane| lane.target)
+            .ok()
+            .map(|index| &mut self.automation[index])
+    }
+    /// True when this device has an authored `HostBypass` automation lane
+    /// currently reading its envelope rather than the static `bypassed` toggle.
+    pub fn has_reading_host_bypass_automation(&self) -> bool {
+        self.automation_target(DeviceAutomationTarget::HostBypass)
+            .is_some_and(DeviceAutomation::is_reading)
+    }
 }
 // Project verifies canonical source order and target shape. Session and
 // Engine prove the exact receiver and provider can apply a delivered value.
@@ -337,7 +355,10 @@ fn valid_source_touch(
     device: &Device,
     target: DeviceAutomationTarget,
 ) -> bool {
-    if matches!(target, DeviceAutomationTarget::Vst3 { .. }) {
+    if matches!(
+        target,
+        DeviceAutomationTarget::Vst3 { .. } | DeviceAutomationTarget::HostBypass
+    ) {
         return true;
     }
     if device.state().type_id() == hex_plugin_state::TYPE_ID {
@@ -429,7 +450,10 @@ impl Project {
             for lane in &device.automation {
                 if !lane.touch.is_empty()
                     && device.state().type_id() == hex_plugin_state::TYPE_ID
-                    && !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })
+                    && !matches!(
+                        lane.target,
+                        DeviceAutomationTarget::Vst3 { .. } | DeviceAutomationTarget::HostBypass
+                    )
                 {
                     return Err(Invalid("recorded touch requires a native effect target"));
                 }

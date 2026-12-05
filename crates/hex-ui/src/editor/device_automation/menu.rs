@@ -62,7 +62,7 @@ impl EditorView {
         let target = entry.target;
         let supported = matches!(
             entry.metadata,
-            EntryMetadata::HostGain | EntryMetadata::Provider { .. }
+            EntryMetadata::HostGain | EntryMetadata::HostBypass | EntryMetadata::Provider { .. }
         );
         (supported
             && self.state.as_ref().is_some_and(|state| {
@@ -336,12 +336,10 @@ impl EditorView {
                 for (index, (device, class)) in
                     devices(&state.project, owner).into_iter().enumerate()
                 {
-                    let Ok(metadata) =
-                        hex_engine::native_device_view_for_class(class, device.state())
-                    else {
-                        continue;
-                    };
+                    let metadata =
+                        hex_engine::native_device_view_for_class(class, device.state()).ok();
                     if [
+                        DeviceAutomationTarget::HostBypass,
                         DeviceAutomationTarget::HostInputGain,
                         DeviceAutomationTarget::HostOutputGain,
                     ]
@@ -352,13 +350,19 @@ impl EditorView {
                             device.id(),
                             target,
                         )
-                    }) || metadata.parameters.iter().any(|parameter| {
-                        hex_engine::project_device_automation_target_supported(
-                            &state.project,
-                            device.id(),
-                            DeviceAutomationTarget::Parameter(parameter.descriptor.id),
-                        )
+                    }) || metadata.as_ref().is_some_and(|metadata| {
+                        metadata.parameters.iter().any(|parameter| {
+                            hex_engine::project_device_automation_target_supported(
+                                &state.project,
+                                device.id(),
+                                DeviceAutomationTarget::Parameter(parameter.descriptor.id),
+                            )
+                        })
                     }) {
+                        let name = metadata
+                            .as_ref()
+                            .map(|view| view.name.to_string())
+                            .unwrap_or_else(|| model::device_display_name(class, device));
                         actions.push((
                             "device",
                             Action::Device {
@@ -367,7 +371,7 @@ impl EditorView {
                                 device: device.id(),
                                 class,
                                 provider: device.state().type_id(),
-                                label: format!("{} {}", metadata.name, index + 1).into(),
+                                label: format!("{name} {}", index + 1).into(),
                             },
                         ));
                     }
@@ -393,14 +397,19 @@ impl EditorView {
                 else {
                     return;
                 };
-                let Ok(metadata) = hex_engine::native_device_view_for_class(class, source.state())
-                else {
-                    return;
-                };
-                let mut actions: Vec<_> = metadata
-                    .parameters
-                    .iter()
-                    .filter_map(|parameter| {
+                let metadata = hex_engine::native_device_view_for_class(class, source.state()).ok();
+                let mut actions = Vec::new();
+                if let Some(entry) = Entry::read(
+                    &state.project,
+                    self.project_generation,
+                    owner,
+                    device,
+                    DeviceAutomationTarget::HostBypass,
+                ) {
+                    actions.push(("parameter", Action::Show(Box::new(entry), true)));
+                }
+                if let Some(metadata) = &metadata {
+                    actions.extend(metadata.parameters.iter().filter_map(|parameter| {
                         Entry::read(
                             &state.project,
                             self.project_generation,
@@ -409,8 +418,8 @@ impl EditorView {
                             DeviceAutomationTarget::Parameter(parameter.descriptor.id),
                         )
                         .map(|entry| ("parameter", Action::Show(Box::new(entry), true)))
-                    })
-                    .collect();
+                    }));
+                }
                 actions.extend(
                     [
                         DeviceAutomationTarget::HostInputGain,

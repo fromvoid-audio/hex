@@ -448,3 +448,154 @@ fn visible_lane_window_bounds_scroll_ranges_and_non_finite_inputs() {
     assert_eq!(paint::visible_lane_window(100.0, 0.0, 164.0, 3), 0..2);
     assert_eq!(paint::visible_lane_window(0.0, 500.0, 900.0, 4), 4..4);
 }
+
+#[test]
+fn host_bypass_entry_resolves_for_all_device_classes_including_midi_processors_and_vst3() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "all devices".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi track");
+    };
+    let Created::Device(instrument) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::Instrument,
+                    DeviceTypeId::from_static("hex.instrument.subtractive"),
+                )
+                .unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("instrument");
+    };
+    let Created::Device(midi_proc) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::MidiProcessor,
+                    DeviceTypeId::from_static("hex.midi.pitch"),
+                )
+                .unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("midi processor");
+    };
+    let Created::Device(effect) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                "hex.utility",
+            ))
+            .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("effect");
+    };
+    let vst3_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+        1,
+        vec![],
+    )
+    .unwrap();
+    let Created::Device(vst3_effect) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: vst3_state,
+        }))
+        .unwrap()
+    else {
+        panic!("vst3 effect");
+    };
+    let Created::ReturnTrack(return_track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("return track");
+    };
+    let Created::Device(return_effect) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("return effect");
+    };
+    let Created::Device(main_effect) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("main effect");
+    };
+
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+            device: midi_proc,
+            bypassed: true,
+        }))
+        .unwrap();
+
+    for (owner, device, expected_base, expected_substr) in [
+        (Owner::Track(track), effect, 0.0, "mix"),
+        (Owner::Track(track), vst3_effect, 0.0, "vst3"),
+        (Owner::Track(track), instrument, 0.0, "bypass"),
+        (Owner::Track(track), midi_proc, 1.0, "bypass"),
+        (Owner::Return(return_track), return_effect, 0.0, "bypass"),
+        (Owner::Main, main_effect, 0.0, "bypass"),
+    ] {
+        let entry = Entry::read(
+            editor.project(),
+            1,
+            owner,
+            device,
+            DeviceAutomationTarget::HostBypass,
+        )
+        .expect("HostBypass entry must resolve for every device");
+        assert!(entry.is_discrete());
+        assert_eq!(entry.base, expected_base);
+        assert!(
+            entry.label.contains(expected_substr),
+            "label={}",
+            entry.label
+        );
+        assert_eq!(entry.target.key().to_string(), "host-bypass");
+        assert_eq!(entry.quantize(0.49), Some(0.0));
+        assert_eq!(entry.quantize(0.5), Some(1.0));
+        assert_eq!(entry.quantize(f32::NAN), None);
+        assert_eq!(entry.quantize(1.01), None);
+        assert_eq!(entry.format(0.0), "off");
+        assert_eq!(entry.format(1.0), "on");
+        assert_eq!(entry.normalized(ParameterValue::Bool(false)), Some(0.0));
+        assert_eq!(entry.normalized(ParameterValue::Bool(true)), Some(1.0));
+        assert!(entry.target.current(editor.project(), 1).is_some());
+    }
+}

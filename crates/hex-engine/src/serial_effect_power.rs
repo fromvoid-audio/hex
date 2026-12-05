@@ -3,12 +3,30 @@
 //! Model validation owns identities and membership. A missing active ancestor
 //! still refuses here so a sliced or misordered chain cannot silently lose power.
 use crate::Invalid;
-use hex_project::{Device, DeviceId, MAX_SERIAL_DEVICE_DEPTH};
+use hex_lattice_contract::DeviceAutomationTarget;
+use hex_project::{
+    AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue, BeatTime,
+    Device, DeviceAutomation, DeviceId, MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
+    MAX_SERIAL_DEVICE_DEPTH,
+};
+
+#[derive(Clone, Debug)]
+pub(crate) enum EffectiveBypassAutomation {
+    /// Device uses its own authored `HostBypass` lane (if any) unchanged.
+    Unchanged,
+    /// An ancestor is statically bypassed without a reading `HostBypass` lane,
+    /// so this device is unconditionally bypassed regardless of its own lane.
+    SuppressedByStaticAncestor,
+    /// At least one ancestor has a reading `HostBypass` lane; this lane is the
+    /// exact boolean OR of all active ancestor `HostBypass` lanes and this
+    /// device's own bypass state/lane.
+    Merged(DeviceAutomation),
+}
 
 pub(crate) struct EffectPower<'a> {
     devices: &'a [Device],
     cursor: usize,
-    ancestors: [Option<(DeviceId, bool)>; MAX_SERIAL_DEVICE_DEPTH],
+    ancestors: [Option<(DeviceId, bool, Option<&'a DeviceAutomation>)>; MAX_SERIAL_DEVICE_DEPTH],
     depth: usize,
 }
 impl<'a> EffectPower<'a> {
@@ -28,10 +46,14 @@ impl<'a> EffectPower<'a> {
     /// resets inherited power, just as in the full authored preorder.
     pub(crate) fn after_instrument(
         devices: &'a [Device],
-        instrument: &Device,
+        instrument: &'a Device,
     ) -> Result<Self, Invalid> {
         let mut power = Self::new(devices)?;
-        power.ancestors[0] = Some((instrument.id(), instrument.bypassed()));
+        let inst_lane = instrument
+            .automation_target(DeviceAutomationTarget::HostBypass)
+            .filter(|lane| lane.is_reading());
+        let inst_static = instrument.bypassed() && inst_lane.is_none();
+        power.ancestors[0] = Some((instrument.id(), inst_static, inst_lane));
         power.depth = 1;
         Ok(power)
     }
@@ -39,10 +61,11 @@ impl<'a> EffectPower<'a> {
     pub(crate) fn remaining(&self) -> usize {
         self.devices.len() - self.cursor
     }
-}
-impl<'a> Iterator for EffectPower<'a> {
-    type Item = Result<(&'a Device, bool), Invalid>;
-    fn next(&mut self) -> Option<Self::Item> {
+
+    /// Advance one preorder entry, returning `(device, static_bypassed, effective_bypass_automation)`.
+    pub(crate) fn next_with_automation(
+        &mut self,
+    ) -> Option<Result<(&'a Device, bool, EffectiveBypassAutomation), Invalid>> {
         let device = self.devices.get(self.cursor)?;
         self.cursor += 1;
         let parent = match device.parent() {
@@ -52,12 +75,14 @@ impl<'a> Iterator for EffectPower<'a> {
                     .iter()
                     .enumerate()
                     .find_map(|(index, ancestor)| match ancestor {
-                        Some((id, bypassed)) if *id == parent => Some((index + 1, *bypassed)),
+                        Some((id, static_bypassed, _)) if *id == parent => {
+                            Some((index + 1, *static_bypassed))
+                        }
                         _ => None,
                     })
             }
         };
-        let Some((depth, inherited)) = parent else {
+        let Some((depth, inherited_static)) = parent else {
             self.cursor = self.devices.len();
             return Some(Err(Invalid(
                 "effect parent is outside the active ancestor chain",
@@ -67,10 +92,133 @@ impl<'a> Iterator for EffectPower<'a> {
             self.cursor = self.devices.len();
             return Some(Err(Invalid("effect unit exceeds its depth limit")));
         };
-        let bypassed = inherited || device.bypassed();
-        *slot = Some((device.id(), bypassed));
+        let own_lane = device
+            .automation_target(DeviceAutomationTarget::HostBypass)
+            .filter(|lane| lane.is_reading());
+        let own_static = device.bypassed() && own_lane.is_none();
+        let node_static = inherited_static || own_static;
+        *slot = Some((device.id(), node_static, own_lane));
         self.depth = depth + 1;
-        Some(Ok((device, bypassed)))
+
+        if inherited_static {
+            return Some(Ok((
+                device,
+                true,
+                EffectiveBypassAutomation::SuppressedByStaticAncestor,
+            )));
+        }
+        let mut ancestor_lanes = [None; MAX_SERIAL_DEVICE_DEPTH];
+        let mut ancestor_lane_count = 0usize;
+        for ancestor in &self.ancestors[..depth] {
+            if let Some((_, _, Some(lane))) = ancestor {
+                ancestor_lanes[ancestor_lane_count] = Some(*lane);
+                ancestor_lane_count += 1;
+            }
+        }
+        if ancestor_lane_count == 0 {
+            return Some(Ok((
+                device,
+                device.bypassed(),
+                EffectiveBypassAutomation::Unchanged,
+            )));
+        }
+        if own_static {
+            return Some(Ok((
+                device,
+                true,
+                EffectiveBypassAutomation::SuppressedByStaticAncestor,
+            )));
+        }
+        match merge_host_bypass_lanes(&ancestor_lanes[..ancestor_lane_count], own_lane) {
+            Ok(merged) => Some(Ok((
+                device,
+                device.bypassed(),
+                EffectiveBypassAutomation::Merged(merged),
+            ))),
+            Err(error) => {
+                self.cursor = self.devices.len();
+                Some(Err(error))
+            }
+        }
+    }
+}
+
+fn lane_bypassed_at(lane: &DeviceAutomation, beat: BeatTime) -> bool {
+    lane.value_at(beat).is_some_and(|v| v.get() >= 0.5)
+}
+
+fn collect_lane_beats(lane: &DeviceAutomation, beats: &mut Vec<BeatTime>) {
+    for point in &lane.points {
+        beats.push(point.beat);
+    }
+    for span in &lane.touch {
+        beats.push(span.start);
+        beats.push(span.end);
+        for step in &span.steps {
+            beats.push(step.beat);
+        }
+    }
+}
+
+fn merge_host_bypass_lanes(
+    ancestors: &[Option<&DeviceAutomation>],
+    own: Option<&DeviceAutomation>,
+) -> Result<DeviceAutomation, Invalid> {
+    let mut beats = Vec::new();
+    for lane in ancestors.iter().flatten() {
+        collect_lane_beats(lane, &mut beats);
+    }
+    if let Some(own) = own {
+        collect_lane_beats(own, &mut beats);
+    }
+    beats.sort_unstable();
+    beats.dedup();
+    let mut points: Vec<AutomationPoint> = Vec::new();
+    let on = AutomationValue::new(1.0).map_err(|_| Invalid("invalid bypass automation value"))?;
+    let off = AutomationValue::new(0.0).map_err(|_| Invalid("invalid bypass automation value"))?;
+    let mut prev: Option<bool> = None;
+    for beat in beats {
+        let bypassed = ancestors
+            .iter()
+            .flatten()
+            .any(|lane| lane_bypassed_at(lane, beat))
+            || own.is_some_and(|lane| lane_bypassed_at(lane, beat));
+        if prev == Some(bypassed) {
+            continue;
+        }
+        if points.len() >= MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
+            return Err(Invalid(
+                "merged serial bypass automation point limit reached",
+            ));
+        }
+        points.push(AutomationPoint {
+            beat,
+            value: if bypassed { on } else { off },
+            outgoing: AutomationInterpolation::Step,
+        });
+        prev = Some(bypassed);
+    }
+    if points.is_empty() {
+        points.push(AutomationPoint {
+            beat: BeatTime::ZERO,
+            value: off,
+            outgoing: AutomationInterpolation::Step,
+        });
+    }
+    Ok(DeviceAutomation {
+        read_selection: AutomationReadSelection::Authored,
+        target: DeviceAutomationTarget::HostBypass,
+        vst3_class: None,
+        points,
+        touch: Vec::new(),
+    })
+}
+
+impl<'a> Iterator for EffectPower<'a> {
+    type Item = Result<(&'a Device, bool), Invalid>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_with_automation()
+            .map(|res| res.map(|(device, bypassed, _)| (device, bypassed)))
     }
 }
 

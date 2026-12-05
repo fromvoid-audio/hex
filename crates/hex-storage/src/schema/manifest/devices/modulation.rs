@@ -140,6 +140,11 @@ impl ModulationSer {
                             },
                             DeviceAutomationTarget::HostInputGain => ModTargetDto::InputGain,
                             DeviceAutomationTarget::HostOutputGain => ModTargetDto::OutputGain,
+                            DeviceAutomationTarget::HostBypass => {
+                                return Err(StorageError::Invalid(
+                                    "device bypass cannot be a modulation destination",
+                                ));
+                            }
                             DeviceAutomationTarget::Vst3 { parameter } => {
                                 ModTargetDto::Vst3 { parameter }
                             }
