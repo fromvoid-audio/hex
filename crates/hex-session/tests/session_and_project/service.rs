@@ -1417,10 +1417,17 @@ fn mixed_rate_import_save_reopen_is_exact_and_changed_source_is_atomic() {
     assert!(!saved.state.unsaved);
     let json = fs::read_to_string(&project_path).expect("saved JSON");
     let document: serde_json::Value = serde_json::from_str(&json).expect("project json");
-    // A rate-converted import records sinc v2, which only schema64 carries.
-    assert_eq!(document["version"], hex_storage::SINC_V2_SCHEMA_VERSION);
-    assert_eq!(document["routing"], serde_json::json!([]));
-    assert!(document["import_provenance"].is_null());
+    // A fresh Service project arms auto_first_section (schema 134) and the
+    // rate-converted import records sinc v2 in the manifest capabilities.
+    assert_eq!(
+        document["version"],
+        hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+    );
+    assert_eq!(
+        document["capabilities"],
+        serde_json::json!(["auto_first_section", "sinc_v2"])
+    );
+    assert!(document["project"]["import_provenance"].is_null());
     service
         .submit(Request::Open(project_path.clone()))
         .expect("open");

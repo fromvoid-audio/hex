@@ -595,3 +595,104 @@ fn late_clip_bounce_with_automated_delay_settles_before_onset_without_cold_slew(
         );
     }
 }
+
+#[test]
+fn late_start_nested_latent_group_bounce_primes_compensation_stamps_to_match_frame_zero() {
+    let mut editor = Editor::new(hex_project::Project::new(8_000).unwrap(), 32).unwrap();
+    let start: u64 = 4_000;
+    let Created::Imported {
+        track: child,
+        asset,
+        clip,
+    } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "child".into(),
+            path: "child.wav".into(),
+            sample_rate: 8_000,
+            frames: 256,
+        }))
+        .unwrap()
+    else {
+        panic!("imported child")
+    };
+    editor
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
+            clip,
+            track: child,
+            start,
+        }))
+        .unwrap();
+    let Created::Track(inner) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
+            name: "inner".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("inner group")
+    };
+    let Created::Track(outer) = editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[inner]).unwrap(),
+            name: "outer".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("outer group")
+    };
+    let overdrive =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.overdrive"))
+            .unwrap();
+    for track in [inner, outer] {
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: overdrive.clone(),
+            }))
+            .unwrap();
+    }
+    let pcm_in = vec![[0.35_f32, -0.27_f32]; 256];
+    let media =
+        std::collections::BTreeMap::from([(asset, hex_engine::Audio::new(8_000, pcm_in).unwrap())]);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let latency = revision.arrangement().main_latency_frames() as usize;
+    assert!(latency > 0);
+    assert!(!revision.arrangement_requires_settling_preroll());
+
+    // Reference: uninterrupted playback from frame 0, latency-aligned at `start`.
+    let mut reference = hex_engine::SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    reference
+        .apply(hex_engine::SessionPlaybackCommand::Play)
+        .unwrap();
+    let mut full = vec![[0.0_f32; 2]; start as usize + latency + 128];
+    for chunk in full.chunks_mut(137) {
+        reference.render(chunk).unwrap();
+    }
+    let expected = &full[start as usize + latency..];
+
+    // Late-start bounce preparation at `start` must prime compensation stamps before content
+    // onset so inner group FIR pre-ringing is not dropped before feeding outer overdrive.
+    let control = ExportControl::default();
+    let mut prepared =
+        prepare_bounce_runtime(revision, None, start, 128 + latency as u64, &control, None)
+            .unwrap();
+    let mut discard = vec![[0.0_f32; 2]; latency];
+    prepared.render(&mut discard).unwrap();
+    let mut actual = vec![[0.0_f32; 2]; 128];
+    prepared.render(&mut actual).unwrap();
+    for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (a[0] - e[0]).abs() <= 1e-7 && (a[1] - e[1]).abs() <= 1e-7,
+            "frame {i} diverged: actual={a:?} expected={e:?}"
+        );
+    }
+}

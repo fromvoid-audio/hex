@@ -362,7 +362,7 @@ fn operator_preset_is_one_canonical_edit_with_exact_undo_redo() {
 }
 
 #[test]
-fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_history() {
+fn legacy_sixty_fifth_overlapping_feedback_voice_refuses_canonical_edit_and_history() {
     let mut session = Session::new(48_000, 16, 0).expect("session");
     let (Created::Track(track), mut graph) = session
         .command_prepared_revision(
@@ -405,8 +405,8 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
         ParameterValue::Choice(2),
     )
     .expect("legacy parallel routing");
-    // The historical runtime retains its 16-voice admission policy; new
-    // operator mode uses an independent 64-occurrence/32-sounding-voice policy.
+    // Operator feedback runtime admits up to 64 overlapping voices (#2226)
+    // and refuses the 65th overlapping onset atomically.
     state = hex_engine::patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &state,
@@ -434,20 +434,20 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
         panic!("expected clip")
     };
     graph = next;
-    for index in 0..16 {
+    for index in 0..64 {
         (_, graph) = session
             .command_prepared_revision(
                 Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: hex_project::BeatTime::ZERO,
                     duration: hex_project::BeatTime::from_quarters(2).expect("note duration"),
-                    pitch: 60 + index,
+                    pitch: 24 + index,
                     channel: 0,
                     velocity: 100,
                 }),
                 Some(&graph),
             )
-            .expect("voice fits declared Operator capacity");
+            .expect("voice fits declared Operator 64-voice feedback capacity");
     }
 
     let before_refusal = session.project().snapshot();
@@ -458,21 +458,21 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
                     clip,
                     start: hex_project::BeatTime::ZERO,
                     duration: hex_project::BeatTime::from_quarters(2).expect("note duration"),
-                    pitch: 76,
+                    pitch: 88,
                     channel: 0,
                     velocity: 100,
                 }),
                 Some(&graph),
             )
             .is_err(),
-        "the seventeenth overlapping voice exceeds the declared 16-voice limit"
+        "the sixty-fifth overlapping voice exceeds the declared 64-voice limit"
     );
     assert_eq!(session.project().snapshot(), before_refusal);
 
     let undone = session
         .undo_prepared_revision(Some(&graph))
         .expect("undo after refused edit")
-        .expect("sixteenth note remains in history");
+        .expect("sixty-fourth note remains in history");
     assert_eq!(
         session
             .project()
@@ -484,13 +484,13 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
             .expect("clip")
             .notes()
             .len(),
-        15,
-        "failed seventeenth edit did not enter history"
+        63,
+        "failed sixty-fifth edit did not enter history"
     );
     session
         .redo_prepared_revision(Some(&undone))
         .expect("redo after refusal")
-        .expect("sixteenth note redo");
+        .expect("sixty-fourth note redo");
     assert_eq!(
         session
             .project()
@@ -502,7 +502,7 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
             .expect("clip")
             .notes()
             .len(),
-        16
+        64
     );
 }
 

@@ -189,18 +189,23 @@ pub(super) fn prepare_runtime_with_inputs(
         control,
     } = spec;
     control.check()?;
+    let latency = u64::from(revision.arrangement().main_latency_frames());
     let replay = start != 0
-        && if inputs.foreign.is_some() {
-            revision.arrangement_bounce_requires_preroll()
-        } else {
-            revision.arrangement_export_requires_preroll()
-        };
+        && (latency != 0
+            || if inputs.foreign.is_some() {
+                revision.arrangement_bounce_requires_preroll()
+            } else {
+                revision.arrangement_export_requires_preroll()
+            });
     // Skip dead leading silence before the earliest compiled clip or MIDI
     // event so late-timeline single-clip/track bounces do not render minutes of
     // silence or fail on the preroll ceiling. When automated, modulated, or
     // foreign devices are present, start a short settling window before the
     // earliest content onset so parameter smoothers reach their authored values
     // before audio arrives instead of slewing across the opening transient.
+    // Latency-compensated graphs also need at least `main_latency_frames` of
+    // silent lead-in so transport stamp rings fill before content arrives and
+    // nested group faders do not drop opening linear-phase FIR pre-ringing.
     // Legacy control-sampler exports refuse nonzero Seek and continue replaying
     // from frame 0.
     let sample_rate = revision.arrangement().sample_rate();
@@ -213,11 +218,12 @@ pub(super) fn prepare_runtime_with_inputs(
         } else {
             0
         };
+    let preroll_lead = settling_frames.max(latency);
     let preroll_origin = if replay && !revision.requires_control_sampler_sources() {
         revision
             .arrangement_earliest_content_frame()
             .map_or(0, |earliest| {
-                earliest.min(start).saturating_sub(settling_frames)
+                earliest.min(start).saturating_sub(preroll_lead)
             })
     } else {
         0
