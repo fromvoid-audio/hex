@@ -3,6 +3,7 @@ mod macro_strip;
 mod routes;
 mod slots;
 mod source_controls;
+mod source_controls_extra;
 
 use super::*;
 use routes::append_source_route_rows;
