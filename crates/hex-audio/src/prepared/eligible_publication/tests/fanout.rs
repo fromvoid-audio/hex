@@ -38,7 +38,7 @@ fn actual_native_abc_moves_independent_utility_subsets_and_reclaims_each_origina
     data.owner_mut().unwrap().run(|callback, _| {
         callback.begin_block();
         callback.render(&mut [[0.0; 2]; 8]).unwrap();
-        let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
+        let Some(ActivePublication::Eligible(active)) = callback.custody.active() else {
             panic!("active A")
         };
         let runtime = active.runtime().unwrap();
@@ -67,7 +67,7 @@ fn actual_native_abc_moves_independent_utility_subsets_and_reclaims_each_origina
     let measured = allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
-            let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
+            let Some(ActivePublication::Eligible(active)) = callback.custody.active() else {
                 panic!("active B")
             };
             let runtime = active.runtime().unwrap();
@@ -101,7 +101,7 @@ fn actual_native_abc_moves_independent_utility_subsets_and_reclaims_each_origina
     control.reclaim();
     data.owner_mut().unwrap().run(|callback, _| {
         callback.render(&mut [[0.0; 2]; 4096]).unwrap();
-        let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
+        let Some(ActivePublication::Eligible(active)) = callback.custody.active() else {
             panic!("active B")
         };
         let runtime = active.runtime().unwrap();
@@ -126,7 +126,7 @@ fn actual_native_abc_moves_independent_utility_subsets_and_reclaims_each_origina
     let measured = allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
-            let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref() else {
+            let Some(ActivePublication::Eligible(active)) = callback.custody.active() else {
                 panic!("active C")
             };
             let runtime = active.runtime().unwrap();

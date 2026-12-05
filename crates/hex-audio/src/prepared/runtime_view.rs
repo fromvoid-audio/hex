@@ -3,11 +3,11 @@
 use super::*;
 use hex_engine::{AudioCandidateRuntimeStatus, ClaimedAudioCandidateRuntime};
 pub(super) enum RuntimeRef<'a> {
-    Legacy(&'a Playback),
+    Ordinary(&'a Playback),
     Eligible(&'a ClaimedAudioCandidateRuntime),
 }
 pub(super) enum RuntimeMut<'a> {
-    Legacy(&'a mut Playback),
+    Ordinary(&'a mut Playback),
     Eligible(&'a mut ClaimedAudioCandidateRuntime),
 }
 pub(super) struct ActiveRef<'a> {
@@ -23,10 +23,10 @@ pub(super) struct ActiveMut<'a> {
 impl ActivePublication {
     pub(super) fn current(&self) -> Option<ActiveRef<'_>> {
         match self {
-            Self::Legacy(active) => Some(ActiveRef {
+            Self::Ordinary(active) => Some(ActiveRef {
                 revision: active.revision,
                 control_context_generation: active.control_context_generation,
-                playback: RuntimeRef::Legacy(&active.playback),
+                playback: RuntimeRef::Ordinary(&active.playback),
             }),
             Self::Eligible(active) => {
                 let runtime = active.runtime()?;
@@ -41,10 +41,10 @@ impl ActivePublication {
     }
     pub(super) fn current_mut(&mut self) -> Option<ActiveMut<'_>> {
         match self {
-            Self::Legacy(active) => Some(ActiveMut {
+            Self::Ordinary(active) => Some(ActiveMut {
                 revision: active.revision,
                 control_context_generation: active.control_context_generation,
-                playback: RuntimeMut::Legacy(&mut active.playback),
+                playback: RuntimeMut::Ordinary(&mut active.playback),
             }),
             Self::Eligible(active) => {
                 let revision = active.revision();
@@ -66,7 +66,9 @@ impl RuntimeRef<'_> {
         layout: &crate::sample_recording::Layout,
     ) -> bool {
         match self {
-            Self::Legacy(p) => p.project_sample_sources_supported(&layout.tracks, &layout.returns),
+            Self::Ordinary(p) => {
+                p.project_sample_sources_supported(&layout.tracks, &layout.returns)
+            }
             Self::Eligible(p) => {
                 p.project_sample_sources_supported(&layout.tracks, &layout.returns)
             }
@@ -75,14 +77,14 @@ impl RuntimeRef<'_> {
 
     pub(super) fn project_output_supported(&self, tracks: &[u64]) -> bool {
         match self {
-            Self::Legacy(p) => p.project_output_supported(tracks),
+            Self::Ordinary(p) => p.project_output_supported(tracks),
             Self::Eligible(p) => p.project_output_supported(tracks),
         }
     }
     fn status(&self) -> Option<AudioCandidateRuntimeStatus> {
         match self {
             Self::Eligible(runtime) => runtime.status(),
-            Self::Legacy(p) => Some(AudioCandidateRuntimeStatus {
+            Self::Ordinary(p) => Some(AudioCandidateRuntimeStatus {
                 position: p.position(),
                 performance_frame: p.performance_frame(),
                 playing: p.playing(),
@@ -106,7 +108,7 @@ impl RuntimeRef<'_> {
         Option<hex_engine::session_playback::ArrangementLoopState>,
     )> {
         match self {
-            Self::Legacy(playback) => Some((
+            Self::Ordinary(playback) => Some((
                 playback.position(),
                 playback.performance_frame(),
                 playback.playing(),
@@ -124,7 +126,7 @@ impl RuntimeRef<'_> {
     }
     pub(super) fn sample_rate(&self) -> u32 {
         match self {
-            Self::Legacy(p) => p.sample_rate(),
+            Self::Ordinary(p) => p.sample_rate(),
             Self::Eligible(p) => p.sample_rate().unwrap_or(0),
         }
     }
@@ -145,7 +147,7 @@ impl RuntimeRef<'_> {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn device_insert_held(&self) -> bool {
         match self {
-            Self::Legacy(playback) => playback.device_insert_held(),
+            Self::Ordinary(playback) => playback.device_insert_held(),
             Self::Eligible(runtime) => runtime.device_insert_held(),
         }
     }
@@ -181,7 +183,7 @@ impl RuntimeRef<'_> {
     }
     pub(super) fn session_clock_anchor(&self) -> Option<hex_engine::SessionClockAnchor> {
         match self {
-            Self::Legacy(p) => p.session_clock_anchor(),
+            Self::Ordinary(p) => p.session_clock_anchor(),
             Self::Eligible(p) => p.session_clock_anchor(),
         }
     }
@@ -190,7 +192,7 @@ impl RuntimeRef<'_> {
         index: usize,
     ) -> Option<hex_engine::SessionRouteStatus> {
         match self {
-            Self::Legacy(p) => p.session_route_status(index),
+            Self::Ordinary(p) => p.session_route_status(index),
             Self::Eligible(p) => p.session_route_status(index),
         }
     }
@@ -199,7 +201,7 @@ impl RuntimeRef<'_> {
         take_id: u64,
     ) -> Result<Option<hex_engine::midi_capture::MidiCaptureRender<'_>>, Invalid> {
         match self {
-            Self::Legacy(p) => p.midi_capture_render(take_id),
+            Self::Ordinary(p) => p.midi_capture_render(take_id),
             Self::Eligible(p) => p.midi_capture_render(take_id),
         }
     }
@@ -208,7 +210,7 @@ impl RuntimeRef<'_> {
         take_id: u64,
     ) -> Option<hex_engine::midi_capture::MidiCaptureFault> {
         match self {
-            Self::Legacy(p) => p.midi_capture_finish_fault(take_id),
+            Self::Ordinary(p) => p.midi_capture_finish_fault(take_id),
             Self::Eligible(p) => p.midi_capture_finish_fault(take_id),
         }
     }
@@ -217,7 +219,7 @@ impl RuntimeRef<'_> {
         take_id: u64,
     ) -> Option<hex_engine::midi_capture::MidiCaptureFault> {
         match self {
-            Self::Legacy(p) => p.midi_capture_fault(take_id),
+            Self::Ordinary(p) => p.midi_capture_fault(take_id),
             Self::Eligible(p) => p.midi_capture_fault(take_id),
         }
     }
@@ -226,13 +228,13 @@ impl RuntimeRef<'_> {
         target: hex_engine::NativeParameterInputTarget,
     ) -> bool {
         match self {
-            Self::Legacy(p) => p.supports_native_parameter_input(target),
+            Self::Ordinary(p) => p.supports_native_parameter_input(target),
             Self::Eligible(p) => p.supports_native_parameter_input(target),
         }
     }
     pub(super) fn gain_recording_track(&self) -> Option<u64> {
         match self {
-            Self::Legacy(p) => p
+            Self::Ordinary(p) => p
                 .prepared_revision()?
                 .gain_recording_track()
                 .map(|t| t.value()),
@@ -241,7 +243,7 @@ impl RuntimeRef<'_> {
     }
     pub(super) fn gain_recording_clock(&self, track: u64) -> Option<(u64, u64, u64)> {
         match self {
-            Self::Legacy(p) => p.gain_recording_clock(track),
+            Self::Ordinary(p) => p.gain_recording_clock(track),
             Self::Eligible(p) => p.gain_recording_clock(track),
         }
     }
@@ -251,7 +253,7 @@ impl RuntimeRef<'_> {
         control: hex_engine::MixerRecordingControl,
     ) -> Option<(u64, u64, u64)> {
         match self {
-            Self::Legacy(p) => p.mixer_recording_clock(track, control),
+            Self::Ordinary(p) => p.mixer_recording_clock(track, control),
             Self::Eligible(p) => p.mixer_recording_clock(track, control),
         }
     }
@@ -259,7 +261,7 @@ impl RuntimeRef<'_> {
 impl RuntimeMut<'_> {
     fn read(&self) -> RuntimeRef<'_> {
         match self {
-            Self::Legacy(p) => RuntimeRef::Legacy(p),
+            Self::Ordinary(p) => RuntimeRef::Ordinary(p),
             Self::Eligible(p) => RuntimeRef::Eligible(p),
         }
     }
@@ -274,7 +276,7 @@ impl RuntimeMut<'_> {
         operation: hex_lattice::NativeTransientOperation,
     ) -> Result<(), Invalid> {
         match self {
-            Self::Legacy(p) => p.set_native_parameter_input(operation),
+            Self::Ordinary(p) => p.set_native_parameter_input(operation),
             Self::Eligible(p) => p.set_native_parameter_input(operation),
         }
     }
@@ -284,19 +286,19 @@ impl RuntimeMut<'_> {
         operation: hex_lattice::NativeTransientOperation,
     ) -> Result<(), Invalid> {
         match self {
-            Self::Legacy(p) => p.set_native_parameter_input_for_target(target, operation),
+            Self::Ordinary(p) => p.set_native_parameter_input_for_target(target, operation),
             Self::Eligible(p) => p.set_native_parameter_input_for_target(target, operation),
         }
     }
     pub(super) fn invalidate_native_parameter_input(&mut self) {
         match self {
-            Self::Legacy(p) => p.invalidate_native_parameter_input(),
+            Self::Ordinary(p) => p.invalidate_native_parameter_input(),
             Self::Eligible(p) => p.invalidate_native_parameter_input(),
         }
     }
     pub(super) fn finish_native_parameter_input(&mut self) {
         match self {
-            Self::Legacy(p) => p.finish_native_parameter_input(),
+            Self::Ordinary(p) => p.finish_native_parameter_input(),
             Self::Eligible(p) => p.finish_native_parameter_input(),
         }
     }
@@ -304,7 +306,7 @@ impl RuntimeMut<'_> {
         &mut self,
     ) -> Option<hex_engine::NativeParameterApplication> {
         match self {
-            Self::Legacy(p) => p.take_native_parameter_application(),
+            Self::Ordinary(p) => p.take_native_parameter_application(),
             Self::Eligible(p) => p.take_native_parameter_application(),
         }
     }
@@ -321,7 +323,7 @@ impl RuntimeMut<'_> {
         route: hex_engine::midi_capture::MidiCaptureRoute,
     ) -> hex_engine::midi_capture::MidiCaptureClock {
         match self {
-            Self::Legacy(p) => p.midi_capture_clock(route),
+            Self::Ordinary(p) => p.midi_capture_clock(route),
             Self::Eligible(p) => p.midi_capture_clock(route),
         }
     }
@@ -331,7 +333,7 @@ impl RuntimeMut<'_> {
         clock: &hex_live_input::KeyboardActivationClock,
     ) -> Result<hex_engine::midi_capture::MidiCaptureClock, Invalid> {
         match self {
-            Self::Legacy(p) => p.arm_midi_capture(binding, clock),
+            Self::Ordinary(p) => p.arm_midi_capture(binding, clock),
             Self::Eligible(p) => p.arm_midi_capture(binding, clock),
         }
     }
@@ -340,7 +342,7 @@ impl RuntimeMut<'_> {
         take_id: u64,
     ) -> Result<hex_engine::midi_capture::MidiCaptureClock, Invalid> {
         match self {
-            Self::Legacy(p) => p.finish_midi_capture(take_id),
+            Self::Ordinary(p) => p.finish_midi_capture(take_id),
             Self::Eligible(p) => p.finish_midi_capture(take_id),
         }
     }
@@ -349,7 +351,7 @@ impl RuntimeMut<'_> {
         visit: impl FnMut(hex_engine::AppliedSessionRouteTransition),
     ) -> bool {
         match self {
-            Self::Legacy(p) => p.drain_applied_session_route_transitions(visit),
+            Self::Ordinary(p) => p.drain_applied_session_route_transitions(visit),
             Self::Eligible(p) => p.drain_applied_session_route_transitions(visit),
         }
     }
@@ -374,7 +376,7 @@ impl RuntimeMut<'_> {
         action: PlaybackAction,
     ) -> Result<(), hex_engine::PlaybackActionError> {
         match self {
-            Self::Legacy(p) => p.try_apply_action(action),
+            Self::Ordinary(p) => p.try_apply_action(action),
             Self::Eligible(p) => p.apply_action(action),
         }
     }
@@ -384,19 +386,19 @@ impl RuntimeMut<'_> {
         action: PlaybackAction,
     ) -> Result<(), hex_engine::PlaybackActionError> {
         match self {
-            Self::Legacy(p) => p.try_apply_declicked_action(action),
+            Self::Ordinary(p) => p.try_apply_declicked_action(action),
             Self::Eligible(p) => p.apply_declicked_action(action),
         }
     }
     pub(super) fn finish_transport_fade(&mut self) {
         match self {
-            Self::Legacy(p) => p.finish_transport_fade(),
+            Self::Ordinary(p) => p.finish_transport_fade(),
             Self::Eligible(p) => p.finish_transport_fade(),
         }
     }
     pub(super) fn pending_transport_fade(&self) -> Option<PlaybackAction> {
         match self {
-            Self::Legacy(p) => p.pending_transport_fade(),
+            Self::Ordinary(p) => p.pending_transport_fade(),
             Self::Eligible(p) => p.pending_transport_fade(),
         }
     }
@@ -404,7 +406,7 @@ impl RuntimeMut<'_> {
         &mut self,
     ) -> Option<hex_engine::PlaybackActionRejection> {
         match self {
-            Self::Legacy(p) => p.take_transport_fade_failure(),
+            Self::Ordinary(p) => p.take_transport_fade_failure(),
             Self::Eligible(p) => p.take_transport_fade_failure(),
         }
     }
@@ -413,7 +415,7 @@ impl RuntimeMut<'_> {
         clock: &hex_live_input::KeyboardActivationClock,
     ) -> Result<(), hex_engine::PlaybackActionError> {
         match self {
-            Self::Legacy(p) => {
+            Self::Ordinary(p) => {
                 p.apply_priority_stop(clock);
                 Ok(())
             }
@@ -425,7 +427,7 @@ impl RuntimeMut<'_> {
         command: PlaybackCommand,
     ) -> Result<(), hex_engine::PlaybackActionError> {
         match self {
-            Self::Legacy(p) => {
+            Self::Ordinary(p) => {
                 p.apply(command);
                 Ok(())
             }
@@ -441,13 +443,13 @@ impl RuntimeMut<'_> {
         wave: Option<&mut dyn hex_engine::WaveExecutor>,
     ) -> Result<(), Invalid> {
         match (self, foreign) {
-            (Self::Legacy(p), Some(foreign)) => p.render_with_foreign_processors_and_wave(
+            (Self::Ordinary(p), Some(foreign)) => p.render_with_foreign_processors_and_wave(
                 output, None, observer, project, foreign, wave,
             ),
             (Self::Eligible(p), Some(foreign)) => p.render_with_foreign_processors_and_wave(
                 output, None, observer, project, foreign, wave,
             ),
-            (Self::Legacy(p), None) => {
+            (Self::Ordinary(p), None) => {
                 p.render_with_signal_observers_and_wave(output, observer, project, wave)
             }
             (Self::Eligible(p), None) => {
@@ -470,7 +472,7 @@ impl RuntimeMut<'_> {
         let mut refuse = hex_lattice::foreign::RefuseForeign;
         let foreign = foreign.unwrap_or(&mut refuse);
         match self {
-            Self::Legacy(p) => p.render_with_live_track_audio(
+            Self::Ordinary(p) => p.render_with_live_track_audio(
                 output, track, input, None, observer, project, foreign,
             ),
             Self::Eligible(p) => p.render_with_live_track_audio(
@@ -483,7 +485,7 @@ impl RuntimeMut<'_> {
     /// (`ActivePublication::current_mut` validates `Current` on entry).
     pub(super) fn clear_gain_recording_override(&mut self) -> bool {
         match self {
-            Self::Legacy(p) => {
+            Self::Ordinary(p) => {
                 p.clear_gain_recording_override();
                 true
             }
@@ -496,7 +498,7 @@ impl RuntimeMut<'_> {
         gain: f32,
     ) -> Result<(), Invalid> {
         match self {
-            Self::Legacy(p) => p.set_gain_recording_override(track, gain),
+            Self::Ordinary(p) => p.set_gain_recording_override(track, gain),
             Self::Eligible(p) => p.set_gain_recording_override(track, gain),
         }
     }
@@ -508,11 +510,11 @@ impl RuntimeMut<'_> {
     ) -> Result<(), Invalid> {
         match input {
             Some((track, control, value)) => match self {
-                Self::Legacy(p) => p.set_mixer_recording_override(track, control, value),
+                Self::Ordinary(p) => p.set_mixer_recording_override(track, control, value),
                 Self::Eligible(p) => p.set_mixer_recording_override(track, control, value),
             },
             None => match self {
-                Self::Legacy(p) => {
+                Self::Ordinary(p) => {
                     p.release_gain_recording_override();
                     Ok(())
                 }
@@ -532,7 +534,7 @@ impl RuntimeMut<'_> {
         match input {
             Some((track, gain)) => self.set_gain_recording_override(track, gain),
             None => match self {
-                Self::Legacy(p) => {
+                Self::Ordinary(p) => {
                     p.release_gain_recording_override();
                     Ok(())
                 }
@@ -549,13 +551,13 @@ impl RuntimeMut<'_> {
         selection: Option<hex_engine::ProcessorAuditionSelection>,
     ) -> bool {
         match self {
-            Self::Legacy(p) => p.select_processor_audition(identity, selection),
+            Self::Ordinary(p) => p.select_processor_audition(identity, selection),
             Self::Eligible(p) => p.select_processor_audition(identity, selection),
         }
     }
     pub(super) fn cancel_processor_audition(&mut self, identity: PostNodeIdentity) -> bool {
         match self {
-            Self::Legacy(p) => p.cancel_processor_audition(identity),
+            Self::Ordinary(p) => p.cancel_processor_audition(identity),
             Self::Eligible(p) => p.cancel_processor_audition(identity),
         }
     }
@@ -565,7 +567,7 @@ impl RuntimeMut<'_> {
         selection: hex_engine::ProcessorAuditionSelection,
     ) -> bool {
         match self {
-            Self::Legacy(p) => p.processor_audition_is_active(identity, selection),
+            Self::Ordinary(p) => p.processor_audition_is_active(identity, selection),
             Self::Eligible(p) => p.processor_audition_is_active(identity, selection),
         }
     }
@@ -574,7 +576,7 @@ impl RuntimeMut<'_> {
     /// (`ActivePublication::current_mut` validates `Current` on entry).
     pub(super) fn cancel_all_processor_auditions(&mut self) -> bool {
         match self {
-            Self::Legacy(p) => {
+            Self::Ordinary(p) => {
                 p.cancel_all_processor_auditions();
                 true
             }

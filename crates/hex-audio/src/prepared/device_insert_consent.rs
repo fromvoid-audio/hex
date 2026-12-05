@@ -288,27 +288,22 @@ pub(super) struct ColdDeviceFade {
 
 impl Callback {
     pub(super) fn prewarm_cold_device_fade(&mut self, frames: usize) {
-        let Some(cold) = self.custody.cold_device_fade.take() else {
+        let Some(cold) = self.custody.take_cold_device_fade() else {
             return;
         };
         if frames == 0
-            || self.custody.transport_fade.is_some()
-            || self.plugins.output_transport.is_some()
-            || self.custody.stream_pending_play.is_some()
+            || self.custody.transport_fade().is_some()
+            || self.plugins.output_transport().is_some()
+            || self.custody.stream_pending_play().is_some()
             || self.stream_action_pending()
             || self.native_effects_revoked()
         {
             return;
         }
-        let Some(receipt) = self
-            .custody
-            .deferred
-            .as_ref()
-            .and_then(|deferred| match deferred {
-                DeferredPublication::Eligible(next) => next.device_insert(),
-                DeferredPublication::Legacy(next) => next.fresh_runtime_cancellation.as_ref(),
-            })
-        else {
+        let Some(receipt) = self.custody.deferred().and_then(|deferred| match deferred {
+            DeferredPublication::Eligible(next) => next.device_insert(),
+            DeferredPublication::Ordinary(next) => next.fresh_runtime_cancellation.as_ref(),
+        }) else {
             return;
         };
         let Some(basis) = receipt.0.device_insert_basis() else {
@@ -321,27 +316,22 @@ impl Callback {
         {
             return;
         }
-        let current = if let Some(graph) = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
-        {
-            basis.cut_is_current(&self.transport.status, Some(graph))
-        } else {
-            self.custody
-                .active
-                .as_ref()
-                .and_then(ActivePublication::current)
-                .is_some_and(|active| {
-                    basis.verified_cut_is_current(
-                        &self.transport.status,
-                        active.revision,
-                        active.playback.session_route_state_generation(),
-                        basis.fence.route_state_generation,
-                    )
-                })
-        };
+        let current =
+            if let Some(graph) = self.custody.active().and_then(ActivePublication::ordinary) {
+                basis.cut_is_current(self.transport.status(), Some(graph))
+            } else {
+                self.custody
+                    .active()
+                    .and_then(ActivePublication::current)
+                    .is_some_and(|active| {
+                        basis.verified_cut_is_current(
+                            self.transport.status(),
+                            active.revision,
+                            active.playback.session_route_state_generation(),
+                            basis.fence.route_state_generation,
+                        )
+                    })
+            };
         if current {
             self.prewarm_outgoing_fade_for_render(frames, cold);
         }
@@ -352,24 +342,18 @@ impl Callback {
             return;
         };
         if !current.complete() {
-            current.release(&mut self.custody.domain_pages);
+            current.release(self.custody.domain_pages_mut());
             return;
         }
         // Keep the exact current PCM pinned through render. The outgoing
         // preflight only looks ahead; admission still happens at begin_block.
-        self.custody.current_quantum_pins = Some(current);
-        if let Some(mut active) = self
-            .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::stream_view)
-            && let Ok(Some(complete)) = active.reserve_outgoing_fade(
-                &mut self.custody.domain_pages,
-                cold.frames,
-                cold.revision,
-            )
+        self.custody.set_current_quantum_pins(Some(current));
+        let (active_slot, domain_pages) = self.custody.active_and_domain_pages_mut();
+        if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view)
+            && let Ok(Some(complete)) =
+                active.reserve_outgoing_fade(domain_pages, cold.frames, cold.revision)
         {
-            complete.release(&mut self.custody.domain_pages);
+            complete.release(domain_pages);
         }
     }
 
@@ -378,26 +362,26 @@ impl Callback {
         // Stop and retirement backpressure can invalidate a file-backed local
         // fade before the candidate can be returned. Restore the exact stage
         // now and leave retirement in the ordinary queue's custody.
-        if let Some(DeferredPublication::Legacy(mut next)) =
-            self.custody.deferred.take_if(|deferred| {
+        if let Some(DeferredPublication::Ordinary(mut next)) =
+            self.custody.deferred_slot_mut().take_if(|deferred| {
                 matches!(
                     deferred,
-                    DeferredPublication::Legacy(next)
+                    DeferredPublication::Ordinary(next)
                         if next.streams.is_some() && next.playback.native_removal_started()
                 )
             })
         {
             if let Some(streams) = next.streams.as_mut() {
-                streams.cancel_install(&mut self.custody.domain_pages);
+                streams.cancel_install(self.custody.domain_pages_mut());
             }
             self.restore_refused_native_removal(&mut next);
             if let Some(receipt) = next.fresh_runtime_cancellation.as_ref() {
                 receipt.returned(Some(PlaybackHandoffRejection::RuntimeFenceChanged));
             }
-            self.set_deferred_legacy(next);
+            self.set_deferred_ordinary(next);
         }
         let release_receipt = self
-            .deferred_legacy()
+            .deferred_ordinary()
             .and_then(|next| {
                 let basis = next.approved_device_insert()?;
                 (self.recording_source() == Some(basis.predecessor)).then_some(())?;
@@ -407,14 +391,13 @@ impl Callback {
         if release_receipt
             && let Some(active) = self
                 .custody
-                .active
-                .as_mut()
-                .and_then(ActivePublication::legacy_mut)
+                .active_mut()
+                .and_then(ActivePublication::ordinary_mut)
             && active.playback.device_insert_cut_pending()
         {
             active.playback.release_device_insert_cut();
             if let Some(receipt) = self
-                .deferred_legacy()
+                .deferred_ordinary()
                 .and_then(|next| next.fresh_runtime_cancellation.as_ref())
             {
                 receipt.returned(Some(PlaybackHandoffRejection::RuntimeFenceChanged));
@@ -423,18 +406,15 @@ impl Callback {
     }
 
     pub(super) fn release_device_insert_fade_pins(&mut self) {
-        if let Some(pins) = self.custody.device_insert_fade_pins.take() {
-            pins.release(&mut self.custody.domain_pages);
-        }
+        self.custody.release_device_insert_fade_pins();
     }
 
     pub(super) fn device_insert_uses_streams(&self, next: &Publication) -> bool {
         next.playback.contains_streamed_sources()
             || self
                 .custody
-                .active
-                .as_ref()
-                .and_then(ActivePublication::legacy)
+                .active()
+                .and_then(ActivePublication::ordinary)
                 .is_some_and(|active| active.playback.contains_streamed_sources())
     }
 
@@ -444,20 +424,18 @@ impl Callback {
         fade_remaining: u32,
     ) -> Result<bool, PlaybackHandoffRejection> {
         let unavailable = PlaybackHandoffRejection::StreamedPagesNotReady;
-        let old = self
-            .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+        let (active_slot, domain_pages, _, stream_prefix) = self.custody.stream_render_parts_mut();
+        let old = active_slot
+            .and_then(ActivePublication::ordinary_mut)
             .ok_or(unavailable)?;
         let context = old.source_context.ok_or(unavailable)?;
         let streams = next.streams.as_mut().ok_or(unavailable)?;
         let window = streams.prepare_install(
             &mut next.playback,
             Some((&mut old.playback, context, old.revision)),
-            &mut self.custody.domain_pages,
+            domain_pages,
             false,
-            self.custody.stream_prefix,
+            stream_prefix,
             256,
             false,
             false,
@@ -491,19 +469,15 @@ impl Callback {
             .approved_device_insert()
             .and_then(|basis| basis.approved)
             .ok_or(stale)?;
-        let active = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy);
+        let active = self.custody.active().and_then(ActivePublication::ordinary);
         if next
             .approved_device_insert()
-            .is_none_or(|basis| !basis.cut_is_current(&self.transport.status, active))
+            .is_none_or(|basis| !basis.cut_is_current(self.transport.status(), active))
             || self.recording_source() != Some(consent.predecessor)
-            || self.custody.transport_fade.is_some()
-            || self.custody.stream_pending_play.is_some()
+            || self.custody.transport_fade().is_some()
+            || self.custody.stream_pending_play().is_some()
             || self.stream_action_pending()
-            || self.plugins.output_transport.is_some()
+            || self.plugins.output_transport().is_some()
             || self.native_effects_revoked()
         {
             return Err(stale);
@@ -537,9 +511,9 @@ impl Callback {
                     return Err(PlaybackHandoffRejection::StreamedPagesNotReady);
                 }
             } else if streamed
-                && (self.transport.status.stream_buffering.load(Acquire)
-                    || self.transport.status.stream_source_changed.load(Acquire)
-                    || self.transport.status.stream_read_failed.load(Acquire))
+                && (self.transport.status().stream_buffering.load(Acquire)
+                    || self.transport.status().stream_source_changed.load(Acquire)
+                    || self.transport.status().stream_read_failed.load(Acquire))
             {
                 return Err(PlaybackHandoffRejection::StreamedPagesNotReady);
             }
@@ -547,28 +521,23 @@ impl Callback {
         }
         if streamed {
             let fade = active.playback.device_insert_fade_frames();
-            let pins = self
-                .custody
-                .active
-                .as_mut()
+            let (active_slot, domain_pages, cold_device_fade, device_insert_fade_pins, _) =
+                self.custody.device_insert_parts_mut();
+            let pins = active_slot
                 .and_then(ActivePublication::stream_view)
                 .ok_or(PlaybackHandoffRejection::StreamedPagesNotReady)?
-                .reserve_outgoing_fade(
-                    &mut self.custody.domain_pages,
-                    fade as usize,
-                    next.revision,
-                )?;
+                .reserve_outgoing_fade(domain_pages, fade as usize, next.revision)?;
             let Some(pins) = pins else {
                 if let Some(streams) = next.streams.as_mut() {
-                    streams.cancel_install(&mut self.custody.domain_pages);
+                    streams.cancel_install(domain_pages);
                 }
-                self.custody.cold_device_fade = Some(ColdDeviceFade {
+                *cold_device_fade = Some(ColdDeviceFade {
                     revision: next.revision,
                     frames: fade as usize,
                 });
                 return Ok(false);
             };
-            self.custody.device_insert_fade_pins = Some(pins);
+            *device_insert_fade_pins = Some(pins);
             if !self.protect_device_insert_resume_window(next, fade)? {
                 self.release_device_insert_fade_pins();
                 return Ok(false);
@@ -581,22 +550,17 @@ impl Callback {
         {
             return Err(PlaybackHandoffRejection::FreshRuntimeCancelled);
         }
-        let active = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy);
+        let active = self.custody.active().and_then(ActivePublication::ordinary);
         if next
             .approved_device_insert()
-            .is_none_or(|basis| !basis.cut_is_current(&self.transport.status, active))
+            .is_none_or(|basis| !basis.cut_is_current(self.transport.status(), active))
         {
             return Err(stale);
         }
         let active = self
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .ok_or(stale)?;
         if !active.playback.begin_device_insert_cut() {
             return Err(stale);
@@ -606,13 +570,12 @@ impl Callback {
 
     pub(super) fn release_refused_device_insert_cut(&mut self, publication: &Publication) {
         if let Some(basis) = publication.approved_device_insert()
-            && !self.transport.status.closing.load(Acquire)
+            && !self.transport.status().closing.load(Acquire)
             && self.recording_source() == Some(basis.predecessor)
             && let Some(active) = self
                 .custody
-                .active
-                .as_mut()
-                .and_then(ActivePublication::legacy_mut)
+                .active_mut()
+                .and_then(ActivePublication::ordinary_mut)
         {
             active.playback.release_device_insert_cut();
         }

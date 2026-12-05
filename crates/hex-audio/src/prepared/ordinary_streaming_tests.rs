@@ -351,23 +351,25 @@ fn priority_stop_clears_pending_and_queued_session_launches_before_later_play() 
 fn retired_session_audio_pcm_stays_owned_until_control_reclaims_publication() {
     let (mut control, mut callback) = channel(48_000).unwrap();
     let (playback, weak_revision, _, _) = session_audio_graph();
-    callback.custody.held_retirement = Some(ReturnedPublication::Legacy(Publication {
-        pcm_frames: 0,
-        forwarded_pcm: false,
-        revision: 1,
-        control_context_generation: 0,
-        explicit_control_context: false,
-        source_context: None,
-        policy: PublicationPolicy::InheritRuntime,
-        fresh_runtime_cancellation: None,
-        scheduled_cut_frame: None,
-        streams: None,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        native_references: None,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        native_continuation: None,
-        playback: Box::new(playback),
-    }));
+    callback
+        .custody
+        .set_held_retirement(Some(ReturnedPublication::Ordinary(Publication {
+            pcm_frames: 0,
+            forwarded_pcm: false,
+            revision: 1,
+            control_context_generation: 0,
+            explicit_control_context: false,
+            source_context: None,
+            policy: PublicationPolicy::InheritRuntime,
+            fresh_runtime_cancellation: None,
+            scheduled_cut_frame: None,
+            streams: None,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            native_references: None,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            native_continuation: None,
+            playback: Box::new(playback),
+        })));
     assert!(weak_revision.upgrade().is_some());
     callback.begin_block();
     assert!(weak_revision.upgrade().is_some());
@@ -416,7 +418,7 @@ fn reset_publication_drops_same_id_session_owner_after_stop_and_reclaim() {
     );
     callback.test_hooks.test_transient_handoff_refusals = 1;
     callback.begin_block();
-    assert!(callback.custody.deferred.is_some());
+    assert!(callback.custody.deferred().is_some());
     assert!(old_weak.upgrade().is_some());
     assert_eq!(
         old_routes[0].owner,
@@ -426,7 +428,7 @@ fn reset_publication_drops_same_id_session_owner_after_stop_and_reclaim() {
     );
     control.stop();
     callback.begin_block();
-    assert!(callback.custody.deferred.is_none());
+    assert!(callback.custody.deferred().is_none());
     assert!(!control.status.playing.load(Acquire));
     assert_eq!(control.status.performance_frame.load(Acquire), 0);
     let mut new_routes = [SessionRouteEntry::default(); 1];
@@ -474,8 +476,8 @@ fn fresh_runtime_waits_for_retirement_space_without_delaying_stop() {
         assert!(
             callback
                 .custody
-                .retired
-                .push(ReturnedPublication::Legacy(Publication {
+                .retired_mut()
+                .push(ReturnedPublication::Ordinary(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,
                     revision,
@@ -558,8 +560,8 @@ fn held_retirement_does_not_block_stop_or_drop_ownership() {
         assert!(
             callback
                 .custody
-                .retired
-                .push(ReturnedPublication::Legacy(Publication {
+                .retired_mut()
+                .push(ReturnedPublication::Ordinary(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,
                     revision,
@@ -581,23 +583,25 @@ fn held_retirement_does_not_block_stop_or_drop_ownership() {
         retired_weak.push(weak);
     }
     let (held, held_weak) = graph();
-    callback.custody.held_retirement = Some(ReturnedPublication::Legacy(Publication {
-        pcm_frames: 0,
-        forwarded_pcm: false,
-        revision: 4,
-        control_context_generation: 0,
-        explicit_control_context: false,
-        source_context: None,
-        policy: PublicationPolicy::InheritRuntime,
-        fresh_runtime_cancellation: None,
-        scheduled_cut_frame: None,
-        streams: None,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        native_references: None,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        native_continuation: None,
-        playback: Box::new(held),
-    }));
+    callback
+        .custody
+        .set_held_retirement(Some(ReturnedPublication::Ordinary(Publication {
+            pcm_frames: 0,
+            forwarded_pcm: false,
+            revision: 4,
+            control_context_generation: 0,
+            explicit_control_context: false,
+            source_context: None,
+            policy: PublicationPolicy::InheritRuntime,
+            fresh_runtime_cancellation: None,
+            scheduled_cut_frame: None,
+            streams: None,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            native_references: None,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            native_continuation: None,
+            playback: Box::new(held),
+        })));
     let mut last_ticket = 0;
     for _ in 0..COMMANDS {
         last_ticket = control.command_with_ticket(PlaybackCommand::Play).unwrap();
@@ -606,7 +610,7 @@ fn held_retirement_does_not_block_stop_or_drop_ownership() {
     callback.begin_block();
     assert!(!control.status.playing.load(Acquire));
     assert_eq!(control.status.consumed_command.load(Acquire), last_ticket);
-    assert!(callback.custody.held_retirement.is_some());
+    assert!(callback.custody.held_retirement().is_some());
     assert!(held_weak.upgrade().is_some());
     assert!(retired_weak.iter().all(|weak| weak.upgrade().is_some()));
     let mut output = [[9.0; 2]; 8];
@@ -662,7 +666,7 @@ fn transient_handoff_keeps_candidate_gated_retries_and_old_graph_renders() {
             ),
         }
     );
-    assert!(callback.custody.deferred.is_some());
+    assert!(callback.custody.deferred().is_some());
     assert_eq!(
         control.publish(graph().0).unwrap_err().reason,
         "playback publication already pending"
@@ -672,7 +676,7 @@ fn transient_handoff_keeps_candidate_gated_retries_and_old_graph_renders() {
 
     control.stop();
     callback.begin_block();
-    assert!(callback.custody.deferred.is_some());
+    assert!(callback.custody.deferred().is_some());
     assert_eq!(control.status.applied_revision.load(Acquire), 1);
     assert!(!control.status.playing.load(Acquire));
     callback.render(&mut output).unwrap();
@@ -680,7 +684,7 @@ fn transient_handoff_keeps_candidate_gated_retries_and_old_graph_renders() {
 
     callback.begin_block();
     assert_eq!(control.status.applied_revision.load(Acquire), 2);
-    assert!(callback.custody.deferred.is_none());
+    assert!(callback.custody.deferred().is_none());
     assert!(!control.status.playing.load(Acquire));
     assert_eq!(control.reclaim(), 1);
     control.request_shutdown();
@@ -741,7 +745,7 @@ fn shutdown_returns_active_deferred_and_queued_graphs_for_control_drops() {
     callback.test_hooks.test_transient_handoff_refusals = 1;
     callback.begin_block();
     assert_eq!(
-        callback.deferred_legacy().map(|value| value.revision),
+        callback.deferred_ordinary().map(|value| value.revision),
         Some(2)
     );
 
@@ -750,7 +754,7 @@ fn shutdown_returns_active_deferred_and_queued_graphs_for_control_drops() {
     assert!(
         control
             .publications
-            .push(QueuedPublication::Legacy(Publication {
+            .push(QueuedPublication::Ordinary(Publication {
                 pcm_frames: 0,
                 forwarded_pcm: false,
                 revision: 3,

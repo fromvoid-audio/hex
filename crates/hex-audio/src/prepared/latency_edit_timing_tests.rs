@@ -300,7 +300,7 @@ fn incompatible_latency_insert_preserves_the_admitted_action_and_pcm() {
                 callback.begin_block();
                 assert_eq!(receipt.state(), PublicationReceiptState::Pending);
                 assert_eq!(
-                    callback.deferred_legacy().unwrap().scheduled_cut_frame,
+                    callback.deferred_ordinary().unwrap().scheduled_cut_frame,
                     Some((position + audible_prefix + 1) as u64),
                 );
                 for block in actual.chunks_mut(partition) {
@@ -380,7 +380,7 @@ fn device_insert_keeps_a_non_imminent_action_when_no_bounded_cut_is_available() 
                     PlaybackHandoffRejection::DeviceInsertNeedsConfirmation,
                 )
             );
-            assert!(callback.custody.deferred.is_none());
+            assert!(callback.custody.deferred().is_none());
             let mut pcm = [[0.0; 2]; BLOCK];
             for output in pcm.chunks_mut(partition) {
                 callback.begin_block();

@@ -96,18 +96,25 @@ fn prepared_eq_captures_actual_input_and_processed_output_without_changing_pcm()
     #[cfg(not(feature = "allocation-probe"))]
     render();
     assert_eq!(actual, expected);
-    assert!(callback.capture.spectrum_stages.get(0).unwrap().complete());
+    assert!(
+        callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
     assert_eq!(
         callback
             .capture
-            .spectrum_stages
+            .spectrum_stages()
             .get(0)
             .unwrap()
             .input_frames,
         [[0.25, -0.4]; 256]
     );
     assert_eq!(
-        callback.capture.spectrum_stages.get(0).unwrap().frames,
+        callback.capture.spectrum_stages().get(0).unwrap().frames,
         actual
     );
     assert!(actual.iter().any(|frame| (frame[0] - 0.25).abs() > 0.001));
@@ -116,7 +123,14 @@ fn prepared_eq_captures_actual_input_and_processed_output_without_changing_pcm()
         callback.finish_spectrum_block(Instant::now(), false),
         Some(crate::spectrum_worker::CaptureOutcome::Skipped { sequence: 0 })
     );
-    assert!(!callback.capture.spectrum_stages.get(0).unwrap().complete());
+    assert!(
+        !callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
     assert!(reader.try_latest_pair().is_none());
     shutdown_spectrum_test_channel(control, callback, reaper);
 }
@@ -129,9 +143,8 @@ fn existing_publication_methods_use_control_context_generation_zero() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(0)
     );
@@ -142,9 +155,8 @@ fn existing_publication_methods_use_control_context_generation_zero() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(0)
     );
@@ -170,9 +182,8 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(generation_a)
     );
@@ -183,11 +194,18 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
         .select(identity, generation_a, revision_a, 48_000)
         .unwrap();
     callback.begin_block();
-    assert_eq!(callback.capture.spectrum_target.current(), Some(target_a));
+    assert_eq!(callback.capture.spectrum_target().current(), Some(target_a));
 
     let mut output = [[0.0; 2]; 16];
     callback.render(&mut output).unwrap();
-    assert!(callback.capture.spectrum_stages.get(0).unwrap().complete());
+    assert!(
+        callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
 
     let (playback_b, identity_b) = spectrum_eq8_graph();
     assert_eq!(identity_b, identity);
@@ -203,9 +221,8 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(generation_b)
     );
@@ -222,14 +239,14 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
         .select(identity, generation_b, revision_b + 1, 48_000)
         .unwrap();
     callback.begin_block();
-    assert_eq!(callback.capture.spectrum_target.current(), Some(target_b));
+    assert_eq!(callback.capture.spectrum_target().current(), Some(target_b));
     callback.render(&mut output).unwrap();
     assert!(
-        !callback.capture.spectrum_stages.get(0).unwrap().valid,
+        !callback.capture.spectrum_stages().get(0).unwrap().valid,
         "activation floor is not reached"
     );
     assert_eq!(
-        callback.capture.spectrum_stages.get(0).unwrap().target,
+        callback.capture.spectrum_stages().get(0).unwrap().target,
         Some(target_b)
     );
     assert_eq!(
@@ -249,7 +266,14 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
     assert_eq!(revision_c, revision_b + 1);
     callback.begin_block();
     callback.render(&mut output).unwrap();
-    assert!(callback.capture.spectrum_stages.get(0).unwrap().complete());
+    assert!(
+        callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
     assert!(matches!(
         callback.finish_spectrum_block(Instant::now(), true),
         Some(crate::spectrum_worker::CaptureOutcome::Queued { sequence: 2 })
@@ -267,7 +291,7 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
         .unwrap();
     assert!(revision_d > revision_c);
     callback.begin_block();
-    assert_eq!(callback.capture.spectrum_target.current(), Some(target_b));
+    assert_eq!(callback.capture.spectrum_target().current(), Some(target_b));
     callback.render(&mut output).unwrap();
     assert!(matches!(
         callback.finish_spectrum_block(Instant::now(), true),
@@ -281,11 +305,11 @@ fn analyzer_waits_for_exact_publication_generation_and_activation_floor() {
         .unwrap();
     callback.begin_block();
     assert_eq!(
-        callback.capture.spectrum_target.current(),
+        callback.capture.spectrum_target().current(),
         Some(target_wrong_rate)
     );
     callback.render(&mut output).unwrap();
-    assert!(!callback.capture.spectrum_stages.get(0).unwrap().valid);
+    assert!(!callback.capture.spectrum_stages().get(0).unwrap().valid);
     assert_eq!(
         callback.finish_spectrum_block(Instant::now(), true),
         Some(crate::spectrum_worker::CaptureOutcome::Skipped { sequence: 4 })
@@ -321,19 +345,18 @@ fn generation_context_survives_full_queue_retry_and_deferred_handoff() {
         .select(identity, generation_b, revision_a + 1, 48_000)
         .unwrap();
     callback.begin_block();
-    assert_eq!(callback.capture.spectrum_target.current(), Some(target_b));
+    assert_eq!(callback.capture.spectrum_target().current(), Some(target_b));
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(generation_a)
     );
     let mut output = [[0.0; 2]; 16];
     callback.render(&mut output).unwrap();
-    assert!(!callback.capture.spectrum_stages.get(0).unwrap().valid);
+    assert!(!callback.capture.spectrum_stages().get(0).unwrap().valid);
     assert_eq!(
         callback.finish_spectrum_block(Instant::now(), true),
         Some(crate::spectrum_worker::CaptureOutcome::Skipped { sequence: 0 })
@@ -350,41 +373,46 @@ fn generation_context_survives_full_queue_retry_and_deferred_handoff() {
     callback.begin_block();
     assert_eq!(
         callback
-            .deferred_legacy()
+            .deferred_ordinary()
             .map(|publication| publication.control_context_generation),
         Some(generation_b)
     );
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(generation_a)
     );
     callback.render(&mut output).unwrap();
-    assert!(!callback.capture.spectrum_stages.get(0).unwrap().valid);
+    assert!(!callback.capture.spectrum_stages().get(0).unwrap().valid);
     assert_eq!(
         callback.finish_spectrum_block(Instant::now(), true),
         Some(crate::spectrum_worker::CaptureOutcome::Skipped { sequence: 1 })
     );
 
     callback.begin_block();
-    assert!(callback.custody.deferred.is_none());
+    assert!(callback.custody.deferred().is_none());
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(generation_b)
     );
     callback.render(&mut output).unwrap();
-    assert!(callback.capture.spectrum_stages.get(0).unwrap().complete());
+    assert!(
+        callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
     assert_eq!(
-        callback.capture.spectrum_stages.get(0).unwrap().target,
+        callback.capture.spectrum_stages().get(0).unwrap().target,
         Some(target_b)
     );
     assert!(matches!(
@@ -412,7 +440,7 @@ fn selected_target_is_rejected_when_project_switches_at_block_boundary() {
         .select(identity, 0, 1, 48_000)
         .unwrap();
     callback.begin_block();
-    assert_eq!(callback.capture.spectrum_target.current(), Some(target_a));
+    assert_eq!(callback.capture.spectrum_target().current(), Some(target_a));
 
     let after_target_selection = Arc::new(Barrier::new(2));
     callback.test_hooks.test_after_spectrum_target_boundary =
@@ -436,22 +464,21 @@ fn selected_target_is_rejected_when_project_switches_at_block_boundary() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .map(|publication| publication.control_context_generation),
         Some(1)
     );
     let mut output = [[0.0; 2]; 8];
-    assert_eq!(callback.capture.spectrum_target.current(), Some(target_a));
+    assert_eq!(callback.capture.spectrum_target().current(), Some(target_a));
     assert_eq!(
-        callback.capture.spectrum_target.current(),
+        callback.capture.spectrum_target().current(),
         control.spectrum_target.desired()
     );
     callback.render(&mut output).unwrap();
-    assert!(!callback.capture.spectrum_stages.get(0).unwrap().valid);
+    assert!(!callback.capture.spectrum_stages().get(0).unwrap().valid);
     assert_eq!(
-        callback.capture.spectrum_stages.get(0).unwrap().target,
+        callback.capture.spectrum_stages().get(0).unwrap().target,
         Some(target_a)
     );
     assert_eq!(
@@ -464,12 +491,19 @@ fn selected_target_is_rejected_when_project_switches_at_block_boundary() {
         .select(identity, 1, 2, 48_000)
         .unwrap();
     callback.begin_block();
-    assert_eq!(callback.capture.spectrum_target.current(), Some(target_b));
+    assert_eq!(callback.capture.spectrum_target().current(), Some(target_b));
     assert_eq!(target_b.project_generation, 1);
     callback.render(&mut output).unwrap();
-    assert!(callback.capture.spectrum_stages.get(0).unwrap().complete());
+    assert!(
+        callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
     assert_eq!(
-        callback.capture.spectrum_stages.get(0).unwrap().target,
+        callback.capture.spectrum_stages().get(0).unwrap().target,
         Some(target_b)
     );
     assert!(matches!(

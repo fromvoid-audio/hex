@@ -74,7 +74,7 @@ fn queue(control: &mut Control, playback: Playback, revision: u64, policy: Publi
     // constructor/lease admission is covered by the original-worker fixtures.
     control
         .publications
-        .push(QueuedPublication::Legacy(Publication {
+        .push(QueuedPublication::Ordinary(Publication {
             pcm_frames: 0,
             forwarded_pcm: false,
             revision,
@@ -210,7 +210,7 @@ fn section_jump_releases_original_note_and_stages_destination_at_physical_offset
         let (mut control, mut callback) = channel(48_000).unwrap();
         let (_plugin_control, transport, mut worker) =
             plugin_channel(binding, QUANTUM as u16).unwrap();
-        callback.plugins.native_sources.install_for_test(
+        callback.plugins.native_sources_mut().install_for_test(
             crate::plugin_effects::NativeEffectCallback::for_test(
                 identity,
                 binding,

@@ -1029,7 +1029,8 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
     let mut observed_output = [[0.0; 2]; 512];
     let measured = allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|c, _| {
-            let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() else {
+            let (active_slot, domain_pages, _, stream_prefix) = c.custody.stream_render_parts_mut();
+            let Some(ActivePublication::Eligible(active)) = active_slot else {
                 panic!("active")
             };
             let mut observe = |_identity, phase, offset: usize, frames: &[Frame]| {
@@ -1041,9 +1042,9 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
                 observed[index][offset..offset + frames.len()].fill(true);
             };
             let outcome = active.stream_view().render_streamed(
-                &mut c.custody.domain_pages,
+                domain_pages,
                 false,
-                c.custody.stream_prefix,
+                stream_prefix,
                 &mut observed_output,
                 Some(&mut observe),
             );
@@ -1114,7 +1115,7 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
                 data.owner_mut().unwrap().run(|c, _| {
                     let loan = c
                         .custody
-                        .domain_pages
+                        .domain_pages_mut()
                         .iter_mut()
                         .flatten()
                         .find_map(|pages| pages.test_page_loan(domain))
@@ -1547,7 +1548,7 @@ fn changed_source_during_playback_reports_fault_and_preserves_committed_audio() 
         data.owner_mut().unwrap().run(|callback, _| {
             let loan = callback
                 .custody
-                .domain_pages
+                .domain_pages_mut()
                 .iter_mut()
                 .flatten()
                 .find_map(|pages| pages.test_page_loan(domain))

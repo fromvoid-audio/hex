@@ -237,7 +237,7 @@ fn closed_root_revokes_already_queued_claim_without_install_or_ack() {
     let measured = allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
-            assert!(callback.custody.active.is_none());
+            assert!(callback.custody.active().is_none());
         });
     });
     assert_eq!(

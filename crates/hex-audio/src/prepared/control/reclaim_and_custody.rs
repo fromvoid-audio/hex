@@ -47,7 +47,7 @@ impl PublicationControl {
                         break;
                     }
                 }
-                ReturnedPublication::Legacy(mut publication) => {
+                ReturnedPublication::Ordinary(mut publication) => {
                     publication.release_streams_on_control(&self.candidate_root);
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     if let Some((references, binding)) = publication
@@ -63,7 +63,7 @@ impl PublicationControl {
                         if let Err(playback) = resources.retire_on_control(publication.playback) {
                             publication.playback = playback;
                             self.held_control_return =
-                                Some(ReturnedPublication::Legacy(publication));
+                                Some(ReturnedPublication::Ordinary(publication));
                             break;
                         }
                     } else {

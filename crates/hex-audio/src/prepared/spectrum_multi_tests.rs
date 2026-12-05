@@ -38,11 +38,11 @@ fn simultaneous_eq_taps_preserve_pcm_and_validate_every_owner_without_callback_a
         let mut render = || {
             callback.begin_block();
             callback.render(&mut actual).unwrap();
-            assert_eq!(callback.capture.spectrum_stages.iter().count(), 3);
+            assert_eq!(callback.capture.spectrum_stages().iter().count(), 3);
             assert!(
                 callback
                     .capture
-                    .spectrum_stages
+                    .spectrum_stages()
                     .iter()
                     .all(|(_, stage)| stage.complete())
             );
@@ -70,9 +70,9 @@ fn simultaneous_eq_taps_preserve_pcm_and_validate_every_owner_without_callback_a
             actual, expected,
             "analyzers never alter actual processed audio"
         );
-        let track = callback.capture.spectrum_stages.get(0).unwrap();
-        let send = callback.capture.spectrum_stages.get(1).unwrap();
-        let main = callback.capture.spectrum_stages.get(2).unwrap();
+        let track = callback.capture.spectrum_stages().get(0).unwrap();
+        let send = callback.capture.spectrum_stages().get(1).unwrap();
+        let main = callback.capture.spectrum_stages().get(2).unwrap();
         assert_eq!(main.frames, actual);
         assert!(actual.iter().flatten().any(|sample| sample.abs() > 0.001));
         for i in 0..256 {

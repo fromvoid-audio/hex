@@ -42,7 +42,7 @@ fn stale_fresh_runtime_fence_is_rechecked_after_retirement_backpressure() {
             .unwrap();
         callback.begin_block();
     }
-    assert!(callback.custody.retired.is_full());
+    assert!(callback.custody.retired().is_full());
     control.command(PlaybackCommand::Play).unwrap();
     callback.begin_block();
     let fence = control.capture_fresh_runtime_fence().unwrap();
@@ -89,8 +89,8 @@ fn rejected_candidate_is_held_until_control_reclaims_retirement_space() {
     for revision in 10..10 + RETIRED as u64 {
         callback
             .custody
-            .retired
-            .push(ReturnedPublication::Legacy(Publication {
+            .retired_mut()
+            .push(ReturnedPublication::Ordinary(Publication {
                 pcm_frames: 0,
                 forwarded_pcm: false,
                 revision,
@@ -109,7 +109,7 @@ fn rejected_candidate_is_held_until_control_reclaims_retirement_space() {
             }))
             .unwrap();
     }
-    assert!(callback.custody.retired.is_full());
+    assert!(callback.custody.retired().is_full());
 
     let fence = control.capture_fresh_runtime_fence().unwrap();
     let (candidate, weak_candidate, _, _) = session_audio_graph();
@@ -124,12 +124,12 @@ fn rejected_candidate_is_held_until_control_reclaims_retirement_space() {
 
     assert_eq!(control.status.applied_revision.load(Acquire), 0);
     assert_fresh_fence_rejection(&mut control, rejected);
-    assert!(callback.custody.held_retirement.is_some());
+    assert!(callback.custody.held_retirement().is_some());
     assert!(weak_candidate.upgrade().is_some());
 
     assert_eq!(control.reclaim(), RETIRED);
     callback.begin_block();
-    assert!(callback.custody.held_retirement.is_none());
+    assert!(callback.custody.held_retirement().is_none());
     assert!(weak_candidate.upgrade().is_some());
     assert_eq!(control.reclaim(), 1);
     assert!(weak_candidate.upgrade().is_none());
@@ -300,7 +300,7 @@ fn post_cut_admissions_remain_queued_until_the_next_actual_block() {
         post_cut_play
     );
     assert_eq!(
-        callback.transport.commands.peek().unwrap().ticket,
+        callback.transport.commands().peek().unwrap().ticket,
         post_cut_play
     );
 
@@ -550,9 +550,8 @@ fn arrangement_stopped_gate_holds_play_through_install_and_stop_keeps_priority()
         assert!(!control.status.playing.load(Acquire));
         let position = callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .playback
             .position();
@@ -633,9 +632,8 @@ fn live_arrangement_gate_inherits_installation_cursor_and_priority_stop() {
         assert_eq!(control.status.playing.load(Acquire), !stop);
         let active = callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap();
         if stop {
             assert_eq!(active.playback.position(), 0);
@@ -703,7 +701,10 @@ fn priority_stop_marker_revokes_native_effects_as_stop_not_fault() {
         state,
         transport_cb,
     );
-    callback.plugins.native_sources.install_for_test(endpoint);
+    callback
+        .plugins
+        .native_sources_mut()
+        .install_for_test(endpoint);
 
     control.command(PlaybackCommand::Play).unwrap();
     callback.begin_block();
@@ -754,7 +755,10 @@ fn mid_block_stop_marker_at_finish_native_effect_callback_marks_stop_revoked() {
         state,
         transport_cb,
     );
-    callback.plugins.native_sources.install_for_test(endpoint);
+    callback
+        .plugins
+        .native_sources_mut()
+        .install_for_test(endpoint);
 
     // Stop arrives mid-callback after begin_block and before finish_native_effect_callback.
     control.stop();
@@ -816,7 +820,10 @@ fn faded_and_immediate_transport_stop_mark_healthy_native_effects_stop_revoked()
             state,
             transport_cb,
         );
-        callback.plugins.native_sources.install_for_test(endpoint);
+        callback
+            .plugins
+            .native_sources_mut()
+            .install_for_test(endpoint);
 
         if playing_before_stop {
             control.command(PlaybackCommand::Play).unwrap();

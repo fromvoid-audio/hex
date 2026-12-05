@@ -138,7 +138,7 @@ impl Callback {
     pub(crate) fn native_effect_quantum(&self) -> Option<usize> {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            self.plugins.native_sources.quantum_frames()
+            self.plugins.native_sources().quantum_frames()
         }
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         {
@@ -148,7 +148,7 @@ impl Callback {
     pub(super) fn native_effects_revoked(&self) -> bool {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            self.plugins.native_sources.rendering_revoked()
+            self.plugins.native_sources().rendering_revoked()
         }
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         {
@@ -158,41 +158,44 @@ impl Callback {
     pub(crate) fn revoke_native_effects(&mut self) {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            if self.plugins.native_sources.has_endpoints() {
-                self.plugins.native_sources.reject_rendering();
+            if self.plugins.native_sources().has_endpoints() {
+                self.plugins.native_sources_mut().reject_rendering();
             }
-            if self.plugins.paused_native_sources.has_endpoints() {
-                self.plugins.paused_native_sources.reject_rendering();
+            if self.plugins.paused_native_sources().has_endpoints() {
+                self.plugins.paused_native_sources_mut().reject_rendering();
             }
         }
     }
     pub(crate) fn revoke_native_effects_for_stop(&mut self) {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            if self.plugins.native_sources.has_endpoints() {
-                self.plugins.native_sources.revoke_rendering_for_stop();
-            }
-            if self.plugins.paused_native_sources.has_endpoints() {
+            if self.plugins.native_sources().has_endpoints() {
                 self.plugins
-                    .paused_native_sources
+                    .native_sources_mut()
+                    .revoke_rendering_for_stop();
+            }
+            if self.plugins.paused_native_sources().has_endpoints() {
+                self.plugins
+                    .paused_native_sources_mut()
                     .revoke_rendering_for_stop();
             }
         }
     }
     pub(crate) fn begin_native_effect_callback(&mut self, frames: usize) -> Result<(), Invalid> {
-        self.plugins.foreign_parameter_delivery.prepare();
+        self.plugins.foreign_parameter_delivery_mut().prepare();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            self.plugins.paused_monitor_host_frames = self
+            let paused_frames = self
                 .plugins
-                .paused_native_sources
+                .paused_native_sources()
                 .has_endpoints()
                 .then_some(frames);
-            if self.native_effects_revoked() && !self.transport.status.playing.load(Relaxed) {
+            self.plugins.set_paused_monitor_host_frames(paused_frames);
+            if self.native_effects_revoked() && !self.transport.status().playing.load(Relaxed) {
                 return Ok(());
             }
             self.plugins
-                .native_sources
+                .native_sources_mut()
                 .begin_rendering(frames)
                 .map_err(|_| Invalid("native effect physical callback refused"))
         }
@@ -205,13 +208,17 @@ impl Callback {
     pub(crate) fn finish_foreign_parameter_delivery(&mut self, valid: bool) {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         self.finish_foreign_editor_delivery(valid);
-        let Some(target) = self.plugins.foreign_parameter_delivery.prepare_target() else {
+        let Some(target) = self
+            .plugins
+            .foreign_parameter_delivery_mut()
+            .prepare_target()
+        else {
             return;
         };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let marker = self
             .plugins
-            .native_sources
+            .native_sources_mut()
             .take_accepted_manual_parameter(target.binding);
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let marker = {
@@ -219,60 +226,54 @@ impl Callback {
             None
         };
         // The typed admission excludes constructor and delayed-output paths.
-        let active = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy);
+        let active = self.custody.active().and_then(ActivePublication::ordinary);
         let (end, latency) = active.map_or((0, 0), |active| {
             (
                 active.playback.performance_frame(),
                 active.playback.main_output_latency_frames(),
             )
         });
-        self.plugins.foreign_parameter_delivery.finish(
+        let no_output_transport = self.plugins.output_transport().is_none();
+        self.plugins.foreign_parameter_delivery_mut().finish(
             marker,
-            self.transport.status.live_native_parameter_source(),
+            self.transport.status().live_native_parameter_source(),
             end,
             latency,
             valid,
-            self.plugins.output_transport.is_none(),
+            no_output_transport,
         );
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn finish_foreign_editor_delivery(&mut self, valid: bool) {
-        let Some(target) = self.plugins.foreign_editor_delivery.prepare_target() else {
+        let Some(target) = self.plugins.foreign_editor_delivery_mut().prepare_target() else {
             return;
         };
         let observed = self
             .plugins
-            .native_sources
+            .native_sources_mut()
             .take_accepted_editor_quantum(target.binding);
         // This admission accepts only the direct, ordinary playing graph.
-        let active = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy);
+        let active = self.custody.active().and_then(ActivePublication::ordinary);
         let (end, latency) = active.map_or((0, 0), |active| {
             (
                 active.playback.performance_frame(),
                 active.playback.main_output_latency_frames(),
             )
         });
-        let source = self.transport.status.live_native_parameter_source();
+        let source = self.transport.status().live_native_parameter_source();
         let same_scope = source == Some((target.source, target.transport_epoch));
+        let no_output_transport = self.plugins.output_transport().is_none();
         // Priority Stop and source/epoch replacement can revoke the old
         // endpoint before this lookup. On a valid host block that is a scope
         // change, not an output fault. Earlier confirmed receipts stay queued.
-        self.plugins.foreign_editor_delivery.finish(
+        self.plugins.foreign_editor_delivery_mut().finish(
             observed.ok().flatten(),
             source,
             end,
             latency,
             valid && (!same_scope || observed.is_ok()),
-            self.plugins.output_transport.is_none(),
+            no_output_transport,
         );
     }
 
@@ -282,59 +283,64 @@ impl Callback {
     ) -> OutputTransportDelivery {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            self.plugins.paused_monitor_host_frames = None;
+            self.plugins.set_paused_monitor_host_frames(None);
             if !self.has_native_source_endpoints() {
                 return OutputTransportDelivery::Accepted;
             }
             // Priority Stop/close may arrive after conversion. Never dispatch
             // staged work or expose the copied old audio after this frontier.
-            if self.transport.status.closing.load(Acquire) {
+            if self.transport.status().closing.load(Acquire) {
                 self.revoke_native_effects();
                 self.plugins
-                    .paused_notes
+                    .paused_notes_mut()
                     .reject_paused(input_monitor::MonitorStatus::Stopped);
                 return OutputTransportDelivery::Cancelled;
             }
-            if self.transport.status.pending_stop_marker.load(Acquire) != 0 {
+            if self.transport.status().pending_stop_marker.load(Acquire) != 0 {
                 self.revoke_native_effects_for_stop();
                 self.plugins
-                    .paused_notes
+                    .paused_notes_mut()
                     .reject_paused(input_monitor::MonitorStatus::Stopped);
                 return OutputTransportDelivery::Cancelled;
             }
-            if self.native_effects_revoked() && !self.transport.status.playing.load(Relaxed) {
+            if self.native_effects_revoked() && !self.transport.status().playing.load(Relaxed) {
                 return OutputTransportDelivery::Cancelled;
             }
-            if self.plugins.paused_native_sources.rendering_active() {
-                let paused_notes = self.plugins.paused_notes.has_paused_source_binding();
+            if self.plugins.paused_native_sources().rendering_active() {
+                let paused_notes = self.plugins.paused_notes().has_paused_source_binding();
                 if paused_notes && !accepted {
                     self.revoke_native_effects();
                     self.plugins
-                        .paused_notes
+                        .paused_notes_mut()
                         .reject(input_monitor::MonitorStatus::OutputFault);
                     return OutputTransportDelivery::Cancelled;
                 }
                 // Ordinary input can contain borrowed generator notes for a
                 // paused-source block. For physical input it was unvisited.
-                if self.plugins.native_sources.finish_rendering(true).is_err() {
+                if self
+                    .plugins
+                    .native_sources_mut()
+                    .finish_rendering(true)
+                    .is_err()
+                {
                     self.revoke_native_effects();
                     return OutputTransportDelivery::Refused;
                 }
                 if self
                     .plugins
-                    .paused_native_sources
+                    .paused_native_sources_mut()
                     .finish_rendering(accepted)
                     .is_err()
-                    || !self.plugins.paused_native_sources.transports_are_live()
+                    || !self.plugins.paused_native_sources().transports_are_live()
                 {
                     if paused_notes {
-                        self.plugins.native_sources.reject_rendering();
+                        self.plugins.native_sources_mut().reject_rendering();
                         self.plugins
-                            .paused_notes
+                            .paused_notes_mut()
                             .reject(input_monitor::MonitorStatus::OutputFault);
                     } else {
                         self.capture
-                            .input_monitor
+                            .input_monitor_mut()
                             .reject(input_monitor::MonitorStatus::OutputFault);
                     }
                     return OutputTransportDelivery::Cancelled;
@@ -343,7 +349,7 @@ impl Callback {
             }
             if self
                 .plugins
-                .native_sources
+                .native_sources_mut()
                 .finish_rendering(accepted)
                 .is_ok()
             {

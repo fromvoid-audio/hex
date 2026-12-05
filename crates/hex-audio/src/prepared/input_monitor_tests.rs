@@ -420,8 +420,7 @@ fn check_accounted_paused_monitor(edit: bool) {
         assert!(
             callback
                 .custody
-                .active
-                .as_ref()
+                .active()
                 .is_some_and(ActivePublication::streaming_enabled),
             "the ordinary source workspace must be attached as on desktop",
         );

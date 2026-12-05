@@ -138,7 +138,7 @@ pub(crate) mod candidate_tests;
 mod callback;
 mod control;
 mod control_wake;
-mod legacy_advance;
+mod ordinary_advance;
 mod policy;
 mod route_snapshot;
 mod route_transitions;

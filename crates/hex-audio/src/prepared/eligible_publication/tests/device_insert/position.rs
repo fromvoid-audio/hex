@@ -110,14 +110,14 @@ fn check_position(partition: usize) {
             data.owner_mut().unwrap().run(|callback, _| {
                 callback.begin_block();
                 callback.render(&mut output[..frames]).unwrap();
-                if callback.custody.device_insert_fade_pins.is_some() {
+                if callback.custody.device_insert_fade_pins().is_some() {
                     saw_pins = true;
                     let current = callback
                         .reserve_current_stream_window(frames)
                         .expect("current page loan coexists with outgoing fade")
                         .expect("actual page-backed predecessor");
                     assert!(current.complete());
-                    current.release(&mut callback.custody.domain_pages);
+                    current.release(callback.custody.domain_pages_mut());
                 }
             });
         });
@@ -317,7 +317,7 @@ fn check_position(partition: usize) {
     assert_eq!(applied.audio_revision, receipt.revision());
     assert_eq!(applied.output_identity, predecessor.output_identity);
     data.owner_mut().unwrap().run(|callback, _| {
-        assert!(callback.custody.device_insert_fade_pins.is_none());
+        assert!(callback.custody.device_insert_fade_pins().is_none());
     });
     crate::lifecycle::test_dispose_backend(
         &mut Some(()),

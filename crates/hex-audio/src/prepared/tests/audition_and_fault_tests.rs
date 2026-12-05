@@ -11,9 +11,8 @@ fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .revision,
         first_revision
@@ -27,14 +26,14 @@ fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
     callback.begin_block();
     let mut output = [[0.0; 2]; 64];
     callback.render(&mut output).unwrap();
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert!(callback.capture.processor_audition.current().is_some());
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert!(callback.capture.processor_audition().current().is_some());
 
     control.command(PlaybackCommand::Seek(0)).unwrap();
     callback.begin_block();
     callback.render(&mut output).unwrap();
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert_eq!(callback.capture.processor_audition.current(), None);
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert_eq!(callback.capture.processor_audition().current(), None);
 
     let (replacement, replacement_identity) = fresh_spectrum_eq8_graph();
     assert_eq!(replacement_identity, identity);
@@ -50,36 +49,33 @@ fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .revision,
         second_revision,
         "publication rejection: {:?}",
-        callback.transport.status.rejected_revision()
+        callback.transport.status().rejected_revision()
     );
-    assert_eq!(callback.transport.status.rejected_revision(), None);
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert_eq!(callback.capture.processor_audition.current(), None);
+    assert_eq!(callback.transport.status().rejected_revision(), None);
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert_eq!(callback.capture.processor_audition().current(), None);
     assert!(
         !callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
     );
 
-    assert_eq!(callback.capture.processor_audition_lease, None);
+    assert_eq!(callback.capture.processor_audition_lease(), None);
     assert!(
         !callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -92,15 +88,14 @@ fn seek_cancels_a_waiting_begin_without_blocking_a_later_fresh_press() {
     callback.begin_block();
     callback.render(&mut output).unwrap();
     assert_eq!(
-        callback.capture.processor_audition_lease,
+        callback.capture.processor_audition_lease(),
         control.processor_audition.desired()
     );
     assert!(
         callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -122,9 +117,8 @@ fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .revision,
         first_revision
@@ -138,8 +132,8 @@ fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
     let mut output = [[0.0; 2]; 64];
     callback.begin_block();
     callback.render(&mut output).unwrap();
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert!(callback.capture.processor_audition.current().is_some());
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert!(callback.capture.processor_audition().current().is_some());
 
     let (replacement, replacement_identity) = fresh_spectrum_eq8_graph();
     assert_eq!(replacement_identity, identity);
@@ -155,9 +149,8 @@ fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .revision,
         second_revision
@@ -165,23 +158,21 @@ fn audition_waits_for_actual_generation_and_revision_floor_then_activates() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .control_context_generation,
         3
     );
     assert_eq!(
-        callback.capture.processor_audition_lease,
+        callback.capture.processor_audition_lease(),
         control.processor_audition.desired()
     );
     assert!(
         callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -256,15 +247,14 @@ fn sparse_eq_callback_publication_held_stable_audition_release_and_retirement_al
     );
     assert_eq!(control.status.applied_revision.load(Acquire), revision);
     assert_eq!(
-        callback.capture.processor_audition_lease,
+        callback.capture.processor_audition_lease(),
         control.processor_audition.desired()
     );
     assert!(
         callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -284,7 +274,7 @@ fn sparse_eq_callback_publication_held_stable_audition_release_and_retirement_al
         ),
         (0, 0, 0, 0)
     );
-    assert!(callback.capture.processor_audition_lease.is_none());
+    assert!(callback.capture.processor_audition_lease().is_none());
     control
         .processor_audition
         .select(identity, 2, revision, 48000, selection)
@@ -305,7 +295,7 @@ fn sparse_eq_callback_publication_held_stable_audition_release_and_retirement_al
         ),
         (0, 0, 0, 0)
     );
-    assert!(callback.capture.processor_audition_lease.is_none());
+    assert!(callback.capture.processor_audition_lease().is_none());
     control.request_shutdown();
     let retire = allocation_counter::measure(|| {
         callback.begin_block();
@@ -341,9 +331,8 @@ fn compatible_parameter_publications_preserve_the_held_audition() {
     assert!(
         callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -364,23 +353,21 @@ fn compatible_parameter_publications_preserve_the_held_audition() {
         assert_eq!(
             callback
                 .custody
-                .active
-                .as_ref()
-                .and_then(ActivePublication::legacy)
+                .active()
+                .and_then(ActivePublication::ordinary)
                 .unwrap()
                 .revision,
             revision
         );
         assert_eq!(
-            callback.capture.processor_audition_lease,
+            callback.capture.processor_audition_lease(),
             control.processor_audition.desired()
         );
         assert!(
             callback
                 .custody
-                .active
-                .as_mut()
-                .and_then(ActivePublication::legacy_mut)
+                .active_mut()
+                .and_then(ActivePublication::ordinary_mut)
                 .unwrap()
                 .playback
                 .processor_audition_is_active(identity, selection)
@@ -408,16 +395,15 @@ fn wrong_sample_rate_target_is_rejected_without_replaying() {
         .unwrap();
     let mut output = [[0.0; 2]; 64];
     callback.begin_block();
-    let epoch = callback.capture.processor_audition.current_epoch();
+    let epoch = callback.capture.processor_audition().current_epoch();
     callback.render(&mut output).unwrap();
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert_eq!(callback.capture.processor_audition_rejected_epoch, epoch);
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert_eq!(callback.capture.processor_audition_rejected_epoch(), epoch);
     assert!(
         !callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -443,10 +429,10 @@ fn mode_change_invalidates_the_old_audition_epoch_and_needs_a_fresh_press() {
         .unwrap();
     let mut output = [[0.0; 2]; 64];
     callback.begin_block();
-    let epoch = callback.capture.processor_audition.current_epoch();
+    let epoch = callback.capture.processor_audition().current_epoch();
     callback.render(&mut output).unwrap();
     assert_eq!(
-        callback.capture.processor_audition_lease,
+        callback.capture.processor_audition_lease(),
         control.processor_audition.desired()
     );
 
@@ -466,44 +452,41 @@ fn mode_change_invalidates_the_old_audition_epoch_and_needs_a_fresh_press() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .revision,
         second_revision
     );
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert_eq!(callback.capture.processor_audition_rejected_epoch, epoch);
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert_eq!(callback.capture.processor_audition_rejected_epoch(), epoch);
     assert!(
         !callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
     );
     callback.begin_block();
     callback.render(&mut output).unwrap();
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert_eq!(callback.capture.processor_audition_rejected_epoch, epoch);
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert_eq!(callback.capture.processor_audition_rejected_epoch(), epoch);
 
     control
         .processor_audition
         .select(identity, 2, second_revision, 48_000, selection)
         .unwrap();
     callback.begin_block();
-    let fresh_epoch = callback.capture.processor_audition.current_epoch();
+    let fresh_epoch = callback.capture.processor_audition().current_epoch();
     assert!(fresh_epoch > epoch);
     callback.render(&mut output).unwrap();
     assert!(
         callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -536,23 +519,21 @@ fn a_fresh_audition_admitted_after_priority_stop_survives_same_block_consumption
     assert!(
         !callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .playback
             .playing()
     );
     assert_eq!(
-        callback.capture.processor_audition_lease,
+        callback.capture.processor_audition_lease(),
         control.processor_audition.desired()
     );
     assert!(
         callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)
@@ -936,11 +917,11 @@ fn render_fault_fences_a_waiting_begin_before_a_future_graph_is_published() {
     callback.begin_block();
     let mut output = [[0.0; 2]; 64];
     callback.render(&mut output).unwrap();
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert!(callback.capture.processor_audition.current().is_some());
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert!(callback.capture.processor_audition().current().is_some());
 
     callback.stop_after_fault();
-    assert_eq!(callback.capture.processor_audition.current(), None);
+    assert_eq!(callback.capture.processor_audition().current(), None);
     let (replacement, _) = spectrum_eq8_graph();
     let second_revision = control
         .publish_with_policy_and_context_generation(
@@ -956,21 +937,19 @@ fn render_fault_fences_a_waiting_begin_before_a_future_graph_is_published() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .revision,
         second_revision
     );
-    assert_eq!(callback.capture.processor_audition_lease, None);
-    assert_eq!(callback.capture.processor_audition.current(), None);
+    assert_eq!(callback.capture.processor_audition_lease(), None);
+    assert_eq!(callback.capture.processor_audition().current(), None);
     assert!(
         !callback
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .unwrap()
             .playback
             .processor_audition_is_active(identity, selection)

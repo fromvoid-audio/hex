@@ -94,7 +94,7 @@ impl Publication {
 
 impl Callback {
     pub(super) fn verified_tempo_cut_due(&mut self, frames: Option<usize>) -> bool {
-        if self.custody.held_retirement.is_some() {
+        if self.custody.held_retirement().is_some() {
             return false;
         }
         let Some(next) = self.deferred_eligible() else {
@@ -104,50 +104,49 @@ impl Callback {
             return false;
         };
         let fence = cut.fence;
-        let reason = if let Some(reason) = next.preflight_refusal(&self.custody.candidate_root) {
+        let reason = if let Some(reason) = next.preflight_refusal(self.custody.candidate_root()) {
             reason
         } else if next
             .receipt()
             .is_some_and(PublicationReceiptOwner::fenced_before_admission)
         {
             PlaybackHandoffRejection::FreshRuntimeCancelled
-        } else if let Some(old) = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::current)
+        } else if let Some(old) = self.custody.active().and_then(ActivePublication::current)
             && old.playback.playing()
             && old.control_context_generation == cut.control_generation
             && !Self::runtime_frontier_changed(
-                &self.transport.status,
+                self.transport.status(),
                 old.revision,
                 old.playback.session_route_state_generation(),
                 fence,
             )
-            && self.transport.status.consumed_command.load(Acquire) == fence.admitted_command_ticket
-            && self.custody.transport_fade.is_none()
+            && self.transport.status().consumed_command.load(Acquire)
+                == fence.admitted_command_ticket
+            && self.custody.transport_fade().is_none()
             && !self.stream_action_pending()
         {
             let current = old.playback.performance_frame();
             if current < cut.performance_frame {
-                if frames.is_some_and(|count| count != 0)
-                    && let Some(ActivePublication::Eligible(old)) = self.custody.active.as_mut()
-                    && let Some(DeferredPublication::Eligible(next)) =
-                        self.custody.deferred.as_mut()
-                {
-                    next.prewarm_tempo_cut(
-                        old,
-                        crate::candidate_custody::StreamInstall {
-                            domains: &mut self.custody.domain_pages,
-                            pending_play: false,
-                            command_prefix: self.custody.stream_prefix,
-                            frames: TEMPO_STREAM_WINDOW_FRAMES,
-                            fenced_restart: false,
-                            foreign_continuation: false,
-                            confirmed_fade: None,
-                            tempo_cut: None,
-                        },
-                    );
+                if frames.is_some_and(|count| count != 0) {
+                    let (deferred_slot, active_slot, domain_pages, _, _, stream_prefix) =
+                        self.custody.stream_install_parts_mut();
+                    if let Some(ActivePublication::Eligible(old)) = active_slot
+                        && let Some(DeferredPublication::Eligible(next)) = deferred_slot
+                    {
+                        next.prewarm_tempo_cut(
+                            old,
+                            crate::candidate_custody::StreamInstall {
+                                domains: domain_pages,
+                                pending_play: false,
+                                command_prefix: stream_prefix,
+                                frames: TEMPO_STREAM_WINDOW_FRAMES,
+                                fenced_restart: false,
+                                foreign_continuation: false,
+                                confirmed_fade: None,
+                                tempo_cut: None,
+                            },
+                        );
+                    }
                 }
                 return false;
             }
@@ -164,7 +163,9 @@ impl Callback {
 
     pub(super) fn prewarm_tempo_cut(&mut self) {
         use crate::candidate_custody::TempoStreamWindow;
-        let Some(DeferredPublication::Legacy(next)) = self.custody.deferred.as_mut() else {
+        let (deferred_slot, active_slot, domain_pages, _, _, stream_prefix) =
+            self.custody.stream_install_parts_mut();
+        let Some(DeferredPublication::Ordinary(next)) = deferred_slot else {
             return;
         };
         if !next.playback.contains_streamed_sources() {
@@ -177,12 +178,7 @@ impl Callback {
         else {
             return;
         };
-        let Some(old) = self
-            .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
-        else {
+        let Some(old) = active_slot.and_then(ActivePublication::ordinary_mut) else {
             return;
         };
         if old.playback.performance_frame() >= cut.performance_frame {
@@ -198,9 +194,9 @@ impl Callback {
             .prepare_install(
                 &mut next.playback,
                 Some((&mut old.playback, context, old.revision)),
-                &mut self.custody.domain_pages,
+                domain_pages,
                 false,
-                self.custody.stream_prefix,
+                stream_prefix,
                 TEMPO_STREAM_WINDOW_FRAMES,
                 false,
                 false,
@@ -211,31 +207,28 @@ impl Callback {
         {
             // Speculative readiness must yield. Exact planning at the cut
             // reads the live donor and may choose a different page window.
-            streams.cancel_install(&mut self.custody.domain_pages);
+            streams.cancel_install(domain_pages);
         }
     }
 
     pub(super) fn tempo_publication_due(&mut self, fence: FreshRuntimeFence) -> bool {
-        let Some(next) = self.deferred_legacy() else {
+        let Some(next) = self.deferred_ordinary() else {
             return true;
         };
-        if self.custody.held_retirement.is_some() {
+        if self.custody.held_retirement().is_some() {
             return false;
         }
-        let old = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy);
+        let old = self.custody.active().and_then(ActivePublication::ordinary);
         let reason = if next
             .fresh_runtime_cancellation
             .as_ref()
             .is_some_and(PublicationReceiptOwner::fenced_before_admission)
         {
             PlaybackHandoffRejection::FreshRuntimeCancelled
-        } else if Self::runtime_fence_changed(&self.transport.status, old, fence)
-            || self.transport.status.consumed_command.load(Acquire) != fence.admitted_command_ticket
-            || self.custody.transport_fade.is_some()
+        } else if Self::runtime_fence_changed(self.transport.status(), old, fence)
+            || self.transport.status().consumed_command.load(Acquire)
+                != fence.admitted_command_ticket
+            || self.custody.transport_fade().is_some()
             || self.stream_action_pending()
         {
             PlaybackHandoffRejection::RuntimeFenceChanged

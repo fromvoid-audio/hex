@@ -49,19 +49,19 @@ impl Publication {
 impl ActivePublication {
     pub(super) fn streaming_enabled(&self) -> bool {
         match self {
-            Self::Legacy(p) => p.streams.is_some(),
+            Self::Ordinary(p) => p.streams.is_some(),
             Self::Eligible(p) => p.streaming_enabled(),
         }
     }
     pub(super) fn has_stream_action(&self) -> bool {
         match self {
-            Self::Legacy(p) => p.streams.as_ref().is_some_and(|s| s.has_action()),
+            Self::Ordinary(p) => p.streams.as_ref().is_some_and(|s| s.has_action()),
             Self::Eligible(p) => p.has_stream_action(),
         }
     }
     pub(super) fn stream_view(&mut self) -> Option<crate::candidate_custody::StreamActiveView<'_>> {
         match self {
-            Self::Legacy(p) => p.stream_view(),
+            Self::Ordinary(p) => p.stream_view(),
             Self::Eligible(p) if p.streaming_enabled() => Some(p.stream_view()),
             _ => None,
         }
