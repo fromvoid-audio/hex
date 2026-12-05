@@ -8,7 +8,7 @@ impl EditorView {
     pub(super) fn resolve_input_grid(&self) -> Result<ResolvedInputGrid, String> {
         let state = self.state.as_ref().ok_or("input grid requires a project")?;
         let project = &state.project;
-        match self.input_quantization {
+        match self.recording.input_quantization {
             InputQuantization::Off => Ok(ResolvedInputGrid::off()),
             InputQuantization::Adaptive => {
                 let lane = self
@@ -20,7 +20,8 @@ impl EditorView {
                             == self.timeline_caches.drag_layout_generation
                     })
                     .ok_or("input grid layout is not ready")?;
-                self.snap_grid
+                self.timeline_nav
+                    .snap_grid
                     .freeze_input_grid(
                         project,
                         self.visible_viewport(state.timeline_frames),
@@ -41,19 +42,21 @@ impl EditorView {
                 Some("finish or discard the midi take before changing input quantization".into());
             return;
         }
-        self.input_quantization = policy;
+        self.recording.input_quantization = policy;
         self.status = format!("input quantization · {}", policy.label());
     }
     pub(super) fn toggle_input_quantization(&mut self) {
-        self.set_input_quantization(if self.input_quantization == InputQuantization::Off {
-            InputQuantization::Adaptive
-        } else {
-            InputQuantization::Off
-        });
+        self.set_input_quantization(
+            if self.recording.input_quantization == InputQuantization::Off {
+                InputQuantization::Adaptive
+            } else {
+                InputQuantization::Off
+            },
+        );
     }
     pub(super) fn input_quantization_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         hex_widgets::action(
-            theme::text(format!("in {} ▾", self.input_quantization.label())),
+            theme::text(format!("in {} ▾", self.recording.input_quantization.label())),
             theme::action_style(),
         )
         .id("input-quantization")
@@ -93,13 +96,13 @@ impl EditorView {
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
         focus.focus(window);
-        self.context_menu = Some(crate::context_menu::PopupMenu {
+        self.interaction.context_menu = Some(crate::context_menu::PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,
             selected: InputQuantization::CHOICES
                 .iter()
-                .position(|p| *p == self.input_quantization)
+                .position(|p| *p == self.recording.input_quantization)
                 .unwrap_or(0),
             focus,
             previous_focus,
@@ -108,7 +111,7 @@ impl EditorView {
                 .map(|policy| crate::context_menu::MenuItem {
                     label: policy.label(),
                     swatch: None,
-                    checked: policy == self.input_quantization,
+                    checked: policy == self.recording.input_quantization,
                     action: super::context_menu::EditorContextAction::InputQuantization {
                         generation: self.project_generation,
                         policy,

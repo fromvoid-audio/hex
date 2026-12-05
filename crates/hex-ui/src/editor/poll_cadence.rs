@@ -184,16 +184,16 @@ impl EditorView {
 
     /// Poll work was produced: leave idle at once, or reset the quiet count.
     pub(super) fn wake_poll(&mut self) {
-        let idle = self.poll_cadence.idle();
-        self.poll_cadence.quiet_ticks = 0;
+        let idle = self.diagnostics.poll_cadence.idle();
+        self.diagnostics.poll_cadence.quiet_ticks = 0;
         if idle {
-            self.poll_cadence.signal.wake();
+            self.diagnostics.poll_cadence.signal.wake();
         }
     }
 
     /// Rendering found busy work while idle (a producer that only notified).
     pub(super) fn wake_poll_if_busy(&mut self) {
-        if self.poll_cadence.idle() && self.poll_busy() {
+        if self.diagnostics.poll_cadence.idle() && self.poll_busy() {
             self.wake_poll();
         }
     }
@@ -207,7 +207,7 @@ impl EditorView {
     pub(super) fn poll_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
         // Clear any pending wake latch before draining service events so an event
         // enqueued during or after this tick still wakes the next WakeOrTimer wait.
-        self.poll_cadence.signal.take();
+        self.diagnostics.poll_cadence.signal.take();
         let overrange_changed = self
             .timeline_caches
             .waveform_geometry_cache
@@ -228,15 +228,16 @@ impl EditorView {
             cx.notify();
         }
         let spectrum_active = self.device_panel.project_spectrum.take_tick_activity();
-        let playback_active = self.playback_subviews.take_tick_activity();
+        let playback_active = self.audio_pub.playback_subviews.take_tick_activity();
         let busy = self.poll_busy() || window.is_pointer_dragging();
-        if self.playback_subviews.hosted
+        if self.audio_pub.playback_subviews.hosted
             && (self.audio_is_playing() || spectrum_active || playback_active)
         {
-            self.poll_cadence.vsync_quiet_frames = 0;
+            self.diagnostics.poll_cadence.vsync_quiet_frames = 0;
             self.arm_vsync_visual_pump(window, cx);
         }
-        self.poll_cadence
+        self.diagnostics
+            .poll_cadence
             .after_tick(changed || spectrum_active || playback_active, busy)
     }
 
@@ -252,10 +253,12 @@ impl EditorView {
     /// Schedule one `CVDisplayLink`-synchronized visual tick before the next
     /// frame draw. Self-disarms when stopped and quiet so idle CPU stays zero.
     fn arm_vsync_visual_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.poll_cadence.vsync_pump_armed || !self.playback_subviews.hosted {
+        if self.diagnostics.poll_cadence.vsync_pump_armed
+            || !self.audio_pub.playback_subviews.hosted
+        {
             return;
         }
-        self.poll_cadence.vsync_pump_armed = true;
+        self.diagnostics.poll_cadence.vsync_pump_armed = true;
         let weak = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
             let _ = weak.update(cx, |view, cx| {
@@ -270,7 +273,7 @@ impl EditorView {
     /// so high-refresh displays (e.g. 120 Hz ProMotion) present at locked native
     /// cadence without 16 ms timer aliasing or root `EditorView` re-renders.
     pub(super) fn vsync_visual_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.poll_cadence.vsync_pump_armed = false;
+        self.diagnostics.poll_cadence.vsync_pump_armed = false;
         let mut root_changed = false;
         root_changed |= self.tick_project_spectrum(cx);
         root_changed |= self.poll_spectra_for_tick(cx);
@@ -296,21 +299,24 @@ impl EditorView {
             cx.notify();
         }
         let spectrum_active = self.device_panel.project_spectrum.take_tick_activity();
-        let playback_active = self.playback_subviews.take_tick_activity();
+        let playback_active = self.audio_pub.playback_subviews.take_tick_activity();
         let active = self.audio_is_playing() || frame_active || spectrum_active || playback_active;
         if active {
-            self.poll_cadence.vsync_quiet_frames = 0;
+            self.diagnostics.poll_cadence.vsync_quiet_frames = 0;
             self.arm_vsync_visual_pump(window, cx);
-        } else if self.poll_cadence.vsync_quiet_frames < QUIET_TICKS_BEFORE_IDLE {
-            self.poll_cadence.vsync_quiet_frames =
-                self.poll_cadence.vsync_quiet_frames.saturating_add(1);
+        } else if self.diagnostics.poll_cadence.vsync_quiet_frames < QUIET_TICKS_BEFORE_IDLE {
+            self.diagnostics.poll_cadence.vsync_quiet_frames = self
+                .diagnostics
+                .poll_cadence
+                .vsync_quiet_frames
+                .saturating_add(1);
             self.arm_vsync_visual_pump(window, cx);
         }
     }
 
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn vsync_pump_armed(&self) -> bool {
-        self.poll_cadence.vsync_pump_armed
+        self.diagnostics.poll_cadence.vsync_pump_armed
     }
 
     /// Activity that needs the 16 ms cadence even without a visible change.
@@ -327,14 +333,14 @@ impl EditorView {
                 .waveform_geometry_cache
                 .try_borrow()
                 .is_ok_and(|cache| cache.overrange_busy())
-            || self.play_intent.desired_playing(actual_playing)
-            || self.audio_recorder.needs_poll()
+            || self.audio_pub.play_intent.desired_playing(actual_playing)
+            || self.recording.audio.needs_poll()
             || self.midi_editor.recorder.needs_poll()
-            || self.record_mode.pending_play_for_record()
-            || self.native_automation_recorder.has_deferred_or_busy()
-            || self.gain_recorder.has_deferred_takes()
-            || self.capture_midi.needs_poll()
-            || self.capture_automation.needs_poll()
+            || self.recording.mode.pending_play_for_record()
+            || self.recording.native_automation.has_deferred_or_busy()
+            || self.recording.gain.has_deferred_takes()
+            || self.recording.capture_midi.needs_poll()
+            || self.recording.capture_automation.needs_poll()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.audio_pub.latency_rebuild.is_some()
             || (self.audio_pub.vst3_dsp_dirty
@@ -343,7 +349,7 @@ impl EditorView {
             || self.edit_pending()
             || !self.browser.pending_insertions.is_empty()
             || self.persistence.automation_close_preflight.waiting()
-            || self.automation_take_recovery.polling()
+            || self.recording.take_recovery.polling()
             || matches!(
                 self.audio_pub.paused_republish,
                 Some(

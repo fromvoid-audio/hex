@@ -30,7 +30,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if kind == super::super::duplicate::DuplicateKind::Independent
-            && self.computer_keyboard.accepts_key("d")
+            && self.recording.computer_keyboard.accepts_key("d")
         {
             return;
         }
@@ -95,7 +95,7 @@ impl EditorView {
         super::super::viewport::Viewport,
         f32,
     )> {
-        let grid = self.snap_grid.with_platform_modifier(platform);
+        let grid = self.timeline_nav.snap_grid.with_platform_modifier(platform);
         let state = self.state.as_ref()?;
         let viewport = self.visible_viewport(state.timeline_frames);
         if grid.is_off() {

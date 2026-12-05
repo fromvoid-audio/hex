@@ -155,7 +155,7 @@ fn arrangement_brackets_follow_cursor_and_hover_with_snapping_and_push_on_cross(
 
     // Snapping ON (Quarter = 24_000 frames): cursor at 76_000 snaps to 72_000.
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Quarter;
+        v.timeline_nav.snap_grid = SnapGrid::Quarter;
         cx.notify();
     });
     set_arrangement_cursor(&editor, &mut visual, 76_000);
@@ -166,7 +166,7 @@ fn arrangement_brackets_follow_cursor_and_hover_with_snapping_and_push_on_cross(
 
     // Snapping OFF: cursor at 130_000 sets exact end -> length becomes 58_000.
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Off;
+        v.timeline_nav.snap_grid = SnapGrid::Off;
         cx.notify();
     });
     set_arrangement_cursor(&editor, &mut visual, 130_000);
@@ -191,7 +191,7 @@ fn arrangement_brackets_follow_cursor_and_hover_with_snapping_and_push_on_cross(
 
     // Hovering arrangement-loop-rail overrides cursor and respects snapping.
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Quarter;
+        v.timeline_nav.snap_grid = SnapGrid::Quarter;
         cx.notify();
     });
     // Fraction 0.76 of 384_000 = 291_840 -> snaps to 288_000 (beat 12).
@@ -237,7 +237,7 @@ fn arrangement_brackets_follow_cursor_and_hover_with_snapping_and_push_on_cross(
                 cx,
             );
             assert!(
-                v.track_name.is_editing(),
+                v.tracks.name.is_editing(),
                 "track rename input must be active"
             );
             cx.notify();
@@ -268,7 +268,7 @@ fn arrangement_brackets_create_default_bar_scope_when_none_exists(cx: &mut TestA
     visual.run_until_parked();
 
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Quarter;
+        v.timeline_nav.snap_grid = SnapGrid::Quarter;
         cx.notify();
     });
     set_arrangement_cursor(&editor, &mut visual, 96_000);

@@ -31,6 +31,7 @@ impl EditorView {
         }
         if !event.is_held
             && self
+                .timeline_nav
                 .locators
                 .review_frames
                 .insert(self.audible_cursor_position())
@@ -44,7 +45,8 @@ impl EditorView {
         &self,
         point: gpui::Point<gpui::Pixels>,
     ) -> bool {
-        self.locators
+        self.timeline_nav
+            .locators
             .review_handle_bounds
             .iter()
             .any(|bounds| bounds.contains(&point))
@@ -55,8 +57,9 @@ impl EditorView {
         viewport: Viewport,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        self.locators.review_handle_bounds.clear();
+        self.timeline_nav.locators.review_handle_bounds.clear();
         let mut frames = self
+            .timeline_nav
             .locators
             .review_frames
             .range(viewport.start..viewport.end()?)
@@ -103,7 +106,7 @@ impl EditorView {
                 .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                     if event.standard_click()
                         && view.project_generation == generation
-                        && view.locators.review_frames.remove(&frame)
+                        && view.timeline_nav.locators.review_frames.remove(&frame)
                     {
                         cx.notify();
                     }
@@ -125,7 +128,9 @@ impl EditorView {
             .inset_0()
             .children(frames.flat_map(|&frame| [handle(frame, true), handle(frame, false)]))
             .on_children_prepainted(move |bounds, _, cx| {
-                entity.update(cx, |view, _| view.locators.review_handle_bounds = bounds);
+                entity.update(cx, |view, _| {
+                    view.timeline_nav.locators.review_handle_bounds = bounds
+                });
             });
         Some(
             div()

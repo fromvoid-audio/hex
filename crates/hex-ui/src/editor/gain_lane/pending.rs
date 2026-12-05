@@ -92,21 +92,22 @@ impl GainLane {
 }
 impl EditorView {
     pub(in crate::editor) fn pending_gain_matches(&self, request: &Request) -> bool {
-        self.gain_lane
+        self.tracks
+            .gain_lane
             .pending
             .as_ref()
             .is_some_and(|pending| pending.matches(request))
     }
     pub(in crate::editor) fn gain_submitted(&mut self) {
-        if let Some(p) = &mut self.gain_lane.pending {
+        if let Some(p) = &mut self.tracks.gain_lane.pending {
             p.receipt.submitted(self.worker_requests_pending);
         }
     }
     pub(in crate::editor) fn retire_pending_gain(&mut self) -> bool {
-        self.gain_lane.pending.take().is_some()
+        self.tracks.gain_lane.pending.take().is_some()
     }
     pub(in crate::editor) fn gain_request_complete(&mut self, event: &Event) {
-        if let Some(p) = &mut self.gain_lane.pending
+        if let Some(p) = &mut self.tracks.gain_lane.pending
             && p.receipt.observe(
                 self.project_generation,
                 event.project_replaced,

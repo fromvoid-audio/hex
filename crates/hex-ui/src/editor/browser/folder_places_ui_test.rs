@@ -971,7 +971,8 @@ fn moved_place_shows_missing_and_relocates_with_icon_order_and_samples(cx: &mut 
     let labels = visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.open_browser_place_icons(old.clone(), point(px(10.0), px(10.0)), window, cx);
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -982,7 +983,7 @@ fn moved_place_shows_missing_and_relocates_with_icon_order_and_samples(cx: &mut 
     });
     assert!(labels.contains(&"relocate…"));
     editor.update(visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         // Relocating onto an existing place is refused without changes.
         view.relocate_browser_place(old.clone(), samples.clone(), cx);
         assert_eq!(view.browser.places[index], old);

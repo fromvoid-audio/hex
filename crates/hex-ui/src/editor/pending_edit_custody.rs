@@ -240,13 +240,19 @@ impl EditorView {
         self.advance_midi_origin_view(event);
         self.fade_request_complete(event);
         if event.project_replaced {
-            self.expected_clip_preview = None;
-            self.applied_clip_preview = None;
+            self.interaction.expected_clip_preview = None;
+            self.interaction.applied_clip_preview = None;
             self.pending_edits.clip_preview_may_apply = false;
-            self.pending_requests
-                .retain(|request| self.locators.queued_add_frame(request).is_none());
+            self.pending_requests.retain(|request| {
+                self.timeline_nav
+                    .locators
+                    .queued_add_frame(request)
+                    .is_none()
+            });
         }
-        self.locators.observe(self.project_generation, event);
+        self.timeline_nav
+            .locators
+            .observe(self.project_generation, event);
         self.clip_gain_complete(event);
         self.clip_activation_complete(event);
         self.gain_request_complete(event);
@@ -305,7 +311,7 @@ impl EditorView {
                 false
             }
             PendingEditCategory::Trim => self.retire_pending_trim(),
-            PendingEditCategory::DuplicateIntent => self.duplicate_intent.reject(),
+            PendingEditCategory::DuplicateIntent => self.interaction.duplicate_intent.reject(),
             PendingEditCategory::TimeRangeMove => {
                 self.interaction.pending_time_range_move.take().is_some()
             }
@@ -320,7 +326,7 @@ impl EditorView {
                 self.pending_edits.pending_empty_tracks.clear();
                 had
             }
-            PendingEditCategory::LocatorAdds => self.locators.clear_adds(),
+            PendingEditCategory::LocatorAdds => self.timeline_nav.locators.clear_adds(),
             PendingEditCategory::GroupCopy => {
                 self.pending_edits.pending_group_copy.take().is_some()
             }

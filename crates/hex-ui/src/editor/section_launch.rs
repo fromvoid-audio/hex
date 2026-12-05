@@ -77,7 +77,7 @@ impl EditorView {
         {
             return false;
         }
-        if self.computer_keyboard.enabled {
+        if self.recording.computer_keyboard.enabled {
             let position = window.mouse_position();
             if !self.pointer_hits_section_launch(position.x.into(), position.y.into()) {
                 // Preserve the musical key and its note-off while allowing the

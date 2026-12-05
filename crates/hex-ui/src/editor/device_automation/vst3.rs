@@ -48,17 +48,18 @@ impl EditorView {
         let Some(entry) = self.state.as_ref().and_then(|state| {
             Entry::vst3(&state.project, self.project_generation, owner, device, row)
         }) else {
-            self.automation_view
+            self.tracks
+                .automation_view
                 .devices
                 .main
                 .retain(|old| old.target.owner != owner);
-            self.automation_view.devices.known.retain(|old| {
+            self.tracks.automation_view.devices.known.retain(|old| {
                 old.target.owner != owner
                     || old.target.device != device
                     || !matches!(old.target.kind, DeviceAutomationTarget::Vst3 { parameter } if parameter == row.id)
             });
             if self.mode == crate::editor::EditorMode::Arrangement {
-                self.track_scroll.remeasure();
+                self.tracks.scroll.remeasure();
             }
             cx.notify();
             return false;
@@ -85,7 +86,7 @@ impl EditorView {
 
     fn install_vst3_lane(&mut self, entry: Entry, cx: &mut Context<Self>) {
         let target = entry.target;
-        let lanes = &mut self.automation_view.devices;
+        let lanes = &mut self.tracks.automation_view.devices;
         lanes.main.retain(|old| old.target.owner != target.owner);
         lanes.main.push(entry.clone());
         for extra in lanes
@@ -101,7 +102,7 @@ impl EditorView {
             lanes.known.push(entry);
         }
         if self.mode == crate::editor::EditorMode::Arrangement {
-            self.track_scroll.remeasure();
+            self.tracks.scroll.remeasure();
         }
         cx.notify();
     }
@@ -131,12 +132,13 @@ impl EditorView {
         };
         let mut updated = false;
         for entry in self
+            .tracks
             .automation_view
             .devices
             .main
             .iter_mut()
-            .chain(self.automation_view.devices.extra.iter_mut())
-            .chain(self.automation_view.devices.known.iter_mut())
+            .chain(self.tracks.automation_view.devices.extra.iter_mut())
+            .chain(self.tracks.automation_view.devices.known.iter_mut())
         {
             if entry.target.generation == snapshot.key.generation
                 && entry.target.device == device
@@ -160,7 +162,7 @@ impl EditorView {
         device: DeviceId,
         parameter: u32,
     ) -> bool {
-        self.automation_view.devices.main.iter().any(|entry| {
+        self.tracks.automation_view.devices.main.iter().any(|entry| {
             entry.target.owner == owner
                 && entry.target.device == device
                 && matches!(entry.target.kind, DeviceAutomationTarget::Vst3 { parameter: id } if id == parameter)

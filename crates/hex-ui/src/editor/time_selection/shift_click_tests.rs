@@ -17,7 +17,7 @@ fn shift_click_extends_from_cursor_forward_backward_and_plain_click_resets(
             let (handle, editor) = editor_window(cx, project, Arc::default());
             let mut visual = VisualTestContext::from_window(handle, cx);
             editor.update(&mut visual, |view, cx| {
-                view.snap_grid = if off {
+                view.timeline_nav.snap_grid = if off {
                     SnapGrid::Off
                 } else {
                     SnapGrid::Adaptive
@@ -59,7 +59,8 @@ fn shift_click_extends_from_cursor_forward_backward_and_plain_click_resets(
                         viewport,
                     )
                     .unwrap();
-                    view.snap_grid
+                    view.timeline_nav
+                        .snap_grid
                         .snap_frame(&state.project, frame, viewport, measured.width)
                         .unwrap()
                 });

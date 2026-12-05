@@ -10,7 +10,7 @@ impl EditorView {
         if !self.section_has_focus(window) {
             return false;
         }
-        let Some(id) = self.sections.selected else {
+        let Some(id) = self.timeline_nav.sections.selected else {
             return false;
         };
         if !self.sections_available() {
@@ -32,7 +32,7 @@ impl EditorView {
         let blur = cx.on_blur(&focus, window, |view, _, cx| {
             view.section_name_commit(cx);
         });
-        self.sections.name = Some(Name {
+        self.timeline_nav.sections.name = Some(Name {
             id,
             generation: self.project_generation,
             revision,
@@ -47,7 +47,7 @@ impl EditorView {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let Some(n) = self.sections.name.take() else {
+        let Some(n) = self.timeline_nav.sections.name.take() else {
             return;
         };
         let name = n.input.read(cx).text().to_owned();
@@ -66,7 +66,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(name) = self.sections.name.as_ref() else {
+        let Some(name) = self.timeline_nav.sections.name.as_ref() else {
             return true;
         };
         let draft = name.input.read(cx).text();
@@ -90,13 +90,13 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.sections.name.is_none() {
+        if self.timeline_nav.sections.name.is_none() {
             return false;
         }
         if commit {
             self.section_name_commit(cx);
         } else {
-            self.sections.name = None;
+            self.timeline_nav.sections.name = None;
         }
         self.focus.focus(window);
         cx.notify();
@@ -110,7 +110,7 @@ impl EditorView {
         marker_only: bool,
         window: &Window,
     ) -> bool {
-        let Some(id) = self.sections.selected else {
+        let Some(id) = self.timeline_nav.sections.selected else {
             return false;
         };
         if !self.section_has_focus(window) {
@@ -118,7 +118,7 @@ impl EditorView {
         }
         if self.section_input_open() {
             self.cancel_section_pointer();
-            if self.sections.selection.len() > 1 {
+            if self.timeline_nav.sections.selection.len() > 1 {
                 self.error = Some(
                     "select one section to delete, or press g to merge the selected span".into(),
                 );
@@ -136,10 +136,10 @@ impl EditorView {
         if !self.section_has_focus(window) {
             return false;
         }
-        let Some(id) = self.sections.selected else {
+        let Some(id) = self.timeline_nav.sections.selected else {
             return false;
         };
-        if self.sections.selection.len() > 1 {
+        if self.timeline_nav.sections.selection.len() > 1 {
             self.error = Some(
                 "select one section to duplicate, or press g to merge the selected span".into(),
             );
@@ -153,16 +153,16 @@ impl EditorView {
     /// Return true when the lane owns E, including refused/stale points.
     /// Never fall through to clip splitting after a section-context refusal.
     pub(in crate::editor) fn split_section_at_cursor(&mut self, window: &Window) -> bool {
-        if self.sections.naming() {
+        if self.timeline_nav.sections.naming() {
             return true;
         }
         if !self.section_has_focus(window) || self.normalized_time_selection().is_some() {
             return false;
         }
-        let Some(cursor) = self.sections.cursor else {
+        let Some(cursor) = self.timeline_nav.sections.cursor else {
             return false;
         };
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             if !self.sections_idle() {
                 // The cursor is revision-bound, so a split cannot be queued.
                 self.error = Some(SECTION_BUSY.into());
@@ -194,7 +194,7 @@ impl EditorView {
         true
     }
     pub(in crate::editor) fn merge_sections(&mut self, window: &Window) -> bool {
-        if !self.section_has_focus(window) || self.sections.selected.is_none() {
+        if !self.section_has_focus(window) || self.timeline_nav.sections.selected.is_none() {
             return false;
         }
         self.merge_selected_sections();
@@ -211,16 +211,16 @@ impl EditorView {
             self.section_has_focus(window),
             self.audio_detail.focus.is_focused(window),
             self.midi_editor.focus.is_focused(window),
-            self.computer_keyboard.accepts_key("g"),
-            self.sections.selection.len(),
-            self.sections.selected.is_some(),
+            self.recording.computer_keyboard.accepts_key("g"),
+            self.timeline_nav.sections.selection.len(),
+            self.timeline_nav.sections.selected.is_some(),
             self.selected_clip_count(),
             self.selected_clip.is_some(),
             self.selected_track.is_some(),
             self.interaction
                 .time_selection
                 .is_some_and(|range| range.anchor_frame != range.end_frame),
-            self.sections.cursor.is_some(),
+            self.timeline_nav.sections.cursor.is_some(),
             self.device_panel.main_selected == Some(self.project_generation),
             self.session_grid.focused_return.is_some(),
             self.edit_pending(),
@@ -230,7 +230,7 @@ impl EditorView {
     /// when the stricter section-focus test fails (Pulse #3812). False when
     /// there is no such span, so the caller explains the empty selection.
     pub(in crate::editor) fn merge_section_span_selection(&mut self) -> bool {
-        if self.sections.selection.len() < 2 || self.selected_clip.is_some() {
+        if self.timeline_nav.sections.selection.len() < 2 || self.selected_clip.is_some() {
             return false;
         }
         self.merge_selected_sections();
@@ -275,14 +275,14 @@ impl EditorView {
     }
     /// Merge the current section selection, or explain why it cannot merge.
     pub(in crate::editor) fn merge_selected_sections(&mut self) {
-        if self.sections.selection.len() < 2 {
+        if self.timeline_nav.sections.selection.len() < 2 {
             self.error = Some("shift-click another section to merge a span".into());
         } else if !self.section_input_open() {
             self.error = Some("applying edit · wait before merging sections".into());
         } else {
             self.section_metadata(Command::from(
                 hex_project::SectionCommand::MergeArrangementSections(
-                    self.sections.selection.clone(),
+                    self.timeline_nav.sections.selection.clone(),
                 ),
             ));
         }
@@ -292,7 +292,7 @@ impl EditorView {
             return;
         }
         if !self.sections_idle() {
-            self.sections.queued = Some(Queued {
+            self.timeline_nav.sections.queued = Some(Queued {
                 generation: self.project_generation,
                 command,
                 display: None,
@@ -388,7 +388,7 @@ impl EditorView {
     /// Admit one queued duplicate of the same source only against the exact
     /// committed predecessor. Both FIFO receipts retain their terminal custody.
     pub(in crate::editor::arrangement_sections) fn start_ahead_section_duplicate(&mut self) {
-        if self.sections.ahead.is_some()
+        if self.timeline_nav.sections.ahead.is_some()
             || self.worker_requests_pending != 1
             || !self.pending_requests.is_empty()
             || !self.device_panel.gesture_barriers.is_empty()
@@ -396,7 +396,7 @@ impl EditorView {
         {
             return;
         }
-        let Some(primary) = self.sections.pending.as_ref() else {
+        let Some(primary) = self.timeline_nav.sections.pending.as_ref() else {
             return;
         };
         let section = match primary.command.as_section() {
@@ -406,7 +406,7 @@ impl EditorView {
                 None => return,
             },
         };
-        let Some(queued) = self.sections.queued.as_ref() else {
+        let Some(queued) = self.timeline_nav.sections.queued.as_ref() else {
             return;
         };
         if queued.generation != self.project_generation
@@ -417,7 +417,7 @@ impl EditorView {
             )
             || primary.generation != self.project_generation
             || primary.selection_intent_epoch != self.interaction.selection_intent_epoch
-            || self.sections.selected_ids() != [section]
+            || self.timeline_nav.sections.selected_ids() != [section]
         {
             return;
         }
@@ -435,7 +435,7 @@ impl EditorView {
         }
         let revision = view.revision;
         let command = queued.command.clone();
-        self.sections.ahead = Some(Pending {
+        self.timeline_nav.sections.ahead = Some(Pending {
             generation: self.project_generation,
             revision,
             command: command.clone(),
@@ -448,13 +448,13 @@ impl EditorView {
             selection_intent_epoch: primary.selection_intent_epoch,
             deferred_submission: false,
         });
-        self.sections.queued = None;
+        self.timeline_nav.sections.queued = None;
         if !self.enqueue(Request::EditArrangementSection {
             project_generation: self.project_generation,
             revision,
             command,
         }) {
-            self.sections.ahead = None;
+            self.timeline_nav.sections.ahead = None;
         } else {
             self.status = "applying consecutive section copy".into();
         }
@@ -473,10 +473,10 @@ impl EditorView {
             return;
         }
         self.cancel_section_pointer();
-        let selection = self.sections.selection.clone();
+        let selection = self.timeline_nav.sections.selection.clone();
         self.select_section_metadata(Some(id));
         if selection.contains(&id) {
-            self.sections.selection = selection;
+            self.timeline_nav.sections.selection = selection;
         }
         let Some(state) = self.state.as_ref() else {
             return;
@@ -557,7 +557,7 @@ impl EditorView {
                 },
             );
         }
-        if self.sections.selection.len() >= 2 {
+        if self.timeline_nav.sections.selection.len() >= 2 {
             items.insert(
                 0,
                 MenuItem {
@@ -581,7 +581,7 @@ impl EditorView {
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
         focus.focus(window);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
             position,
@@ -618,7 +618,7 @@ impl EditorView {
         };
         let generation = self.project_generation;
         let revision = state.revision;
-        self.sections.cursor = Some(SectionCursor {
+        self.timeline_nav.sections.cursor = Some(SectionCursor {
             beat,
             generation,
             revision,
@@ -637,7 +637,7 @@ impl EditorView {
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
         focus.focus(window);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
             position,
@@ -700,7 +700,7 @@ impl EditorView {
             return;
         }
         if let Some(id) = a.section {
-            self.sections.selected = Some(id);
+            self.timeline_nav.sections.selected = Some(id);
         }
         match a.kind {
             MenuKind::EditSceneInConsole(_) => {}

@@ -498,11 +498,11 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
     assert_eq!(fill.bottom(), volume.bottom());
     assert_eq!(fill.size.height, volume.size.height / 2.0);
     visual.simulate_mouse_up(quieter, MouseButton::Left, Modifiers::default());
-    editor.read_with(&visual, |view, _| {
-        assert_eq!(view.browser.audition_gain, 0.5);
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(view.surfaces.browser.read(cx).state.audition_gain, 0.5);
         assert_eq!(view.browser.playback_generation, 0);
         assert_eq!(view.browser.playback_fraction, 0.25);
-        assert!(!view.browser.audition_gain_dragging);
+        assert!(!view.surfaces.browser.read(cx).state.audition_gain_dragging);
     });
 
     let mut frames = [[0.0; 2]; 256];
@@ -516,9 +516,9 @@ fn browser_audition_volume_drag_preserves_playback_position_and_selection_level(
     visual.simulate_mouse_down(next, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(next, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| {
+    editor.read_with(&visual, |view, cx| {
         assert_eq!(view.browser.selected_index, 1);
-        assert_eq!(view.browser.audition_gain, 0.5);
+        assert_eq!(view.surfaces.browser.read(cx).state.audition_gain, 0.5);
         assert_eq!(view.browser.playback_generation, 0);
     });
     editor.update(&mut visual, |view, cx| {
@@ -753,7 +753,8 @@ fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut 
             .iter()
             .position(|row| row.path == earlier)
             .unwrap();
-        let _strip = view.browser_audition_row(cx);
+        let audition_gain = view.surfaces.browser.read(cx).state.audition_gain;
+        let _strip = view.browser_audition_row(audition_gain, cx);
         assert!(
             view.browser
                 .preview_in_flight
@@ -764,7 +765,8 @@ fn queued_hover_waveform_reaches_the_drag_started_from_the_painted_row(cx: &mut 
         view.begin_browser_audio_drag(&drag);
         view.request_browser_audio_preview_for_drag(&drag, cx);
         // An ordinary repaint re-requests the selected waveform before either worker finishes.
-        let _strip = view.browser_audition_row(cx);
+        let audition_gain = view.surfaces.browser.read(cx).state.audition_gain;
+        let _strip = view.browser_audition_row(audition_gain, cx);
         (drag, started)
     });
     visual.run_until_parked();

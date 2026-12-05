@@ -66,7 +66,7 @@ impl EditorView {
         let state = self.state.as_ref()?;
         (self.mode == EditorMode::Arrangement
             && !self.edit_pending()
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             // The raw ruler handlers also see pointer events over modal overlays.
             && !self.settings.theme.open
             && !self.settings.tuning.open

@@ -467,7 +467,7 @@ fn main_utility_width_popup_dispatches_actual_mode_action_and_history(cx: &mut T
             "stale Utility popup retires on type/removal"
         );
         editor.read_with(&visual, |v, _| {
-            assert!(v.context_menu.is_none());
+            assert!(v.interaction.context_menu.is_none());
             let project = &v.state.as_ref().unwrap().project;
             assert_eq!(project.next_identity(), after.next_identity());
             if wrong_type {

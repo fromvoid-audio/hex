@@ -70,7 +70,7 @@ impl EditorView {
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
         focus.focus(window);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,

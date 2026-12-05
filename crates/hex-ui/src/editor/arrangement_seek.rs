@@ -37,7 +37,7 @@ impl EditorView {
                 .state
                 .as_ref()
                 .is_some_and(|state| state.revision == revision)
-            && !(self.gain_recorder.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            && !(self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && self.audio_pub.recovery.permits_seek(recovery)
@@ -492,7 +492,7 @@ impl EditorView {
 
     pub(super) fn desired_playing(&self, actual_playing: bool) -> bool {
         desired_playing_with_pending(
-            self.play_intent.desired_playing(actual_playing),
+            self.audio_pub.play_intent.desired_playing(actual_playing),
             self.audio_pub
                 .prepared_seek
                 .as_ref()
@@ -548,7 +548,7 @@ impl EditorView {
         start_frame: u64,
     ) -> ToggleAction {
         toggle_action(
-            self.play_intent.desired_playing(actual_playing),
+            self.audio_pub.play_intent.desired_playing(actual_playing),
             self.audio_pub
                 .latched_seek_intent
                 .as_ref()

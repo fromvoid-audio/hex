@@ -549,7 +549,7 @@ impl EditorView {
             self.audio_detail.clip_loop.retire_deferred_play_start();
         }
         if self.audio_pub.recovery.holds_mixer_edit() {
-            self.track_gain_controls.retire_deferred_recovery();
+            self.tracks.gain_controls.retire_deferred_recovery();
         }
         let deferred = self.audio_pub.recovery.deferred_edit.take();
         self.audio_pub.recovery.fail();
@@ -899,7 +899,7 @@ impl EditorView {
             || (loop_region && !self.pending_loop_matches(&pending.request))
             || (clip_play_start && !self.pending_clip_loop_matches(&pending.request))
             || (mixer_control
-                && self.track_gain_controls.has_queued_recovery()
+                && self.tracks.gain_controls.has_queued_recovery()
                 && !self.pending_mixer_edit_matches(&pending.request))
         {
             return;
@@ -1369,7 +1369,7 @@ impl EditorView {
         self.audio_pub.pending_audio_commands.clear();
         self.audio_pub.pending_seek_ticket = None;
         self.session_grid.pending_session_ticket = None;
-        self.play_intent.clear();
+        self.audio_pub.play_intent.clear();
         self.audio_pub.pending_playback = None;
         self.audio_pub.pending_resident_publication = None;
         self.clear_route_telemetry();

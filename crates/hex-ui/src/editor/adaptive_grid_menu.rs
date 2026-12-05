@@ -17,14 +17,14 @@ impl EditorView {
             return;
         }
         let generation = self.project_generation;
-        let current = self.snap_grid.density();
+        let current = self.timeline_nav.snap_grid.density();
         let decibels = self
             .timeline_caches
             .waveform_geometry_cache
             .amplitude_scale()
             == super::super::waveform::WaveformAmplitudeScale::Decibel;
         let waveform_zoomed = self.global_waveform_zoom().is_zoomed();
-        if let Some(menu) = &mut self.context_menu {
+        if let Some(menu) = &mut self.interaction.context_menu {
             menu.items
                 .retain(|item| !matches!(item.action, EditorContextAction::AdaptiveGrid { .. }));
             menu.items

@@ -504,7 +504,8 @@ fn browser_sample_drop_between_tracks_shows_only_insertion_line_and_keeps_snappe
         * 384_000.0)
         .floor() as u64;
     let expected_pointer_start = editor.read_with(cx, |view, _| {
-        view.snap_grid
+        view.timeline_nav
+            .snap_grid
             .snap_frame(
                 view.state.as_ref().expect("project").project.as_ref(),
                 pointer_start,
@@ -995,8 +996,8 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
         (
             view.visible_viewport(state.timeline_frames),
             view.interaction.arrangement_pan.is_some(),
-            view.track_scroll.offset(),
-            view.track_scroll.max_offset(),
+            view.tracks.scroll.offset(),
+            view.tracks.scroll.max_offset(),
         )
     });
     let timeline_width =
@@ -1022,8 +1023,8 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
     visual.run_until_parked();
     let (offset, maximum) = editor.read_with(cx, |view, _| {
         (
-            view.track_scroll.offset().y,
-            view.track_scroll.max_offset().height,
+            view.tracks.scroll.offset().y,
+            view.tracks.scroll.max_offset().height,
         )
     });
     // GPUI reconstructs the logical row offset after layout. The measured
@@ -1035,7 +1036,7 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
     );
     visual.simulate_mouse_move(outside, MouseButton::Middle, Modifiers::default());
     visual.run_until_parked();
-    let top_offset = editor.read_with(cx, |view, _| view.track_scroll.offset().y);
+    let top_offset = editor.read_with(cx, |view, _| view.tracks.scroll.offset().y);
     assert_eq!(top_offset, px(0.0), "vertical pan clamps at the first row");
     visual.simulate_mouse_up(outside, MouseButton::Middle, Modifiers::default());
     visual.run_until_parked();
@@ -1043,7 +1044,7 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
         let state = view.state.as_ref().expect("project");
         (
             view.visible_viewport(state.timeline_frames),
-            view.track_scroll.offset(),
+            view.tracks.scroll.offset(),
             view.interaction.arrangement_pan.is_some(),
         )
     });
@@ -1061,7 +1062,7 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
         let state = view.state.as_ref().expect("project");
         (
             view.visible_viewport(state.timeline_frames),
-            view.track_scroll.offset(),
+            view.tracks.scroll.offset(),
         )
     });
     assert_eq!(
@@ -1106,7 +1107,7 @@ fn browser_audio_drag_rejects_changed_snap_or_viewport(cx: &mut TestAppContext) 
     editor.update(cx, |view, _| {
         let state = view.state.as_ref().expect("project state");
         let viewport = view.visible_viewport(state.timeline_frames);
-        view.snap_grid = super::super::super::musical_time::SnapGrid::Quarter;
+        view.timeline_nav.snap_grid = super::super::super::musical_time::SnapGrid::Quarter;
         let payload = BrowserAudioDrag {
             project_asset: None,
             project_generation: view.project_generation,
@@ -1118,7 +1119,7 @@ fn browser_audio_drag_rejects_changed_snap_or_viewport(cx: &mut TestAppContext) 
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: view.snap_grid,
+            snap_grid: view.timeline_nav.snap_grid,
             snap_modifier: Rc::new(std::cell::Cell::new(false)),
             copy_modifier: Rc::new(std::cell::Cell::new(false)),
             waveform_slot: Default::default(),
@@ -1130,9 +1131,9 @@ fn browser_audio_drag_rejects_changed_snap_or_viewport(cx: &mut TestAppContext) 
         };
         view.begin_browser_audio_drag(&payload);
         assert!(view.browser_audio_drag_is_current(&payload));
-        view.snap_grid = super::super::super::musical_time::SnapGrid::Off;
+        view.timeline_nav.snap_grid = super::super::super::musical_time::SnapGrid::Off;
         assert!(!view.browser_audio_drag_is_current(&payload));
-        view.snap_grid = payload.snap_grid;
+        view.timeline_nav.snap_grid = payload.snap_grid;
         view.viewport = Some(super::super::super::viewport::Viewport {
             start: 0,
             length: viewport.length / 2,
@@ -1202,7 +1203,7 @@ fn clip_and_sample_drags_clear_unavailable_targets_and_recover_from_invalid_poin
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: view.snap_grid,
+            snap_grid: view.timeline_nav.snap_grid,
             snap_modifier: Rc::new(Cell::new(false)),
             copy_modifier: Rc::new(Cell::new(false)),
             waveform_slot: crate::editor::browser::PreviewSlot::ready(AudioPreview {
@@ -1245,7 +1246,7 @@ fn clip_and_sample_drags_clear_unavailable_targets_and_recover_from_invalid_poin
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: view.snap_grid,
+            snap_grid: view.timeline_nav.snap_grid,
             snap_modifier: Rc::new(Cell::new(false)),
             copy_modifier: Rc::new(Cell::new(false)),
             preview: Rc::new(Cell::new(None)),

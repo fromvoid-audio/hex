@@ -148,7 +148,7 @@ impl EditorView {
             && event.error.is_some()
             && event.playback.is_none()
         {
-            self.gain_recorder.arm_failed();
+            self.recording.gain.arm_failed();
         }
         let mut import_receipt = None;
         let mut recorded_audio_failed_path = None;
@@ -163,9 +163,9 @@ impl EditorView {
             })
         {
             if event.error.is_some() {
-                recorded_audio_failed_path = self.audio_recorder.pending_commit_path.take();
+                recorded_audio_failed_path = self.recording.audio.pending_commit_path.take();
             } else {
-                self.audio_recorder.pending_commit_path = None;
+                self.recording.audio.pending_commit_path = None;
             }
             import_receipt = self
                 .persistence
@@ -255,7 +255,7 @@ impl EditorView {
             self.persistence.opening_project = false;
             self.persistence.pending_open_path = None;
             self.persistence.pending_open_mode = None;
-            self.duplicate_intent.cancel_chain();
+            self.interaction.duplicate_intent.cancel_chain();
             if !event.project_replaced || event.error.is_some() {
                 self.persistence.requested_audio_mode = None;
             }
@@ -297,15 +297,17 @@ impl EditorView {
             let note_audition =
                 self.midi_audition_preparation_matches(request_id, event.state.revision);
             let current = note_audition
-                || (((self.computer_keyboard.enabled && !self.computer_keyboard.suspended)
+                || (((self.recording.computer_keyboard.enabled
+                    && !self.recording.computer_keyboard.suspended)
                     || (self.controller_wants_live_notes()
-                        && !self.computer_keyboard.hardware_retry_blocked))
-                    && request_id == self.computer_keyboard.request_id
-                    && self.computer_keyboard.target
+                        && !self.recording.computer_keyboard.hardware_retry_blocked))
+                    && request_id == self.recording.computer_keyboard.request_id
+                    && self.recording.computer_keyboard.target
                         == self
                             .live_midi_target_track(&event.state.project)
                             .map(|track| (self.project_generation, event.state.revision, track))
                     && self
+                        .recording
                         .computer_keyboard
                         .input
                         .as_ref()
@@ -316,7 +318,7 @@ impl EditorView {
                         .is_some_and(|state| state.revision == event.state.revision));
             if current {
                 let was_preparing_midi = self.midi_editor.recorder.preparing();
-                self.computer_keyboard.prepared = event.error.is_none();
+                self.recording.computer_keyboard.prepared = event.error.is_none();
                 if event.error.is_some() {
                     self.midi_recording_preparation_failed();
                 }
@@ -328,11 +330,11 @@ impl EditorView {
                         // live MIDI monitoring on the next tick.
                         self.reprepare_controller_for_recording();
                         self.cancel_computer_keyboard();
-                        self.computer_keyboard.suspended = false;
+                        self.recording.computer_keyboard.suspended = false;
                     } else {
                         self.cancel_computer_keyboard();
-                        self.computer_keyboard.suspended = true;
-                        self.computer_keyboard.hardware_retry_blocked = true;
+                        self.recording.computer_keyboard.suspended = true;
+                        self.recording.computer_keyboard.hardware_retry_blocked = true;
                     }
                 }
                 if audition_ok {
@@ -468,7 +470,7 @@ impl EditorView {
         self.timeline_caches
             .track_drop_lanes
             .retain(|track, _| event.state.project.track(*track).is_some());
-        self.gain_lane.reconcile(
+        self.tracks.gain_lane.reconcile(
             self.project_generation,
             revision,
             &event.state.project,
@@ -558,16 +560,16 @@ impl EditorView {
         // ordered completion owns its cutoff, just like scene duplication.
         if event.request_complete && !event.gesture_request && !event.tuning_gesture_request {
             if event.error.is_some() || event.project_replaced {
-                self.capture_midi.cancel_pending();
-                self.capture_automation.cancel_pending();
+                self.recording.capture_midi.cancel_pending();
+                self.recording.capture_automation.cancel_pending();
             } else {
                 self.acknowledge_midi_capture();
                 self.acknowledge_automation_capture();
             }
         }
         if event.project_replaced {
-            self.capture_midi.reset();
-            self.capture_automation.reset();
+            self.recording.capture_midi.reset();
+            self.recording.capture_automation.reset();
             self.settings.playback.pending = None;
             self.interaction.loop_rail_gesture = None;
             self.cancel_midi_note_gesture();
@@ -699,18 +701,18 @@ impl EditorView {
             // replacement. Reset the UI without revoking a staged effect endpoint.
             self.stop_transport(false);
             self.viewport = None;
-            self.duplicate_intent.reject();
+            self.interaction.duplicate_intent.reject();
             self.session_grid.pending_scene_duplicate = None;
             self.selected_track = None;
             self.device_panel.main_selected = None;
-            self.track_selection = crate::editor::selection::TrackSelection::default();
+            self.tracks.selection = crate::editor::selection::TrackSelection::default();
             self.selected_clip = None;
             self.session_grid.selected_scene = None;
             self.session_grid.selected_cell = None;
             self.session_grid.copy_source = None;
             self.session_grid.track_start = 0;
             self.midi_editor.selection.clear();
-            self.arrangement_focus.reset();
+            self.timeline_nav.arrangement_focus.reset();
             self.reconcile_arrangement_focus();
         } else if let Some(state) = self.state.clone() {
             let previous_clip = self.detail_clip_id();
@@ -724,7 +726,7 @@ impl EditorView {
             }) {
                 self.session_grid.copy_source = None;
             }
-            self.track_selection.reconcile(&state.project);
+            self.tracks.selection.reconcile(&state.project);
             if self.selected_track.is_some() || self.session_grid.focused_return.is_some() {
                 self.device_panel.main_selected = None;
             }
@@ -888,7 +890,8 @@ impl EditorView {
             self.session_grid.focused_return = None;
             self.device_panel.main_selected = None;
             if let Some(state) = &self.state {
-                self.track_selection
+                self.tracks
+                    .selection
                     .select(&state.project, track, false, false);
             }
             self.midi_editor.note_gesture = None;
@@ -899,7 +902,9 @@ impl EditorView {
                 self.midi_editor.selection.clear();
             }
             self.reconcile_arrangement_focus();
-            self.arrangement_focus.reveal_created_track(track);
+            self.timeline_nav
+                .arrangement_focus
+                .reveal_created_track(track);
         } else if let Some(hex_project::Created::Clip(clip)) = event.created {
             let track = self.state.as_ref().and_then(|state| {
                 state
@@ -917,7 +922,7 @@ impl EditorView {
                 self.midi_editor.group_gesture = None;
                 self.selected_track = Some(track);
                 self.selected_clip = Some(clip);
-                self.clip_selection.only(track, clip);
+                self.interaction.clip_selection.only(track, clip);
                 self.midi_editor.piano_beat_start = 0;
                 self.midi_editor.hit_cycle = None;
                 self.midi_editor.selection.clear();

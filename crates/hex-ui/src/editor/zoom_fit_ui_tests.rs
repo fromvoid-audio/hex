@@ -472,27 +472,30 @@ fn text_numeric_modal_and_musical_typing_keep_shortcuts_from_navigation(cx: &mut
     visual.update(|window, cx| {
         editor.update(cx, |v, _| {
             v.focus.focus(window);
-            v.computer_keyboard.enabled = true;
+            v.recording.computer_keyboard.enabled = true;
         })
     });
-    let pitch = editor.read_with(&visual, |v, _| v.computer_keyboard.base_pitch);
+    let pitch = editor.read_with(&visual, |v, _| v.recording.computer_keyboard.base_pitch);
     visual.simulate_keystrokes("z");
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.base_pitch, pitch.saturating_sub(12))
+        assert_eq!(
+            v.recording.computer_keyboard.base_pitch,
+            pitch.saturating_sub(12)
+        )
     });
     visual.simulate_keystrokes("x");
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.base_pitch, pitch)
+        assert_eq!(v.recording.computer_keyboard.base_pitch, pitch)
     });
-    let velocity = editor.read_with(&visual, |v, _| v.computer_keyboard.velocity);
+    let velocity = editor.read_with(&visual, |v, _| v.recording.computer_keyboard.velocity);
     visual.simulate_keystrokes("v");
     editor.read_with(&visual, |v, _| {
-        assert!(v.computer_keyboard.velocity > velocity);
+        assert!(v.recording.computer_keyboard.velocity > velocity);
         assert_eq!(v.viewport, original);
         assert!(v.timeline_nav.zoom_fit.arrange.is_none());
     });
     editor.update(&mut visual, |v, _| {
-        v.computer_keyboard.enabled = false;
+        v.recording.computer_keyboard.enabled = false;
         v.persistence.close_prompt_open = true;
     });
     visual.simulate_keystrokes("z x v");
@@ -926,7 +929,7 @@ fn arranger_bounds_include_unfocused_automation_and_empty_project_buffer(cx: &mu
     let (handle, editor, _, _, _files) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     let track = editor.read_with(&visual, |v, _| {
-        assert!(v.gain_lane.track.is_none());
+        assert!(v.tracks.gain_lane.track.is_none());
         v.state.as_ref().unwrap().project.tracks()[1].id()
     });
     let beat = BeatTime::from_quarters(100).unwrap();
@@ -949,7 +952,7 @@ fn arranger_bounds_include_unfocused_automation_and_empty_project_buffer(cx: &mu
     let before_empty = editor.read_with(&visual, |v, _| {
         let state = v.state.as_ref().unwrap();
         assert!(
-            v.gain_lane.track.is_none(),
+            v.tracks.gain_lane.track.is_none(),
             "lane need not be focused to keep its authored extent reachable"
         );
         let expected = state.project.tempo_map().beat_to_frame(beat).unwrap() + 8 * 48_000;
@@ -1045,7 +1048,7 @@ fn arrange_vertical_back_prunes_removed_rows_and_clamps_scroll_after_resize(
     editor.update(&mut visual, |view, cx| {
         view.selected_clip = None;
         view.selected_track = Some(tracks[2]);
-        view.track_selection.replace(&tracks[..3]);
+        view.tracks.selection.replace(&tracks[..3]);
         view.interaction.time_selection = Some(TimeSelection {
             anchor_track: Some(tracks[0]),
             end_track: Some(tracks[2]),
@@ -1079,7 +1082,9 @@ fn arrange_vertical_back_prunes_removed_rows_and_clamps_scroll_after_resize(
         );
         let state = view.state.as_ref().unwrap();
         assert_eq!(state.project.snapshot(), project);
-        assert!(view.track_scroll.list.logical_scroll_top().item_ix < state.project.tracks().len());
+        assert!(
+            view.tracks.scroll.list.logical_scroll_top().item_ix < state.project.tracks().len()
+        );
         let maximum = view
             .timeline_caches
             .arrangement_bounds

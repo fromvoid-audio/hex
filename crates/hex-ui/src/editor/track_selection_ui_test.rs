@@ -331,8 +331,8 @@ fn explicit_track_members_survive_insertions_and_prune_removed_ids(cx: &mut Test
     let (project, source, empty, _) = audio_project();
     let (_handle, editor) = editor_window(cx, project.clone(), Arc::default());
     editor.update(cx, |view, _| {
-        assert!(view.track_selection.select(&project, source, false, false));
-        assert!(view.track_selection.select(&project, empty, false, true));
+        assert!(view.tracks.selection.select(&project, source, false, false));
+        assert!(view.tracks.selection.select(&project, empty, false, true));
         let mut model = hex_project::Editor::new(project, 8).expect("history");
         let hex_project::Created::Track(new) = model
             .execute(hex_project::Command::from(
@@ -342,23 +342,23 @@ fn explicit_track_members_survive_insertions_and_prune_removed_ids(cx: &mut Test
         else {
             panic!("track");
         };
-        view.track_selection.reconcile(model.project());
+        view.tracks.selection.reconcile(model.project());
         assert_eq!(
-            view.track_selection.ordered(model.project()),
+            view.tracks.selection.ordered(model.project()),
             [source, empty]
         );
-        assert!(!view.track_selection.contains(new));
+        assert!(!view.tracks.selection.contains(new));
         model
             .execute(hex_project::Command::from(
                 hex_project::TrackCommand::RemoveTrack(source),
             ))
             .expect("remove");
-        view.track_selection.reconcile(model.project());
-        assert_eq!(view.track_selection.ordered(model.project()), [empty]);
+        view.tracks.selection.reconcile(model.project());
+        assert_eq!(view.tracks.selection.ordered(model.project()), [empty]);
         assert!(model.undo());
-        view.track_selection.reconcile(model.project());
+        view.tracks.selection.reconcile(model.project());
         assert_eq!(
-            view.track_selection.ordered(model.project()),
+            view.tracks.selection.ordered(model.project()),
             [empty],
             "Undo does not invent explicit membership for a removed ID"
         );
@@ -384,11 +384,13 @@ fn export_sources_use_explicit_ids_and_names_not_time_scope_or_focused_track(
     let (_handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
     editor.update(cx, |view, _| {
         assert!(
-            view.track_selection
+            view.tracks
+                .selection
                 .select(model.project(), source, false, false)
         );
         assert!(
-            view.track_selection
+            view.tracks
+                .selection
                 .select(model.project(), empty, false, true)
         );
         view.selected_track = Some(third);
@@ -417,11 +419,13 @@ fn export_sources_use_explicit_ids_and_names_not_time_scope_or_focused_track(
                 .any(|stem| stem.id == hex_engine::OutputCaptureId::Track(third))
         );
         assert!(
-            view.track_selection
+            view.tracks
+                .selection
                 .select(model.project(), source, false, true)
         );
         assert!(
-            view.track_selection
+            view.tracks
+                .selection
                 .select(model.project(), empty, false, true)
         );
         assert!(
@@ -1113,7 +1117,7 @@ fn cmd_a_on_selected_track_header_selects_all_visible_headers_in_both_views(
     visual.simulate_keystrokes("cmd-a");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.track_name.is_editing());
+        assert!(view.tracks.name.is_editing());
         assert_eq!(
             view.selected_track_ids(),
             [source],
@@ -1224,7 +1228,10 @@ fn cmd_a_on_selected_track_header_excludes_hidden_folded_group_children(cx: &mut
     visual.run_until_parked();
 
     editor.update(&mut visual, |view, cx| {
-        view.arrangement_focus.projection.toggle_fold(group);
+        view.timeline_nav
+            .arrangement_focus
+            .projection
+            .toggle_fold(group);
         view.reconcile_arrangement_focus();
         cx.notify();
     });
@@ -1582,7 +1589,7 @@ fn backslash_toggles_mute_on_selected_tracks_and_focused_return_except_in_text_i
                 window,
                 cx,
             );
-            assert!(view.track_name.is_editing());
+            assert!(view.tracks.name.is_editing());
             cx.notify();
         });
     });

@@ -223,14 +223,16 @@ impl EditorView {
         page: &Page,
         frame: ColumnFrame,
         scene_width: f32,
+        show_io: bool,
+        mixer_show_sends: bool,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         if page.range.is_empty() {
             return None;
         }
         let state = self.state.clone()?;
-        let show_io = self.session_grid.mixer_show_io;
-        let show_sends = self.console_mixer_shows_sends(page.range.len(), cx);
+        let show_sends =
+            self.console_mixer_shows_sends_with(mixer_show_sends, page.range.len(), cx);
         let fader_height = self.console_mixer_fader_height();
         let meter_height = hex_ui_model::console_mixer_layout::meter_travel_height(fader_height);
         let border = theme::control_style().border;
@@ -682,7 +684,9 @@ mod ui_tests {
             Modifiers::default(),
         );
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_some())
+        });
     }
     #[gpui::test]
     fn return_draft_blocks_paging_and_stays_visible_after_a_narrow_resize(cx: &mut TestAppContext) {
@@ -928,7 +932,7 @@ mod ui_tests {
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.session_grid.focused_return, Some(ids[1]));
             assert_eq!(
-                view.track_name.pending_return(view.project_generation),
+                view.tracks.name.pending_return(view.project_generation),
                 Some(ids[1])
             );
         });
@@ -959,7 +963,8 @@ mod ui_tests {
         editor.read_with(&visual, |view, cx| {
             assert_eq!(view.session_grid.focused_return, Some(ids[0]));
             assert_eq!(
-                view.track_gain_controls
+                view.tracks
+                    .gain_controls
                     .pending_return_gain(view.project_generation, cx),
                 Some(ids[0])
             );
@@ -980,9 +985,10 @@ mod ui_tests {
             });
         });
         editor.read_with(&visual, |view, cx| {
-            assert!(!view.track_name.is_editing());
+            assert!(!view.tracks.name.is_editing());
             assert_eq!(
-                view.track_gain_controls
+                view.tracks
+                    .gain_controls
                     .pending_return_gain(view.project_generation, cx),
                 Some(ids[0])
             );
@@ -1087,7 +1093,7 @@ mod ui_tests {
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            assert!(!view.track_name.is_editing());
+            assert!(!view.tracks.name.is_editing());
             assert_eq!(view.worker_requests_pending, 0);
             assert_eq!(view.state.as_ref().unwrap().revision, revision);
             assert_eq!(

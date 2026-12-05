@@ -78,10 +78,10 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
         editor.update(cx, |view, _| {
             let ids: Vec<_> = project.tracks().iter().map(|t| t.id()).collect();
             if let Some(first) = ids.first() {
-                view.track_selection.select(&project, *first, false, false);
+                view.tracks.selection.select(&project, *first, false, false);
             }
             if let Some(last) = ids.last() {
-                view.track_selection.select(&project, *last, true, false);
+                view.tracks.selection.select(&project, *last, true, false);
             }
             let now = Instant::now();
             view.device_panel.project_spectrum.result = Some(result(view, now));
@@ -640,7 +640,7 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
             48_000,
         )
         .unwrap();
-        view.track_selection = Default::default();
+        view.tracks.selection = Default::default();
         view.device_panel.project_spectrum.result = Some(published);
         view.sync_project_spectrum_canvas(now, cx);
 

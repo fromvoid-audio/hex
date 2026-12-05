@@ -125,7 +125,7 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
             });
             editor.update(cx, |view, cx| {
                 view.state = Some(state);
-                view.snap_grid = SnapGrid::Off;
+                view.timeline_nav.snap_grid = SnapGrid::Off;
                 // An old unrelated range must not turn a header copy into a crop.
                 view.interaction.time_selection = Some(super::time_selection::TimeSelection {
                     anchor_track: Some(source),
@@ -337,7 +337,7 @@ fn pasted_clip_group_is_selected_and_unrequested_batch_births_are_not(cx: &mut T
             });
             editor.update(cx, |view, cx| {
                 view.state = Some(state);
-                view.snap_grid = SnapGrid::Off;
+                view.timeline_nav.snap_grid = SnapGrid::Off;
                 cx.notify();
             });
             editor
@@ -492,7 +492,7 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
                 });
                 editor.update(cx, |view, cx| {
                     view.state = Some(state);
-                    view.snap_grid = SnapGrid::Off;
+                    view.timeline_nav.snap_grid = SnapGrid::Off;
                     cx.notify();
                 });
                 editor
@@ -679,7 +679,7 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
             });
             editor.update(cx, |view, cx| {
                 view.state = Some(state);
-                view.snap_grid = SnapGrid::Off;
+                view.timeline_nav.snap_grid = SnapGrid::Off;
                 cx.notify();
             });
             editor
@@ -773,7 +773,7 @@ fn v_paste_in_place_jams_audio_clip_quantized_and_unquantized_across_tracks(
             });
             editor.update(cx, |view, cx| {
                 view.state = Some(state);
-                view.snap_grid = SnapGrid::Quarter;
+                view.timeline_nav.snap_grid = SnapGrid::Quarter;
                 cx.notify();
             });
             editor
@@ -1050,7 +1050,7 @@ fn v_paste_in_place_adaptive_grid_refusals_and_input_isolation(cx: &mut TestAppC
     // Adaptive input quantization with grid off refuses visibly without editing.
     let before = editor.update(&mut visual, |view, cx| {
         view.set_input_quantization(hex_project::InputQuantization::Adaptive);
-        view.snap_grid = SnapGrid::Off;
+        view.timeline_nav.snap_grid = SnapGrid::Off;
         view.audio_pub.offline_cursor = 25_000;
         view.error = None;
         cx.notify();
@@ -1088,22 +1088,22 @@ fn v_paste_in_place_adaptive_grid_refusals_and_input_isolation(cx: &mut TestAppC
     // Computer keyboard keeps ownership of `v` (velocity up) and does not paste.
     let velocity = editor.update(&mut visual, |view, cx| {
         view.selected_track = Some(track);
-        view.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.enabled = true;
         view.error = None;
         cx.notify();
-        view.computer_keyboard.velocity
+        view.recording.computer_keyboard.velocity
     });
     visual.simulate_keystrokes("v");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
-        assert!(view.computer_keyboard.velocity > velocity);
+        assert!(view.recording.computer_keyboard.velocity > velocity);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
     });
 
     // Automation view blocks `v` from editing background clips.
     editor.update(&mut visual, |view, cx| {
-        view.computer_keyboard.enabled = false;
-        view.automation_view.enabled = true;
+        view.recording.computer_keyboard.enabled = false;
+        view.tracks.automation_view.enabled = true;
         cx.notify();
     });
     visual.run_until_parked();
@@ -1115,7 +1115,7 @@ fn v_paste_in_place_adaptive_grid_refusals_and_input_isolation(cx: &mut TestAppC
 
     // Text input keeps `v` as typed text and does not paste.
     editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = false;
+        view.tracks.automation_view.enabled = false;
         cx.notify();
     });
     visual.update(|window, cx| {
@@ -1134,7 +1134,7 @@ fn v_paste_in_place_adaptive_grid_refusals_and_input_isolation(cx: &mut TestAppC
         editor.update(cx, |view, cx| {
             view.focus.focus(window);
             view.set_input_quantization(hex_project::InputQuantization::Adaptive);
-            view.snap_grid = SnapGrid::Quarter;
+            view.timeline_nav.snap_grid = SnapGrid::Quarter;
             view.audio_pub.offline_cursor = 25_000;
             cx.notify();
         });

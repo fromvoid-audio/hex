@@ -17,6 +17,7 @@ pub(in crate::editor) use vst3::{
 
 pub(in crate::editor) fn view(
     view: &mut EditorView,
+    hovered_meter: &mut Option<DeviceId>,
     window: Option<&mut Window>,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
@@ -24,7 +25,7 @@ pub(in crate::editor) fn view(
     if view.device_panel.generation != view.project_generation {
         // Project replacement retires the worker gesture. Drop old subscriptions
         // before stale controls can send events into the replacement project.
-        clear_owner_state(view, cx, true, None);
+        clear_owner_state(view, hovered_meter, cx, true, None);
     }
     reconcile_eq_spectrum(view);
     sampler_overview::reconcile_cursor(view);
@@ -119,19 +120,19 @@ pub(in crate::editor) fn view(
                 }
             } else if !finalize_controls(view, cx) {
                 view.device_panel.message = Some("finish the active device value first".into());
-                return render_owner(view, window, cx, &state, previous);
+                return render_owner(view, hovered_meter, window, cx, &state, previous);
             } else if view.device_panel.gesture.snapshot().is_some() {
                 view.device_panel.message = Some("finishing device edit".into());
-                return render_owner(view, window, cx, &state, previous);
+                return render_owner(view, hovered_meter, window, cx, &state, previous);
             }
         }
         if let Some(audio) = view.audio.as_mut() {
             let _ = audio.control.spectrum_clear();
         }
-        clear_owner_state(view, cx, false, desired_owner);
+        clear_owner_state(view, hovered_meter, cx, false, desired_owner);
     }
     match view.device_panel.owner {
-        Some(owner) => render_owner(view, window, cx, &state, owner),
+        Some(owner) => render_owner(view, hovered_meter, window, cx, &state, owner),
         None => {
             let manager = source_manager::button(view, window.as_deref(), cx);
             empty_panel("select a track or return to view devices")
@@ -147,6 +148,7 @@ pub(in crate::editor) fn view(
 
 pub(in crate::editor) fn render_owner(
     view: &mut EditorView,
+    hovered_meter: &mut Option<DeviceId>,
     window: Option<&mut Window>,
     cx: &mut Context<EditorView>,
     state: &ViewState,
@@ -155,20 +157,22 @@ pub(in crate::editor) fn render_owner(
     automation_playback::begin(view);
     match owner {
         DevicePanelOwner::Main => {
-            return_view::render(view, window, cx, state, EffectBusOwner::Main).on_drop(
-                crate::editor::sampler_load::track_drop_listener(
+            return_view::render(view, hovered_meter, window, cx, state, EffectBusOwner::Main)
+                .on_drop(crate::editor::sampler_load::track_drop_listener(
                     cx,
                     None,
                     hex_project::InstrumentLoadPlacement::First,
-                ),
-            )
+                ))
         }
-        DevicePanelOwner::Track(track) => render_track(view, window, cx, state, track),
+        DevicePanelOwner::Track(track) => {
+            render_track(view, hovered_meter, window, cx, state, track)
+        }
         DevicePanelOwner::Source(source) => {
             render_source(view, window.as_deref(), cx, state, source)
         }
         DevicePanelOwner::Return(return_track) => return_view::render(
             view,
+            hovered_meter,
             window,
             cx,
             state,

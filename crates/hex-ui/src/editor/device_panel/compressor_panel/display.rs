@@ -367,7 +367,7 @@ pub(in crate::editor::device_panel) fn tick_isolated(
         any_changed |= changed;
     }
     if any_changed {
-        view.playback_subviews.mark_tick_activity();
+        view.audio_pub.playback_subviews.mark_tick_activity();
     }
 }
 

@@ -194,8 +194,8 @@ pub(in crate::editor) mod native {
                 document_path: None,
             }));
             view.audio_detail.clip_view_open = false;
-            view.gain_lane.track = Some(track);
-            view.gain_lane.selected = Some(BeatTime::from_raw(2));
+            view.tracks.gain_lane.track = Some(track);
+            view.tracks.gain_lane.selected = Some(BeatTime::from_raw(2));
             cx.notify();
         });
         (handle, entity, track)
@@ -217,7 +217,7 @@ pub(in crate::editor) mod native {
             panic!("source")
         };
         entity.update(cx, |view, _| {
-            view.gain_lane.draft = Some(Draft {
+            view.tracks.gain_lane.draft = Some(Draft {
                 generation: 0,
                 revision: 1,
                 track,
@@ -267,7 +267,7 @@ pub(in crate::editor) mod native {
                     name: "renamed".into(),
                 }
             ));
-            assert!(view.gain_lane.draft.is_some());
+            assert!(view.tracks.gain_lane.draft.is_some());
             assert!(
                 view.error
                     .as_deref()
@@ -298,9 +298,9 @@ pub(in crate::editor) mod native {
         );
         entity.update(&mut visual, |view, cx| {
             view.cycle_gain_point(false, cx);
-            assert_eq!(view.gain_lane.selected, Some(BeatTime::from_raw(1)));
+            assert_eq!(view.tracks.gain_lane.selected, Some(BeatTime::from_raw(1)));
             view.cycle_gain_point(true, cx);
-            assert_eq!(view.gain_lane.selected, Some(BeatTime::from_raw(2)));
+            assert_eq!(view.tracks.gain_lane.selected, Some(BeatTime::from_raw(2)));
         });
     }
     #[gpui::test]
@@ -317,7 +317,7 @@ pub(in crate::editor) mod native {
         );
         visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, _| {
-            let draft = view.gain_lane.draft.unwrap();
+            let draft = view.tracks.gain_lane.draft.unwrap();
             assert_eq!(draft.point.beat, BeatTime::from_raw(2));
             assert_eq!(view.state.as_ref().unwrap().revision, 1);
             assert!(view.pending_requests.is_empty());
@@ -328,7 +328,7 @@ pub(in crate::editor) mod native {
             Modifiers::default(),
         );
         entity.update(&mut visual, |view, cx| {
-            assert!(view.gain_lane.draft.is_some());
+            assert!(view.tracks.gain_lane.draft.is_some());
             assert_eq!(view.state.as_ref().unwrap().revision, 1);
             assert!(view.cancel_gain_draft(cx));
             assert!(!view.cancel_gain_draft(cx));
@@ -350,7 +350,8 @@ pub(in crate::editor) mod native {
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
             assert!(
-                view.gain_lane
+                view.tracks
+                    .gain_lane
                     .gain
                     .as_ref()
                     .unwrap()
@@ -360,7 +361,8 @@ pub(in crate::editor) mod native {
             );
             view.gain_edit(GainLaneEdit::Clear, cx);
             assert!(
-                view.gain_lane
+                view.tracks
+                    .gain_lane
                     .error
                     .as_ref()
                     .unwrap()
@@ -371,9 +373,10 @@ pub(in crate::editor) mod native {
         visual.simulate_keystrokes("cmd-z");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
-            assert!(view.gain_lane.draft.is_none());
+            assert!(view.tracks.gain_lane.draft.is_none());
             assert!(
                 !view
+                    .tracks
                     .gain_lane
                     .gain
                     .as_ref()
@@ -400,8 +403,8 @@ pub(in crate::editor) mod native {
             visual.update(|window, _| assert!(focus.is_focused(window)));
             entity.update(&mut visual, |view, cx| {
                 assert!(view.gain_numeric_editing(cx));
-                assert!(!view.track_name.is_editing());
-                assert!(view.clip_name_edit.is_none());
+                assert!(!view.tracks.name.is_editing());
+                assert!(view.interaction.clip_name_edit.is_none());
                 assert!(view.test_probes.last_enqueued_edit.is_none());
                 assert_eq!(view.worker_requests_pending, 0);
             });
@@ -457,9 +460,10 @@ pub(in crate::editor) mod native {
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
-            assert!(view.gain_lane.draft.is_none());
+            assert!(view.tracks.gain_lane.draft.is_none());
             assert!(
                 !view
+                    .tracks
                     .gain_lane
                     .gain
                     .as_ref()
@@ -486,14 +490,14 @@ pub(in crate::editor) mod native {
         visual.simulate_mouse_down(p, MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, _| {
             assert_eq!(
-                view.gain_lane.draft.unwrap().point.beat,
+                view.tracks.gain_lane.draft.unwrap().point.beat,
                 BeatTime::from_quarters(2).unwrap()
             );
             assert_eq!(view.worker_requests_pending, 0);
         });
         visual.simulate_mouse_up(p, MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, _| {
-            assert!(view.gain_lane.draft.is_none());
+            assert!(view.tracks.gain_lane.draft.is_none());
             assert_eq!(view.worker_requests_pending, 1);
         });
         visual.simulate_mouse_up(p, MouseButton::Left, Modifiers::default());
@@ -510,11 +514,11 @@ pub(in crate::editor) mod native {
         let position = visual.debug_bounds("gain-lane-plot").unwrap().center();
         visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, _| {
-            assert!(view.gain_lane.draft.is_some());
+            assert!(view.tracks.gain_lane.draft.is_some());
             assert!(!view.enqueue(hex_session::service::Request::Edit(
                 hex_project::Command::from(hex_project::TrackCommand::Mute { track, muted: true })
             )));
-            assert!(view.gain_lane.draft.is_some());
+            assert!(view.tracks.gain_lane.draft.is_some());
             assert_eq!(view.worker_requests_pending, 0);
             assert!(
                 view.error
@@ -525,9 +529,9 @@ pub(in crate::editor) mod native {
         });
         visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, _| {
-            assert!(view.gain_lane.draft.is_none());
+            assert!(view.tracks.gain_lane.draft.is_none());
             assert_eq!(view.worker_requests_pending, 1);
-            assert!(view.gain_lane.pending.is_some());
+            assert!(view.tracks.gain_lane.pending.is_some());
         });
     }
 
@@ -551,8 +555,8 @@ pub(in crate::editor) mod native {
         let entity = fixture.editor.clone();
         entity.update(cx, |view, cx| {
             view.audio_detail.clip_view_open = false;
-            view.gain_lane.track = Some(track);
-            view.gain_lane.selected = Some(BeatTime::from_raw(2));
+            view.tracks.gain_lane.track = Some(track);
+            view.tracks.gain_lane.selected = Some(BeatTime::from_raw(2));
             cx.notify();
         });
         let mut visual = VisualTestContext::from_window(fixture.handle, cx);
@@ -641,7 +645,8 @@ pub(in crate::editor) mod native {
                 "only the gesture Begin was admitted"
             );
             assert_eq!(
-                view.gain_lane
+                view.tracks
+                    .gain_lane
                     .gain
                     .as_ref()
                     .unwrap()
@@ -660,7 +665,7 @@ pub(in crate::editor) mod native {
                     view.tick(cx);
                     view.worker_requests_pending == 0
                         && !view.device_gesture_pending()
-                        && view.gain_lane.pending.is_none()
+                        && view.tracks.gain_lane.pending.is_none()
                 }) {
                     break;
                 }
@@ -679,7 +684,7 @@ pub(in crate::editor) mod native {
         entity.update(&mut visual, |view, cx| {
             assert!(!view.gain_numeric_editing(cx));
             assert_eq!(view.worker_requests_pending, 1);
-            assert!(view.gain_lane.pending.is_some());
+            assert!(view.tracks.gain_lane.pending.is_some());
         });
         expected[1].gain = 0.75;
         settle(&mut visual);
@@ -703,7 +708,7 @@ pub(in crate::editor) mod native {
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(880.0), px(540.0)));
         entity.update(&mut visual, |view, cx| {
-            view.gain_lane.track = None;
+            view.tracks.gain_lane.track = None;
             view.audio_detail.clip_view_open = true;
             cx.notify();
         });
@@ -725,7 +730,7 @@ pub(in crate::editor) mod native {
         entity.update(&mut visual, |view, _| {
             assert_eq!(view.selected_track, Some(track));
             assert!(!view.audio_detail.clip_view_open);
-            assert_eq!(view.gain_lane.selected, Some(BeatTime::from_raw(1)));
+            assert_eq!(view.tracks.gain_lane.selected, Some(BeatTime::from_raw(1)));
         });
     }
     #[gpui::test]
@@ -742,7 +747,7 @@ pub(in crate::editor) mod native {
         visual.run_until_parked();
         assert!(visual.debug_bounds("gain-lane").is_none());
         entity.update(&mut visual, |view, _| {
-            assert!(view.gain_lane.draft.is_none());
+            assert!(view.tracks.gain_lane.draft.is_none());
             assert_eq!(view.worker_requests_pending, 0);
             assert_eq!(view.state.as_ref().unwrap().revision, 1);
         });
@@ -762,10 +767,10 @@ pub(in crate::editor) mod native {
         visual.simulate_keystrokes("a");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
-            assert!(!view.automation_view.enabled);
+            assert!(!view.tracks.automation_view.enabled);
             assert!(view.gain_numeric_editing(cx));
             assert_eq!(view.worker_requests_pending, 0);
-            assert_eq!(view.gain_lane.selected, Some(BeatTime::from_raw(2)));
+            assert_eq!(view.tracks.gain_lane.selected, Some(BeatTime::from_raw(2)));
         });
         // The text editor owns the typed a; replace that invalid numeric text.
         visual.simulate_keystrokes("cmd-a");
@@ -774,8 +779,8 @@ pub(in crate::editor) mod native {
         visual.run_until_parked();
         entity.update(&mut visual, |view, _| {
             assert_eq!(view.worker_requests_pending, 1);
-            assert_eq!(view.gain_lane.selected, Some(BeatTime::from_raw(2)));
-            assert!(view.gain_lane.draft.is_none());
+            assert_eq!(view.tracks.gain_lane.selected, Some(BeatTime::from_raw(2)));
+            assert!(view.tracks.gain_lane.draft.is_none());
         });
     }
     #[gpui::test]
@@ -797,8 +802,15 @@ pub(in crate::editor) mod native {
         visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         entity.update(&mut visual, |view, cx| {
             assert_eq!(view.worker_requests_pending, 0);
-            assert!(view.gain_lane.draft.is_some());
-            assert!(view.gain_lane.error.as_ref().unwrap().contains("occupied"));
+            assert!(view.tracks.gain_lane.draft.is_some());
+            assert!(
+                view.tracks
+                    .gain_lane
+                    .error
+                    .as_ref()
+                    .unwrap()
+                    .contains("occupied")
+            );
             assert_eq!(view.gain_point().unwrap().beat.raw(), 2);
             assert!(view.cancel_gain_draft(cx));
         });
@@ -847,7 +859,7 @@ pub(in crate::editor) mod native {
                     .is_some()
             );
             assert_eq!(view.state.as_ref().unwrap().timeline_frames, content_extent);
-            view.gain_lane.track = None;
+            view.tracks.gain_lane.track = None;
             assert!(
                 view.visible_viewport(content_extent)
                     .fraction(2400000)
@@ -933,7 +945,14 @@ pub(in crate::editor) mod native {
             );
             assert_eq!(state.timeline_frames, content_extent);
             assert!(!view.begin_gain_draft(None, point(0, 0.5)));
-            assert!(view.gain_lane.error.as_ref().unwrap().contains("read-only"));
+            assert!(
+                view.tracks
+                    .gain_lane
+                    .error
+                    .as_ref()
+                    .unwrap()
+                    .contains("read-only")
+            );
             assert!(
                 view.gain_action_admitted(cx),
                 "clear remains an available recovery action"
@@ -1005,7 +1024,7 @@ pub(in crate::editor) mod native {
         let owner_b = crate::editor::device_panel::DevicePanelOwner::Track(track_b);
         entity.update(&mut visual, |view, cx| {
             view.toggle_automation_view(cx);
-            assert!(view.automation_view.enabled);
+            assert!(view.tracks.automation_view.enabled);
             view.device_panel.owner = Some(owner_a);
             assert!(
                 view.remember_automation_parameter(dev_a, DeviceAutomationTarget::HostOutputGain)
@@ -1014,8 +1033,8 @@ pub(in crate::editor) mod native {
             assert!(
                 view.remember_automation_parameter(dev_b, DeviceAutomationTarget::HostOutputGain)
             );
-            assert!(view.automation_view.devices.has_main(owner_a));
-            assert!(view.automation_view.devices.has_main(owner_b));
+            assert!(view.tracks.automation_view.devices.has_main(owner_a));
+            assert!(view.tracks.automation_view.devices.has_main(owner_b));
             cx.notify();
         });
         visual.run_until_parked();
@@ -1035,9 +1054,9 @@ pub(in crate::editor) mod native {
                 ParameterValue::Float(1.0),
             )
             .unwrap();
-            assert_eq!(view.gain_lane.track, Some(track_a));
-            assert!(!view.automation_view.devices.has_main(owner_a));
-            assert!(view.automation_view.devices.has_main(owner_b));
+            assert_eq!(view.tracks.gain_lane.track, Some(track_a));
+            assert!(!view.tracks.automation_view.devices.has_main(owner_a));
+            assert!(view.tracks.automation_view.devices.has_main(owner_b));
             let key = view.device_panel.gesture.snapshot().unwrap().key;
             cx.notify();
             key
@@ -1226,7 +1245,7 @@ pub(in crate::editor) mod native {
         visual.simulate_resize(size(px(880.0), px(540.0)));
         entity.update(&mut visual, |view, cx| {
             view.audio_detail.clip_view_open = false;
-            view.gain_lane.track = Some(track);
+            view.tracks.gain_lane.track = Some(track);
             view.viewport = Some(Viewport {
                 start: 0,
                 length: 144_000, // 6 quarter notes at 120 bpm, 48 kHz
@@ -1256,7 +1275,10 @@ pub(in crate::editor) mod native {
                 view.worker_requests_pending, 0,
                 "marquee must not add a point"
             );
-            assert_eq!(view.gain_lane.effective_selected(), vec![p0.beat, p1.beat]);
+            assert_eq!(
+                view.tracks.gain_lane.effective_selected(),
+                vec![p0.beat, p1.beat]
+            );
         });
 
         // Shift+click on p2 adds p2 to the group.
@@ -1269,7 +1291,7 @@ pub(in crate::editor) mod native {
         visual.simulate_mouse_up(p2_pos, MouseButton::Left, shift);
         entity.read_with(&visual, |view, _| {
             assert_eq!(
-                view.gain_lane.effective_selected(),
+                view.tracks.gain_lane.effective_selected(),
                 vec![p0.beat, p1.beat, p2.beat]
             );
         });
@@ -1282,7 +1304,10 @@ pub(in crate::editor) mod native {
         visual.simulate_mouse_down(p2_pos, MouseButton::Left, cmd);
         visual.simulate_mouse_up(p2_pos, MouseButton::Left, cmd);
         entity.read_with(&visual, |view, _| {
-            assert_eq!(view.gain_lane.effective_selected(), vec![p0.beat, p1.beat]);
+            assert_eq!(
+                view.tracks.gain_lane.effective_selected(),
+                vec![p0.beat, p1.beat]
+            );
         });
 
         // Group drag p0 rightward by 1 beat -> moves both p0 and p1 together in ONE Replace edit.
@@ -1305,7 +1330,7 @@ pub(in crate::editor) mod native {
                 (false, false),
                 "independent edits must wait until the group drag ends"
             );
-            assert!(view.gain_lane.group_draft.is_some());
+            assert!(view.tracks.gain_lane.group_draft.is_some());
             assert_eq!(view.worker_requests_pending, 0);
             assert_eq!(
                 view.automation_drag_status().as_deref(),
@@ -1332,7 +1357,12 @@ pub(in crate::editor) mod native {
                 view.worker_requests_pending, 1,
                 "group move emits one request"
             );
-            let pending = view.gain_lane.pending.as_ref().expect("pending group move");
+            let pending = view
+                .tracks
+                .gain_lane
+                .pending
+                .as_ref()
+                .expect("pending group move");
             match &pending.edit {
                 GainLaneEdit::Replace(points) => points.clone(),
                 other => panic!("expected GainLaneEdit::Replace, got {other:?}"),
@@ -1421,9 +1451,9 @@ pub(in crate::editor) mod native {
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(880.0), px(540.0)));
         entity.update(&mut visual, |view, cx| {
-            view.gain_lane.track = Some(track);
+            view.tracks.gain_lane.track = Some(track);
             view.toggle_automation_view(cx);
-            assert!(view.automation_view.enabled);
+            assert!(view.tracks.automation_view.enabled);
             view.viewport = Some(Viewport {
                 start: 0,
                 length: 144_000,
@@ -1446,14 +1476,17 @@ pub(in crate::editor) mod native {
         visual.simulate_mouse_move(m_end, Some(MouseButton::Left), Modifiers::default());
         visual.simulate_mouse_up(m_end, MouseButton::Left, Modifiers::default());
         entity.read_with(&visual, |view, _| {
-            assert_eq!(view.gain_lane.effective_selected(), vec![p0.beat, p1.beat]);
+            assert_eq!(
+                view.tracks.gain_lane.effective_selected(),
+                vec![p0.beat, p1.beat]
+            );
         });
 
         // Delete selected group -> single GainLaneEdit::Replace keeping only p2, reverted in ONE Undo.
         entity.update(&mut visual, |view, cx| {
             assert!(view.delete_selected_gain_points(cx));
             assert_eq!(view.worker_requests_pending, 1);
-            assert!(view.gain_lane.effective_selected().is_empty());
+            assert!(view.tracks.gain_lane.effective_selected().is_empty());
         });
         model
             .execute(Command::from(
@@ -1525,7 +1558,7 @@ pub(in crate::editor) mod native {
         };
         visual.update(|window, cx| {
             entity.update(cx, |view, cx| {
-                view.gain_lane.track = Some(track);
+                view.tracks.gain_lane.track = Some(track);
                 view.toggle_automation_view(cx);
                 view.viewport = Some(viewport);
                 view.focus.focus(window);
@@ -1579,7 +1612,7 @@ pub(in crate::editor) mod native {
         });
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
-            let draft = view.gain_lane.draft.expect("active gain draft");
+            let draft = view.tracks.gain_lane.draft.expect("active gain draft");
             assert!(draft.snap.is_some(), "holding S enters vertical snap mode");
             assert_eq!(
                 view.automation_drag_status().as_deref(),
@@ -1601,7 +1634,7 @@ pub(in crate::editor) mod native {
         visual.simulate_mouse_move(p1_pos, Some(MouseButton::Left), Modifiers::default());
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
-            let draft = view.gain_lane.draft.expect("active gain draft");
+            let draft = view.tracks.gain_lane.draft.expect("active gain draft");
             let snap = draft.snap.expect("snap active");
             assert_eq!(snap.target.map(|t| t.beat), Some(p1.beat));
             assert_eq!(draft.point.beat, p0.beat, "horizontal beat stays locked");
@@ -1626,15 +1659,24 @@ pub(in crate::editor) mod native {
                 .is_none()
         );
         entity.update(&mut visual, |view, _| {
-            assert!(view.gain_lane.draft.is_none());
+            assert!(view.tracks.gain_lane.draft.is_none());
             assert_eq!(view.automation_drag_status(), None);
-            assert!(view.gain_lane.pending.is_some(), "snapped gain pending");
+            assert!(
+                view.tracks.gain_lane.pending.is_some(),
+                "snapped gain pending"
+            );
             assert_eq!(
-                view.gain_lane.display_draft(track).map(|d| d.point.beat),
+                view.tracks
+                    .gain_lane
+                    .display_draft(track)
+                    .map(|d| d.point.beat),
                 Some(p0.beat)
             );
             assert_eq!(
-                view.gain_lane.display_draft(track).map(|d| d.point.gain),
+                view.tracks
+                    .gain_lane
+                    .display_draft(track)
+                    .map(|d| d.point.gain),
                 Some(p1.gain)
             );
             view.retire_pending_gain();
@@ -1662,11 +1704,11 @@ pub(in crate::editor) mod native {
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             assert!(
-                view.gain_lane.draft.is_none(),
+                view.tracks.gain_lane.draft.is_none(),
                 "double-click delete does not start a draft"
             );
             assert_eq!(view.worker_requests_pending, 1);
-            assert!(view.gain_lane.effective_selected().is_empty());
+            assert!(view.tracks.gain_lane.effective_selected().is_empty());
         });
     }
 }

@@ -2457,11 +2457,15 @@ fn event_fade_f_respects_computer_keyboard_and_search_focus(cx: &mut TestAppCont
     let (_files, mut visual, editor, _) = open(cx);
     focus_events(&mut visual);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
-    editor.update(&mut visual, |v, _| v.computer_keyboard.enabled = true);
+    editor.update(&mut visual, |v, _| {
+        v.recording.computer_keyboard.enabled = true
+    });
     fade_key(&mut visual, true);
     assert!(visual.debug_bounds("audio-event-fade-in-top-1").is_none());
     fade_key(&mut visual, false);
-    editor.update(&mut visual, |v, _| v.computer_keyboard.enabled = false);
+    editor.update(&mut visual, |v, _| {
+        v.recording.computer_keyboard.enabled = false
+    });
     visual.simulate_keystrokes("cmd-f");
     fade_key(&mut visual, true);
     assert!(visual.debug_bounds("audio-event-fade-in-top-1").is_none());

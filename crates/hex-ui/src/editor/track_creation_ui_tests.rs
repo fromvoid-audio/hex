@@ -137,7 +137,7 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
     });
     visual.update(|window, cx| {
         editor.update(cx, |v, cx| {
-            v.sections.selected =
+            v.timeline_nav.sections.selected =
                 Some(v.state.as_ref().unwrap().project.arrangement_sections()[0].id());
             v.audio_detail.clip_view_open = false;
             v.focus.focus(window);

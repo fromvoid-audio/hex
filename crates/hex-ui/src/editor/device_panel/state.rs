@@ -89,7 +89,6 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) playback_values: automation_playback::Values,
     pub(super) meter_states: HashMap<DeviceId, device_meter::MeterState>,
     pub(super) meter_views: HashMap<DeviceId, Entity<device_meter::DeviceMeterView>>,
-    pub(super) hovered_meter: Option<DeviceId>,
     pub(super) send_controls: HashMap<SendControlKey, SendControl>,
     pub(super) views: HashMap<
         DeviceId,
@@ -765,6 +764,7 @@ pub(in crate::editor) fn enqueue_return_edit(
 
 pub(in crate::editor) fn clear_owner_state(
     view: &mut EditorView,
+    hovered_meter: &mut Option<DeviceId>,
     cx: &mut Context<EditorView>,
     full_reset: bool,
     next_owner: Option<DevicePanelOwner>,
@@ -811,7 +811,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.rattle_previews.clear();
     view.device_panel.meter_states.clear();
     view.device_panel.meter_views.clear();
-    view.device_panel.hovered_meter = None;
+    *hovered_meter = None;
     view.device_panel.eq8_graph_gestures.clear();
     view.device_panel.spectrum_results.clear();
     view.device_panel.chain_window = Default::default();

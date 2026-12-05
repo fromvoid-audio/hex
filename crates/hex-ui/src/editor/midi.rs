@@ -649,8 +649,8 @@ impl EditorView {
                 .audio
                 .as_ref()
                 .is_some_and(|audio| audio.control.midi_target().is_some())
-            || (self.gain_recorder.blocks_edits() && !self.gain_recorder.has_retained_take())
-            || self.automation_view.devices.pointer_active()
+            || (self.recording.gain.blocks_edits() && !self.recording.gain.has_retained_take())
+            || self.tracks.automation_view.devices.pointer_active()
             || self.sampler_parameter_pending()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -671,10 +671,10 @@ impl EditorView {
     }
 
     fn edit_blocked_outside_request_queue_except_device_gesture(&self) -> bool {
-        self.gain_recorder.blocks_edits()
+        self.recording.gain.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
-            || self.automation_view.devices.pointer_active()
+            || self.recording.audio.blocks_edits()
+            || self.tracks.automation_view.devices.pointer_active()
             || self.sampler_parameter_pending()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -695,7 +695,7 @@ impl EditorView {
             || !self.pending_requests.is_empty()
             || self.track_reorder_active()
             || self.pending_edits.pending_track_clipboard.is_some()
-            || self.gain_lane.pending.is_some()
+            || self.tracks.gain_lane.pending.is_some()
     }
 
     /// Scoped mixer-control admission (main volume, return volume, track pan).

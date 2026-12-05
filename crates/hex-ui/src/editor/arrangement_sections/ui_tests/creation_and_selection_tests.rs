@@ -63,7 +63,7 @@ fn dragging_main_gap_then_g_creates_a_section_even_without_tracks(cx: &mut TestA
             editor.update(cx, |view, cx| {
                 view.state = Some(state);
                 view.focus.focus(window);
-                view.snap_grid = SnapGrid::Quarter;
+                view.timeline_nav.snap_grid = SnapGrid::Quarter;
                 cx.notify();
             });
             editor
@@ -238,7 +238,7 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project, before);
-            assert!(view.sections.pending.is_none());
+            assert!(view.timeline_nav.sections.pending.is_none());
             assert!(
                 view.audio_pub.pending_audio_commands.is_empty()
                     && view.audio_pub.prepared_seek.is_none()
@@ -261,9 +261,11 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
             Some(gpui::CursorStyle::DragCopy)
         );
         editor.read_with(cx, |view, _| {
-            assert!(matches!(view.sections.gesture.as_ref().unwrap().command,
+            assert!(
+                matches!(view.timeline_nav.sections.gesture.as_ref().unwrap().command,
                 Some(Command::DuplicateArrangementSectionAt { section, target, after: true })
-                if section == ids[0] && target == ids[1]));
+                if section == ids[0] && target == ids[1])
+            );
             assert_eq!(view.state.as_ref().unwrap().project, before);
         });
         // Option is live copy intent, unlike latched marker-only Option-Command.
@@ -275,7 +277,7 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         );
         editor.read_with(cx, |view, _| {
             assert!(matches!(
-                view.sections.gesture.as_ref().unwrap().command,
+                view.timeline_nav.sections.gesture.as_ref().unwrap().command,
                 Some(Command::ReorderSectionAfter { .. })
             ))
         });
@@ -309,8 +311,8 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         );
         visual.simulate_mouse_up(to, MouseButton::Left, copy);
         let terminal = editor.update(cx, |view, _| {
-            assert!(view.sections.gesture.is_none());
-            assert!(view.sections.pending.is_some());
+            assert!(view.timeline_nav.sections.gesture.is_none());
+            assert!(view.timeline_nav.sections.pending.is_some());
             next(&view.service)
         });
         assert!(terminal.error.is_none(), "{:?}", terminal.error);
@@ -340,10 +342,10 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
                 view.select_section_metadata(Some(ids[1]));
             }
             view.receive(terminal);
-            assert!(view.sections.pending.is_none());
+            assert!(view.timeline_nav.sections.pending.is_none());
             let expected = if select_elsewhere { ids[1] } else { created };
-            assert_eq!(view.sections.selected, Some(expected));
-            assert_eq!(view.sections.selection, vec![expected]);
+            assert_eq!(view.timeline_nav.sections.selected, Some(expected));
+            assert_eq!(view.timeline_nav.sections.selection, vec![expected]);
             let project = &view.state.as_ref().unwrap().project;
             assert_eq!(
                 project.arrangement_section(ids[0]),
@@ -431,7 +433,8 @@ fn section_copy_cursor_cancels_without_late_release_edits(cx: &mut TestAppContex
         );
         editor.read_with(cx, |v, _| {
             assert!(
-                v.sections.gesture.is_none() && v.sections.pending.is_none(),
+                v.timeline_nav.sections.gesture.is_none()
+                    && v.timeline_nav.sections.pending.is_none(),
                 "{loss}"
             );
             assert_eq!(v.state.as_ref().unwrap().project, before, "{loss}");
@@ -475,10 +478,10 @@ fn option_command_drag_replaces_overlapped_markers_and_retains_preview_until_act
     );
     editor.read_with(cx, |view, _| {
         assert!(matches!(
-            view.sections.gesture.as_ref().unwrap().command,
+            view.timeline_nav.sections.gesture.as_ref().unwrap().command,
             Some(Command::MoveArrangementSectionMarker { .. })
         ));
-        let display = &view.sections.gesture.as_ref().unwrap().display;
+        let display = &view.timeline_nav.sections.gesture.as_ref().unwrap().display;
         let moved = display
             .markers
             .iter()
@@ -509,6 +512,7 @@ fn option_command_drag_replaces_overlapped_markers_and_retains_preview_until_act
     visual.simulate_mouse_up(to, MouseButton::Left, marker_modifier);
     let terminal = editor.update(cx, |view, _| {
         let pending = view
+            .timeline_nav
             .sections
             .pending
             .as_ref()
@@ -528,7 +532,7 @@ fn option_command_drag_replaces_overlapped_markers_and_retains_preview_until_act
     editor.update(cx, |view, cx| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         view.receive(terminal);
-        assert!(view.sections.pending.is_none());
+        assert!(view.timeline_nav.sections.pending.is_none());
         let after = view.state.as_ref().unwrap().project.snapshot();
         let mut expected = before.clone();
         expected.arrangement_sections = after.arrangement_sections.clone();
@@ -590,7 +594,7 @@ fn option_command_resize_live_modifier_carves_both_edges_and_commits_outside_lan
         visual.run_until_parked();
         editor.read_with(cx, |v, _| {
             assert!(matches!(
-                v.sections.gesture.as_ref().unwrap().command,
+                v.timeline_nav.sections.gesture.as_ref().unwrap().command,
                 Some(Command::ResizeArrangementSectionMarker { .. })
             ))
         });
@@ -600,7 +604,7 @@ fn option_command_resize_live_modifier_carves_both_edges_and_commits_outside_lan
         visual.simulate_mouse_up(outside, MouseButton::Left, marker_modifier);
         let event = editor.update(cx, |v, _| {
             assert!(
-                v.sections.pending.is_some(),
+                v.timeline_nav.sections.pending.is_some(),
                 "off-lane release must admit the last valid resize"
             );
             next(&v.service)
@@ -681,7 +685,7 @@ fn option_command_move_latches_marker_mode_and_preserves_control_snap_inversion(
         );
         editor.read_with(cx, |view, _| {
             let Some(Command::MoveArrangementSectionMarker { section, start }) =
-                &view.sections.gesture.as_ref().unwrap().command
+                &view.timeline_nav.sections.gesture.as_ref().unwrap().command
             else {
                 panic!("expected latched marker move")
             };
@@ -696,8 +700,8 @@ fn option_command_move_latches_marker_mode_and_preserves_control_snap_inversion(
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            assert!(view.sections.gesture.is_none());
-            assert!(view.sections.pending.is_none());
+            assert!(view.timeline_nav.sections.gesture.is_none());
+            assert!(view.timeline_nav.sections.pending.is_none());
             assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         });
     }
@@ -731,7 +735,7 @@ fn paint_empty_section_lane_at_every_height(cx: &mut TestAppContext) {
         visual.run_until_parked();
         editor.read_with(cx, |v, _| {
             assert!(
-                matches!(v.sections.gesture.as_ref().and_then(|g| g.command.as_ref()),
+                matches!(v.timeline_nav.sections.gesture.as_ref().and_then(|g| g.command.as_ref()),
                 Some(Command::AddArrangementSection { start, end, .. })
                 if *start == BeatTime::from_quarters(5).unwrap()
                     && *end == BeatTime::from_quarters(7).unwrap()),
@@ -783,11 +787,11 @@ fn paint_empty_section_lane_at_every_height(cx: &mut TestAppContext) {
         editor.read_with(cx, |v, _| {
             if fraction < 0.3 {
                 assert!(matches!(
-                    v.sections.gesture.as_ref().map(|g| g.mode),
+                    v.timeline_nav.sections.gesture.as_ref().map(|g| g.mode),
                     Some(Mode::Reorder(_))
                 ));
             } else {
-                assert!(v.sections.gesture.is_none());
+                assert!(v.timeline_nav.sections.gesture.is_none());
                 assert!(v.interaction.time_selection_gesture.is_some());
             }
         });
@@ -816,7 +820,7 @@ fn paint_and_resize_main_sections_preview_without_project_writes(cx: &mut TestAp
     editor.read_with(cx, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project, original);
         assert!(matches!(
-            v.sections.gesture.as_ref().unwrap().command,
+            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
             Some(Command::AddArrangementSection { .. })
         ));
         assert!(v.interaction.time_selection_gesture.is_none());
@@ -852,7 +856,7 @@ fn paint_and_resize_main_sections_preview_without_project_writes(cx: &mut TestAp
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.sections.gesture.as_ref().unwrap().command,
+            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
             Some(Command::ResizeArrangementSectionMarker { section, boundary: end, .. })
                 if section == ids[0] && end == BeatTime::from_quarters(6).unwrap()
         ));
@@ -861,14 +865,14 @@ fn paint_and_resize_main_sections_preview_without_project_writes(cx: &mut TestAp
     assert!(bounds(&mut visual, 0).size.width > edge.size.width);
     // Revision/viewport changes invalidate a held operation before release.
     editor.update(cx, |v, cx| {
-        v.snap_grid = SnapGrid::Off;
+        v.timeline_nav.snap_grid = SnapGrid::Off;
         cx.notify();
     });
     visual.run_until_parked();
-    editor.read_with(cx, |v, _| assert!(!v.sections.held()));
+    editor.read_with(cx, |v, _| assert!(!v.timeline_nav.sections.held()));
     assert_eq!(bounds(&mut visual, 0).size.width, edge.size.width);
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
-    editor.update(cx, |v, _| v.snap_grid = SnapGrid::Quarter);
+    editor.update(cx, |v, _| v.timeline_nav.snap_grid = SnapGrid::Quarter);
     let (anchor, destination) = editor.read_with(cx, |v, _| (position(v, 2), position(v, 3)));
     let alt = Modifiers {
         platform: true,
@@ -880,7 +884,7 @@ fn paint_and_resize_main_sections_preview_without_project_writes(cx: &mut TestAp
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.sections.gesture.as_ref().unwrap().command,
+            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
             Some(Command::MoveArrangementSectionMarker { section, start })
                 if section == ids[0] && start == BeatTime::ONE
         ));
@@ -901,7 +905,13 @@ fn first_section_can_be_inserted_after_last(cx: &mut TestAppContext) {
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
         assert!(
-            v.sections.gesture.as_ref().unwrap().command.is_some(),
+            v.timeline_nav
+                .sections
+                .gesture
+                .as_ref()
+                .unwrap()
+                .command
+                .is_some(),
             "after-last drop must move the song"
         );
     });
@@ -938,7 +948,7 @@ fn first_section_can_be_inserted_after_last(cx: &mut TestAppContext) {
             &state.project,
             viewport,
             width,
-            v.snap_grid,
+            v.timeline_nav.snap_grid,
         )
         .into_iter()
         .find(|line| line.frame == 192_000)
@@ -970,7 +980,10 @@ fn selected_sections_l_uses_outer_bounds_and_one_history_edit(cx: &mut TestAppCo
             visual.run_until_parked();
         }
         let before = editor.read_with(cx, |v, _| {
-            assert_eq!(v.sections.selection.len(), if start == 0 { 2 } else { 1 });
+            assert_eq!(
+                v.timeline_nav.sections.selection.len(),
+                if start == 0 { 2 } else { 1 }
+            );
             v.state.as_ref().unwrap().project.clone()
         });
         if key == "l" {
@@ -1012,7 +1025,13 @@ fn selected_sections_l_uses_outer_bounds_and_one_history_edit(cx: &mut TestAppCo
             visual.run_until_parked();
         }
         editor.read_with(cx, |v, _| {
-            assert!(v.sections.selection.iter().all(|id| ids.contains(id)))
+            assert!(
+                v.timeline_nav
+                    .sections
+                    .selection
+                    .iter()
+                    .all(|id| ids.contains(id))
+            )
         });
     }
 }
@@ -1033,7 +1052,7 @@ fn lost_section_button_records_cancel_and_allows_loop_before_late_release(cx: &m
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.held());
+        assert!(v.timeline_nav.sections.held());
         assert!(
             v.test_probes.last_enqueued_edit.is_none(),
             "a real held gesture still blocks loop creation"
@@ -1043,7 +1062,7 @@ fn lost_section_button_records_cancel_and_allows_loop_before_late_release(cx: &m
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
         assert!(
-            !v.sections.held(),
+            !v.timeline_nav.sections.held(),
             "button loss cancels before any late release"
         )
     });
@@ -1100,7 +1119,7 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
     editor.update(cx, |v, _| {
         assert_eq!(v.section_loop_bounds(), Ok(Some((288_000, 480_000))));
         v.test_probes.last_enqueued_edit = None;
-        v.computer_keyboard.enabled = true;
+        v.recording.computer_keyboard.enabled = true;
     });
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     editor.update(cx, |v, _| {
@@ -1108,11 +1127,11 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
             v.test_probes.last_enqueued_edit.is_none(),
             "L retains computer MIDI priority"
         );
-        v.computer_keyboard.enabled = false;
+        v.recording.computer_keyboard.enabled = false;
     });
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
-    editor.read_with(cx, |v, _| assert!(v.sections.naming()));
+    editor.read_with(cx, |v, _| assert!(v.timeline_nav.sections.naming()));
     visual.simulate_keystrokes("l cmd-l");
     editor.read_with(cx, |v, _| {
         assert!(v.test_probes.last_enqueued_edit.is_none())
@@ -1123,7 +1142,7 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
     visual.simulate_mouse_down(chorus, MouseButton::Left, Modifiers::default());
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.held());
+        assert!(v.timeline_nav.sections.held());
         assert!(
             v.test_probes.last_enqueued_edit.is_none(),
             "held section capture cannot set a loop"
@@ -1144,13 +1163,13 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
         let event = next(&v.service);
         assert!(event.error.is_none());
         v.receive(event);
-        v.sections.selection = ids.to_vec();
-        v.sections.selected = Some(ids[1]);
+        v.timeline_nav.sections.selection = ids.to_vec();
+        v.timeline_nav.sections.selected = Some(ids[1]);
         assert_eq!(
             v.section_loop_bounds(),
             Err("selected section no longer belongs to the arrangement")
         );
-        v.sections.selection = vec![ids[1]];
+        v.timeline_nav.sections.selection = vec![ids[1]];
         let track = v.state.as_ref().unwrap().project.tracks()[0].id();
         // A retained range from another context must not win over Main sections.
         v.interaction.time_selection = Some(super::super::super::time_selection::TimeSelection {
@@ -1209,8 +1228,8 @@ fn multiselection_hover_and_g_merge_keep_music_and_focus_guards(cx: &mut TestApp
     visual.simulate_mouse_up(b, MouseButton::Left, shift);
     visual.run_until_parked();
     let tracks = editor.read_with(cx, |v, _| {
-        assert_eq!(v.sections.selection.len(), 2);
-        assert!(v.sections.pending.is_none());
+        assert_eq!(v.timeline_nav.sections.selection.len(), 2);
+        assert!(v.timeline_nav.sections.pending.is_none());
         v.state.as_ref().unwrap().project.tracks().to_vec()
     });
     visual.simulate_keystrokes("g");
@@ -1229,8 +1248,8 @@ fn multiselection_hover_and_g_merge_keep_music_and_focus_guards(cx: &mut TestApp
             BeatTime::from_quarters(12).unwrap()
         );
         assert_eq!(p.tracks(), tracks);
-        assert_eq!(v.sections.selected, Some(ids[0]));
-        assert_eq!(v.sections.selection, vec![ids[0]]);
+        assert_eq!(v.timeline_nav.sections.selected, Some(ids[0]));
+        assert_eq!(v.timeline_nav.sections.selection, vec![ids[0]]);
     });
     // Text editing owns printable g instead of merging a section.
     visual.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
@@ -1238,9 +1257,19 @@ fn multiselection_hover_and_g_merge_keep_music_and_focus_guards(cx: &mut TestApp
     visual.simulate_keystrokes("cmd-r");
     visual.simulate_input("g");
     editor.read_with(cx, |v, cx| {
-        assert!(v.sections.naming());
-        assert_eq!(v.sections.name.as_ref().unwrap().input.read(cx).text(), "g");
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.naming());
+        assert_eq!(
+            v.timeline_nav
+                .sections
+                .name
+                .as_ref()
+                .unwrap()
+                .input
+                .read(cx)
+                .text(),
+            "g"
+        );
+        assert!(v.timeline_nav.sections.pending.is_none());
     });
 }
 
@@ -1265,7 +1294,7 @@ fn content_resize_release_retains_preview_and_command_resize_only_moves_marker(
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.sections.gesture.as_ref().unwrap().command,
+            v.timeline_nav.sections.gesture.as_ref().unwrap().command,
             Some(Command::ResizeArrangementSectionEdge { .. })
         ))
     });

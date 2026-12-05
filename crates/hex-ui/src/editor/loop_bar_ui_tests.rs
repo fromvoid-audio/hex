@@ -277,7 +277,7 @@ fn ordinary_body_move_preserves_length_preview_commit_undo_redo_and_save_open(
         );
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |v, cx| {
-            v.snap_grid = grid;
+            v.timeline_nav.snap_grid = grid;
             cx.notify();
         });
         visual.run_until_parked();
@@ -389,7 +389,7 @@ fn shift_steps_reverse_from_initial_origin_across_grids_and_final_mouse_up(
         let (handle, editor) = fixture(cx, 60_000, 96_000, viewport);
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |v, cx| {
-            v.snap_grid = grid;
+            v.timeline_nav.snap_grid = grid;
             cx.notify();
         });
         visual.run_until_parked();
@@ -564,7 +564,7 @@ fn moving_body_recalculates_modifiers_without_changing_initial_origin(cx: &mut T
     );
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Off;
+        v.timeline_nav.snap_grid = SnapGrid::Off;
         cx.notify();
     });
     visual.run_until_parked();
@@ -724,7 +724,7 @@ fn ordinary_vertical_motion_off_grid_never_authors_snap_or_toggle(cx: &mut TestA
     );
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Quarter;
+        v.timeline_nav.snap_grid = SnapGrid::Quarter;
         v.test_probes.last_enqueued_edit = None;
         cx.notify();
     });

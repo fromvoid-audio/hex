@@ -3,7 +3,7 @@ use super::*;
 
 impl EditorView {
     pub(super) fn arm_prepared_midi_take(&mut self) -> Result<bool, &'static str> {
-        if !self.computer_keyboard.prepared || !self.controller_capture_ready() {
+        if !self.recording.computer_keyboard.prepared || !self.controller_capture_ready() {
             return Ok(false);
         }
         let binding = self
@@ -13,6 +13,7 @@ impl EditorView {
             .as_ref()
             .ok_or("midi take binding is missing")?;
         let input = self
+            .recording
             .computer_keyboard
             .input
             .as_ref()
@@ -118,7 +119,7 @@ impl EditorView {
             return true;
         }
         if self.midi_editor.recorder.preparing() {
-            if self.computer_keyboard.suspended {
+            if self.recording.computer_keyboard.suspended {
                 self.midi_editor.recorder.clear();
                 self.error = Some("midi recording input preparation refused".into());
                 return true;
@@ -141,7 +142,7 @@ impl EditorView {
             && self.midi_editor.recorder.pending_commit.is_none()
             && self.audio_pub.stopped_playback_restore.is_none()
             && self.audio_pub.recovery.generation().is_none()
-            && !self.native_automation_recorder.has_deferred_or_busy()
+            && !self.recording.native_automation.has_deferred_or_busy()
             && !self.has_output_fault_requiring_recovery()
         {
             self.midi_editor.recorder.commit_deferred_for_restore = false;

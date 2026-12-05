@@ -39,7 +39,7 @@ fn setup(
     let inner = group(&mut visual, &editor, &ids[..2]);
     let outer = group(&mut visual, &editor, &[inner]);
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.list.scroll_to(gpui::ListOffset {
+        v.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
             offset_in_item: gpui::px(0.0),
         });
@@ -113,7 +113,7 @@ fn context_delete(cx: &mut TestAppContext, mode: EditorMode) {
     visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
     let index = editor.read_with(&visual, |v, _| {
-        let menu = &v.context_menu.as_ref().unwrap().items;
+        let menu = &v.interaction.context_menu.as_ref().unwrap().items;
         assert!(menu.iter().any(|item| item.label == "ungroup tracks"));
         menu.iter()
             .position(|item| item.label == "delete group and tracks")

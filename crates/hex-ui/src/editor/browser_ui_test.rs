@@ -785,8 +785,8 @@ fn arrangement_wheel_zoom_is_pointer_anchored_and_does_not_escape_its_timeline(
 
     let (list_before, scroll_before) = editor.read_with(cx, |view, _| {
         (
-            view.track_scroll.logical_scroll_top_index(),
-            view.track_scroll.offset(),
+            view.tracks.scroll.logical_scroll_top_index(),
+            view.tracks.scroll.offset(),
         )
     });
     visual.simulate_event(gpui::ScrollWheelEvent {
@@ -797,8 +797,8 @@ fn arrangement_wheel_zoom_is_pointer_anchored_and_does_not_escape_its_timeline(
     visual.run_until_parked();
     let (list_after, scroll_after) = editor.read_with(cx, |view, _| {
         (
-            view.track_scroll.logical_scroll_top_index(),
-            view.track_scroll.offset(),
+            view.tracks.scroll.logical_scroll_top_index(),
+            view.tracks.scroll.offset(),
         )
     });
     assert_eq!(
@@ -821,7 +821,7 @@ fn arrangement_wheel_zoom_is_pointer_anchored_and_does_not_escape_its_timeline(
         let state = view.state.as_ref().expect("project");
         (
             view.visible_viewport(state.timeline_frames),
-            view.track_scroll.offset(),
+            view.tracks.scroll.offset(),
         )
     });
     visual.simulate_event(gpui::ScrollWheelEvent {
@@ -834,7 +834,7 @@ fn arrangement_wheel_zoom_is_pointer_anchored_and_does_not_escape_its_timeline(
         let state = view.state.as_ref().expect("project");
         (
             view.visible_viewport(state.timeline_frames),
-            view.track_scroll.offset(),
+            view.tracks.scroll.offset(),
         )
     });
     assert_eq!(after_limit_wheel, at_zoom_limit);

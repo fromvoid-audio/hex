@@ -84,7 +84,7 @@ impl crate::editor::EditorView {
 
     fn painted_arrangement_proposal_at(&self, y: f32) -> bool {
         self.arrangement_proposal_rows()
-            .filter_map(|row| self.track_scroll.list.bounds_for_item(row))
+            .filter_map(|row| self.tracks.scroll.list.bounds_for_item(row))
             .any(|bounds| y >= f32::from(bounds.top()) && y < f32::from(bounds.bottom()))
     }
 
@@ -170,9 +170,9 @@ impl crate::editor::EditorView {
     // A virtualized or stale last row cannot claim the trailing hit region.
     fn painted_arrangement_tail_boundary(&self, pointer_y: f32) -> Option<f32> {
         if let Some(row) = self.arrangement_proposal_rows().next_back()
-            && row + 1 == self.track_scroll.list.item_count()
+            && row + 1 == self.tracks.scroll.list.item_count()
         {
-            let bottom = f32::from(self.track_scroll.list.bounds_for_item(row)?.bottom());
+            let bottom = f32::from(self.tracks.scroll.list.bounds_for_item(row)?.bottom());
             return (pointer_y >= bottom).then_some(bottom);
         }
         let state = self.state.as_ref()?;
@@ -193,7 +193,7 @@ impl crate::editor::EditorView {
     pub(in crate::editor) fn painted_arrangement_tail_bounds(&self) -> Option<LaneBounds> {
         let timeline = self.painted_arrangement_timeline()?;
         let bottom = timeline.top + timeline.height;
-        let top = if self.track_scroll.list.item_count() == 0 {
+        let top = if self.tracks.scroll.list.item_count() == 0 {
             timeline.top
         } else {
             self.painted_arrangement_tail_boundary(bottom)?
@@ -223,7 +223,7 @@ impl crate::editor::EditorView {
     ) -> Option<(Option<TrackId>, f32)> {
         let state = self.state.as_ref()?;
         let tracks = self.arrangement_track_indices();
-        if self.track_scroll.list.item_count() == 0 {
+        if self.tracks.scroll.list.item_count() == 0 {
             return Some((None, pointer_y));
         }
         if tracks.is_empty() {

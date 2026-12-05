@@ -31,7 +31,8 @@ impl EditorView {
             return;
         };
         if self
-            .track_selection
+            .tracks
+            .selection
             .select(&state.project, track, false, false)
         {
             self.focus_selected_track(track, window);
@@ -41,14 +42,16 @@ impl EditorView {
     pub(super) fn focus_selected_track(&mut self, track: TrackId, window: &mut Window) {
         self.advance_selection_intent();
         let header_focused = self.track_header_focused(window);
-        self.duplicate_intent.cancel_chain();
+        self.interaction.duplicate_intent.cancel_chain();
         self.midi_editor.note_gesture = None;
         self.midi_editor.hit_cycle = None;
         self.focus_track_details(window);
         self.selected_track = Some(track);
-        self.arrangement_focus.observe_active_track(Some(track));
+        self.timeline_nav
+            .arrangement_focus
+            .observe_active_track(Some(track));
         if let Some(state) = self.state.as_ref() {
-            self.gain_lane.change_owner(track, &state.project);
+            self.tracks.gain_lane.change_owner(track, &state.project);
         }
         self.session_grid.focused_return = None;
         self.selected_clip = None;
@@ -87,7 +90,9 @@ impl EditorView {
             self.queue_normal_play(self.playback_start_frame_with_cursor(None, clip_cursor));
             return;
         }
-        if self.audio_pub.stopped_playback_restore.is_some() && !self.sections.pending() {
+        if self.audio_pub.stopped_playback_restore.is_some()
+            && !self.timeline_nav.sections.pending()
+        {
             if self.desired_playing(device_playing) {
                 self.pause_from_play_toggle();
             } else if self.audio_pub.deferred_play.take().is_some() {
@@ -193,11 +198,11 @@ impl EditorView {
     }
 
     pub(super) fn pause_from_play_toggle(&mut self) {
-        if self.midi_editor.recorder.blocks_edits() || self.audio_recorder.blocks_edits() {
+        if self.midi_editor.recorder.blocks_edits() || self.recording.audio.blocks_edits() {
             self.stop();
             return;
         }
-        self.record_mode.disarm_normal_record();
+        self.recording.mode.disarm_normal_record();
         self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.deferred_metadata_seek = None;
         #[cfg(test)]
@@ -249,7 +254,7 @@ impl EditorView {
         // A whole-rectangle selection replaces the point cursor, not a time range.
         // In automation mode, a point cursor placed in an automation lane wins
         // over a retained background clip time selection.
-        if self.automation_view.enabled
+        if self.tracks.automation_view.enabled
             && let Some(cursor) = self.project_point_cursor()
         {
             return cursor.frame;
@@ -360,8 +365,8 @@ impl EditorView {
             return;
         }
         let choice = if self.mode == EditorMode::Arrangement
-            && (self.arrangement_focus.projection.enabled
-                || self.arrangement_focus.projection.filtering())
+            && (self.timeline_nav.arrangement_focus.projection.enabled
+                || self.timeline_nav.arrangement_focus.projection.filtering())
         {
             self.focused_neighbor_track(forward)
         } else {
@@ -378,15 +383,16 @@ impl EditorView {
                 self.fit_clip_editor_to_selected_clip();
             }
             let row = if self.mode == EditorMode::Arrangement
-                && (self.arrangement_focus.projection.enabled
-                    || self.arrangement_focus.projection.filtering())
+                && (self.timeline_nav.arrangement_focus.projection.enabled
+                    || self.timeline_nav.arrangement_focus.projection.filtering())
             {
                 Some(index)
             } else {
                 self.arrangement_row_index(index)
             };
             if let Some(row) = row {
-                self.track_scroll
+                self.tracks
+                    .scroll
                     .scroll_to_item(self.arrangement_list_row(row), gpui::ScrollStrategy::Top);
             }
         }
@@ -480,7 +486,7 @@ impl EditorView {
         if let (Some(track), Some(state)) = (self.selected_track, self.state.as_ref())
             && state.project.track(track).is_some()
         {
-            self.duplicate_intent.cancel_chain();
+            self.interaction.duplicate_intent.cancel_chain();
             self.enqueue_device_barrier(Request::Edit(Command::from(
                 hex_project::TrackCommand::RemoveTrack(track),
             )));
@@ -501,7 +507,8 @@ impl EditorView {
         // Display all authored points while this editor is open. Canonical content/export
         // extent stays unchanged; a held gain endpoint is not an audible source duration.
         let gain_end = self.state.as_ref().and_then(|state| {
-            self.gain_lane
+            self.tracks
+                .gain_lane
                 .track
                 .and_then(|id| state.project.track(id))
                 .and_then(|track| {
@@ -515,10 +522,12 @@ impl EditorView {
                 })
                 .and_then(|beat| state.project.tempo_map().beat_to_frame(beat).ok())
         });
-        let device_end = self
-            .state
-            .as_ref()
-            .and_then(|state| self.automation_view.devices.display_end(&state.project));
+        let device_end = self.state.as_ref().and_then(|state| {
+            self.tracks
+                .automation_view
+                .devices
+                .display_end(&state.project)
+        });
         let horizon = self
             .retained_navigation_horizon(horizon)
             .max(gain_end.map_or(0, |frame| frame.saturating_add(1)))
@@ -554,10 +563,11 @@ impl EditorView {
         }
         self.advance_selection_intent();
         self.select_arrangement_clip(track, clip);
-        if !self.track_selection.contains(track)
+        if !self.tracks.selection.contains(track)
             && let Some(state) = self.state.as_ref()
         {
-            self.track_selection
+            self.tracks
+                .selection
                 .select(&state.project, track, false, false);
             self.update_track_selection_status();
         }
@@ -567,13 +577,15 @@ impl EditorView {
 
     /// Change the clip subject without switching panes or taking keyboard focus.
     pub(super) fn select_arrangement_clip(&mut self, track: TrackId, clip: ClipId) {
-        self.duplicate_intent.cancel_chain();
+        self.interaction.duplicate_intent.cancel_chain();
         self.retire_clip_detail_state_for(clip);
         self.audio_detail.detail_context = None;
         self.selected_track = Some(track);
-        self.arrangement_focus.observe_active_track(Some(track));
+        self.timeline_nav
+            .arrangement_focus
+            .observe_active_track(Some(track));
         self.selected_clip = Some(clip);
-        self.clip_selection.only(track, clip);
+        self.interaction.clip_selection.only(track, clip);
     }
 
     /// Reset clip-local editor state when the clip editor's subject changes.

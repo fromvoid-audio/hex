@@ -104,7 +104,7 @@ impl EditorView {
         self.diagnostics.track_performance.updated = None;
         self.diagnostics.track_performance.identity = None;
         if !self.diagnostics.track_performance.enabled {
-            if !self.cpu_profiler.is_open()
+            if !self.diagnostics.cpu_profiler.is_open()
                 && let Some(observation) = self
                     .audio_pub
                     .audible_playback

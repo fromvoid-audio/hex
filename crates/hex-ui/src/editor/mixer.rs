@@ -90,7 +90,8 @@ impl EditorView {
             });
             let owner = active_gain
                 .or_else(|| {
-                    self.track_gain_controls
+                    self.tracks
+                        .gain_controls
                         .pending_track_gain(self.project_generation, cx)
                 })
                 .and_then(|id| state.project.track(id))
@@ -135,8 +136,11 @@ impl EditorView {
                 ("routing-toggle", 0),
             )
             .on_click(cx.listener(|view, _, _, cx| {
-                view.session_grid.routing_open = !view.session_grid.routing_open;
-                view.session_grid.routing_page = 0;
+                view.surfaces.timeline.update(cx, |surface, cx| {
+                    surface.state.routing_open = !surface.state.routing_open;
+                    surface.state.routing_page = 0;
+                    cx.notify();
+                });
                 cx.notify();
             })),
         );

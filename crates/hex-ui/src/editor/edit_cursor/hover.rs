@@ -62,7 +62,7 @@ impl EditorView {
         let state = self.state.as_ref()?;
         snapped_timeline_frame_in_project(
             &state.project,
-            self.snap_grid,
+            self.timeline_nav.snap_grid,
             pointer_x,
             f32::from(bounds.origin.x),
             f32::from(bounds.size.width),
@@ -92,9 +92,9 @@ impl EditorView {
             && self.midi_editor.active_trim_drag.is_none()
             && self.interaction.active_fade_drag.is_none()
             && self.interaction.clip_paint_gesture.is_none()
-            && !self.sections.held()
-            && !self.locators.is_dragging()
-            && !self.locators.naming()
+            && !self.timeline_nav.sections.held()
+            && !self.timeline_nav.locators.is_dragging()
+            && !self.timeline_nav.locators.naming()
             && !self.track_resize_active()
             && !self.track_reorder_active()
     }
@@ -624,7 +624,7 @@ mod ui_tests {
 
         // 4. Cmd-click inverts snap on locator strip placement.
         editor.update(&mut visual, |view, cx| {
-            view.snap_grid = SnapGrid::Adaptive;
+            view.timeline_nav.snap_grid = SnapGrid::Adaptive;
             cx.notify();
         });
         visual.run_until_parked();

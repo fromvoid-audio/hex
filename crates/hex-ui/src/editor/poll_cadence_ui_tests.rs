@@ -23,7 +23,7 @@ fn advance(visual: &mut VisualTestContext, total: Duration) {
 }
 
 fn wakeups(editor: &Entity<EditorView>, visual: &mut VisualTestContext) -> u64 {
-    editor.read_with(visual, |v, _| v.poll_cadence.wakeups())
+    editor.read_with(visual, |v, _| v.diagnostics.poll_cadence.wakeups())
 }
 
 fn wakeups_over(
@@ -37,7 +37,7 @@ fn wakeups_over(
 }
 
 fn is_idle(editor: &Entity<EditorView>, visual: &mut VisualTestContext) -> bool {
-    editor.read_with(visual, |v, _| v.poll_cadence.is_idle())
+    editor.read_with(visual, |v, _| v.diagnostics.poll_cadence.is_idle())
 }
 
 /// Settle into idle, then stop partway through an idle sleep.
@@ -148,7 +148,10 @@ fn play_command_wakes_a_sleeping_poll_and_keeps_sixteen_ms(cx: &mut TestAppConte
     editor.update(&mut visual, |v, _| {
         v.queue_audio_command(PlaybackCommand::Play);
         assert!(v.error.is_none(), "{:?}", v.error);
-        assert!(v.play_intent.desired_playing(false), "play was admitted");
+        assert!(
+            v.audio_pub.play_intent.desired_playing(false),
+            "play was admitted"
+        );
     });
     assert_resumed_without_idle_wait(&editor, &mut visual, before, "play");
     let playing = wakeups_over(&editor, &mut visual, Duration::from_secs(1));
@@ -172,8 +175,8 @@ fn key_and_render_wake_a_sleeping_poll(cx: &mut TestAppContext) {
     sleep_idle(&editor, &mut visual);
     let before = wakeups(&editor, &mut visual);
     editor.update(&mut visual, |v, cx| {
-        let token = v.play_intent.reserve_token().unwrap();
-        v.play_intent.admit(token, true);
+        let token = v.audio_pub.play_intent.reserve_token().unwrap();
+        v.audio_pub.play_intent.admit(token, true);
         cx.notify();
     });
     assert_resumed_without_idle_wait(&editor, &mut visual, before, "a notified play intent");

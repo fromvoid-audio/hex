@@ -130,11 +130,11 @@ impl EditorView {
     ) {
         if self.mode != EditorMode::Arrangement
             || !self.focus.is_focused(window)
-            || self.computer_keyboard.enabled
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
-            || self.context_menu.is_some()
+            || self.recording.computer_keyboard.enabled
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.interaction.context_menu.is_some()
             || self.settings.changelog.is_open()
             || self.settings.theme.open
             || self.settings.tuning.open
@@ -213,7 +213,7 @@ impl EditorView {
             || self.interaction.active_clip_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.midi_editor.active_trim_drag.is_some()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
             || self.section_install_pending()
             || self.scrub_active()
             || self.persistence.bounce_control.is_some()
@@ -501,7 +501,7 @@ mod tests {
                 start: 0,
                 length: 96_000,
             });
-            view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+            view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
             cx.notify();
             let project = &view.state.as_ref().unwrap().project;
             let tracks = project
@@ -618,7 +618,7 @@ mod tests {
                 start: 0,
                 length: 96_000,
             });
-            v.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+            v.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
             cx.notify();
             (group.id(), project.snapshot())
         });
@@ -930,14 +930,14 @@ mod tests {
         editor.update(&mut visual, |v, _| {
             assert_eq!(v.state.as_ref().unwrap().revision, before);
             assert!(v.persistence.bounce_control.is_none());
-            v.computer_keyboard.enabled = true;
+            v.recording.computer_keyboard.enabled = true;
         });
         for key in ["b", "cmd-b"] {
             visual.simulate_keystrokes(key);
             pump(&editor, &mut visual);
         }
         editor.update(&mut visual, |v, _| {
-            v.computer_keyboard.enabled = false;
+            v.recording.computer_keyboard.enabled = false;
             let track = v.state.as_ref().unwrap().project.tracks()[0].id();
             v.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
                 anchor_track: Some(track),
@@ -1098,7 +1098,8 @@ mod tests {
         visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         let index = editor.read_with(&visual, |v, _| {
-            v.context_menu
+            v.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -1184,7 +1185,7 @@ mod tests {
             assert!(tracks.len() >= 2);
             let original = project.snapshot();
             // Select every track header, matching Cmd+A (`SelectAllHeaderTracks`).
-            view.track_selection.replace(&tracks);
+            view.tracks.selection.replace(&tracks);
             view.selected_track = Some(tracks[0]);
             cx.notify();
             (tracks, original)
@@ -1199,7 +1200,8 @@ mod tests {
         visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         let index = editor.read_with(&visual, |view, _| {
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items

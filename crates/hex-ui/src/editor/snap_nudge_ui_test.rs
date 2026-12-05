@@ -16,7 +16,7 @@ fn arrangement_nudge_uses_selected_grid_instead_of_legacy_free_step(cx: &mut Tes
         editor.update(cx, |view, cx| {
             view.selected_track = Some(track);
             view.selected_clip = Some(clip);
-            view.snap_grid = super::musical_time::SnapGrid::Sixteenth;
+            view.timeline_nav.snap_grid = super::musical_time::SnapGrid::Sixteenth;
             cx.notify();
         });
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -49,7 +49,7 @@ fn arrangement_nudge_free_modifier_and_busy_refusal_preserve_legacy_commands(
         editor.update(cx, |view, _| {
             view.selected_track = Some(track);
             view.selected_clip = Some(clip);
-            view.snap_grid = grid;
+            view.timeline_nav.snap_grid = grid;
             if busy {
                 view.worker_requests_pending = 1;
             }
@@ -183,7 +183,7 @@ fn snap_nudge_worker_history_keeps_source_and_other_tracks(cx: &mut TestAppConte
                     view.state = Some(baseline);
                     view.selected_track = Some(track);
                     view.selected_clip = Some(clip);
-                    view.snap_grid = super::musical_time::SnapGrid::Sixteenth;
+                    view.timeline_nav.snap_grid = super::musical_time::SnapGrid::Sixteenth;
                     cx.notify();
                 });
                 editor
@@ -244,7 +244,7 @@ fn arranger_toolbar_only_toggles_adaptive_grid(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     assert_eq!(
-        editor.read_with(cx, |view, _| view.snap_grid),
+        editor.read_with(cx, |view, _| view.timeline_nav.snap_grid),
         SnapGrid::Adaptive
     );
     for expected in [
@@ -259,9 +259,9 @@ fn arranger_toolbar_only_toggles_adaptive_grid(cx: &mut TestAppContext) {
         visual.simulate_click(button.center(), gpui::Modifiers::default());
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            assert_eq!(view.snap_grid, expected);
+            assert_eq!(view.timeline_nav.snap_grid, expected);
             assert_eq!(
-                view.snap_grid.with_platform_modifier(true),
+                view.timeline_nav.snap_grid.with_platform_modifier(true),
                 expected.toggled()
             );
         });

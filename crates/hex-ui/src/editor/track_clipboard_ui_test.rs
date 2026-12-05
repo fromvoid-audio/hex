@@ -387,7 +387,7 @@ fn g_does_not_group_during_track_name_edit(cx: &mut TestAppContext) {
     let before = snapshot(&visual, &editor);
     visual.simulate_keystrokes("cmd-r g");
     editor.read_with(&visual, |view, _| {
-        assert!(view.track_name.is_editing());
+        assert!(view.tracks.name.is_editing());
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert!(!matches!(
             view.test_probes.last_enqueued_edit,
@@ -421,7 +421,8 @@ fn grouping_mixed_parents_uses_the_last_selected_header(cx: &mut TestAppContext)
             visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
             visual.run_until_parked();
             let index = editor.read_with(&visual, |view, _| {
-                view.context_menu
+                view.interaction
+                    .context_menu
                     .as_ref()
                     .unwrap()
                     .items
@@ -480,7 +481,8 @@ fn group_track_header_menu(cx: &mut TestAppContext, mode: super::EditorMode) {
     };
     let choose = |visual: &mut VisualTestContext, label: &str| {
         let index = editor.read_with(visual, |view, _| {
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -814,7 +816,7 @@ fn duplicate_and_undo_keep_row_measurements_and_scroll_anchor(cx: &mut TestAppCo
     let (mut visual, editor, ids) = live_tracks(cx, 100, false);
     let [anchor, source, following] = [ids[1], ids[2], ids[3]];
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll.list.scroll_to(ListOffset {
+        view.tracks.scroll.list.scroll_to(ListOffset {
             item_ix: 1,
             offset_in_item: px(5.0),
         });
@@ -886,7 +888,8 @@ fn track_clipboard_cut_paste_and_setup_only_menu(cx: &mut TestAppContext) {
     v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
     v.run_until_parked();
     let index = e.read_with(&v, |e, _| {
-        e.context_menu
+        e.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -920,7 +923,7 @@ fn track_clipboard_cut_paste_and_setup_only_menu(cx: &mut TestAppContext) {
     e.read_with(&v, |e, _| {
         use super::context_menu::EditorContextAction;
         use hex_session::service::TrackClipboardAction;
-        let menu = e.context_menu.as_ref().unwrap();
+        let menu = e.interaction.context_menu.as_ref().unwrap();
         let item = menu
             .items
             .iter()
@@ -944,7 +947,7 @@ fn track_clipboard_keys_stay_in_name_editor(cx: &mut TestAppContext) {
     select(&mut v, ids[1], false);
     v.simulate_keystrokes("cmd-r");
     v.run_until_parked();
-    assert!(e.read_with(&v, |e, _| e.track_name.is_editing()));
+    assert!(e.read_with(&v, |e, _| e.tracks.name.is_editing()));
     let before = snapshot(&v, &e);
     for key in ["cmd-c", "cmd-x", "cmd-v", "cmd-d"] {
         v.simulate_keystrokes(key);
@@ -1050,7 +1053,8 @@ fn track_clipboard_context_menu_copy_then_keyboard_paste_retains_its_input_scope
     v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
     v.run_until_parked();
     let index = e.read_with(&v, |e, _| {
-        e.context_menu
+        e.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items

@@ -223,9 +223,16 @@ fn header_backspace_respects_clip_rename_browser_and_empty_selection(cx: &mut Te
     visual.simulate_input("draft");
     visual.simulate_keystrokes("backspace");
     editor.read_with(&visual, |view, cx| {
-        assert!(view.track_name.edit.is_some());
+        assert!(view.tracks.name.edit.is_some());
         assert_eq!(
-            view.track_name.edit.as_ref().unwrap().input.read(cx).text(),
+            view.tracks
+                .name
+                .edit
+                .as_ref()
+                .unwrap()
+                .input
+                .read(cx)
+                .text(),
             "draf"
         );
         assert!(view.test_probes.last_enqueued_edit.is_none());
@@ -315,7 +322,7 @@ fn toolbar_remove_keeps_single_track_semantics_after_header_selection_toggle(
                 editor.read_with(cx, |view, _| {
                     assert!(view.track_header_focused(window));
                     assert!(
-                        view.track_name.focuses[&super::Target::Track(focused)].is_focused(window)
+                        view.tracks.name.focuses[&super::Target::Track(focused)].is_focused(window)
                     );
                     assert_eq!(view.selected_track, Some(focused));
                 })
@@ -335,7 +342,7 @@ fn toolbar_remove_keeps_single_track_semantics_after_header_selection_toggle(
                 editor.read_with(cx, |view, _| {
                     eprintln!(
                         "toolbar retained_focus={retained_focus} toggled_out={toggled_out} immediate_focus={} pending={} edit={:?}",
-                        view.track_name.focuses[&super::Target::Track(focused)].is_focused(window),
+                        view.tracks.name.focuses[&super::Target::Track(focused)].is_focused(window),
                         view.edit_pending(),
                         view.test_probes.last_enqueued_edit
                     );

@@ -16,15 +16,15 @@ impl EditorView {
         {
             return Ok(None);
         }
-        let Some(primary) = self.sections.selected else {
+        let Some(primary) = self.timeline_nav.sections.selected else {
             return Ok(None);
         };
         let state = self
             .state
             .as_ref()
             .ok_or("section selection has no current project")?;
-        let ids = if self.sections.selection.contains(&primary) {
-            self.sections.selection.as_slice()
+        let ids = if self.timeline_nav.sections.selection.contains(&primary) {
+            self.timeline_nav.sections.selection.as_slice()
         } else {
             std::slice::from_ref(&primary)
         };
@@ -79,12 +79,15 @@ impl EditorView {
         let state = self.state.as_ref()?;
         let viewport = self.visible_viewport(state.timeline_frames);
         let frame = crate::editor::seek::pointer_to_frame(x, left, width, viewport)?;
-        self.snap_grid.with_platform_modifier(free).snap_beat(
-            &state.project,
-            state.project.tempo_map().frame_to_beat(frame).ok()?,
-            viewport,
-            width,
-        )
+        self.timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_beat(
+                &state.project,
+                state.project.tempo_map().frame_to_beat(frame).ok()?,
+                viewport,
+                width,
+            )
     }
     pub(super) fn section_hit(&self, x: f32, y: f32) -> Option<SectionId> {
         let [left, top, width, height] = self.section_layout()?;

@@ -194,7 +194,7 @@ fn fixture_with_streamed_source_at_rate(
                 }
                 v.state = Some(event.state);
                 v.viewport = viewport;
-                v.snap_grid = SnapGrid::default().with_platform_modifier(true);
+                v.timeline_nav.snap_grid = SnapGrid::default().with_platform_modifier(true);
                 v.focus.focus(window);
                 cx.notify();
             });
@@ -483,7 +483,7 @@ fn resize_pan_preserves_stationary_snap_and_shift_stretch_preview_release(cx: &m
             fixture_with_streamed_source_at_rate(cx, false, None, false, 8_000);
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |v, cx| {
-            v.snap_grid = SnapGrid::default();
+            v.timeline_nav.snap_grid = SnapGrid::default();
             cx.notify();
         });
         let down = capture(&mut visual, clip, false, false);

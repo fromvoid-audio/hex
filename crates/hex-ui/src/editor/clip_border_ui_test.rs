@@ -316,7 +316,7 @@ fn narrow_audio_and_midi_clips_paint_as_joined_color_bars(cx: &mut TestAppContex
     let set_view = |visual: &mut VisualTestContext, start, length| {
         editor.update(visual, |view, cx| {
             view.viewport = Some(Viewport { start, length });
-            view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+            view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
             cx.notify();
         });
         visual.run_until_parked();
@@ -466,7 +466,7 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
             start: 18_000,
             length: 144_000,
         });
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
         cx.notify();
     });
     visual.run_until_parked();

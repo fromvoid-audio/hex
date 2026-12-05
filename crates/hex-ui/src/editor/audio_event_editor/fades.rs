@@ -311,9 +311,9 @@ impl EditorView {
             || event.keystroke.modifiers.modified()
             || self.mode != crate::editor::EditorMode::Arrangement
             || !self.audio_detail.focus.is_focused(window)
-            || self.computer_keyboard.enabled
+            || self.recording.computer_keyboard.enabled
             || self.settings.theme.open
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || self.gain_numeric_editing(cx)
             || self.persistence.opening_project
             || self.persistence.close_prompt_open

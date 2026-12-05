@@ -11,13 +11,13 @@ pub(super) fn numeric(view: &mut EditorView, cx: &mut Context<EditorView>) -> Di
     let Some(point) = view.gain_point() else {
         return div();
     };
-    let Some(track) = view.gain_lane.track else {
+    let Some(track) = view.tracks.gain_lane.track else {
         return div();
     };
     let generation = view.project_generation;
     let revision = view.state.as_ref().map_or(0, |state| state.revision);
     let key = (track, point.beat, generation, revision);
-    let slot = &mut view.gain_lane.gain;
+    let slot = &mut view.tracks.gain_lane.gain;
     if slot.as_ref().is_some_and(|binding| binding.key != key) {
         *slot = None;
     }
@@ -43,7 +43,7 @@ pub(super) fn numeric(view: &mut EditorView, cx: &mut Context<EditorView>) -> Di
         let config = match config {
             Ok(config) => config.with_presentation(NumericControlPresentation::InlineValue),
             Err(reason) => {
-                view.gain_lane.error = Some(reason.to_string());
+                view.tracks.gain_lane.error = Some(reason.to_string());
                 return div();
             }
         };
@@ -56,21 +56,22 @@ pub(super) fn numeric(view: &mut EditorView, cx: &mut Context<EditorView>) -> Di
                         .state
                         .as_ref()
                         .is_none_or(|state| state.revision != revision)
-                    || view.gain_lane.track != Some(track)
+                    || view.tracks.gain_lane.track != Some(track)
                 {
-                    view.gain_lane.draft = None;
-                    view.gain_lane.error = Some("gain draft refused · project changed".into());
+                    view.tracks.gain_lane.draft = None;
+                    view.tracks.gain_lane.error =
+                        Some("gain draft refused · project changed".into());
                     cx.notify();
                     return;
                 }
                 match event.phase {
                     NumericEventPhase::Begin => {
-                        if view.gain_lane.selected == Some(point.beat) {
+                        if view.tracks.gain_lane.selected == Some(point.beat) {
                             view.begin_gain_draft(Some(point.beat), point);
                         }
                     }
                     NumericEventPhase::Change | NumericEventPhase::Commit => {
-                        if let Some(draft) = view.gain_lane.draft.as_mut() {
+                        if let Some(draft) = view.tracks.gain_lane.draft.as_mut() {
                             draft.point.gain = (event.value / 100.0) as f32;
                         }
                         if event.phase == NumericEventPhase::Commit {
@@ -78,8 +79,8 @@ pub(super) fn numeric(view: &mut EditorView, cx: &mut Context<EditorView>) -> Di
                         }
                     }
                     NumericEventPhase::Cancel => {
-                        view.gain_lane.draft = None;
-                        view.gain_lane.error = None;
+                        view.tracks.gain_lane.draft = None;
+                        view.tracks.gain_lane.error = None;
                     }
                 }
                 cx.notify();

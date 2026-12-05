@@ -481,7 +481,7 @@ impl EditorView {
                             if view.clip_name_is_editing(hit.clip_id) {
                                 return;
                             }
-                            if view.clip_name_edit.is_some() {
+                            if view.interaction.clip_name_edit.is_some() {
                                 view.finish_clip_name(true, window, cx);
                             }
                             view.select_clip_header(
@@ -634,7 +634,7 @@ impl EditorView {
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
             snap_modifier: Default::default(),
             copy_modifier: Default::default(),
             preview: Default::default(),
@@ -727,7 +727,7 @@ impl EditorView {
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
             snap_modifier: Default::default(),
             copy_modifier: Default::default(),
             preview: Default::default(),

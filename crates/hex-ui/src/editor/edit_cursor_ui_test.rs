@@ -13,7 +13,7 @@ fn plugin_transport_space_uses_the_current_arrangement_play_start(cx: &mut TestA
     visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
         let (tx, rx) = std::sync::mpsc::channel();
-        view.audio_events = rx;
+        view.audio_pub.audio_events = rx;
         let generation = view.project_generation;
         tx.send(crate::EditorAudioEvent::PluginTransportToggle {
             project_generation: generation + 1,
@@ -105,7 +105,7 @@ fn double_stop_starts_at_zero_and_preserves_each_arrangement_selection(cx: &mut 
         visual.simulate_click(stop, modifiers);
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.status, "stopped");
-            assert!(!view.play_intent.desired_playing(true));
+            assert!(!view.audio_pub.play_intent.desired_playing(true));
         });
         visual.simulate_keystrokes("space");
         editor.read_with(&visual, |view, _| {
@@ -379,7 +379,9 @@ fn empty_arrangement_space_matches_a_scrolled_zoomed_lane_and_keeps_selection(
     visual.simulate_mouse_down(empty_click, MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(empty_click, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.context_menu.is_some())
+    });
     visual.simulate_click(other, Modifiers::default());
     visual.run_until_parked();
     assert_still_placed(&visual);
@@ -1229,6 +1231,7 @@ fn audio_time_move_preview_masks_overlaps_and_restores_when_cancelled(cx: &mut T
         )
         .expect("pointer frame");
         let grab_frame = view
+            .timeline_nav
             .snap_grid
             .with_platform_modifier(false)
             .snap_frame(&state.project, pointer_frame, viewport, geometry.width)
@@ -1378,6 +1381,7 @@ fn command_modifier_reprojects_captured_selection_without_pointer_motion(cx: &mu
         )
         .expect("raw frame");
         let snapped = view
+            .timeline_nav
             .snap_grid
             .with_platform_modifier(false)
             .snap_frame(&state.project, raw, viewport, geometry.width)
@@ -2202,8 +2206,12 @@ fn assert_space_restart_policy(cx: &mut TestAppContext, enabled: bool) {
 
     visual.update(|window, cx| {
         editor.update(cx, |view, _| {
-            let token = view.play_intent.reserve_token().expect("play intent token");
-            view.play_intent.admit(token, true);
+            let token = view
+                .audio_pub
+                .play_intent
+                .reserve_token()
+                .expect("play intent token");
+            view.audio_pub.play_intent.admit(token, true);
             view.test_probes.last_transport_command = None;
             window.focus(&view.focus);
         })
@@ -2220,10 +2228,11 @@ fn assert_space_restart_policy(cx: &mut TestAppContext, enabled: bool) {
     visual.update(|window, cx| {
         editor.update(cx, |view, _| {
             let token = view
+                .audio_pub
                 .play_intent
                 .reserve_token()
                 .expect("pause intent token");
-            view.play_intent.admit(token, false);
+            view.audio_pub.play_intent.admit(token, false);
             view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor {
                 track: Some(source),
                 frame: 73_000,
@@ -2394,8 +2403,8 @@ fn sampler_space_preserves_edit_cursor_time_selection_and_pause(cx: &mut TestApp
         });
     }
     editor.update(cx, |view, _| {
-        let token = view.play_intent.reserve_token().unwrap();
-        view.play_intent.admit(token, true);
+        let token = view.audio_pub.play_intent.reserve_token().unwrap();
+        view.audio_pub.play_intent.admit(token, true);
         view.test_probes.last_transport_command = None;
     });
     visual.simulate_keystrokes("space");
@@ -2447,7 +2456,7 @@ fn time_selection_binary_dot_follows_drag_corner_and_true_visible_endpoint(
             let (handle, editor) = editor_window(cx, before.clone(), Arc::default());
             let mut visual = VisualTestContext::from_window(handle, cx);
             editor.update(cx, |v, cx| {
-                v.snap_grid = super::musical_time::SnapGrid::Quarter;
+                v.timeline_nav.snap_grid = super::musical_time::SnapGrid::Quarter;
                 v.viewport = Some(viewport);
                 cx.notify();
             });
@@ -2645,7 +2654,7 @@ fn time_selection_markers_split_live_above_loop_and_follow_visible_endpoints(
             &state.project,
             view.visible_viewport(state.timeline_frames),
             f32::from(lane.size.width),
-            view.snap_grid,
+            view.timeline_nav.snap_grid,
         )
     });
     let mut colors = Vec::new();
@@ -2746,7 +2755,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
                 start: 0,
                 length: 96_000,
             });
-            v.snap_grid = SnapGrid::Off;
+            v.timeline_nav.snap_grid = SnapGrid::Off;
             v.test_probes.last_enqueued_edit = None;
             cx.notify();
         });
@@ -2805,7 +2814,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
         });
         visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
         editor.update(&mut visual, |v, cx| {
-            v.computer_keyboard.enabled = true;
+            v.recording.computer_keyboard.enabled = true;
             cx.notify();
         });
         visual.simulate_keystrokes("e");
@@ -2816,7 +2825,7 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
             )
         });
         editor.update(&mut visual, |v, cx| {
-            v.computer_keyboard.enabled = false;
+            v.recording.computer_keyboard.enabled = false;
             v.settings.theme.open = true;
             cx.notify();
         });
@@ -4255,7 +4264,7 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
 
     // 2. SnapGrid::Off inversion: Option-click places free frame; Option+Cmd snaps to grid.
     editor.update(&mut visual, |view, cx| {
-        view.snap_grid = SnapGrid::Off;
+        view.timeline_nav.snap_grid = SnapGrid::Off;
         cx.notify();
     });
     visual.run_until_parked();
@@ -4282,7 +4291,7 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
         );
     });
     editor.update(&mut visual, |view, cx| {
-        view.snap_grid = SnapGrid::Adaptive;
+        view.timeline_nav.snap_grid = SnapGrid::Adaptive;
         cx.notify();
     });
     visual.run_until_parked();
@@ -4564,7 +4573,7 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     visual.simulate_click(ruler_at(0.22), opt);
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(!view.edit_pending());
         assert_eq!(
             view.valid_locked_play_start().unwrap().frame,
@@ -4581,7 +4590,7 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
-    assert!(editor.read_with(&visual, |view, _| view.locators.naming()));
+    assert!(editor.read_with(&visual, |view, _| view.timeline_nav.locators.naming()));
     editor.update(&mut visual, |view, cx| {
         let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
         assert!(
@@ -4599,7 +4608,9 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     });
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| assert!(!view.locators.naming()));
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.timeline_nav.locators.naming())
+    });
     let rename_deadline = Instant::now() + Duration::from_secs(2);
     while editor.read_with(&visual, |view, _| view.edit_pending()) {
         assert!(Instant::now() < rename_deadline, "locator rename timed out");

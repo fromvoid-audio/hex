@@ -834,7 +834,7 @@ fn event_ruler_selection_grid_and_shortcuts_stay_inside_clip_editor(cx: &mut Tes
     visual.simulate_keystrokes("cmd-4");
     editor.read_with(cx, |view, _| {
         assert_eq!(view.audio_detail.event.grid, SnapGrid::Off);
-        assert_eq!(view.snap_grid, SnapGrid::Adaptive);
+        assert_eq!(view.timeline_nav.snap_grid, SnapGrid::Adaptive);
     });
     visual.simulate_keystrokes("e");
     editor.read_with(cx,|view,_|assert!(matches!(view.test_probes.last_enqueued_edit,Some(Command::EditAudioEvents{clip:id,operation:AudioEventEdit::SplitRange{start:_,end}}) if id==clip && end==cursor)));

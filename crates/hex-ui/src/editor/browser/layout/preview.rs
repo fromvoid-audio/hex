@@ -49,6 +49,7 @@ impl EditorView {
 
     pub(in crate::editor::browser) fn browser_selection_preview(
         &mut self,
+        audition_gain: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         let target_path = self.browser_tag_target_sample(cx);
@@ -276,6 +277,6 @@ impl EditorView {
                         cx,
                     )),
             )
-            .child(self.browser_audition_row(cx))
+            .child(self.browser_audition_row(audition_gain, cx))
     }
 }

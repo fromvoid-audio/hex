@@ -20,7 +20,7 @@ impl EditorView {
         if (!arranger_focused && !self.midi_editor.focus.is_focused(window))
             || !self.arrangement_view_change_available(cx)
             || self.device_panel.has_pending_draft(cx)
-            || (arranger_focused && self.automation_view.enabled)
+            || (arranger_focused && self.tracks.automation_view.enabled)
         {
             return;
         }

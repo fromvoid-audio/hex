@@ -352,7 +352,7 @@ fn verified_streaming_held_clip_move_submits_tracks_callback_ack_and_handles_ref
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: view.snap_grid,
+            snap_grid: view.timeline_nav.snap_grid,
             snap_modifier: std::rc::Rc::new(std::cell::Cell::new(false)),
             copy_modifier: std::rc::Rc::new(std::cell::Cell::new(false)),
             preview: std::rc::Rc::new(std::cell::Cell::new(Some(
@@ -382,9 +382,10 @@ fn verified_streaming_held_clip_move_submits_tracks_callback_ack_and_handles_ref
         );
         view.sync_held_clip_move_audition();
         let identity = view
+            .interaction
             .expected_clip_preview
             .expect("VerifiedStreaming held clip move must submit audition target");
-        assert!(view.applied_clip_preview.is_none());
+        assert!(view.interaction.applied_clip_preview.is_none());
         view.apply_publication_observation(
             context,
             crate::EditorPublicationState::VerifiedClipMoveSubmitted {
@@ -402,17 +403,19 @@ fn verified_streaming_held_clip_move_submits_tracks_callback_ack_and_handles_ref
             Some(identity)
         );
         assert!(
-            view.applied_clip_preview.is_none(),
+            view.interaction.applied_clip_preview.is_none(),
             "submission must not claim callback application before render ACK"
         );
         assert_eq!(view.status, "publishing clip preview");
         backend.render(&mut [[0.0; 2]; 64]).unwrap();
     });
     editor.update(&mut visual, |view, cx| {
-        let identity = view.expected_clip_preview.unwrap();
+        let identity = view.interaction.expected_clip_preview.unwrap();
         view.tick(cx);
         assert_eq!(
-            view.applied_clip_preview.map(|(_, actual)| actual),
+            view.interaction
+                .applied_clip_preview
+                .map(|(_, actual)| actual),
             Some(identity)
         );
         assert!(Arc::ptr_eq(view.state.as_ref().unwrap(), &canonical));
@@ -422,13 +425,15 @@ fn verified_streaming_held_clip_move_submits_tracks_callback_ack_and_handles_ref
         );
         assert_eq!(view.status, "clip preview unavailable · busy");
         assert_eq!(
-            view.applied_clip_preview.map(|(_, actual)| actual),
+            view.interaction
+                .applied_clip_preview
+                .map(|(_, actual)| actual),
             Some(identity),
             "refusing a later move must not erase the callback-confirmed audible preview"
         );
         assert!(view.retire_active_clip_drag());
-        assert!(view.expected_clip_preview.is_none());
-        assert!(view.applied_clip_preview.is_none());
+        assert!(view.interaction.expected_clip_preview.is_none());
+        assert!(view.interaction.applied_clip_preview.is_none());
         assert!(Arc::ptr_eq(view.state.as_ref().unwrap(), &canonical));
         view.audio = None;
     });

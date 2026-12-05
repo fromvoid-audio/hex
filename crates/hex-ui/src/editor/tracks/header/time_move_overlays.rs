@@ -133,6 +133,7 @@ impl EditorView {
         scale_factor: f32,
     ) -> Option<Div> {
         if self
+            .interaction
             .applied_clip_preview
             .is_none_or(|(_, applied)| applied.destination.existing_track() != Some(track_id))
         {

@@ -16,7 +16,7 @@ impl EditorView {
     /// (`[x, y, width, height]`). Pitch accumulates fractional rows; time maps
     /// pixels through the current span. Returns whether the viewport changed.
     pub(super) fn scroll_piano_wheel(&mut self, bounds: [f32; 4], pitch: f32, time: f32) -> bool {
-        if self.context_menu.is_some()
+        if self.interaction.context_menu.is_some()
             || !pitch.is_finite()
             || !time.is_finite()
             || !bounds.iter().all(|value| value.is_finite())

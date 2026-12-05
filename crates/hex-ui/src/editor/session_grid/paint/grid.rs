@@ -5,6 +5,7 @@ use super::super::*;
 impl EditorView {
     pub(in crate::editor) fn session_grid(
         &mut self,
+        timeline: &crate::editor::surface_views::TimelineSurfaceState,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -45,9 +46,14 @@ impl EditorView {
         crate::editor::device_panel::retire_removed_send_controls(self, cx);
         let pending_send = crate::editor::device_panel::pending_send(self, cx);
         let pending_return = self
-            .track_name
+            .tracks
+            .name
             .pending_return(generation)
-            .or_else(|| self.track_gain_controls.pending_return_gain(generation, cx))
+            .or_else(|| {
+                self.tracks
+                    .gain_controls
+                    .pending_return_gain(generation, cx)
+            })
             .or_else(|| pending_send.map(|(_, id)| id));
         let return_page = self.session_grid.console_returns.page(
             &state.project,
@@ -61,7 +67,11 @@ impl EditorView {
             .floor()
             .max(1.0) as usize;
         self.session_grid.visible_columns = visible_columns;
-        let indices = &self.arrangement_focus.projection.console_indices;
+        let indices = &self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .console_indices;
         if let Some(index) = pending_send.and_then(|(track, _)| {
             indices.iter().position(|&index| {
                 tracks
@@ -128,7 +138,7 @@ impl EditorView {
                             }
                         };
                         let track_id = track.id();
-                        let selected = self.track_selection.contains(track_id);
+                        let selected = self.tracks.selection.contains(track_id);
                         let hierarchy_indent =
                             self.timeline_nav.track_hierarchy_indent.pixels(track_id);
                         let ancestors =
@@ -265,8 +275,11 @@ impl EditorView {
                                             })
                                     }))
                                     .children(track.is_group().then(|| {
-                                        let folded =
-                                            self.arrangement_focus.projection.folded(track_id);
+                                        let folded = self
+                                            .timeline_nav
+                                            .arrangement_focus
+                                            .projection
+                                            .folded(track_id);
                                         div()
                                             .id(("console-group-fold", track_id.value()))
                                             .debug_selector(move || {
@@ -290,7 +303,8 @@ impl EditorView {
                                                         })
                                                         .is_some_and(hex_project::Track::is_group)
                                                 {
-                                                    view.arrangement_focus
+                                                    view.timeline_nav
+                                                        .arrangement_focus
                                                         .projection
                                                         .toggle_fold(track_id);
                                                     view.reconcile_arrangement_focus();
@@ -391,9 +405,14 @@ impl EditorView {
         } else {
             Some("audio updating")
         };
-        let body_height_cell = std::rc::Rc::clone(&self.session_grid.console_body_height);
+        let body_height_cell = std::rc::Rc::clone(&timeline.console_body_height);
         let measured_body_height = body_height_cell.get();
-        let sections_above = self.console_mixer_sections_above_fader(return_page.range.len(), cx);
+        let sections_above = self.console_mixer_sections_above_fader_with(
+            timeline.mixer_show_io,
+            timeline.mixer_show_sends,
+            return_page.range.len(),
+            cx,
+        );
         self.session_grid.mixer_resize.update_max_height(
             measured_body_height,
             TRACK_HEADER_HEIGHT,
@@ -446,9 +465,17 @@ impl EditorView {
                 TRACK_COLUMN_WIDTH,
                 SCENE_HEADER_WIDTH,
                 &return_page,
+                timeline,
                 cx,
             ))
-            .children(self.console_return_bank(&return_page, frame, SCENE_HEADER_WIDTH, cx));
+            .children(self.console_return_bank(
+                &return_page,
+                frame,
+                SCENE_HEADER_WIDTH,
+                timeline.mixer_show_io,
+                timeline.mixer_show_sends,
+                cx,
+            ));
         div()
             .relative()
             .flex_1()
@@ -462,6 +489,7 @@ impl EditorView {
                 column_start,
                 track_count,
                 route_feedback,
+                timeline,
             ))
             .child(body)
             .child(self.track_reorder_events(cx))

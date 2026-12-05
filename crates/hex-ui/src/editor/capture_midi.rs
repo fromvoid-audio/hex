@@ -360,7 +360,9 @@ impl EditorView {
                     .and_then(|audible| audible.state.project.loop_region()),
             },
         );
-        self.capture_midi.publish_context(context, observation)
+        self.recording
+            .capture_midi
+            .publish_context(context, observation)
     }
 
     pub(super) fn capture_key_down(&mut self, pitch: u8, velocity: u8) {
@@ -369,15 +371,18 @@ impl EditorView {
             return;
         };
         self.release_capture_pitch(pitch, context);
-        self.capture_midi.keyboard_notes.push((pitch, track));
-        self.capture_midi.ingress.push_in_context(
+        self.recording
+            .capture_midi
+            .keyboard_notes
+            .push((pitch, track));
+        self.recording.capture_midi.ingress.push_in_context(
             CaptureMidiEventKind::ComputerKey { pitch, velocity },
             context,
         );
     }
 
     pub(super) fn capture_key_up(&mut self, pitch: u8) {
-        if self.capture_midi.keyboard_notes.is_empty() {
+        if self.recording.capture_midi.keyboard_notes.is_empty() {
             return;
         }
         let context = self.sync_capture_midi_snapshot();
@@ -386,6 +391,7 @@ impl EditorView {
 
     fn release_capture_pitch(&mut self, pitch: u8, context: CaptureContext) {
         let Some(index) = self
+            .recording
             .capture_midi
             .keyboard_notes
             .iter()
@@ -393,10 +399,14 @@ impl EditorView {
         else {
             return;
         };
-        let (_, track) = self.capture_midi.keyboard_notes.swap_remove(index);
+        let (_, track) = self
+            .recording
+            .capture_midi
+            .keyboard_notes
+            .swap_remove(index);
         // Release uses the onset's owner even if a different track is armed
         // or recording began. Both edges use the same interpolated clock.
-        self.capture_midi.ingress.push_in_context(
+        self.recording.capture_midi.ingress.push_in_context(
             CaptureMidiEventKind::ComputerKey { pitch, velocity: 0 },
             CaptureContext {
                 track: Some(track),
@@ -407,11 +417,11 @@ impl EditorView {
     }
 
     pub(super) fn release_capture_keys(&mut self) {
-        if self.capture_midi.keyboard_notes.is_empty() {
+        if self.recording.capture_midi.keyboard_notes.is_empty() {
             return;
         }
         let context = self.sync_capture_midi_snapshot();
-        while let Some(&(pitch, _)) = self.capture_midi.keyboard_notes.last() {
+        while let Some(&(pitch, _)) = self.recording.capture_midi.keyboard_notes.last() {
             self.release_capture_pitch(pitch, context);
         }
     }
@@ -420,7 +430,8 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        self.capture_midi
+        self.recording
+            .capture_midi
             .buffer
             .available(self.project_generation, &state.project)
     }
@@ -436,6 +447,7 @@ impl EditorView {
     pub(super) fn tick_capture_midi(&mut self) -> bool {
         self.sync_capture_midi_snapshot();
         let mut changed = match self
+            .recording
             .capture_midi
             .drain_ingress(self.project_generation, MAX_DRAIN_PER_TICK)
         {
@@ -449,12 +461,12 @@ impl EditorView {
         let audio_settled = self.audio.is_none()
             || (self.audio_pub.pending_playback.is_none()
                 && self.audio_pub.playback_candidates.is_empty());
-        if self.capture_midi.pending_auto_play
-            && self.capture_midi.pending.is_none()
+        if self.recording.capture_midi.pending_auto_play
+            && self.recording.capture_midi.pending.is_none()
             && !self.edit_pending()
             && audio_settled
         {
-            self.capture_midi.pending_auto_play = false;
+            self.recording.capture_midi.pending_auto_play = false;
             let already_playing = self.audio_status().is_some_and(|s| s.playing.load(Acquire));
             if !already_playing {
                 self.toggle_play_with_clip_cursor(Some(0));
@@ -463,16 +475,19 @@ impl EditorView {
         }
 
         let has_now = self.has_capturable_midi();
-        if has_now != self.capture_midi.last_has_capturable {
-            self.capture_midi.last_has_capturable = has_now;
+        if has_now != self.recording.capture_midi.last_has_capturable {
+            self.recording.capture_midi.last_has_capturable = has_now;
             changed = true;
         }
         changed
     }
 
     pub(super) fn acknowledge_midi_capture(&mut self) {
-        if let Some((generation, track, through, status)) = self.capture_midi.pending.take() {
-            self.capture_midi
+        if let Some((generation, track, through, status)) =
+            self.recording.capture_midi.pending.take()
+        {
+            self.recording
+                .capture_midi
                 .buffer
                 .consume_track(generation, track, through);
             self.status = status;
@@ -480,15 +495,16 @@ impl EditorView {
     }
 
     pub(super) fn recording_blocks_capture(&self) -> bool {
-        self.gain_recorder.blocks_edits()
-            || self.native_automation_recorder.busy()
-            || self.audio_recorder.blocks_edits()
+        self.recording.gain.blocks_edits()
+            || self.recording.native_automation.busy()
+            || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
     }
 
     pub(super) fn capture_midi(&mut self, cx: &mut gpui::Context<Self>) {
         self.sync_capture_midi_snapshot();
         if let Err(reason) = self
+            .recording
             .capture_midi
             .drain_ingress(self.project_generation, MAX_CAPTURE_EVENTS)
         {
@@ -499,7 +515,9 @@ impl EditorView {
             self.error = Some("finish active recording before capturing midi".into());
             return;
         }
-        if self.edit_pending() || self.capture_midi.planning || self.capture_midi.pending.is_some()
+        if self.edit_pending()
+            || self.recording.capture_midi.planning
+            || self.recording.capture_midi.pending.is_some()
         {
             self.error = Some("wait for pending edits before capturing midi".into());
             return;
@@ -508,7 +526,7 @@ impl EditorView {
             return;
         };
         let preferred_track = self.live_midi_target_track(&state.project);
-        let Some(target_track) = self.capture_midi.buffer.target_track(
+        let Some(target_track) = self.recording.capture_midi.buffer.target_track(
             self.project_generation,
             preferred_track,
             &state.project,
@@ -516,9 +534,9 @@ impl EditorView {
             self.status = "no recently played midi notes to capture".into();
             return;
         };
-        let now_ns = self.capture_midi.ingress.now_ns();
+        let now_ns = self.recording.capture_midi.ingress.now_ns();
         let now_transport = self.current_capture_transport();
-        let Some(phrase) = self.capture_midi.buffer.extract_latest_phrase(
+        let Some(phrase) = self.recording.capture_midi.buffer.extract_latest_phrase(
             self.project_generation,
             target_track,
             now_ns,
@@ -545,7 +563,7 @@ impl EditorView {
             }
         };
 
-        self.capture_midi.stopped_during_planning = false;
+        self.recording.capture_midi.stopped_during_planning = false;
         let through = phrase.latest_event_ns;
         // Flattening an overdub may project far more existing notes than
         // the incoming phrase. Bound inline work without expanding loops.
@@ -562,7 +580,7 @@ impl EditorView {
             let generation = self.project_generation;
             let revision = state.revision;
             let project = state.project.clone();
-            self.capture_midi.planning = true;
+            self.recording.capture_midi.planning = true;
             self.status = "preparing midi capture".into();
             cx.spawn(async move |this, cx| {
                 let plan = cx
@@ -573,7 +591,7 @@ impl EditorView {
                     if view.project_generation != generation {
                         return;
                     }
-                    view.capture_midi.planning = false;
+                    view.recording.capture_midi.planning = false;
                     if view.edit_pending()
                         || view.recording_blocks_capture()
                         || view.state.as_ref().is_none_or(|s| s.revision != revision)
@@ -659,9 +677,10 @@ impl EditorView {
         ))) {
             return;
         }
-        self.capture_midi.pending = Some((self.project_generation, track, through, status));
-        self.capture_midi.pending_auto_play =
-            auto_play && !self.capture_midi.stopped_during_planning;
+        self.recording.capture_midi.pending =
+            Some((self.project_generation, track, through, status));
+        self.recording.capture_midi.pending_auto_play =
+            auto_play && !self.recording.capture_midi.stopped_during_planning;
         self.status = "capturing midi".into();
         self.wake_poll();
     }

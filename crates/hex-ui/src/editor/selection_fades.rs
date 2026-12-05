@@ -33,7 +33,7 @@ impl EditorView {
             return true;
         }
         if !arranger_focused
-            || self.automation_view.enabled
+            || self.tracks.automation_view.enabled
             || self
                 .interaction
                 .time_selection

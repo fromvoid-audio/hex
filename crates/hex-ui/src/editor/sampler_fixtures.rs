@@ -51,7 +51,7 @@ pub(crate) fn sampler_load_fixture(
                         #[cfg(test)]
                         test_environment::Inputs::default(),
                     );
-                    view.audio_events = backend.audio_events;
+                    view.audio_pub.audio_events = backend.audio_events;
                     view.audio_pub.source_reservation = Some(backend.source_reservation);
                     view
                 })
@@ -97,12 +97,12 @@ pub(crate) fn sampler_keyboard_fixture_status(
     window.read(cx, |view: gpui::Entity<EditorView>, cx| {
         let view = view.read(cx);
         format!("enabled={} suspended={} target={:?} request={} input={} cancelled={} desired={:?} current={} edit_pending={} error={:?} clip={:?} draw={} stroke={} note_count={:?} selected_notes={} worker_pending={} physical={} callback_refused={}",
-            view.computer_keyboard.enabled, view.computer_keyboard.suspended,
-            view.computer_keyboard.target,
-            view.computer_keyboard.request_id,
-            view.computer_keyboard.input.is_some(),
-            view.computer_keyboard.input.as_ref().is_some_and(|i| i.is_cancelled()),
-            view.computer_keyboard.desired_notes(), view.first_sampler_current(), view.edit_pending(), view.error, view.selected_clip,view.midi_editor.draw_mode,view.midi_editor.stroke.is_some(),view.selected_clip.and_then(|id|view.state.as_ref()?.project.midi_source(id).map(|s|s.notes().len())),view.midi_editor.selection.len(),view.worker_requests_pending,view.computer_keyboard.physical_notes().count(),view.computer_keyboard.input.as_ref().is_some_and(|input|input.rejected()))
+            view.recording.computer_keyboard.enabled, view.recording.computer_keyboard.suspended,
+            view.recording.computer_keyboard.target,
+            view.recording.computer_keyboard.request_id,
+            view.recording.computer_keyboard.input.is_some(),
+            view.recording.computer_keyboard.input.as_ref().is_some_and(|i| i.is_cancelled()),
+            view.recording.computer_keyboard.desired_notes(), view.first_sampler_current(), view.edit_pending(), view.error, view.selected_clip,view.midi_editor.draw_mode,view.midi_editor.stroke.is_some(),view.selected_clip.and_then(|id|view.state.as_ref()?.project.midi_source(id).map(|s|s.notes().len())),view.midi_editor.selection.len(),view.worker_requests_pending,view.recording.computer_keyboard.physical_notes().count(),view.recording.computer_keyboard.input.as_ref().is_some_and(|input|input.rejected()))
     }).map_err(|e| e.to_string())
 }
 

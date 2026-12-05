@@ -33,7 +33,7 @@ impl EditorView {
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
             snap_modifier: Rc::new(Cell::new(false)),
             copy_modifier: Rc::new(Cell::new(false)),
             waveform_slot,
@@ -82,7 +82,7 @@ impl EditorView {
                 && state.project.sample_rate() == drag.sample_rate
                 && viewport.start == drag.viewport().start
                 && viewport.length == drag.viewport().length
-                && self.snap_grid == drag.snap_grid
+                && self.timeline_nav.snap_grid == drag.snap_grid
         })
     }
 

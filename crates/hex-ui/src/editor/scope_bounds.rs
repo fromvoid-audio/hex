@@ -237,7 +237,8 @@ impl EditorView {
             }
         };
         let Some(target) =
-            self.snap_grid
+            self.timeline_nav
+                .snap_grid
                 .snap_frame(&state.project, raw_frame, viewport, snap_width)
         else {
             return;

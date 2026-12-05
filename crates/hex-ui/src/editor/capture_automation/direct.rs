@@ -76,21 +76,21 @@ impl EditorView {
         };
         Some(DirectCapture {
             generation: self.project_generation,
-            timestamp_ns: self.capture_automation.now_ns(),
+            timestamp_ns: self.recording.capture_automation.now_ns(),
             transport: self.current_capture_transport(),
             movement,
         })
     }
 
     pub(in crate::editor) fn queue_direct_capture(&mut self, movement: DirectCapture) {
-        let queue = &mut self.capture_automation.direct;
+        let queue = &mut self.recording.capture_automation.direct;
         let due = queue.completed.wrapping_add(self.worker_requests_pending);
         queue.pending.push_back((due, movement));
     }
 
     /// Count only the same ordered receipts as worker_requests_pending.
     pub(in crate::editor) fn complete_direct_capture(&mut self, project: Option<&Arc<Project>>) {
-        let queue = &mut self.capture_automation.direct;
+        let queue = &mut self.recording.capture_automation.direct;
         queue.completed = queue.completed.wrapping_add(1);
         if queue
             .pending
@@ -114,7 +114,7 @@ impl EditorView {
             transport,
             movement,
         } = capture;
-        let state = &mut self.capture_automation;
+        let state = &mut self.recording.capture_automation;
         let mut push = |target, value, discrete| {
             state.buffer.push_in_project(
                 project,

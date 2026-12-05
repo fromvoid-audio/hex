@@ -772,7 +772,7 @@ fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContex
     visual.run_until_parked();
     let plot = visual.debug_bounds("gain-lane-plot").unwrap().center();
     visual.simulate_mouse_down(plot, MouseButton::Left, Modifiers::default());
-    assert!(editor.read_with(visual, |view, _| view.gain_lane.draft.is_some()));
+    assert!(editor.read_with(visual, |view, _| view.tracks.gain_lane.draft.is_some()));
     visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
     visual.simulate_keystrokes("enter");
     editor.update(&mut *visual, |view, cx| {
@@ -787,7 +787,7 @@ fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContex
             "Enter admitted a project sample while the gain point was still local: {:?}",
             view.error
         );
-        assert!(view.gain_lane.draft.is_some() && view.browser.insertion_flight.is_none());
+        assert!(view.tracks.gain_lane.draft.is_some() && view.browser.insertion_flight.is_none());
         assert_eq!(view.state.as_ref().unwrap().revision, revision);
         assert!(view.cancel_gain_draft(cx));
     });
@@ -941,10 +941,10 @@ fn browser_insert_quantized_toggle_uses_nearest_canonical_grid_and_snapshots_mod
         }
         editor.update(visual, |view, _| {
             assert_eq!(
-                view.input_quantization != hex_project::InputQuantization::Off,
+                view.recording.input_quantization != hex_project::InputQuantization::Off,
                 quantized
             );
-            view.snap_grid = SnapGrid::Quarter;
+            view.timeline_nav.snap_grid = SnapGrid::Quarter;
             view.audio_pub.offline_cursor = candidate;
         });
         visual.simulate_keystrokes("enter");
@@ -957,8 +957,8 @@ fn browser_insert_quantized_toggle_uses_nearest_canonical_grid_and_snapshots_mod
                     .2,
                 expected
             );
-            view.snap_grid = SnapGrid::Off;
-            view.input_quantization = if !quantized {
+            view.timeline_nav.snap_grid = SnapGrid::Off;
+            view.recording.input_quantization = if !quantized {
                 hex_project::InputQuantization::Adaptive
             } else {
                 hex_project::InputQuantization::Off
@@ -1003,8 +1003,8 @@ fn browser_insert_adaptive_grid_uses_tempo_meter_and_current_viewport(cx: &mut T
         let visual = &mut VisualTestContext::from_window(handle, cx);
         let track = select_sample(&editor, visual);
         let expected = editor.update(visual, |view, _| {
-            view.input_quantization = hex_project::InputQuantization::Adaptive;
-            view.snap_grid = SnapGrid::Adaptive;
+            view.recording.input_quantization = hex_project::InputQuantization::Adaptive;
+            view.timeline_nav.snap_grid = SnapGrid::Adaptive;
             view.viewport = Some(crate::editor::Viewport {
                 start: 0,
                 length: zoom,
@@ -1012,7 +1012,8 @@ fn browser_insert_adaptive_grid_uses_tempo_meter_and_current_viewport(cx: &mut T
             view.audio_pub.offline_cursor = 49_000;
             let state = view.state.as_ref().unwrap();
             let lane = view.timeline_caches.main_track_lane_bounds.unwrap();
-            view.snap_grid
+            view.timeline_nav
+                .snap_grid
                 .snap_frame(
                     &state.project,
                     49_000,
@@ -1065,11 +1066,11 @@ fn browser_insert_refuses_stale_target_busy_session_grid_and_missing_file_atomic
                 2 => view.persistence.opening_project = true,
                 3 => view.mode = crate::editor::EditorMode::Session,
                 4 => {
-                    view.input_quantization = hex_project::InputQuantization::Adaptive;
-                    view.snap_grid = SnapGrid::Off;
+                    view.recording.input_quantization = hex_project::InputQuantization::Adaptive;
+                    view.timeline_nav.snap_grid = SnapGrid::Off;
                 }
                 5 => {
-                    view.input_quantization = hex_project::InputQuantization::Adaptive;
+                    view.recording.input_quantization = hex_project::InputQuantization::Adaptive;
                     view.timeline_caches.drag_layout_generation =
                         view.timeline_caches.drag_layout_generation.wrapping_add(1);
                 }
@@ -1282,8 +1283,8 @@ fn browser_insert_all_disabled_densities_refuse_actual_enter(cx: &mut TestAppCon
         std::iter::once(SnapGrid::Off).chain(AdaptiveGridDensity::ALL.map(SnapGrid::OffDensity))
     {
         editor.update(visual, |view, _| {
-            view.input_quantization = hex_project::InputQuantization::Adaptive;
-            view.snap_grid = grid;
+            view.recording.input_quantization = hex_project::InputQuantization::Adaptive;
+            view.timeline_nav.snap_grid = grid;
             view.audio_pub.offline_cursor = 25_000;
             view.error = None;
         });
@@ -1320,7 +1321,7 @@ fn browser_insert_all_disabled_densities_refuse_actual_enter(cx: &mut TestAppCon
                     before.unsaved
                 )
             );
-            assert_eq!(view.snap_grid, grid);
+            assert_eq!(view.timeline_nav.snap_grid, grid);
         });
         eprintln!("ACTUAL_DISABLED_GRID_REFUSAL {grid:?}");
     }
@@ -1337,12 +1338,12 @@ fn browser_insert_active_densities_snap_and_disabled_unquantized_keeps_frame(
     for density in AdaptiveGridDensity::ALL {
         for quantized in [true, false] {
             let expected = editor.update(visual, |view, _| {
-                view.input_quantization = if quantized {
+                view.recording.input_quantization = if quantized {
                     hex_project::InputQuantization::Adaptive
                 } else {
                     hex_project::InputQuantization::Off
                 };
-                view.snap_grid = if quantized {
+                view.timeline_nav.snap_grid = if quantized {
                     SnapGrid::AdaptiveDensity(density)
                 } else {
                     SnapGrid::OffDensity(density)
@@ -1362,6 +1363,7 @@ fn browser_insert_active_densities_snap_and_disabled_unquantized_keeps_frame(
                     let state = view.state.as_ref().unwrap();
                     let lane = view.timeline_caches.main_track_lane_bounds.unwrap();
                     let expected = view
+                        .timeline_nav
                         .snap_grid
                         .snap_frame(
                             &state.project,
@@ -1451,7 +1453,7 @@ fn input_quantization_menu_controls_fixed_browser_insertion_and_freezes_pending_
     visual.simulate_mouse_up(control.center(), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(
             menu.items.iter().map(|item| item.label).collect::<Vec<_>>(),
             ["off", "1/4", "1/8", "1/16", "adaptive"]
@@ -1462,10 +1464,10 @@ fn input_quantization_menu_controls_fixed_browser_insertion_and_freezes_pending_
     let track = select_sample(&editor, visual);
     editor.update(visual, |view, _| {
         assert_eq!(
-            view.input_quantization,
+            view.recording.input_quantization,
             hex_project::InputQuantization::Eighth
         );
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
         view.audio_pub.offline_cursor = 15_600;
     });
     visual.simulate_keystrokes("enter");
@@ -1503,8 +1505,8 @@ fn rapid_browser_enter_queues_follow_up_insertions_without_busy_refusal(cx: &mut
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let track = select_sample(&editor, visual);
     editor.update(visual, |view, _| {
-        view.input_quantization = hex_project::InputQuantization::Off;
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.recording.input_quantization = hex_project::InputQuantization::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
         view.audio_pub.offline_cursor = 1_000;
     });
     visual.simulate_keystrokes("enter");
@@ -1579,8 +1581,8 @@ fn rapid_enter_waits_behind_its_own_deferred_request_only(cx: &mut TestAppContex
         }
         editor.update(visual, |view, _| {
             view.selected_track = Some(track);
-            view.input_quantization = hex_project::InputQuantization::Off;
-            view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+            view.recording.input_quantization = hex_project::InputQuantization::Off;
+            view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
             view.audio_pub.offline_cursor = start;
             let tuning = view.state.as_ref().unwrap().project.tuning();
             let client = &mut view.settings.tuning.client;
@@ -1645,8 +1647,8 @@ fn switching_to_console_discards_only_browser_insertions_waiting_to_submit(
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let track = select_sample(&editor, visual);
     editor.update(visual, |view, _| {
-        view.input_quantization = hex_project::InputQuantization::Off;
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.recording.input_quantization = hex_project::InputQuantization::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
         view.audio_pub.offline_cursor = 1_000;
     });
     visual.simulate_keystrokes("enter");
@@ -1690,8 +1692,8 @@ fn escape_clears_queued_browser_insertions_and_hard_busy_still_refuses(cx: &mut 
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let track = select_sample(&editor, visual);
     editor.update(visual, |view, _| {
-        view.input_quantization = hex_project::InputQuantization::Off;
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.recording.input_quantization = hex_project::InputQuantization::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
         view.audio_pub.offline_cursor = 1_000;
     });
     visual.simulate_keystrokes("enter");
@@ -1740,8 +1742,8 @@ fn accepted_browser_paths_survive_a_modal_place_change_and_unrelated_refusal(
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let track = select_sample(&editor, visual);
     editor.update(visual, |view, cx| {
-        view.input_quantization = hex_project::InputQuantization::Off;
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.recording.input_quantization = hex_project::InputQuantization::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
         view.audio_pub.offline_cursor = 1_000;
         view.insert_browser_audio(path.clone(), cx);
         view.audio_pub.offline_cursor = 2_000;
@@ -1866,8 +1868,8 @@ fn queued_file_and_project_sample_keep_each_enter_taps_warp_setting(cx: &mut Tes
         )
     });
     editor.update(visual, |view, cx| {
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
-        view.input_quantization = hex_project::InputQuantization::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.recording.input_quantization = hex_project::InputQuantization::Off;
         view.set_auto_warp_imports_for_test(false);
         view.audio_pub.offline_cursor = 1_000;
         view.insert_browser_audio(path.clone(), cx);

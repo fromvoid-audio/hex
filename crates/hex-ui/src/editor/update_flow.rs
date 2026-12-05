@@ -185,13 +185,13 @@ impl EditorView {
         if self.worker_requests_pending != 0
             || !self.pending_requests.is_empty()
             || self.device_gesture_pending()
-            || self.gain_recorder.blocks_edits()
+            || self.recording.gain.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
             || self.persistence.export_pending
             || self.persistence.project_open.busy()
             || self.persistence.pending_open_path.is_some()
             || self.persistence.close_prompt_open
-            || self.duplicate_intent.is_pending()
+            || self.interaction.duplicate_intent.is_pending()
             || self.device_panel.pending_plugin_effect.is_some()
             || self.settings.tuning.client.snapshot().is_some()
         {
@@ -415,7 +415,7 @@ impl EditorView {
                 false,
                 view.worker_requests_pending,
                 view.pending_requests.len(),
-                view.duplicate_intent.is_pending(),
+                view.interaction.duplicate_intent.is_pending(),
                 view.persistence.opening_project,
                 view.persistence.export_pending,
                 view.device_gesture_pending()
@@ -431,9 +431,9 @@ impl EditorView {
                     .automation_close_preflight
                     .blocks_update_approval()
                 && !window.is_pointer_dragging()
-                && !view.gain_recorder.blocks_edits()
-                && !view.native_automation_recorder.busy()
-                && !view.automation_take_recovery.unresolved()
+                && !view.recording.gain.blocks_edits()
+                && !view.recording.native_automation.busy()
+                && !view.recording.take_recovery.unresolved()
                 && !view.midi_editor.recorder.blocks_edits();
             let same_document = view.project_generation == generation
                 && view

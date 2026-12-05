@@ -101,7 +101,7 @@ impl EditorView {
         )
         .capture_any_mouse_up(cx.listener(|view, event: &MouseUpEvent, window, cx| {
             if event.button == MouseButton::Left
-                && let Some((generation, scene)) = view.sections.scene_drag_identity()
+                && let Some((generation, scene)) = view.timeline_nav.sections.scene_drag_identity()
             {
                 cx.defer_in(window, move |view, _, cx| {
                     view.clear_console_scene_drag(generation, scene);
@@ -133,9 +133,9 @@ impl EditorView {
                     view.timeline_nav.section_marker_only_modifier = marker_only;
                     if view.mode == super::super::EditorMode::Arrangement
                         && view.has_arrangement_sections()
-                        && !view.sections.held()
-                        && !view.sections.pending()
-                        && !view.sections.naming()
+                        && !view.timeline_nav.sections.held()
+                        && !view.timeline_nav.sections.pending()
+                        && !view.timeline_nav.sections.naming()
                         && view
                             .timeline_caches
                             .main_track_lane_bounds
@@ -208,7 +208,7 @@ impl EditorView {
                         window,
                     );
                 }
-                if view.sections.held() {
+                if view.timeline_nav.sections.held() {
                     let position = window.mouse_position();
                     if view.update_section_pointer(
                         f32::from(position.x),

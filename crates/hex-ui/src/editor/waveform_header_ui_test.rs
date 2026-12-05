@@ -74,7 +74,7 @@ fn fixture(
                 assert_eq!(v.browser.directory, folder.join("samples"));
                 assert_eq!(v.browser.places, vec![folder.join("samples")]);
                 v.state = Some(e.state);
-                v.snap_grid = SnapGrid::default().with_platform_modifier(true);
+                v.timeline_nav.snap_grid = SnapGrid::default().with_platform_modifier(true);
                 v.focus.focus(window);
                 cx.notify();
             });

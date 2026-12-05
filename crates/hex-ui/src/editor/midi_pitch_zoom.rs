@@ -27,7 +27,7 @@ impl EditorView {
                 || self.midi_editor.piano_pitch != z.applied_pitch
                 || !self.audio_detail.clip_view_open
                 || self.device_panel.active
-                || self.context_menu.is_some()
+                || self.interaction.context_menu.is_some()
                 || !self.midi_editor.focus.is_focused(window)
                 || !z.gesture.matches_window(window)
                 || window.viewport_size() != z.viewport
@@ -55,7 +55,7 @@ impl EditorView {
             SplitterEvent::Begin(gesture) => {
                 if !self.audio_detail.clip_view_open
                     || self.device_panel.active
-                    || self.context_menu.is_some()
+                    || self.interaction.context_menu.is_some()
                 {
                     return false;
                 }

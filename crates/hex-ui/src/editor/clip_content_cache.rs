@@ -225,7 +225,7 @@ impl EditorView {
             && !self.persistence.close_prompt_open
             && !self.persistence.save_dialog_open
             && !self.persistence.export_dialog_open
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && self.interaction.loop_rail_gesture.is_none()
             && !self.settings.theme.open
     }
@@ -246,7 +246,7 @@ impl EditorView {
         {
             return false;
         }
-        if let Some(edit) = self.clip_name_edit.as_ref()
+        if let Some(edit) = self.interaction.clip_name_edit.as_ref()
             && track_contains_clip(track, edit.clip)
         {
             return false;
@@ -256,7 +256,7 @@ impl EditorView {
         {
             return false;
         }
-        if let Some(pending) = self.pending_clip_move.as_ref()
+        if let Some(pending) = self.interaction.pending_clip_move.as_ref()
             && clip_drag_affects_track(&pending.drag, track)
         {
             return false;
@@ -282,17 +282,17 @@ impl EditorView {
         if self
             .interaction
             .clip_gain
-            .affects_track(track, &self.clip_selection)
+            .affects_track(track, &self.interaction.clip_selection)
         {
             return false;
         }
         if let Some((clip, _, _)) = self.audio_detail.clip_controls.gain_preview(self)
             && (track_contains_clip(track, clip)
-                || (self.clip_selection.contains(clip)
+                || (self.interaction.clip_selection.contains(clip)
                     && track
                         .clips()
                         .iter()
-                        .any(|candidate| self.clip_selection.contains(candidate.id()))))
+                        .any(|candidate| self.interaction.clip_selection.contains(candidate.id()))))
         {
             return false;
         }
@@ -405,11 +405,11 @@ impl EditorView {
             track_index,
             viewport: timeline.viewport,
             grid: std::rc::Rc::clone(timeline.grid),
-            snap: self.snap_grid,
+            snap: self.timeline_nav.snap_grid,
             scale: timeline.scale_factor.to_bits(),
             palette: theme::preferences(),
             selected_clip: self.selected_clip(),
-            selected_clips_epoch: self.clip_selection.epoch,
+            selected_clips_epoch: self.interaction.clip_selection.epoch,
             lane: self.timeline_caches.drag_lanes.get(&track.id()).copied(),
             fade_key_held: self.interaction.fade_key_held,
             fade_handle_hover: self
@@ -432,7 +432,7 @@ impl EditorView {
             }),
             option_held: self.interaction.option_held,
             time_selection_key_held: self.interaction.time_selection_key_held,
-            automation_view: self.automation_view.enabled,
+            automation_view: self.tracks.automation_view.enabled,
             focus_ranges: self.arrangement_focus_ranges(),
             waveform_overrange_epoch: self.timeline_caches.waveform_overrange_epoch,
             // Match clip_view admission, including physically held track sizing.

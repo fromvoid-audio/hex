@@ -15,7 +15,7 @@ impl EditorView {
             Err("preparing audio output".into()),
         );
         view.attach_service_wake();
-        view.audio_events = backend.audio_events;
+        view.audio_pub.audio_events = backend.audio_events;
         view.audio_pub.source_reservation = Some(backend.source_reservation);
         view.status = "preparing audio output".into();
         // A session that ended unexpectedly may have left untitled work.
@@ -26,7 +26,7 @@ impl EditorView {
     /// Wire the session service worker to wake this editor's poll loop immediately.
     pub(super) fn attach_service_wake(&self) {
         self.service
-            .set_wake_callback(Some(self.poll_cadence.wake_callback()));
+            .set_wake_callback(Some(self.diagnostics.poll_cadence.wake_callback()));
     }
 
     pub(super) fn new(
@@ -486,7 +486,7 @@ impl EditorView {
                     | view.cancel_clip_paint()
                     | view.cancel_section_pointer()
                     | view.cancel_track_reorder()
-                    | view.locators.cancel_drag()
+                    | view.timeline_nav.locators.cancel_drag()
                     | view.cancel_locked_play_start_drag();
                 if let Some(audio) = view.audio.as_mut() {
                     let _ = audio.control.audition_cancel();
@@ -506,7 +506,7 @@ impl EditorView {
         });
         let window_bounds = cx.observe_window_bounds(window, |view, window, cx| {
             device_panel::cancel_sampler_boundary(view);
-            view.locators.cancel_drag();
+            view.timeline_nav.locators.cancel_drag();
             view.cancel_fade_gesture(cx);
             view.cancel_clip_gain(cx);
             view.cancel_project_spectrum_resize(cx);
@@ -583,23 +583,9 @@ impl EditorView {
         let mut view = Self {
             service,
             audio,
-            audio_events: std::sync::mpsc::channel().1,
             state: None,
             selected_track: None,
-            track_selection: selection::TrackSelection::default(),
-            gain_lane: gain_lane::GainLane::default(),
-            automation_view: automation_view::AutomationView::default(),
-            track_gain_controls: track_gain::Controls::default(),
-            gain_recorder: gain_recording::Recorder::default(),
-            native_automation_recorder: native_automation_recording::Recorder::default(),
-            automation_take_recovery: automation_take_recovery::Recovery::default(),
             selected_clip: None,
-            clip_selection: clip_selection::ClipSelection::default(),
-            clip_name_edit: None,
-            sections: arrangement_sections::Sections::default(),
-            locators: arrangement_locators::Locators::new(cx),
-            focal_delete: Default::default(),
-            track_name: track_name::TrackNameState::default(),
             mode: EditorMode::Arrangement,
             browser,
             device_panel: device_panel::DevicePanelState::default(),
@@ -632,62 +618,32 @@ impl EditorView {
                 tuning: tuning::TuningState::new(cx),
             },
             persistence: domains::PersistenceState::default(),
-            audio_pub: domains::AudioPublicationState::default(),
+            audio_pub: domains::AudioPublicationState::new(cx.entity().downgrade(), cx),
             timeline_caches: domains::TimelineCacheState::new(Rc::new(
                 waveform_geometry::WaveformViewCache::new(waveform_geometry),
             )),
-            interaction: domains::ArrangementInteractionState::default(),
-            diagnostics: domains::EditorDiagnosticsState {
-                transport_trace: crate::diagnostics::TransportTrace::from_app(cx),
-                ..domains::EditorDiagnosticsState::default()
-            },
-            timeline_nav: domains::TimelineNavigationState::default(),
+            interaction: domains::ArrangementInteractionState::new(scrub_focus_blur),
+            diagnostics: domains::EditorDiagnosticsState::new(poll_cadence, cx),
+            timeline_nav: domains::TimelineNavigationState::new(cx),
+            tracks: domains::TrackWorkspaceState::default(),
+            recording: domains::RecordingState::new(controller_input, computer_keyboard_keys),
             pending_edits: pending_edit_custody::PendingEditCustody::default(),
             surfaces: surface_views::EditorSurfaces::new(cx.entity().downgrade(), cx),
-            poll_cadence,
             pending_requests: VecDeque::new(),
-            audio_recorder: Default::default(),
-            record_mode: Default::default(),
-            capture_midi: capture_midi::CaptureMidiState::new(),
-            capture_automation: capture_automation::CaptureAutomationState::new(),
             worker_requests_pending: 0,
             viewport: None,
-            track_meters: Default::default(),
-            play_intent: play_intent::Tracker::default(),
-            duplicate_intent: DuplicateIntent::default(),
-            pending_clip_move: None,
-            expected_clip_preview: None,
-            applied_clip_preview: None,
             status,
             error: device_defaults_error.map(Into::into),
-            computer_keyboard: computer_keyboard::ComputerKeyboard::default(),
-            controller_input,
-            _computer_keyboard_keys: computer_keyboard_keys,
             focus,
-            _scrub_focus_lifecycle: scrub_focus_blur,
-            track_scroll: track_layout::TrackScroll::new(),
-            track_layout: track_layout::TrackLayout::default(),
-            arrangement_focus: arrangement_focus::State::default(),
-            track_reorder: track_reorder::TrackReorder::default(),
+            project_generation: 0,
             #[cfg(all(test, feature = "ui-test-support"))]
             track_row_builds: 0,
-            redraw_gate: RedrawGate::default(),
-            cpu_profiler: cpu_profiler::State::new(cx),
-            playback_subviews: playback_subviews::PlaybackSubviews::new(
-                cx.entity().downgrade(),
-                cx,
-            ),
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
-            project_generation: 0,
-            track_io: track_io::TrackIoUiState::default(),
             #[cfg(test)]
             test_probes: domains::EditorTestProbes::default(),
-            snap_grid: musical_time::SnapGrid::default(),
-            input_quantization: hex_project::InputQuantization::Sixteenth,
             #[cfg(test)]
             test_environment,
-            context_menu: None,
         };
         let view_entity = cx.entity().downgrade();
         issue_report::register_opener(cx, view_entity, window.window_handle());

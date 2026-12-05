@@ -37,7 +37,7 @@ fn assert_color(visual: &mut VisualTestContext, editor: &Entity<EditorView>, tra
                 .unwrap()
                 .color(),
         );
-        if v.track_selection.contains(track) {
+        if v.tracks.selection.contains(track) {
             c.accent
         } else {
             c.muted
@@ -78,7 +78,8 @@ fn colored_name_column_fills_compact_and_expanded_headers(cx: &mut TestAppContex
             tracks[0]
         };
         editor.update(&mut visual, |view, cx| {
-            view.track_scroll
+            view.tracks
+                .scroll
                 .scroll_to_item(0, gpui::ScrollStrategy::Top);
             cx.notify();
         });
@@ -203,7 +204,7 @@ fn name_color_and_inline_rename_follow_canonical_updates_and_undo(cx: &mut TestA
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
     assert!(visual.debug_bounds("track-name-input").is_some());
-    editor.read_with(&visual, |v, _| assert!(v.track_name.is_editing()));
+    editor.read_with(&visual, |v, _| assert!(v.tracks.name.is_editing()));
     let final_name = "UI CANONICAL Track Name 🎛";
     visual.simulate_input(final_name);
     visual.simulate_keystrokes("enter");

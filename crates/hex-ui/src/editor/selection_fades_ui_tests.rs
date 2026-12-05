@@ -16,7 +16,7 @@ fn actual_cmd_f_uses_arranger_range_before_browser_search_and_one_undo(cx: &mut 
             start: 0,
             length: 96_000,
         });
-        v.snap_grid = SnapGrid::Sixteenth;
+        v.timeline_nav.snap_grid = SnapGrid::Sixteenth;
         cx.notify();
         let p = &v.state.as_ref().unwrap().project;
         (
@@ -164,7 +164,7 @@ fn cmd_f_respects_focused_context_and_explicit_search_intent(cx: &mut TestAppCon
                 v.device_panel.active = false;
             }
             if context == "automation" {
-                v.automation_view.enabled = true;
+                v.tracks.automation_view.enabled = true;
             }
             if context == "session" {
                 v.mode = EditorMode::Session;
@@ -257,7 +257,7 @@ fn crossfade_controls_remain_editable_above_overlapping_clip_bodies(cx: &mut Tes
             start: 0,
             length: 192_000,
         });
-        v.snap_grid = SnapGrid::Off;
+        v.timeline_nav.snap_grid = SnapGrid::Off;
         v.selected_clip = Some(left);
         cx.notify();
         v.state.as_ref().unwrap().project.snapshot()

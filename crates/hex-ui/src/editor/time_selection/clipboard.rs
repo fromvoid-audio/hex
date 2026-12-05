@@ -36,7 +36,7 @@ impl EditorView {
             return;
         };
         self.service
-            .set_automation_locked(self.automation_view.locked);
+            .set_automation_locked(self.tracks.automation_view.locked);
         self.enqueue(if cut {
             Request::CutTimeRange(range)
         } else {
@@ -56,18 +56,18 @@ impl EditorView {
     }
 
     pub(in super::super) fn paste_in_place(&mut self, window: &Window, cx: &Context<Self>) -> bool {
-        if self.computer_keyboard.enabled
-            || self.automation_view.enabled
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
+        if self.recording.computer_keyboard.enabled
+            || self.tracks.automation_view.enabled
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
             || self.project_tempo_editing(cx)
             || self.gain_numeric_editing(cx)
             || self.clip_numeric_editing(cx)
             || self.settings.tuning.open
             || self.settings.theme.open
             || self.settings.changelog.is_open()
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || self.controller_input_is_open()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -100,7 +100,7 @@ impl EditorView {
             || self.interaction.active_fade_drag.is_some()
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
-            || self.audio_recorder.pending_commit_path.is_some()
+            || self.recording.audio.pending_commit_path.is_some()
         {
             self.error = Some("paste in place refused · arrangement is busy".into());
             return true;
@@ -180,7 +180,7 @@ impl EditorView {
 
     fn enqueue_arrangement_paste(&mut self, request: Request) {
         self.service
-            .set_automation_locked(self.automation_view.locked);
+            .set_automation_locked(self.tracks.automation_view.locked);
         // A clip-clipboard paste selects its acknowledged births.
         let intent = super::super::group_copy::Pending::capture_paste(self, &request);
         let before_pending = self.worker_requests_pending;
@@ -222,7 +222,7 @@ impl EditorView {
         };
         if self.enqueue(Request::Edit(
             Command::from(hex_project::ClipCommand::DeleteTimeRange { range })
-                .with_locked_automation(self.automation_view.locked),
+                .with_locked_automation(self.tracks.automation_view.locked),
         )) {
             self.cancel_duplicate_chain();
             self.selected_clip = None;

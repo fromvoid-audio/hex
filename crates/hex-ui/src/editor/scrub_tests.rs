@@ -345,7 +345,7 @@ mod ui {
                 Some(expected_free)
             );
             view.cancel_scrub();
-            view.snap_grid = SnapGrid::Off;
+            view.timeline_nav.snap_grid = SnapGrid::Off;
         });
 
         // With SnapGrid::Off, plain scrub is free and Cmd-scrub snaps.

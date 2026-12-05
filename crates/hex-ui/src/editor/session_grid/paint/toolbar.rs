@@ -10,6 +10,7 @@ impl EditorView {
         page_start: usize,
         track_count: usize,
         route_feedback: Option<&'static str>,
+        timeline: &crate::editor::surface_views::TimelineSurfaceState,
     ) -> gpui::Stateful<Div> {
         let revision = self.state.as_ref().map(|state| state.revision);
         let generation = self.project_generation;
@@ -348,8 +349,8 @@ impl EditorView {
                     .child(theme::text(message)),
             );
         }
-        let show_io = self.session_grid.mixer_show_io;
-        let show_sends = self.session_grid.mixer_show_sends;
+        let show_io = timeline.mixer_show_io;
+        let show_sends = timeline.mixer_show_sends;
         let has_returns = self
             .state
             .as_ref()
@@ -378,9 +379,13 @@ impl EditorView {
                 .border_color(rgb(theme::control_style().border))
                 .text_size(px(9.5))
                 .on_click(cx.listener(|view, _, _, cx| {
-                    view.session_grid.mixer_show_io = !view.session_grid.mixer_show_io;
-                    if !view.session_grid.mixer_show_io {
-                        view.track_io.menu = None;
+                    let show_io = view.surfaces.timeline.update(cx, |surface, cx| {
+                        surface.state.mixer_show_io = !surface.state.mixer_show_io;
+                        cx.notify();
+                        surface.state.mixer_show_io
+                    });
+                    if !show_io {
+                        view.tracks.io.menu = None;
                     }
                     cx.notify();
                 })),
@@ -405,12 +410,15 @@ impl EditorView {
                 .text_size(px(9.5))
                 .opacity(if has_returns { 1.0 } else { 0.45 })
                 .on_click(cx.listener(|view, _, _, cx| {
-                    if view.session_grid.mixer_show_sends
+                    if view.surfaces.timeline.read(cx).state.mixer_show_sends
                         && crate::editor::device_panel::pending_send(view, cx).is_some()
                     {
                         return;
                     }
-                    view.session_grid.mixer_show_sends = !view.session_grid.mixer_show_sends;
+                    view.surfaces.timeline.update(cx, |surface, cx| {
+                        surface.state.mixer_show_sends = !surface.state.mixer_show_sends;
+                        cx.notify();
+                    });
                     cx.notify();
                 })),
             );

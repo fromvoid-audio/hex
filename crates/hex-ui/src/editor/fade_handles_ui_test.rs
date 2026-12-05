@@ -148,7 +148,7 @@ fn authored_fades_reveal_on_hover_and_each_endpoint_and_curve_uses_its_real_hand
         );
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |view, _| {
-            view.snap_grid = super::super::musical_time::SnapGrid::Off
+            view.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Off
         });
         if kind == Handle::InBottom {
             visual.update(|window, cx| {
@@ -474,7 +474,7 @@ fn lower_handles_noop_return_to_origin_and_release_modifier_use_one_trim(cx: &mu
         );
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |view, _| {
-            view.snap_grid = super::super::musical_time::SnapGrid::Quarter
+            view.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Quarter
         });
         visual.run_until_parked();
         let selector: &'static str =
@@ -554,7 +554,7 @@ fn held_f_neutral_lower_handle_resizes_without_authoring_a_ramp(cx: &mut TestApp
         super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
-        view.snap_grid = super::super::musical_time::SnapGrid::Off
+        view.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Off
     });
     key(&mut visual, true, "f");
     let target = visual
@@ -612,7 +612,7 @@ fn stationary_command_changes_refresh_both_lower_previews_and_release_uses_curre
                     Arc::default(),
                 );
                 let mut visual = VisualTestContext::from_window(handle, cx);
-                editor.update(&mut visual, |view, _| view.snap_grid = grid);
+                editor.update(&mut visual, |view, _| view.timeline_nav.snap_grid = grid);
                 visual.run_until_parked();
                 let selector: &'static str =
                     Box::leak(format!("{}-{}", kind.name(), clip.value()).into_boxed_str());
@@ -775,7 +775,7 @@ fn lower_source_limits_are_noops_with_and_without_command(cx: &mut TestAppContex
                     Arc::default(),
                 );
                 let mut visual = VisualTestContext::from_window(handle, cx);
-                editor.update(&mut visual, |view, _| view.snap_grid = grid);
+                editor.update(&mut visual, |view, _| view.timeline_nav.snap_grid = grid);
                 visual.run_until_parked();
                 let selector: &'static str =
                     Box::leak(format!("{}-{}", kind.name(), clip.value()).into_boxed_str());

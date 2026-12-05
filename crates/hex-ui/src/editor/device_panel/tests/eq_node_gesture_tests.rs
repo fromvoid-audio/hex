@@ -43,8 +43,13 @@ fn eq_graph_drag_remembers_the_latest_axis_for_arrangement_automation(cx: &mut T
         visual.simulate_mouse_move(position, Some(MouseButton::Left), modifiers);
         visual.update(|_, cx| {
             let view = editor.read(cx);
-            assert!(!view.automation_view.enabled);
-            let target = view.automation_view.devices.main_target_for_test().unwrap();
+            assert!(!view.tracks.automation_view.enabled);
+            let target = view
+                .tracks
+                .automation_view
+                .devices
+                .main_target_for_test()
+                .unwrap();
             assert_eq!(target.device, device);
             assert_eq!(
                 target.kind,
@@ -56,7 +61,8 @@ fn eq_graph_drag_remembers_the_latest_axis_for_arrangement_automation(cx: &mut T
     pump_until(&editor, cx, settled);
     editor.read_with(cx, |view, _| {
         assert_eq!(
-            view.automation_view
+            view.tracks
+                .automation_view
                 .devices
                 .main_target_for_test()
                 .unwrap()

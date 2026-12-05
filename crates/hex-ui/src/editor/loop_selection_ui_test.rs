@@ -512,7 +512,7 @@ fn w_focus_empty_stale_pending_and_musical_keyboard_guards(cx: &mut TestAppConte
     visual.simulate_mouse_up(header_point, MouseButton::Left, Modifiers::default());
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
-    editor.read_with(&visual, |v, _| assert!(v.track_name.is_editing()));
+    editor.read_with(&visual, |v, _| assert!(v.tracks.name.is_editing()));
     visual.simulate_keystrokes("w");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -523,7 +523,7 @@ fn w_focus_empty_stale_pending_and_musical_keyboard_guards(cx: &mut TestAppConte
     visual.update(|window, cx| {
         editor.update(cx, |v, cx| {
             v.focus.focus(window);
-            v.computer_keyboard.enabled = true;
+            v.recording.computer_keyboard.enabled = true;
             cx.notify();
         })
     });
@@ -538,7 +538,7 @@ fn w_focus_empty_stale_pending_and_musical_keyboard_guards(cx: &mut TestAppConte
         )
     });
     editor.update(&mut visual, |v, _| {
-        v.computer_keyboard.enabled = false;
+        v.recording.computer_keyboard.enabled = false;
         v.worker_requests_pending = 1;
     });
     visual.simulate_keystrokes("w");
@@ -876,7 +876,7 @@ fn selection_loop_time_selection_precedes_clip_and_protects_stale_and_owned_focu
     visual.simulate_mouse_up(p, MouseButton::Left, Modifiers::default());
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
-    editor.read_with(&visual, |v, _| assert!(v.track_name.is_editing()));
+    editor.read_with(&visual, |v, _| assert!(v.tracks.name.is_editing()));
     crate::editor::section_launch::test_tap_loop_shortcut(&mut visual, "l");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -1020,7 +1020,7 @@ fn loop_review_retained_editor_focus_does_not_edit_during_browser_or_device_drag
                     viewport_start: viewport.start,
                     viewport_length: viewport.length,
                     scroll: Default::default(),
-                    snap_grid: v.snap_grid,
+                    snap_grid: v.timeline_nav.snap_grid,
                     snap_modifier: Rc::new(Cell::new(false)),
                     copy_modifier: Rc::new(Cell::new(false)),
                     waveform_slot: Default::default(),
@@ -1084,7 +1084,7 @@ fn loop_review_held_middle_pan_refuses_selection_loop_until_release(cx: &mut Tes
                 .arrangement_pan
                 .expect("real middle-button owner");
             assert_ne!(view.viewport, initial, "actual held pointer movement pans");
-            assert!(!view.computer_keyboard.enabled);
+            assert!(!view.recording.computer_keyboard.enabled);
             assert_eq!(view.selected_clip_ids().len(), 2);
             (
                 view.state.as_ref().unwrap().clone(),
@@ -1348,7 +1348,7 @@ fn section_loop_fixture(
     }
     editor.update(&mut visual, |v, cx| {
         v.timeline_nav.section_autoplay = false;
-        v.computer_keyboard.enabled = false;
+        v.recording.computer_keyboard.enabled = false;
         v.viewport = Some(super::viewport::Viewport {
             start: 0,
             length: 192_000,
@@ -1399,7 +1399,7 @@ fn section_loop_focus_waits_for_own_ack_switches_sections_and_preserves_repeat_t
     let original = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
     choose_loop_section(&mut visual, 1, false);
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.sections.selected_ids(), &[ids[1]])
+        assert_eq!(v.timeline_nav.sections.selected_ids(), &[ids[1]])
     });
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     let own = editor.update(&mut visual, |v, _| next(&v.service));
@@ -1408,14 +1408,14 @@ fn section_loop_focus_waits_for_own_ack_switches_sections_and_preserves_repeat_t
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| {
             assert!(
-                !v.arrangement_focus.projection.enabled,
+                !v.timeline_nav.arrangement_focus.projection.enabled,
                 "no optimistic focus before ACK"
             )
         });
     }
     install_loop_terminal(&editor, &mut visual, own);
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
         assert_eq!(&*v.arrangement_focus_ranges(), &[(96_000, 120_000)]);
         assert_eq!(
             v.playback_start_frame(),
@@ -1435,24 +1435,24 @@ fn section_loop_focus_waits_for_own_ack_switches_sections_and_preserves_repeat_t
                 .unwrap()
                 .enabled()
         );
-        assert!(v.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
     });
     choose_loop_section(&mut visual, 2, false);
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert_eq!(&*v.arrangement_focus_ranges(), &[(144_000, 168_000)]);
-        assert!(v.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
     });
     visual.simulate_keystrokes("q");
     editor.read_with(&visual, |v, _| {
-        assert!(!v.arrangement_focus.projection.enabled)
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled)
     });
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(
-            !v.arrangement_focus.projection.enabled,
+            !v.timeline_nav.arrangement_focus.projection.enabled,
             "same-range toggle does not re-arm focus"
         )
     });
@@ -1461,7 +1461,7 @@ fn section_loop_focus_waits_for_own_ack_switches_sections_and_preserves_repeat_t
     crate::editor::section_launch::test_tap_loop_key(&mut visual);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
         assert_eq!(
             &*v.arrangement_focus_ranges(),
             &[(24_000, 48_000), (144_000, 168_000)]
@@ -1476,7 +1476,7 @@ fn section_loop_focus_waits_for_own_ack_switches_sections_and_preserves_repeat_t
             !v.arrangement_track_visible(project.tracks()[1].id()),
             "MIDI in the gap stays excluded"
         );
-        assert_eq!(v.sections.selected_ids(), &[ids[0], ids[2]]);
+        assert_eq!(v.timeline_nav.sections.selected_ids(), &[ids[0], ids[2]]);
         assert_eq!(project.tracks(), original.tracks());
         assert_eq!(
             project.arrangement_sections(),
@@ -1524,7 +1524,10 @@ fn section_loop_focus_ignores_changed_selection_and_refused_or_replaced_terminal
         }
         install_loop_terminal(&editor, &mut visual, own);
         editor.read_with(&visual, |v, _| {
-            assert!(!v.arrangement_focus.projection.enabled, "{case}")
+            assert!(
+                !v.timeline_nav.arrangement_focus.projection.enabled,
+                "{case}"
+            )
         });
     }
 }
@@ -1536,11 +1539,11 @@ fn section_loop_focus_respects_held_foreground_automation_input(cx: &mut TestApp
     visual.simulate_keystrokes("a");
     visual.run_until_parked();
     let track = editor.read_with(&visual, |v, _| {
-        assert!(v.automation_view.enabled);
+        assert!(v.tracks.automation_view.enabled);
         v.state.as_ref().unwrap().project.tracks()[0].id()
     });
     editor.update(&mut visual, |v, cx| {
-        v.gain_lane.track = Some(track);
+        v.tracks.gain_lane.track = Some(track);
         cx.notify();
     });
     visual.run_until_parked();
@@ -1556,8 +1559,8 @@ fn section_loop_focus_respects_held_foreground_automation_input(cx: &mut TestApp
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.gain_lane.pointer_is_active());
-        assert_eq!(v.sections.selected_ids(), &[ids[1]]);
+        assert!(v.tracks.gain_lane.pointer_is_active());
+        assert_eq!(v.timeline_nav.sections.selected_ids(), &[ids[1]]);
     });
     visual.simulate_keystrokes("l cmd-l");
     editor.read_with(&visual, |v, _| {
@@ -1566,7 +1569,7 @@ fn section_loop_focus_respects_held_foreground_automation_input(cx: &mut TestApp
             "held curve cannot submit a section loop/focus"
         );
         assert!(v.test_probes.last_enqueued_edit.is_none());
-        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
     visual.simulate_keystrokes("escape");
@@ -1689,7 +1692,9 @@ fn command_l_toggles_active_loop_preserves_bounds_and_keeps_selection_play_origi
             assert_eq!(view.playback_start_frame(), 36_000);
         });
     }
-    editor.update(&mut visual, |view, _| view.computer_keyboard.enabled = true);
+    editor.update(&mut visual, |view, _| {
+        view.recording.computer_keyboard.enabled = true
+    });
     let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
     crate::editor::section_launch::test_tap_loop_shortcut(&mut visual, "l");
     pump(&editor, &mut visual);
@@ -1710,7 +1715,7 @@ fn command_l_toggles_active_loop_preserves_bounds_and_keeps_selection_play_origi
         )
     });
     editor.update(&mut visual, |view, cx| {
-        view.computer_keyboard.enabled = false;
+        view.recording.computer_keyboard.enabled = false;
         view.mode = EditorMode::Session;
         cx.notify();
     });

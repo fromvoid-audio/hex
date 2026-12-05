@@ -184,17 +184,17 @@ impl EditorView {
                     ..
                 }
         ) || Self::mutates_clipboard_or_project(request);
-        if independent_edit && self.gain_lane.point_draft_active() {
+        if independent_edit && self.tracks.gain_lane.point_draft_active() {
             self.error = Some("finish or cancel the gain point gesture before editing".into());
             return false;
         }
-        if independent_edit && self.automation_view.devices.point_draft_active() {
+        if independent_edit && self.tracks.automation_view.devices.point_draft_active() {
             self.error =
                 Some("finish or cancel the automation point gesture before editing".into());
             return false;
         }
         if independent_edit
-            && (self.gain_lane.numeric_draft_active()
+            && (self.tracks.gain_lane.numeric_draft_active()
                 || self.device_panel.sampler_parameter.numeric_draft_active())
         {
             self.error = Some("finish or cancel the numeric draft before editing".into());
@@ -291,9 +291,10 @@ impl EditorView {
                     | Request::StartPluginEditorRecording { .. }
                     | Request::StopPluginEditorRecording { .. }
             );
-        if self.native_automation_recorder.busy()
+        if self.recording.native_automation.busy()
             && !self
-                .native_automation_recorder
+                .recording
+                .native_automation
                 .permits_original_editor_window(&request)
             && !own_midi_request
             && !concurrent_automation_request
@@ -311,19 +312,19 @@ impl EditorView {
             );
             return false;
         }
-        if self.audio_recorder.blocks_edits()
+        if self.recording.audio.blocks_edits()
             && !audio_lifecycle_restore
             && !concurrent_automation_request
         {
             self.error = Some("finish the audio recording before another project action".into());
             return false;
         }
-        if self.gain_recorder.blocks_edits()
+        if self.recording.gain.blocks_edits()
             && !own_gain_take
             && !own_midi_request
             && !audio_lifecycle_restore
         {
-            self.error = Some(if self.gain_recorder.has_retained_take() {
+            self.error = Some(if self.recording.gain.has_retained_take() {
                 "retry or explicitly discard the retained gain take before another project action"
                     .into()
             } else {
@@ -345,10 +346,10 @@ impl EditorView {
                     | Request::SamplerEdit(_)
             )
         {
-            let gain_conflict = (self.gain_lane.point_draft_active()
-                || self.gain_lane.numeric_draft_active())
+            let gain_conflict = (self.tracks.gain_lane.point_draft_active()
+                || self.tracks.gain_lane.numeric_draft_active())
                 && !self.pending_gain_matches(&request);
-            let automation_conflict = self.automation_view.devices.point_draft_active()
+            let automation_conflict = self.tracks.automation_view.devices.point_draft_active()
                 && !self.pending_device_automation_matches(&request);
             let sampler_conflict = self.device_panel.sampler_parameter.numeric_draft_active();
             if gain_conflict || automation_conflict || sampler_conflict {

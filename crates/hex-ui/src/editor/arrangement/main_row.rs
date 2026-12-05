@@ -104,7 +104,7 @@ impl EditorView {
             .child(
                 canvas(
                     {
-                        let slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+                        let slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
                         move |bounds, _, _| {
                             if let Ok(mut slots) = slots.try_borrow_mut() {
                                 slots.arrangement_main_top = Some(f32::from(bounds.origin.y));

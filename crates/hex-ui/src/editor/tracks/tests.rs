@@ -252,7 +252,8 @@ fn held_midi_drag_keeps_actual_note_paint_and_colored_name_below_header(
             editor.update(cx, |view, cx| {
                 assert!(std::sync::Arc::ptr_eq(&view.test_environment, &environment));
                 view.state = Some(e.state);
-                view.snap_grid = view.snap_grid.with_platform_modifier(true);
+                view.timeline_nav.snap_grid =
+                    view.timeline_nav.snap_grid.with_platform_modifier(true);
                 cx.notify();
             });
             editor
@@ -503,7 +504,8 @@ fn assert_audio_drag_content(cx: &mut gpui::TestAppContext, warped_loop: bool) {
             editor.update(cx, |view, cx| {
                 assert!(Arc::ptr_eq(&view.test_environment, &environment));
                 view.state = Some(e.state);
-                view.snap_grid = view.snap_grid.with_platform_modifier(true);
+                view.timeline_nav.snap_grid =
+                    view.timeline_nav.snap_grid.with_platform_modifier(true);
                 cx.notify();
             });
             editor
@@ -833,7 +835,7 @@ fn track_row_focus_gap_cues_stay_in_lane_and_ignore_fold_tag_gaps(cx: &mut gpui:
     // Expand an extra automation lane on `tracks[1]`.
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
-            view.automation_view.enabled = true;
+            view.tracks.automation_view.enabled = true;
             view.automation_menu_action(
                 super::super::device_automation::Action::Reveal {
                     generation: view.project_generation,
@@ -883,8 +885,11 @@ fn track_row_focus_gap_cues_stay_in_lane_and_ignore_fold_tag_gaps(cx: &mut gpui:
     // 2. Section focus ON with tag filter leaving only `group` and `tracks[1]` (non-contiguous
     // because `tracks[0]` is excluded by tag): zero section-hidden cues!
     editor.update(&mut visual, |view, cx| {
-        view.sections.selected = Some(section);
-        view.arrangement_focus.projection.set_tag_filter(Some(tag));
+        view.timeline_nav.sections.selected = Some(section);
+        view.timeline_nav
+            .arrangement_focus
+            .projection
+            .set_tag_filter(Some(tag));
         view.toggle_arrangement_focus();
         cx.notify();
     });
@@ -905,7 +910,10 @@ fn track_row_focus_gap_cues_stay_in_lane_and_ignore_fold_tag_gaps(cx: &mut gpui:
     // 3. Clear tag filter while keeping section focus ON: now `tracks[0]` (before `group`)
     // and `tracks[2]`, `tracks[3]` (after `tracks[1]`) are hidden by section focus.
     editor.update(&mut visual, |view, cx| {
-        view.arrangement_focus.projection.set_tag_filter(None);
+        view.timeline_nav
+            .arrangement_focus
+            .projection
+            .set_tag_filter(None);
         view.reconcile_arrangement_focus();
         cx.notify();
     });

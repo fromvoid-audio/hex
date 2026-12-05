@@ -322,7 +322,8 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
         );
         (
             view.audio_pub.recovery.generation().unwrap(),
-            view.track_gain_controls
+            view.tracks
+                .gain_controls
                 .displayed_track_gain(generation, group)
                 .unwrap(),
         )
@@ -330,7 +331,8 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
 
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     let target_gain = editor.read_with(&visual, |view, _| {
-        view.track_gain_controls
+        view.tracks
+            .gain_controls
             .displayed_track_gain(generation, group)
             .unwrap()
     });
@@ -351,7 +353,7 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
         );
         assert_eq!(view.state.as_ref().unwrap().revision, revision);
         // Frozen preview must remain visible across completed repaints.
-        let shown = view.track_gain_controls.bindings[&group]
+        let shown = view.tracks.gain_controls.bindings[&group]
             .entity
             .read(cx)
             .value() as f32;
@@ -377,7 +379,8 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
         visual.run_until_parked();
         editor.read_with(&visual, |view, cx| {
             assert!(
-                view.track_gain_controls
+                view.tracks
+                    .gain_controls
                     .displayed_track_gain(generation, group)
                     .is_none()
             );
@@ -391,7 +394,7 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
                     .gain(),
                 initial_gain
             );
-            let shown = view.track_gain_controls.bindings[&group]
+            let shown = view.tracks.gain_controls.bindings[&group]
                 .entity
                 .read(cx)
                 .value() as f32;
@@ -451,7 +454,7 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
                 .gain(),
             initial_gain
         );
-        let shown = view.track_gain_controls.bindings[&group]
+        let shown = view.tracks.gain_controls.bindings[&group]
             .entity
             .read(cx)
             .value() as f32;
@@ -470,7 +473,8 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
         assert!(
-            view.track_gain_controls
+            view.tracks
+                .gain_controls
                 .displayed_track_gain(generation, group)
                 .is_none(),
             "frozen preview retires with canonical install"
@@ -487,7 +491,7 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
             (canonical - target_gain).abs() < 1e-4,
             "canonical={canonical}, expected={target_gain}"
         );
-        let shown = view.track_gain_controls.bindings[&group]
+        let shown = view.tracks.gain_controls.bindings[&group]
             .entity
             .read(cx)
             .value() as f32;
@@ -619,7 +623,8 @@ fn degraded_plugin_track_pan_and_main_volume_recover_automatically(cx: &mut Test
         assert_eq!(view.status, "restarting audio · pan will update when ready");
         (
             view.audio_pub.recovery.generation().unwrap(),
-            view.track_gain_controls
+            view.tracks
+                .gain_controls
                 .displayed_mixer_value(generation, super::MixerKey::Balance(track))
                 .unwrap(),
         )
@@ -798,7 +803,8 @@ fn verified_track_volume_drag_uses_actor_and_keeps_return_gain_explicit(cx: &mut
         editor.read_with(cx, |view, cx| {
             assert!(
                 (view
-                    .track_gain_controls
+                    .tracks
+                    .gain_controls
                     .bindings
                     .get(&track)
                     .unwrap()
@@ -1800,7 +1806,7 @@ fn lower_header_controls_keep_their_actions_without_selecting_background_track(
         visual.simulate_click(automation, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert_eq!(view.gain_lane.track, Some(track));
+            assert_eq!(view.tracks.gain_lane.track, Some(track));
             assert_eq!(view.selected_track, Some(track));
         });
     }
@@ -1828,7 +1834,7 @@ fn compact_resize_reverts_invalid_header_gain_draft_on_blur_without_committing(
     );
     assert!(visual.debug_bounds(selector).is_none());
     editor.read_with(&visual, |view, cx| {
-        assert!(!view.track_gain_controls.has_pending_draft(cx));
+        assert!(!view.tracks.gain_controls.has_pending_draft(cx));
         assert_eq!(view.state.as_ref().unwrap().project, original);
         assert_eq!(view.worker_requests_pending, 0);
     });
@@ -2010,7 +2016,7 @@ fn console_selected_group_uses_shared_gain_gesture_and_meter(cx: &mut TestAppCon
             .is_some()
     );
     editor.update(cx, |view, cx| {
-        view.track_meters.set_test_level(group, [0.8, 0.2]);
+        view.tracks.meters.set_test_level(group, [0.8, 0.2]);
         cx.notify();
     });
     visual.run_until_parked();
@@ -2076,7 +2082,8 @@ fn console_selected_group_uses_shared_gain_gesture_and_meter(cx: &mut TestAppCon
             assert_eq!(view.selected_track, Some(other));
             assert!(
                 (view
-                    .track_gain_controls
+                    .tracks
+                    .gain_controls
                     .bindings
                     .get(&group)
                     .unwrap()
@@ -2218,7 +2225,8 @@ fn console_invalid_gain_draft_reverts_cleanly_when_selection_changes(cx: &mut Te
     editor.read_with(cx, |view, cx| {
         assert_eq!(view.selected_track, Some(other));
         let control = view
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .bindings
             .get(&track)
             .unwrap()
@@ -2283,7 +2291,7 @@ fn console_gain_draft_retires_when_source_tracks_are_removed(cx: &mut TestAppCon
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert!(
-            !view.track_gain_controls.bindings.contains_key(&track),
+            !view.tracks.gain_controls.bindings.contains_key(&track),
             "removed track must not retain a numeric draft"
         )
     });
@@ -2431,7 +2439,7 @@ fn selected_relative_case(cx: &mut TestAppContext, mode: hex_session::DocumentAu
         mode,
     );
     editor.update(cx, |view, cx| {
-        view.track_selection.replace(&[track, other]);
+        view.tracks.selection.replace(&[track, other]);
         view.selected_track = Some(track);
         cx.notify();
     });
@@ -2458,7 +2466,7 @@ fn selected_relative_case(cx: &mut TestAppContext, mode: hex_session::DocumentAu
         assert!(held > 0.5);
         let expected_other = (1.5 * held / 0.5).min(2.0);
         assert!(
-            (view.track_gain_controls.bindings[&other]
+            (view.tracks.gain_controls.bindings[&other]
                 .entity
                 .read(cx)
                 .value()
@@ -2487,7 +2495,7 @@ fn selected_relative_case(cx: &mut TestAppContext, mode: hex_session::DocumentAu
         editor.read_with(cx, |view, cx| {
             for (id, gain) in [(track, held), (other, expected_other)] {
                 assert!(
-                    (view.track_gain_controls.bindings[&id]
+                    (view.tracks.gain_controls.bindings[&id]
                         .entity
                         .read(cx)
                         .value()
@@ -2541,7 +2549,7 @@ fn selected_relative_case(cx: &mut TestAppContext, mode: hex_session::DocumentAu
 fn console_group_gain_freezes_membership_and_escape_restores_every_member(cx: &mut TestAppContext) {
     let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
     editor.update(cx, |view, cx| {
-        view.track_selection.replace(&[track, other]);
+        view.tracks.selection.replace(&[track, other]);
         view.selected_track = Some(track);
         view.set_mode(super::super::EditorMode::Session);
         cx.notify();
@@ -2565,7 +2573,7 @@ fn console_group_gain_freezes_membership_and_escape_restores_every_member(cx: &m
         gain
     });
     editor.update(cx, |view, cx| {
-        view.track_selection.replace(&[other]);
+        view.tracks.selection.replace(&[other]);
         view.selected_track = Some(other);
         cx.notify();
     });
@@ -2614,7 +2622,7 @@ fn stale_selected_gain_begin_refuses_the_whole_group_without_an_extra_undo(
     use hex_session::service::Request;
     let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
     editor.update(cx, |view, cx| {
-        view.track_selection.replace(&[track, other]);
+        view.tracks.selection.replace(&[track, other]);
         view.selected_track = Some(track);
         cx.notify();
     });
@@ -2668,7 +2676,7 @@ fn stale_selected_gain_begin_refuses_the_whole_group_without_an_extra_undo(
         );
         for (id, gain) in [(track, 0.5), (other, 0.75)] {
             assert_eq!(
-                view.track_gain_controls.bindings[&id]
+                view.tracks.gain_controls.bindings[&id]
                     .entity
                     .read(cx)
                     .value(),
@@ -2725,7 +2733,7 @@ fn dragging_a_silent_selected_anchor_preserves_other_selected_gains(cx: &mut Tes
                 == 0.0
     });
     editor.update(cx, |view, cx| {
-        view.track_selection.replace(&[track, other]);
+        view.tracks.selection.replace(&[track, other]);
         view.selected_track = Some(track);
         cx.notify();
     });
@@ -2915,7 +2923,7 @@ fn verified_main_slider_keeps_explicit_entry_and_finalization_without_held_previ
     editor.read_with(cx, |view, cx| {
         assert_eq!(view.state.as_ref().unwrap().project.master_gain(), 1.0);
         assert_eq!(
-            view.track_gain_controls.mixer[&super::MixerKey::MainGain]
+            view.tracks.gain_controls.mixer[&super::MixerKey::MainGain]
                 .entity
                 .read(cx)
                 .value(),
@@ -3041,7 +3049,7 @@ fn verified_return_slider_keeps_atomic_history_and_reverts_refused_edits(cx: &mu
                 < 1e-5
         );
         assert!(
-            (view.track_gain_controls.mixer[&super::MixerKey::ReturnGain(id)]
+            (view.tracks.gain_controls.mixer[&super::MixerKey::ReturnGain(id)]
                 .entity
                 .read(cx)
                 .value()
@@ -3114,7 +3122,7 @@ fn clip_duplicate_then_immediate_volume_drag_succeeds_without_refusal_banner(
     editor.update_in(&mut visual, |view, window, cx| {
         view.select_clip_header(tracks[0], clip_id, Modifiers::default(), window, cx);
         view.duplicate_selected();
-        assert!(view.duplicate_intent.is_pending());
+        assert!(view.interaction.duplicate_intent.is_pending());
         assert_eq!(view.worker_requests_pending, 1);
         assert!(
             view.drag_available(),
@@ -3158,7 +3166,7 @@ fn clip_duplicate_then_immediate_volume_drag_succeeds_without_refusal_banner(
         view.worker_requests_pending == 0
             && view.pending_requests.is_empty()
             && view.device_panel.gesture.snapshot().is_none()
-            && !view.duplicate_intent.is_pending()
+            && !view.interaction.duplicate_intent.is_pending()
     });
     editor.read_with(cx, |view, _| {
         assert_eq!(view.error.as_deref(), None);
@@ -3233,7 +3241,7 @@ fn track_gain_double_click_resets_to_settings_default_and_strict_text_reverts_on
                 < 1e-6
     });
     editor.read_with(cx, |view, cx| {
-        assert!(!view.track_gain_controls.has_pending_draft(cx));
+        assert!(!view.tracks.gain_controls.has_pending_draft(cx));
     });
 
     // Updating the settings default and double-clicking the Console fader rail resets to the new default.
@@ -3282,7 +3290,7 @@ fn track_gain_double_click_resets_to_settings_default_and_strict_text_reverts_on
     let console_field = visual.debug_bounds(field_selector).unwrap().center();
     visual.simulate_click(console_field, Modifiers::default());
     let before = editor.read_with(cx, |view, cx| {
-        view.track_gain_controls.bindings[&track]
+        view.tracks.gain_controls.bindings[&track]
             .entity
             .read(cx)
             .display_text()
@@ -3290,7 +3298,7 @@ fn track_gain_double_click_resets_to_settings_default_and_strict_text_reverts_on
     });
     visual.simulate_input("xyz");
     editor.read_with(cx, |view, cx| {
-        let control = view.track_gain_controls.bindings[&track].entity.read(cx);
+        let control = view.tracks.gain_controls.bindings[&track].entity.read(cx);
         assert_eq!(control.display_text(), before);
         assert!(control.is_editing());
     });
@@ -3299,7 +3307,7 @@ fn track_gain_double_click_resets_to_settings_default_and_strict_text_reverts_on
     visual.simulate_click(status_bar, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, cx| {
-        let control = view.track_gain_controls.bindings[&track].entity.read(cx);
+        let control = view.tracks.gain_controls.bindings[&track].entity.read(cx);
         assert!(!control.is_editing());
         assert_eq!(control.display_text(), before);
         assert!(

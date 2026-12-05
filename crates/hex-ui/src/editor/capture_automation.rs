@@ -101,8 +101,8 @@ impl CaptureAutomationState {
 impl EditorView {
     fn automation_capture_suppressed(&self) -> bool {
         self.automation_record_enabled()
-            || self.gain_recorder.blocks_edits()
-            || self.native_automation_recorder.busy()
+            || self.recording.gain.blocks_edits()
+            || self.recording.native_automation.busy()
     }
 
     fn push_capture_automation_sample(
@@ -137,11 +137,11 @@ impl EditorView {
         if self.automation_capture_suppressed() {
             return;
         }
-        let timestamp_ns = self.capture_automation.now_ns();
+        let timestamp_ns = self.recording.capture_automation.now_ns();
         let transport = self.current_capture_transport();
         let Some(state) = &self.state else { return };
         if gesture.is_some() {
-            self.capture_automation.submitted_project = Some(state.project.clone());
+            self.recording.capture_automation.submitted_project = Some(state.project.clone());
         }
         for (target, value, discrete) in samples {
             let event = CaptureAutomationEvent {
@@ -153,11 +153,13 @@ impl EditorView {
                 discrete,
             };
             if gesture.is_some() {
-                self.capture_automation.submitted.push(event);
+                self.recording.capture_automation.submitted.push(event);
             } else {
-                self.capture_automation
-                    .buffer
-                    .push_in_project(&state.project, event, None);
+                self.recording.capture_automation.buffer.push_in_project(
+                    &state.project,
+                    event,
+                    None,
+                );
             }
         }
     }
@@ -171,7 +173,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref().map(std::sync::Arc::clone) else {
             return;
         };
-        let mut normalizer = std::mem::take(&mut self.capture_automation.normalizer);
+        let mut normalizer = std::mem::take(&mut self.recording.capture_automation.normalizer);
         let samples = parameters.into_iter().filter_map(|(parameter, value)| {
             let target = super::native_automation_recording::automation_target(parameter);
             let (norm, discrete) = normalizer.normalize(&state.project, device, target, value)?;
@@ -182,7 +184,7 @@ impl EditorView {
             ))
         });
         self.push_capture_samples(gesture, samples);
-        self.capture_automation.normalizer = normalizer;
+        self.recording.capture_automation.normalizer = normalizer;
     }
 
     /// Observe live VST3 plugin parameter movements emitted directly from a
@@ -223,7 +225,8 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        self.capture_automation
+        self.recording
+            .capture_automation
             .buffer
             .available(self.project_generation, &state.project)
     }
@@ -239,32 +242,38 @@ impl EditorView {
     pub(super) fn tick_capture_automation(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
 
-        if (!self.capture_automation.pending_reveal_targets.is_empty()
-            || self.capture_automation.pending_status.is_some())
-            && self.capture_automation.pending_cutoff.is_none()
+        if (!self
+            .recording
+            .capture_automation
+            .pending_reveal_targets
+            .is_empty()
+            || self.recording.capture_automation.pending_status.is_some())
+            && self.recording.capture_automation.pending_cutoff.is_none()
             && !self.edit_pending()
         {
-            let targets = std::mem::take(&mut self.capture_automation.pending_reveal_targets);
+            let targets =
+                std::mem::take(&mut self.recording.capture_automation.pending_reveal_targets);
             if !targets.is_empty() {
                 self.reveal_captured_automation_targets(&targets, cx);
             }
-            if let Some(status) = self.capture_automation.pending_status.take() {
+            if let Some(status) = self.recording.capture_automation.pending_status.take() {
                 self.status = status;
             }
             changed = true;
         }
 
         let has_now = self.has_capturable_automation();
-        if has_now != self.capture_automation.last_has_capturable {
-            self.capture_automation.last_has_capturable = has_now;
+        if has_now != self.recording.capture_automation.last_has_capturable {
+            self.recording.capture_automation.last_has_capturable = has_now;
             changed = true;
         }
         changed
     }
 
     pub(super) fn acknowledge_automation_capture(&mut self) {
-        if let Some(through) = self.capture_automation.pending_cutoff.take() {
-            self.capture_automation
+        if let Some(through) = self.recording.capture_automation.pending_cutoff.take() {
+            self.recording
+                .capture_automation
                 .buffer
                 .mark_consumed_through(through);
         }
@@ -282,7 +291,7 @@ impl EditorView {
             CaptureAutomationTarget::TrackGain { track } => Some(track),
             _ => None,
         }) {
-            self.gain_lane.track = Some(track);
+            self.tracks.gain_lane.track = Some(track);
         }
         let _ = self.reveal_arrangement_automation(cx);
     }
@@ -293,8 +302,8 @@ impl EditorView {
             return;
         }
         if self.edit_pending()
-            || self.capture_automation.planning
-            || self.capture_automation.pending_cutoff.is_some()
+            || self.recording.capture_automation.planning
+            || self.recording.capture_automation.pending_cutoff.is_some()
         {
             self.error = Some("wait for pending edits before capturing automation".into());
             return;
@@ -303,6 +312,7 @@ impl EditorView {
             return;
         };
         let Some(phrase) = self
+            .recording
             .capture_automation
             .buffer
             .extract_latest_phrase(self.project_generation, &state.project)
@@ -317,7 +327,7 @@ impl EditorView {
             let generation = self.project_generation;
             let revision = state.revision;
             let project = state.project.clone();
-            self.capture_automation.planning = true;
+            self.recording.capture_automation.planning = true;
             self.status = "preparing automation capture".into();
             cx.spawn(async move |this, cx| {
                 let plan = cx
@@ -328,7 +338,7 @@ impl EditorView {
                     if view.project_generation != generation {
                         return;
                     }
-                    view.capture_automation.planning = false;
+                    view.recording.capture_automation.planning = false;
                     if view.edit_pending()
                         || view.recording_blocks_capture()
                         || view.state.as_ref().is_none_or(|s| s.revision != revision)
@@ -371,9 +381,9 @@ impl EditorView {
         ))) {
             return;
         }
-        self.capture_automation.pending_cutoff = Some(through);
-        self.capture_automation.pending_reveal_targets = plan.captured_targets;
-        self.capture_automation.pending_status = Some(format_capture_automation_status(
+        self.recording.capture_automation.pending_cutoff = Some(through);
+        self.recording.capture_automation.pending_reveal_targets = plan.captured_targets;
+        self.recording.capture_automation.pending_status = Some(format_capture_automation_status(
             plan.lane_count,
             plan.point_count,
         ));

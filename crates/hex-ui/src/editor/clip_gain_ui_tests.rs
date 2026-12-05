@@ -661,7 +661,7 @@ fn selected_audio_gain_preserves_offsets_and_owns_the_expanded_command_receipt(
     );
     // Selection can change after admission without changing frozen membership.
     editor.update(&mut visual, |v, cx| {
-        v.clip_selection.only(track, first);
+        v.interaction.clip_selection.only(track, first);
         v.selected_clip = Some(first);
         cx.notify();
     });

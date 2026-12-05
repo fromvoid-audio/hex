@@ -17,17 +17,20 @@ pub(in crate::editor) fn view(
     grid: Rc<[GridLine]>,
     cx: &mut Context<EditorView>,
 ) -> Option<gpui::Stateful<Div>> {
-    if view.automation_view.enabled {
+    if view.tracks.automation_view.enabled {
         return None;
     }
-    view.gain_lane.plot_width = width;
-    let track_id = view.gain_lane.track?;
+    view.tracks.gain_lane.plot_width = width;
+    let track_id = view.tracks.gain_lane.track?;
     let track = state.project.track(track_id)?;
     let point = view.gain_point();
-    let draft = view.gain_lane.draft;
-    let local_numeric = [&view.gain_lane.gain].into_iter().flatten().any(|binding| {
-        binding.entity.read(cx).is_editing() || binding.entity.read(cx).is_interacting()
-    });
+    let draft = view.tracks.gain_lane.draft;
+    let local_numeric = [&view.tracks.gain_lane.gain]
+        .into_iter()
+        .flatten()
+        .any(|binding| {
+            binding.entity.read(cx).is_editing() || binding.entity.read(cx).is_interacting()
+        });
     let mut controls = div()
         .h(px(22.0))
         .flex_shrink_0()
@@ -72,14 +75,14 @@ pub(in crate::editor) fn view(
                     let frame = view.cursor_position();
                     if let Ok(beat) = state.project.tempo_map().frame_to_beat(frame) {
                         let viewport = view.visible_viewport(state.timeline_frames);
-                        if let Some(beat) = view.snap_grid.snap_beat(
+                        if let Some(beat) = view.timeline_nav.snap_grid.snap_beat(
                             &state.project,
                             beat,
                             viewport,
-                            view.gain_lane.plot_width,
+                            view.tracks.gain_lane.plot_width,
                         ) {
                             let Some(gain) = preview_gain(&state, track_id, frame) else {
-                                view.gain_lane.error =
+                                view.tracks.gain_lane.error =
                                     Some("gain preview unavailable · point was not added".into());
                                 cx.notify();
                                 return;
@@ -88,7 +91,7 @@ pub(in crate::editor) fn view(
                                 incoming_gain: None,
                                 beat,
                                 gain,
-                                outgoing: if view.automation_view.step_mode {
+                                outgoing: if view.tracks.automation_view.step_mode {
                                     GainInterpolation::Step
                                 } else {
                                     GainInterpolation::Linear
@@ -184,12 +187,12 @@ pub(in crate::editor) fn view(
             )
             .on_click(cx.listener(|view, _, _, cx| {
                 view.cancel_gain_draft(cx);
-                view.gain_lane.track = None;
+                view.tracks.gain_lane.track = None;
                 cx.notify();
             })),
         );
     let label = presentation(
-        view.gain_lane.error.as_deref(),
+        view.tracks.gain_lane.error.as_deref(),
         draft.is_some() || local_numeric,
         view.edit_pending(),
         state.revision,
@@ -296,24 +299,27 @@ fn plot(
     cx: &mut Context<EditorView>,
 ) -> Option<gpui::Stateful<Div>> {
     let track = state.project.track(track_id)?;
-    let owned = view.gain_lane.track == Some(track_id);
+    let owned = view.tracks.gain_lane.track == Some(track_id);
     let selected_beats = if owned {
-        view.gain_lane.effective_selected()
+        view.tracks.gain_lane.effective_selected()
     } else {
         Vec::new()
     };
-    let draft = view.gain_lane.display_draft(track_id);
+    let draft = view.tracks.gain_lane.display_draft(track_id);
     let group_points = view
+        .tracks
         .gain_lane
         .display_group_points(track_id)
         .map(|pts| pts.to_vec());
     let active_snap = view
+        .tracks
         .gain_lane
         .draft
         .filter(|d| d.track == track_id)
         .and_then(|d| d.snap.map(|snap| (snap, d.point)))
         .or_else(|| {
-            view.gain_lane
+            view.tracks
+                .gain_lane
                 .group_draft
                 .as_ref()
                 .filter(|d| d.track == track_id)
@@ -329,6 +335,7 @@ fn plot(
         });
     let snap_active = active_snap.is_some();
     let active_marquee = view
+        .tracks
         .gain_lane
         .marquee
         .as_ref()
@@ -484,9 +491,9 @@ fn plot(
                                     .state
                                     .as_ref()
                                     .is_none_or(|state| state.revision != revision)
-                                || (!inline && view.gain_lane.track != Some(track_id))
+                                || (!inline && view.tracks.gain_lane.track != Some(track_id))
                                 || (inline
-                                    && (!view.automation_view.enabled
+                                    && (!view.tracks.automation_view.enabled
                                         || !view.arrangement_view_change_available(cx)))
                             {
                                 return false;
@@ -498,23 +505,23 @@ fn plot(
                                 return false;
                             };
                             if inline {
-                                let changed = view.gain_lane.track != Some(track_id);
+                                let changed = view.tracks.gain_lane.track != Some(track_id);
                                 // The foreground lane owns its target; choosing a curve
                                 // must not change the retained background clip selection.
                                 view.focus.focus(window);
-                                view.gain_lane.track = Some(track_id);
-                                view.gain_lane.plot_width = rect[2];
+                                view.tracks.gain_lane.track = Some(track_id);
+                                view.tracks.gain_lane.plot_width = rect[2];
                                 if changed {
-                                    view.gain_lane.clear_selection();
-                                    view.gain_lane.gain = None;
-                                    view.gain_lane.error = None;
+                                    view.tracks.gain_lane.clear_selection();
+                                    view.tracks.gain_lane.gain = None;
+                                    view.tracks.gain_lane.error = None;
                                 }
                             }
                             let started =
                                 view.start_gain_pointer(&state, viewport, rect, event, cx);
-                            if started && inline && view.gain_lane.marquee.is_some() {
+                            if started && inline && view.tracks.gain_lane.marquee.is_some() {
                                 let grid = view
-                                    .snap_grid
+                                    .timeline_nav.snap_grid
                                     .with_platform_modifier(event.modifiers.platform);
                                 if let Some(frame) = super::super::seek::pointer_to_frame(
                                     f32::from(event.position.x),
@@ -545,16 +552,16 @@ fn plot(
                         }
                         if moved.update(cx, |view, cx| {
                             let owns_pointer = view
-                                .gain_lane
+                                .tracks.gain_lane
                                 .draft
                                 .is_some_and(|d| d.track == track_id)
                                 || view
-                                    .gain_lane
+                                    .tracks.gain_lane
                                     .group_draft
                                     .as_ref()
                                     .is_some_and(|d| d.track == track_id)
                                 || view
-                                    .gain_lane
+                                    .tracks.gain_lane
                                     .marquee
                                     .as_ref()
                                     .is_some_and(|m| m.track == track_id);
@@ -581,16 +588,16 @@ fn plot(
                         }
                         if up.update(cx, |view, cx| {
                             let owns_pointer = view
-                                .gain_lane
+                                .tracks.gain_lane
                                 .draft
                                 .is_some_and(|d| d.pointer.is_some() && d.track == track_id)
                                 || view
-                                    .gain_lane
+                                    .tracks.gain_lane
                                     .group_draft
                                     .as_ref()
                                     .is_some_and(|d| d.track == track_id)
                                 || view
-                                    .gain_lane
+                                    .tracks.gain_lane
                                     .marquee
                                     .as_ref()
                                     .is_some_and(|m| m.track == track_id);
@@ -713,21 +720,23 @@ pub(in crate::editor) fn inline(
 ) -> Option<gpui::Stateful<Div>> {
     let source = state.project.track(track)?;
     let snap_active = view
+        .tracks
         .gain_lane
         .draft
         .is_some_and(|d| d.track == track && d.snap.is_some())
         || view
+            .tracks
             .gain_lane
             .group_draft
             .as_ref()
             .is_some_and(|d| d.track == track && d.snap.is_some());
     let label = if let Err(reason) = &state.gain_preview {
         format!("gain · preview unavailable · {}", reason.0)
-    } else if view.gain_lane.track == Some(track) {
-        view.gain_lane.error.clone().unwrap_or_else(|| {
-            if view.gain_lane.pending.is_some() {
+    } else if view.tracks.gain_lane.track == Some(track) {
+        view.tracks.gain_lane.error.clone().unwrap_or_else(|| {
+            if view.tracks.gain_lane.pending.is_some() {
                 "gain · applying"
-            } else if view.gain_lane.draft.is_some() {
+            } else if view.tracks.gain_lane.draft.is_some() {
                 "gain · draft · not applied"
             } else if !source.gain_lane().spans().is_empty() {
                 "gain · recorded touch · read-only"

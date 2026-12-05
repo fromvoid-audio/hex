@@ -151,10 +151,10 @@ pub(crate) fn exercise(
             spectrum_error: None,
             mode: hex_session::DocumentAudioMode::Resident,
         });
-        view.computer_keyboard.enabled = true;
-        view.computer_keyboard.prepared = true;
-        view.computer_keyboard.request_id = 42;
-        view.computer_keyboard.input = Some(Arc::clone(&input));
+        view.recording.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.prepared = true;
+        view.recording.computer_keyboard.request_id = 42;
+        view.recording.computer_keyboard.input = Some(Arc::clone(&input));
         view.midi_editor.recorder.mode = Mode::Preparing;
         view.midi_editor.recorder.binding = Some(Arc::new(
             MidiTakeBinding::capture(&project, track, clip).unwrap(),

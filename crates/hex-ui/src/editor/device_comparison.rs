@@ -209,7 +209,7 @@ impl EditorView {
             || self.device_panel.preset_dialog_open
             || self.settings.theme.open
             || self.settings.tuning.open
-            || (self.gain_recorder.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            || (self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
     }
 
     fn comparison_ready(
@@ -305,6 +305,7 @@ impl EditorView {
             .comparison_return_focus(target.owner.device, window, cx);
         self.device_panel.select_only(Some(target.owner.device));
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
@@ -316,7 +317,7 @@ impl EditorView {
             Slot::A => ["switch to b", "copy a to b"],
             Slot::B => ["switch to a", "copy b to a"],
         };
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
             position,

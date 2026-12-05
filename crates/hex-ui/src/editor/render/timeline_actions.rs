@@ -239,7 +239,7 @@ impl EditorView {
             } else if matches!(
                 view.focused_header_target(window),
                 Some(super::super::track_name::Target::Track(_))
-            ) && !view.computer_keyboard.accepts_key("g")
+            ) && !view.recording.computer_keyboard.accepts_key("g")
             {
                 if let Some(tracks) = view.track_group_membership(None)
                     && let Some(revision) = view.state.as_ref().map(|state| state.revision)
@@ -385,7 +385,7 @@ impl EditorView {
                             view.pending_edits.track_clipboard_context
                                 == Some((view.project_generation, epoch))
                         })
-                    && !view.computer_keyboard.accepts_key("i")
+                    && !view.recording.computer_keyboard.accepts_key("i")
                     && !window.context_stack().iter().any(|context| {
                         context.contains("hex_text_editing")
                             || context.contains("hex_audio_events")

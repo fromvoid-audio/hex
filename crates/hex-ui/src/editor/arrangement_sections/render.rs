@@ -20,17 +20,18 @@ impl EditorView {
             return Vec::new();
         }
         let coverage = coverage.filter(|_| {
-            self.sections.ahead.is_none()
-                && self.sections.pending.is_none()
-                && self.sections.queued.is_none()
-                && self.sections.gesture.is_none()
-                && self.sections.scene_drag.is_none()
-                && self.sections.name.is_none()
+            self.timeline_nav.sections.ahead.is_none()
+                && self.timeline_nav.sections.pending.is_none()
+                && self.timeline_nav.sections.queued.is_none()
+                && self.timeline_nav.sections.gesture.is_none()
+                && self.timeline_nav.sections.scene_drag.is_none()
+                && self.timeline_nav.sections.name.is_none()
         });
         let canonical;
         let mut marker_offset = 0;
         let scene_preview;
         let (display, preview_state, drag_gesture) = if let Some(g) = self
+            .timeline_nav
             .sections
             .gesture
             .as_ref()
@@ -38,6 +39,7 @@ impl EditorView {
         {
             (&g.display, None, Some(g))
         } else if let Some(queued_display) = self
+            .timeline_nav
             .sections
             .queued
             .as_ref()
@@ -46,18 +48,20 @@ impl EditorView {
         {
             (
                 queued_display,
-                self.sections
+                self.timeline_nav
+                    .sections
                     .pending
                     .as_ref()
                     .and_then(|p| p.layout.as_deref()),
                 None,
             )
         } else if let Some(p) = self
+            .timeline_nav
             .sections
             .ahead
             .as_ref()
             .filter(|p| p.layout.is_some())
-            .or(self.sections.pending.as_ref())
+            .or(self.timeline_nav.sections.pending.as_ref())
         {
             (&p.display, p.layout.as_deref(), None)
         } else if let Some(preview) = self.console_scene_drag_preview_display() {
@@ -78,9 +82,9 @@ impl EditorView {
             (&canonical, None, None)
         };
         let map_state = preview_state.unwrap_or(state.as_ref());
-        let hover_marker = (self.sections.gesture.is_none()
-            && self.sections.pending.is_none()
-            && self.sections.name.is_none()
+        let hover_marker = (self.timeline_nav.sections.gesture.is_none()
+            && self.timeline_nav.sections.pending.is_none()
+            && self.timeline_nav.sections.name.is_none()
             && section_input::EditModifiers::from(window.modifiers()).marker_only)
             .then(|| {
                 let position = window.mouse_position();
@@ -122,12 +126,14 @@ impl EditorView {
                 continue;
             }
             let copy_command = self
+                .timeline_nav
                 .sections
                 .gesture
                 .as_ref()
                 .and_then(|g| g.command.as_ref())
                 .or_else(|| {
-                    self.sections
+                    self.timeline_nav
+                        .sections
                         .pending
                         .as_ref()
                         .filter(|p| {
@@ -169,10 +175,12 @@ impl EditorView {
                     _ => false,
                 });
             let canonical_selected = m.id.is_some_and(|id| {
-                self.sections.selection.contains(&id) || self.sections.selected == Some(id)
+                self.timeline_nav.sections.selection.contains(&id)
+                    || self.timeline_nav.sections.selected == Some(id)
             });
             let selected = (copy_preview && new_copy) || (!copy_preview && canonical_selected);
-            let focused = self.arrangement_focus.projection.enabled && canonical_selected;
+            let focused =
+                self.timeline_nav.arrangement_focus.projection.enabled && canonical_selected;
             let owned_hover = crate::section_surface::Hover {
                 held: display.held,
                 pointer: display.pointer_hover,
@@ -240,8 +248,13 @@ impl EditorView {
                     }),
                 );
             }
-            let name_edit =
-                m.id.and_then(|id| self.sections.name.as_ref().filter(|name| name.id == id));
+            let name_edit = m.id.and_then(|id| {
+                self.timeline_nav
+                    .sections
+                    .name
+                    .as_ref()
+                    .filter(|name| name.id == id)
+            });
             if name_edit.is_none() {
                 if let Some(id) = m.id.filter(|_| {
                     crate::editor::section_launch::action_bounds(0.0, 0.0, pixel_width).is_some()
@@ -353,14 +366,14 @@ impl EditorView {
                     .into_any_element(),
             );
         }
-        if self.sections.gesture.is_none()
-            && self.sections.pending.is_none()
-            && self.sections.name.is_none()
+        if self.timeline_nav.sections.gesture.is_none()
+            && self.timeline_nav.sections.pending.is_none()
+            && self.timeline_nav.sections.name.is_none()
             && self.normalized_time_selection().is_none()
-            && let Some(cursor) = self
-                .sections
-                .cursor
-                .filter(|c| c.generation == self.project_generation && c.revision == state.revision)
+            && let Some(cursor) =
+                self.timeline_nav.sections.cursor.filter(|c| {
+                    c.generation == self.project_generation && c.revision == state.revision
+                })
             && let Ok(frame) = state.project.tempo_map().beat_to_frame(cursor.beat)
             && let Some(fraction) = viewport.fraction(frame)
         {

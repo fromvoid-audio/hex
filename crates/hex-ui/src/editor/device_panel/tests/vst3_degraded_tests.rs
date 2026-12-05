@@ -55,7 +55,7 @@ fn only_the_current_documents_degraded_vst3_devices_show_the_marker(cx: &mut Tes
     let generation = 1;
     view.update(cx, |view, cx| {
         view.project_generation = generation;
-        view.audio_events = receiver;
+        view.audio_pub.audio_events = receiver;
         view.audio = Some(EditorAudio {
             control: client,
             sample_rate: 48_000,

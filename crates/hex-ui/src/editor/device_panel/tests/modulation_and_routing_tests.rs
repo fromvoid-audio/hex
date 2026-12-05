@@ -371,7 +371,8 @@ fn modulation_panel_closes_the_add_menu_when_its_device_is_removed(cx: &mut Test
     );
     assert!(visual.debug_bounds("context-menu-panel").is_some());
     assert!(editor.read_with(cx, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -398,7 +399,7 @@ fn modulation_panel_closes_the_add_menu_when_its_device_is_removed(cx: &mut Test
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(
             view.state
                 .as_ref()
@@ -1317,7 +1318,8 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
         true,
     );
     let menu_index = editor.read_with(cx, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -1350,8 +1352,8 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     // a parameter move to 1.0 (on carrier 0.0..=2.0) -> captures +0.25 normalized
     // offset without modifying base 0.50.
     editor.update(cx, |view, cx| {
-        view.computer_keyboard.enabled = true;
-        assert!(view.computer_keyboard.key_down("a", false));
+        view.recording.computer_keyboard.enabled = true;
+        assert!(view.recording.computer_keyboard.key_down("a", false));
         let lease = super::super::gesture_adapter::NumericGestureLease::default();
         super::super::gesture_adapter::dispatch_bound_numeric_gesture(
             view,
@@ -1392,8 +1394,8 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
 
     // Release C3 (if still held), hold E3 ('d' = MIDI 64), and capture -0.25 normalized offset (target 0.0).
     editor.update(cx, |view, cx| {
-        let _ = view.computer_keyboard.key_up("a");
-        assert!(view.computer_keyboard.key_down("d", false));
+        let _ = view.recording.computer_keyboard.key_up("a");
+        assert!(view.recording.computer_keyboard.key_down("d", false));
         let lease = super::super::gesture_adapter::NumericGestureLease::default();
         super::super::gesture_adapter::dispatch_bound_numeric_gesture(
             view,

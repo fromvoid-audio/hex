@@ -144,7 +144,7 @@ mod native {
         visual.simulate_mouse_down(point, MouseButton::Right, Modifiers::default());
         entity.read_with(&visual, |view, _| {
             assert!(
-                view.context_menu.is_none(),
+                view.interaction.context_menu.is_none(),
                 "a stale painted binding must not adopt a moved device's new owner"
             )
         });
@@ -304,6 +304,7 @@ mod native {
                     view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
                 }
                 let target = view
+                    .tracks
                     .automation_view
                     .devices
                     .extra
@@ -321,7 +322,13 @@ mod native {
                     window,
                     cx,
                 );
-                assert_eq!(view.automation_view.devices.extra_height(Owner::Main), 0.0);
+                assert_eq!(
+                    view.tracks
+                        .automation_view
+                        .devices
+                        .extra_height(Owner::Main),
+                    0.0
+                );
                 view.automation_menu_action(
                     Action::Reveal {
                         generation: view.project_generation,
@@ -332,7 +339,10 @@ mod native {
                     cx,
                 );
                 assert_eq!(
-                    view.automation_view.devices.extra_height(Owner::Main),
+                    view.tracks
+                        .automation_view
+                        .devices
+                        .extra_height(Owner::Main),
                     LANE_HEIGHT
                 );
                 assert!(
@@ -428,7 +438,7 @@ mod native {
                     })
                     .collect();
                 view.open_automation_menu(gpui::point(px(600.0), px(450.0)), actions, window, cx);
-                let menu = view.context_menu.as_ref().unwrap();
+                let menu = view.interaction.context_menu.as_ref().unwrap();
                 assert_eq!(
                     super::super::super::context_menu::context_item_label(&menu.items[0]).as_ref(),
                     "real device 0 · parameter"
@@ -441,7 +451,7 @@ mod native {
         visual.simulate_keystrokes("up");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
-            let menu = view.context_menu.as_ref().unwrap();
+            let menu = view.interaction.context_menu.as_ref().unwrap();
             assert_eq!(menu.selected, 63);
             assert!(
                 menu.scroll.offset().y < px(0.0),
@@ -463,7 +473,9 @@ mod native {
             cx.notify();
         });
         visual.run_until_parked();
-        entity.read_with(&visual, |view, _| assert!(view.context_menu.is_none()));
+        entity.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_none())
+        });
     }
 
     #[gpui::test]
@@ -521,16 +533,16 @@ mod native {
         visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
-            let menu = view.context_menu.as_ref().unwrap();
+            let menu = view.interaction.context_menu.as_ref().unwrap();
             assert_eq!(menu.items[0].label, "show automation");
             assert_eq!(menu.items[1].label, "add new automation lane");
         });
         visual.simulate_keystrokes("down enter");
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
-            assert!(view.context_menu.is_none());
-            assert!(view.automation_view.enabled);
-            assert_eq!(view.automation_view.devices.extra.len(), 1);
+            assert!(view.interaction.context_menu.is_none());
+            assert!(view.tracks.automation_view.enabled);
+            assert_eq!(view.tracks.automation_view.devices.extra.len(), 1);
             assert_eq!(view.worker_requests_pending, 0);
             assert!(
                 view.state
@@ -582,7 +594,7 @@ mod native {
                 );
                 view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
                 assert_eq!(
-                    view.automation_view.devices.extra.len(),
+                    view.tracks.automation_view.devices.extra.len(),
                     1,
                     "same parameter does not duplicate its lane"
                 );
@@ -607,30 +619,38 @@ mod native {
         visual.run_until_parked();
         entity.update(&mut visual, |view, _| {
             assert!(
-                view.automation_view.devices.draft.is_some()
-                    && view.automation_view.devices.marquee.is_none()
-                    && view.automation_view.devices.pending.is_none(),
+                view.tracks.automation_view.devices.draft.is_some()
+                    && view.tracks.automation_view.devices.marquee.is_none()
+                    && view.tracks.automation_view.devices.pending.is_none(),
                 "a press on the rendered envelope holds the new point; release commits it"
             )
         });
         visual.simulate_mouse_up(point, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
-            assert!(view.automation_view.devices.draft.is_none());
-            assert!(view.automation_view.devices.pending.is_some());
-            let pending = view.automation_view.devices.pending.as_ref().unwrap();
+            assert!(view.tracks.automation_view.devices.draft.is_none());
+            assert!(view.tracks.automation_view.devices.pending.is_some());
+            let pending = view
+                .tracks
+                .automation_view
+                .devices
+                .pending
+                .as_ref()
+                .unwrap();
             let points = pending.points.clone();
             let target = pending.target;
             assert_eq!(
-                view.automation_view
+                view.tracks
+                    .automation_view
                     .devices
                     .points(view.state.as_ref().unwrap(), target),
                 points
             );
             // Hide affects layout only, including while the admitted edit is waiting.
-            view.automation_view.devices.extra.clear();
+            view.tracks.automation_view.devices.extra.clear();
             assert_eq!(
-                view.automation_view
+                view.tracks
+                    .automation_view
                     .devices
                     .points(view.state.as_ref().unwrap(), target),
                 points
@@ -639,7 +659,13 @@ mod native {
         });
         visual.run_until_parked();
         entity.update(&mut visual, |view, _| {
-            let pending = view.automation_view.devices.pending.as_ref().unwrap();
+            let pending = view
+                .tracks
+                .automation_view
+                .devices
+                .pending
+                .as_ref()
+                .unwrap();
             let target = pending.target;
             let points = pending.points.clone();
             let mut model =
@@ -660,11 +686,12 @@ mod native {
             unrelated.request_complete = false;
             view.receive(unrelated);
             assert!(
-                view.automation_view.devices.pending.is_some(),
+                view.tracks.automation_view.devices.pending.is_some(),
                 "a state publication is not this request terminal"
             );
             assert_eq!(
-                view.automation_view
+                view.tracks
+                    .automation_view
                     .devices
                     .points(view.state.as_ref().unwrap(), target),
                 points
@@ -675,9 +702,10 @@ mod native {
                 );
             Arc::get_mut(&mut completed.state).unwrap().project = Arc::new(model.project().clone());
             view.receive(completed);
-            assert!(view.automation_view.devices.pending.is_none());
+            assert!(view.tracks.automation_view.devices.pending.is_none());
             assert_eq!(
-                view.automation_view
+                view.tracks
+                    .automation_view
                     .devices
                     .points(view.state.as_ref().unwrap(), target),
                 points,
@@ -765,7 +793,7 @@ mod native {
         ];
         let (p0_pos, p1_pos) = entity.read_with(&visual, |view, _| {
             let state = view.state.as_ref().unwrap();
-            let entry = &view.automation_view.devices.extra[0];
+            let entry = &view.tracks.automation_view.devices.extra[0];
             let a = paint::point_position(&state.project, entry, viewport, rect, &p0).unwrap();
             let b = paint::point_position(&state.project, entry, viewport, rect, &p1).unwrap();
             (
@@ -783,7 +811,7 @@ mod native {
         visual.simulate_mouse_down(p0_pos, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         let (expected_p0_status, expected_p1_status) = entity.read_with(&visual, |view, _| {
-            let entry = &view.automation_view.devices.extra[0];
+            let entry = &view.tracks.automation_view.devices.extra[0];
             let p0_status = format!("{} · {}", entry.label, entry.format(p0.value.get()));
             let p1_status = format!("{} · {}", entry.label, entry.format(p1.value.get()));
             assert_eq!(
@@ -804,6 +832,7 @@ mod native {
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             let draft = view
+                .tracks
                 .automation_view
                 .devices
                 .draft
@@ -831,6 +860,7 @@ mod native {
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             let draft = view
+                .tracks
                 .automation_view
                 .devices
                 .draft
@@ -860,9 +890,10 @@ mod native {
                 .is_none()
         );
         entity.update(&mut visual, |view, _| {
-            assert!(view.automation_view.devices.draft.is_none());
+            assert!(view.tracks.automation_view.devices.draft.is_none());
             assert_eq!(view.automation_drag_status(), None);
             let pending = view
+                .tracks
                 .automation_view
                 .devices
                 .pending
@@ -896,10 +927,11 @@ mod native {
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
             assert!(
-                view.automation_view.devices.draft.is_none(),
+                view.tracks.automation_view.devices.draft.is_none(),
                 "double-click delete does not leave an active drag draft"
             );
             let pending = view
+                .tracks
                 .automation_view
                 .devices
                 .pending

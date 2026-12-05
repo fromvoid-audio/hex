@@ -25,13 +25,13 @@ impl EditorView {
             if !self.retire_native_automation_client(&mut audio.control)
                 && let Some(receipts) = audio.control.close_retaining_gain_receipts()
             {
-                if self.gain_recorder.retired.is_none()
+                if self.recording.gain.retired.is_none()
                     && identity == Some(receipts.output_identity())
-                    && self.gain_recorder.target.map(ScalarReceiptTarget::Gain)
+                    && self.recording.gain.target.map(ScalarReceiptTarget::Gain)
                         == Some(receipts.target())
                 {
                     if let ScalarReceiptTarget::Gain(target) = receipts.target() {
-                        self.gain_recorder.retired = Some(RetiredCapture { target, receipts });
+                        self.recording.gain.retired = Some(RetiredCapture { target, receipts });
                     }
                 } else {
                     // A different output/target cannot authenticate this draft.
@@ -45,14 +45,14 @@ impl EditorView {
                 // unobserved terminal when an older output has not retired.
                 self.audio = Some(audio);
                 self.error = Some("waiting for previous audio outcomes · retry audio".into());
-                self.gain_recorder.audio_lost();
+                self.recording.gain.audio_lost();
                 return false;
             }
             if let Some(reader) = audio.control.take_action_outcomes() {
                 self.audio_pub.retired_action_outcomes = Some(reader);
             }
         }
-        self.gain_recorder.audio_lost();
+        self.recording.gain.audio_lost();
         true
     }
 
@@ -106,18 +106,18 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn poll_retired_gain_receipts(&mut self) -> bool {
-        let Some(retired) = self.gain_recorder.retired.as_mut() else {
+        let Some(retired) = self.recording.gain.retired.as_mut() else {
             return false;
         };
         let Some(result) = retired.receipts.try_take() else {
             return false;
         };
         let target = retired.target;
-        self.gain_recorder.retired = None;
+        self.recording.gain.retired = None;
         match result {
             Ok(batch)
                 if batch.target() == ScalarReceiptTarget::Gain(target)
-                    && self.gain_recorder.target == Some(target) =>
+                    && self.recording.gain.target == Some(target) =>
             {
                 for receipt in batch.receipts() {
                     if let ScalarReceipt::Gain(receipt) = receipt {
@@ -140,7 +140,7 @@ impl EditorView {
         }
         // Finished has already sealed the real end clock (and may have queued
         // its edit). Every other outcome retains an honestly incomplete draft.
-        self.gain_recorder.audio_lost();
+        self.recording.gain.audio_lost();
         true
     }
 }

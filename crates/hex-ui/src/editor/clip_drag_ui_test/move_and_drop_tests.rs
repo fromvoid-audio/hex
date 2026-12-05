@@ -83,7 +83,8 @@ fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut
                         view.interaction
                             .edit_cursor
                             .map(|cursor| (cursor.track, cursor.frame)),
-                        view.pending_clip_move
+                        view.interaction
+                            .pending_clip_move
                             .as_ref()
                             .unwrap()
                             .drag
@@ -102,7 +103,7 @@ fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut
                         let event = upper_rail_terminal(&view.service);
                         assert!(event.error.is_some());
                         view.receive(event);
-                        assert!(view.pending_clip_move.is_none());
+                        assert!(view.interaction.pending_clip_move.is_none());
                         assert_eq!(
                             view.interaction
                                 .edit_cursor
@@ -115,7 +116,7 @@ fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut
                 } else {
                     pump_move(&editor, &mut visual);
                     editor.read_with(&visual, |view, _| {
-                        assert!(view.pending_clip_move.is_none());
+                        assert!(view.interaction.pending_clip_move.is_none());
                         assert_eq!(
                             view.state.as_ref().unwrap().project.tracks().len(),
                             before.tracks().len() + 1
@@ -182,7 +183,7 @@ fn new_track_clip_drop_refuses_unavailable_defaults_without_blocking_existing_tr
                 "open settings"
             }));
             assert!(view.test_probes.last_enqueued_edit.is_none());
-            assert!(view.pending_clip_move.is_none());
+            assert!(view.interaction.pending_clip_move.is_none());
         });
         editor.update(&mut visual, |view, _| view.error = None);
         let (_, target) = drag_source_to_target(cx, &mut visual, &editor, clip, 1, 90.0);
@@ -277,7 +278,7 @@ fn linked_clip_new_track_drop_captures_gain_and_retains_link(cx: &mut TestAppCon
         visual.simulate_mouse_up(target, MouseButton::Left, modifiers);
         editor.read_with(&visual, |view, _| {
             assert!(matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::DuplicateAliasClipToNewTrack { initial_gain: Some(gain), .. }) if *gain == 0.5));
-            assert!(view.pending_clip_move.is_some());
+            assert!(view.interaction.pending_clip_move.is_some());
         });
         editor.update(&mut visual, |view, _| {
             view.settings
@@ -295,7 +296,7 @@ fn linked_clip_new_track_drop_captures_gain_and_retains_link(cx: &mut TestAppCon
                 target.clips()[0].id()
             };
             assert_eq!(p.clip_alias(clip), p.clip_alias(linked));
-            assert!(view.pending_clip_move.is_none());
+            assert!(view.interaction.pending_clip_move.is_none());
         });
     }
 }

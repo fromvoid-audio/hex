@@ -59,7 +59,8 @@ impl EditorView {
     pub(in crate::editor) fn drag_start_is_current(&self, drag: &ClipDrag) -> bool {
         let current = (|| {
             if drag.group.borrow().ids.len() > 1
-                && drag.group.borrow().selection_epoch != Some(self.clip_selection.epoch)
+                && drag.group.borrow().selection_epoch
+                    != Some(self.interaction.clip_selection.epoch)
             {
                 return false;
             }
@@ -81,7 +82,7 @@ impl EditorView {
                 position: drag.position,
                 viewport_start: viewport.start,
                 viewport_length: viewport.length,
-                snap_grid: self.snap_grid,
+                snap_grid: self.timeline_nav.snap_grid,
             };
             let group = drag.group.borrow();
             if group.ids.len() > 1 {
@@ -249,7 +250,7 @@ impl EditorView {
             } else {
                 vec![drag.clip]
             };
-            drag.group.borrow_mut().selection_epoch = Some(self.clip_selection.epoch);
+            drag.group.borrow_mut().selection_epoch = Some(self.interaction.clip_selection.epoch);
         }
         if self
             .interaction
@@ -386,8 +387,8 @@ impl EditorView {
         }
         let Some((destination, position, mode)) = target else {
             audition.target = None;
-            self.expected_clip_preview = None;
-            self.applied_clip_preview = None;
+            self.interaction.expected_clip_preview = None;
+            self.interaction.applied_clip_preview = None;
             self.service.audition_arrangement_move(None);
             return true;
         };
@@ -409,7 +410,7 @@ impl EditorView {
             position,
             mode,
         };
-        self.expected_clip_preview = Some(target.identity());
+        self.interaction.expected_clip_preview = Some(target.identity());
         self.pending_edits.clip_preview_may_apply = true;
         self.service.audition_arrangement_move(Some(target.clone()));
         audition.target = Some(target);
@@ -420,8 +421,8 @@ impl EditorView {
         if self.interaction.clip_move_audition.take().is_some() {
             self.service.audition_arrangement_move(None);
         }
-        self.expected_clip_preview = None;
-        self.applied_clip_preview = None;
+        self.interaction.expected_clip_preview = None;
+        self.interaction.applied_clip_preview = None;
     }
 
     fn finish_held_clip_move_audition(&mut self) {
@@ -441,12 +442,12 @@ impl EditorView {
     pub(in crate::editor) fn clip_move_must_defer(&self) -> bool {
         self.pending_requests.len() < UI_REQUEST_CAPACITY
             && (!self.pending_requests.is_empty()
-                || self.duplicate_intent.is_pending()
-                || self.sections.pending()
+                || self.interaction.duplicate_intent.is_pending()
+                || self.timeline_nav.sections.pending()
                 || self.pending_edits.pending_track_clipboard.is_some()
                 || self.track_reorder_active()
                 || self.midi_editor.pending_drag.is_some()
-                || self.gain_lane.pending.is_some())
+                || self.tracks.gain_lane.pending.is_some())
     }
 
     pub(in crate::editor) fn drop_clip_to_new_track(
@@ -552,20 +553,21 @@ impl EditorView {
         let defer = self.clip_move_must_defer();
         self.finish_held_clip_move_audition();
         if defer {
-            self.pending_clip_move = self.interaction.active_clip_drag.take().map(|drag| {
-                crate::editor::pending_clip_move::Pending::new_deferred(
-                    drag,
-                    command.clone(),
-                    source,
-                    self.interaction.selection_intent_epoch,
-                    copy_intent,
-                )
-            });
+            self.interaction.pending_clip_move =
+                self.interaction.active_clip_drag.take().map(|drag| {
+                    crate::editor::pending_clip_move::Pending::new_deferred(
+                        drag,
+                        command.clone(),
+                        source,
+                        self.interaction.selection_intent_epoch,
+                        copy_intent,
+                    )
+                });
             cx.notify();
             return;
         }
         let revision = drag.effective_revision();
-        self.pending_clip_move = self.interaction.active_clip_drag.take().map(|drag| {
+        self.interaction.pending_clip_move = self.interaction.active_clip_drag.take().map(|drag| {
             crate::editor::pending_clip_move::Pending::new(
                 drag,
                 command.clone(),
@@ -680,7 +682,7 @@ impl EditorView {
             position: preview.position,
             viewport_start: viewport.start,
             viewport_length: viewport.length,
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
         };
         if !(if drag.group.borrow().ids.len() > 1 {
             self.drag_start_is_current(drag) && context_is_current(drag, &drop_state)
@@ -732,20 +734,21 @@ impl EditorView {
         let defer = self.clip_move_must_defer();
         self.finish_held_clip_move_audition();
         if defer {
-            self.pending_clip_move = self.interaction.active_clip_drag.take().map(|drag| {
-                crate::editor::pending_clip_move::Pending::new_deferred(
-                    drag,
-                    command.clone(),
-                    source,
-                    self.interaction.selection_intent_epoch,
-                    copy_intent,
-                )
-            });
+            self.interaction.pending_clip_move =
+                self.interaction.active_clip_drag.take().map(|drag| {
+                    crate::editor::pending_clip_move::Pending::new_deferred(
+                        drag,
+                        command.clone(),
+                        source,
+                        self.interaction.selection_intent_epoch,
+                        copy_intent,
+                    )
+                });
             cx.notify();
             return;
         }
         let revision = drag.effective_revision();
-        self.pending_clip_move = self.interaction.active_clip_drag.take().map(|drag| {
+        self.interaction.pending_clip_move = self.interaction.active_clip_drag.take().map(|drag| {
             crate::editor::pending_clip_move::Pending::new(
                 drag,
                 command.clone(),

@@ -764,7 +764,7 @@ fn exercise_sampler_modulation_mapper(cx: &mut TestAppContext, host_output: bool
         true,
     );
     assert!(editor.read_with(cx, |view, _| {
-        let items = &view.context_menu.as_ref().unwrap().items;
+        let items = &view.interaction.context_menu.as_ref().unwrap().items;
         [
             "note counter",
             "note snapshots",
@@ -962,7 +962,7 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
         true,
     );
     let index = editor.read_with(cx, |view, _| {
-        let items = &view.context_menu.as_ref().unwrap().items;
+        let items = &view.interaction.context_menu.as_ref().unwrap().items;
         assert!(
             [
                 "note counter",
@@ -1096,7 +1096,8 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
     );
     assert_eq!(
         editor.read_with(cx, |view, _| {
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -1142,7 +1143,8 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             true,
         );
         let index = editor.read_with(cx, |view, _| {
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -1185,7 +1187,8 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             "adsr"
         };
         let index = editor.read_with(cx, |view, _| {
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -1361,7 +1364,8 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             true,
         );
         assert!(editor.read_with(cx, |view, _| {
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items

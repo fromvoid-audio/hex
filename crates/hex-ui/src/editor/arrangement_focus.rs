@@ -79,7 +79,7 @@ impl EditorView {
         row: Div,
     ) -> Div {
         hidden_tracks::row(
-            &self.arrangement_focus.projection,
+            &self.timeline_nav.arrangement_focus.projection,
             index,
             track,
             scale,
@@ -89,7 +89,7 @@ impl EditorView {
     }
     pub(super) fn decorate_focused_empty_tracks(&self, scale: f32, content: Div) -> Div {
         hidden_tracks::empty(
-            &self.arrangement_focus.projection,
+            &self.timeline_nav.arrangement_focus.projection,
             scale,
             self.track_header_width(),
             content,
@@ -97,31 +97,47 @@ impl EditorView {
     }
 
     pub(super) fn arrangement_focus_ranges(&self) -> Rc<[(u64, u64)]> {
-        Rc::clone(&self.arrangement_focus.projection.ranges)
+        Rc::clone(&self.timeline_nav.arrangement_focus.projection.ranges)
     }
     pub(super) fn arrangement_focus_tints(&self) -> Rc<[FocusedSectionTint]> {
-        Rc::clone(&self.arrangement_focus.projection.tints)
+        Rc::clone(&self.timeline_nav.arrangement_focus.projection.tints)
     }
     pub(super) fn arrangement_revealed_track(&self) -> Option<TrackId> {
-        self.arrangement_focus.projection.new_track
+        self.timeline_nav.arrangement_focus.projection.new_track
     }
     pub(super) fn arrangement_clip_visible(&self, id: ClipId) -> bool {
-        !self.arrangement_focus.projection.filtering()
-            || self.arrangement_focus.projection.clips.contains(&id)
+        !self.timeline_nav.arrangement_focus.projection.filtering()
+            || self
+                .timeline_nav
+                .arrangement_focus
+                .projection
+                .clips
+                .contains(&id)
     }
     pub(super) fn arrangement_track_visible(&self, id: TrackId) -> bool {
-        !self.arrangement_focus.projection.filtering()
-            || self.arrangement_focus.projection.tracks.contains(&id)
+        !self.timeline_nav.arrangement_focus.projection.filtering()
+            || self
+                .timeline_nav
+                .arrangement_focus
+                .projection
+                .tracks
+                .contains(&id)
     }
     /// Canonical indices in visible row order; borrowed for pointer geometry.
     pub(super) fn arrangement_track_indices(&self) -> &[usize] {
-        &self.arrangement_focus.projection.indices
+        &self.timeline_nav.arrangement_focus.projection.indices
     }
     pub(super) fn arrangement_track_index(&self, row: usize) -> Option<usize> {
-        self.arrangement_focus.projection.indices.get(row).copied()
+        self.timeline_nav
+            .arrangement_focus
+            .projection
+            .indices
+            .get(row)
+            .copied()
     }
     pub(super) fn arrangement_row_index(&self, canonical: usize) -> Option<usize> {
-        self.arrangement_focus
+        self.timeline_nav
+            .arrangement_focus
             .projection
             .indices
             .binary_search(&canonical)
@@ -132,7 +148,7 @@ impl EditorView {
         forward: bool,
     ) -> Option<(usize, TrackId, Option<ClipId>)> {
         let project = &self.state.as_ref()?.project;
-        let indices = &self.arrangement_focus.projection.indices;
+        let indices = &self.timeline_nav.arrangement_focus.projection.indices;
         let last = indices.len().checked_sub(1)?;
         let current = self
             .selected_track
@@ -158,17 +174,17 @@ impl EditorView {
     }
     pub(super) fn reconcile_arrangement_focus(&mut self) {
         if let Some(state) = &self.state {
-            if self.arrangement_focus.rebuild(
+            if self.timeline_nav.arrangement_focus.rebuild(
                 self.project_generation,
                 state.revision,
                 &state.project,
-                self.sections.selected_ids(),
+                self.timeline_nav.sections.selected_ids(),
                 self.selected_track,
             ) {
                 self.invalidate_arrangement_track_layout();
             }
         } else {
-            self.arrangement_focus.reset();
+            self.timeline_nav.arrangement_focus.reset();
         }
     }
     pub(super) fn toggle_arrangement_focus(&mut self) {
@@ -178,33 +194,35 @@ impl EditorView {
         // An explicit Q/toolbar choice supersedes a delayed automatic focus.
         self.cancel_pending_loop_focus();
         self.reconcile_arrangement_focus();
-        if self.arrangement_focus.projection.enabled {
-            self.arrangement_focus.projection.enabled = false;
-            self.arrangement_focus.pending_restore = self.arrangement_focus.restore_scroll.take();
+        if self.timeline_nav.arrangement_focus.projection.enabled {
+            self.timeline_nav.arrangement_focus.projection.enabled = false;
+            self.timeline_nav.arrangement_focus.pending_restore =
+                self.timeline_nav.arrangement_focus.restore_scroll.take();
             self.status = "section focus off · q focuses selected sections".into();
         } else {
-            let top = self.track_scroll.list.logical_scroll_top();
-            self.arrangement_focus.restore_scroll = self
+            let top = self.tracks.scroll.list.logical_scroll_top();
+            self.timeline_nav.arrangement_focus.restore_scroll = self
                 .arrangement_list_track_index(top.item_ix)
                 .and_then(|index| self.state.as_ref()?.project.tracks().get(index))
                 .map(|t| (t.id(), top.offset_in_item));
-            self.arrangement_focus.projection.enabled = true;
+            self.timeline_nav.arrangement_focus.projection.enabled = true;
             self.status = "section focus on · select section(s) · q clears section focus".into();
         }
         self.reconcile_arrangement_focus();
     }
     pub(super) fn section_focus_toggle_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.arrangement_focus
+        self.timeline_nav
+            .arrangement_focus
             .toggle
             .as_ref()
             .is_some_and(|toggle| toggle.focus_handle(cx).is_focused(window))
     }
     pub(super) fn section_focus_toggle(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        if self.arrangement_focus.toggle.is_none() {
+        if self.timeline_nav.arrangement_focus.toggle.is_none() {
             let Ok(config) = ToggleConfig::new(
                 "arrangement-focus-toggle",
                 theme::text("q"),
-                self.arrangement_focus.projection.enabled,
+                self.timeline_nav.arrangement_focus.projection.enabled,
                 theme::control_style(),
             ) else {
                 return div().id("section-focus-control");
@@ -215,19 +233,19 @@ impl EditorView {
             toggle.update(cx, |toggle, cx| toggle.set_tab_navigation(true, cx));
             let sub = cx.subscribe(&toggle, |view, _, event: &ToggleChanged, cx| {
                 if view.arrangement_view_change_available(cx)
-                    && view.arrangement_focus.projection.enabled != event.checked
+                    && view.timeline_nav.arrangement_focus.projection.enabled != event.checked
                 {
                     view.toggle_arrangement_focus();
                 }
                 cx.notify();
             });
-            self.arrangement_focus.toggle = Some(toggle);
-            self.arrangement_focus.toggle_subscription = Some(sub);
+            self.timeline_nav.arrangement_focus.toggle = Some(toggle);
+            self.timeline_nav.arrangement_focus.toggle_subscription = Some(sub);
         }
         let enabled = self.arrangement_view_change_available(cx);
-        if let Some(toggle) = &self.arrangement_focus.toggle {
+        if let Some(toggle) = &self.timeline_nav.arrangement_focus.toggle {
             toggle.update(cx, |toggle, cx| {
-                toggle.set_checked(self.arrangement_focus.projection.enabled, cx);
+                toggle.set_checked(self.timeline_nav.arrangement_focus.projection.enabled, cx);
                 toggle.set_enabled(enabled, cx);
                 let _ = toggle.set_external_style(theme::control_style(), cx);
             });
@@ -240,7 +258,7 @@ impl EditorView {
             .w(px(20.0))
             .h(px(20.0))
             .flex_shrink_0()
-            .children(self.arrangement_focus.toggle.clone())
+            .children(self.timeline_nav.arrangement_focus.toggle.clone())
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,

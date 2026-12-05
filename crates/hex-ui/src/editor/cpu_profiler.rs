@@ -156,7 +156,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.cpu_profiler.open {
+        if self.diagnostics.cpu_profiler.open {
             self.close_cpu_profiler(window, cx);
         } else {
             self.open_cpu_profiler(window, cx);
@@ -168,10 +168,10 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.cpu_profiler.open = true;
-        self.cpu_profiler.updated = None;
-        self.cpu_profiler.identity = None;
-        self.cpu_profiler.focus.focus(window);
+        self.diagnostics.cpu_profiler.open = true;
+        self.diagnostics.cpu_profiler.updated = None;
+        self.diagnostics.cpu_profiler.identity = None;
+        self.diagnostics.cpu_profiler.focus.focus(window);
         self.tick_cpu_profiler(Instant::now());
         self.wake_poll();
         cx.notify();
@@ -182,14 +182,14 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.cpu_profiler.open {
+        if !self.diagnostics.cpu_profiler.open {
             return;
         }
-        self.cpu_profiler.open = false;
-        self.cpu_profiler.identity = None;
-        self.cpu_profiler.updated = None;
-        self.cpu_profiler.tracks.clear();
-        self.cpu_profiler.devices.clear();
+        self.diagnostics.cpu_profiler.open = false;
+        self.diagnostics.cpu_profiler.identity = None;
+        self.diagnostics.cpu_profiler.updated = None;
+        self.diagnostics.cpu_profiler.tracks.clear();
+        self.diagnostics.cpu_profiler.devices.clear();
         if let Some(observation) = self
             .audio_pub
             .audible_playback
@@ -212,24 +212,24 @@ impl EditorView {
             status.deadline_misses.load(Relaxed)
         });
         self.diagnostics.cpu_meter.reset(misses);
-        self.cpu_profiler.tracks.reset_peaks();
-        self.cpu_profiler.devices.reset_peaks();
+        self.diagnostics.cpu_profiler.tracks.reset_peaks();
+        self.diagnostics.cpu_profiler.devices.reset_peaks();
         self.sync_cpu_meter_subview(cx, true);
         cx.notify();
     }
 
     pub(super) fn tick_cpu_profiler(&mut self, now: Instant) -> bool {
-        if !self.cpu_profiler.open {
+        if !self.diagnostics.cpu_profiler.open {
             return false;
         }
         let Some(audio) = self.audio.as_ref() else {
-            let changed = self.cpu_profiler.playing
-                || !self.cpu_profiler.tracks.is_empty()
-                || !self.cpu_profiler.devices.is_empty();
-            self.cpu_profiler.playing = false;
-            self.cpu_profiler.identity = None;
-            self.cpu_profiler.tracks.clear();
-            self.cpu_profiler.devices.clear();
+            let changed = self.diagnostics.cpu_profiler.playing
+                || !self.diagnostics.cpu_profiler.tracks.is_empty()
+                || !self.diagnostics.cpu_profiler.devices.is_empty();
+            self.diagnostics.cpu_profiler.playing = false;
+            self.diagnostics.cpu_profiler.identity = None;
+            self.diagnostics.cpu_profiler.tracks.clear();
+            self.diagnostics.cpu_profiler.devices.clear();
             return changed;
         };
         let Some(status) = audio.control.status() else {
@@ -239,11 +239,12 @@ impl EditorView {
             || status.render_fault.load(Acquire)
             || status.shutdown_complete.load(Acquire)
         {
-            let changed = self.cpu_profiler.playing || !self.cpu_profiler.tracks.is_empty();
-            self.cpu_profiler.playing = false;
-            self.cpu_profiler.identity = None;
-            self.cpu_profiler.tracks.clear();
-            self.cpu_profiler.devices.clear();
+            let changed = self.diagnostics.cpu_profiler.playing
+                || !self.diagnostics.cpu_profiler.tracks.is_empty();
+            self.diagnostics.cpu_profiler.playing = false;
+            self.diagnostics.cpu_profiler.identity = None;
+            self.diagnostics.cpu_profiler.tracks.clear();
+            self.diagnostics.cpu_profiler.devices.clear();
             return changed;
         }
         let Some(source) = status.recording_source().filter(|source| {
@@ -272,27 +273,27 @@ impl EditorView {
             if !self.diagnostics.track_performance.enabled {
                 observation.set_render_work_enabled(false);
             }
-            let changed = self.cpu_profiler.playing
-                || !self.cpu_profiler.tracks.is_empty()
-                || !self.cpu_profiler.devices.is_empty();
-            self.cpu_profiler.playing = false;
-            self.cpu_profiler.identity = None;
-            self.cpu_profiler.tracks.clear();
-            self.cpu_profiler.devices.clear();
+            let changed = self.diagnostics.cpu_profiler.playing
+                || !self.diagnostics.cpu_profiler.tracks.is_empty()
+                || !self.diagnostics.cpu_profiler.devices.is_empty();
+            self.diagnostics.cpu_profiler.playing = false;
+            self.diagnostics.cpu_profiler.identity = None;
+            self.diagnostics.cpu_profiler.tracks.clear();
+            self.diagnostics.cpu_profiler.devices.clear();
             return changed;
         }
-        let mut changed = !self.cpu_profiler.playing;
-        self.cpu_profiler.playing = true;
+        let mut changed = !self.diagnostics.cpu_profiler.playing;
+        self.diagnostics.cpu_profiler.playing = true;
         let identity = (
             self.project_generation,
             source.output_identity,
             audible.audio_revision,
         );
-        if self.cpu_profiler.identity != Some(identity) {
-            self.cpu_profiler.tracks.clear();
-            self.cpu_profiler.devices.clear();
-            self.cpu_profiler.identity = Some(identity);
-            self.cpu_profiler.updated = None;
+        if self.diagnostics.cpu_profiler.identity != Some(identity) {
+            self.diagnostics.cpu_profiler.tracks.clear();
+            self.diagnostics.cpu_profiler.devices.clear();
+            self.diagnostics.cpu_profiler.identity = Some(identity);
+            self.diagnostics.cpu_profiler.updated = None;
             if !self.diagnostics.track_performance.enabled {
                 observation.set_render_work_enabled(false);
                 observation.set_render_work_enabled(true);
@@ -302,6 +303,7 @@ impl EditorView {
             changed = true;
         }
         if self
+            .diagnostics
             .cpu_profiler
             .updated
             .is_some_and(|prev| now.saturating_duration_since(prev) < REFRESH)
@@ -309,19 +311,20 @@ impl EditorView {
             return changed;
         }
         let elapsed = self
+            .diagnostics
             .cpu_profiler
             .updated
             .map_or(REFRESH.as_secs_f32(), |prev| {
                 now.saturating_duration_since(prev).as_secs_f32()
             });
-        self.cpu_profiler.updated = Some(now);
+        self.diagnostics.cpu_profiler.updated = Some(now);
         for (owner, meter) in observation.render_work_meters() {
             if let Some(sample) = meter.sample() {
                 let key = match owner {
                     OutputCaptureId::Track(id) => TrackOwnerKey::Track(id.value()),
                     OutputCaptureId::Return(id) => TrackOwnerKey::Return(id.value()),
                 };
-                self.cpu_profiler.tracks.observe(
+                self.diagnostics.cpu_profiler.tracks.observe(
                     key,
                     ImpactSample {
                         epoch: sample.epoch,
@@ -335,7 +338,7 @@ impl EditorView {
         }
         for entry in observation.device_render_work_meters() {
             if let Some(sample) = entry.meter.sample() {
-                self.cpu_profiler.devices.observe(
+                self.diagnostics.cpu_profiler.devices.observe(
                     entry.device_id,
                     ImpactSample {
                         epoch: sample.epoch,
@@ -367,7 +370,7 @@ impl EditorView {
             DeviceOwner::Return(return_id) => {
                 self.device_panel.main_selected = None;
                 self.selected_track = None;
-                self.track_selection = Default::default();
+                self.tracks.selection = Default::default();
                 self.selected_clip = None;
                 self.audio_detail.detail_context = None;
                 self.session_grid.focused_return = Some(return_id);
@@ -383,7 +386,7 @@ impl EditorView {
     }
 
     pub(super) fn cpu_profiler_overlay(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !self.cpu_profiler.open {
+        if !self.diagnostics.cpu_profiler.open {
             return None;
         }
         let now = Instant::now();
@@ -703,14 +706,18 @@ impl EditorView {
             .child(bars);
 
         // Ranked Tracks & Returns impact section.
-        let ranked_tracks = self.cpu_profiler.tracks.ranked(now, MAX_TRACK_ROWS);
+        let ranked_tracks = self
+            .diagnostics
+            .cpu_profiler
+            .tracks
+            .ranked(now, MAX_TRACK_ROWS);
         let mut tracks_rows = div()
             .id("cpu-profiler-tracks")
             .debug_selector(|| "cpu-profiler-tracks".into())
             .flex()
             .flex_col()
             .gap(px(3.0));
-        if !self.cpu_profiler.playing {
+        if !self.diagnostics.cpu_profiler.playing {
             tracks_rows = tracks_rows.child(
                 div()
                     .text_xs()
@@ -833,7 +840,11 @@ impl EditorView {
             .children([tracks_rows]);
 
         // Ranked Devices impact section.
-        let ranked_devices = self.cpu_profiler.devices.ranked(now, MAX_DEVICE_ROWS);
+        let ranked_devices = self
+            .diagnostics
+            .cpu_profiler
+            .devices
+            .ranked(now, MAX_DEVICE_ROWS);
         let observation = self
             .audio_pub
             .audible_playback
@@ -845,7 +856,7 @@ impl EditorView {
             .flex()
             .flex_col()
             .gap(px(3.0));
-        if !self.cpu_profiler.playing {
+        if !self.diagnostics.cpu_profiler.playing {
             device_rows = device_rows.child(
                 div()
                     .text_xs()
@@ -989,7 +1000,7 @@ impl EditorView {
             .flex_1()
             .min_h(px(0.0))
             .overflow_y_scroll()
-            .track_scroll(&self.cpu_profiler.scroll)
+            .track_scroll(&self.diagnostics.cpu_profiler.scroll)
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -1004,7 +1015,7 @@ impl EditorView {
         let card = div()
             .id("cpu-profiler-modal")
             .debug_selector(|| "cpu-profiler-modal".into())
-            .track_focus(&self.cpu_profiler.focus)
+            .track_focus(&self.diagnostics.cpu_profiler.focus)
             .key_context("hex_cpu_profiler")
             .w(px(560.0))
             .max_h(px(580.0))

@@ -9,7 +9,7 @@ impl EditorView {
             || !self.focus.is_focused(window)
             || self.midi_editor.focus.is_focused(window)
             || self.audio_detail.focus.is_focused(window)
-            || self.computer_keyboard.accepts_key("g")
+            || self.recording.computer_keyboard.accepts_key("g")
         {
             return;
         }
@@ -97,7 +97,7 @@ impl Selection {
         Self {
             track: view.selected_track,
             primary: view.selected_clip,
-            clips: view.clip_selection.clone(),
+            clips: view.interaction.clip_selection.clone(),
             ids: view.selected_clip_ids(),
             time: view.interaction.time_selection,
         }
@@ -111,7 +111,7 @@ impl Selection {
     fn install(self, view: &mut EditorView) {
         view.selected_track = self.track;
         view.selected_clip = self.primary;
-        view.clip_selection = self.clips;
+        view.interaction.clip_selection = self.clips;
         view.interaction.time_selection = self.time;
     }
 }

@@ -37,7 +37,7 @@ impl EditorView {
             cursor,
             duration,
             hardware,
-            self.computer_keyboard.physical_notes(),
+            self.recording.computer_keyboard.physical_notes(),
         ))
     }
 
@@ -82,7 +82,8 @@ impl EditorView {
             0,
             1,
             self.hardware_live_notes(),
-            self.computer_keyboard
+            self.recording
+                .computer_keyboard
                 .physical_notes_after(self.live_computer_floor()),
         )
         .map(|note| note.is_some())

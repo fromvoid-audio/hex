@@ -45,39 +45,47 @@ impl EditorView {
     pub(in crate::editor) fn tick_midi_activity(&mut self) -> bool {
         self.sync_midi_activity_monitor();
         let Some(count) = self
+            .recording
             .controller_input
             .handle
             .as_ref()
             .map(hex_midi::Handle::activity_count)
         else {
-            return self
-                .controller_input
-                .activity
-                .observe(self.controller_input.activity.last_count, Instant::now());
+            return self.recording.controller_input.activity.observe(
+                self.recording.controller_input.activity.last_count,
+                Instant::now(),
+            );
         };
-        self.controller_input
+        self.recording
+            .controller_input
             .activity
             .observe(count, Instant::now())
     }
 
     fn sync_midi_activity_monitor(&mut self) {
-        if self.controller_input.connected || self.controller_input.connecting {
-            self.controller_input.activity.clear_monitored_ports();
+        if self.recording.controller_input.connected || self.recording.controller_input.connecting {
+            self.recording
+                .controller_input
+                .activity
+                .clear_monitored_ports();
             return;
         }
-        let desired = if self.controller_input.has_selected_ports()
+        let desired = if self.recording.controller_input.has_selected_ports()
             && self.audio_pub.document_audio_mode
                 != hex_session::DocumentAudioMode::VerifiedStreaming
         {
-            self.controller_input.active_ports()
+            self.recording.controller_input.active_ports()
         } else {
             Vec::new()
         };
-        if desired == self.controller_input.activity.monitored_ports {
+        if desired == self.recording.controller_input.activity.monitored_ports {
             return;
         }
-        let Some(handle) = &self.controller_input.handle else {
-            self.controller_input.activity.clear_monitored_ports();
+        let Some(handle) = &self.recording.controller_input.handle else {
+            self.recording
+                .controller_input
+                .activity
+                .clear_monitored_ports();
             return;
         };
         if handle
@@ -86,7 +94,7 @@ impl EditorView {
             })
             .is_ok()
         {
-            self.controller_input.activity.monitored_ports = desired;
+            self.recording.controller_input.activity.monitored_ports = desired;
         }
     }
 }

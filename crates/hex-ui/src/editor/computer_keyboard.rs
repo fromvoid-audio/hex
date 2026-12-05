@@ -6,17 +6,17 @@ pub(super) use state::{ComputerKeyboard, HeldKey};
 impl super::EditorView {
     pub(super) fn release_physical_keys(&mut self) {
         self.release_capture_keys();
-        self.computer_keyboard.release_all();
+        self.recording.computer_keyboard.release_all();
     }
 
     pub(super) fn retire_computer_keyboard_audio(&mut self) {
-        if let Some(input) = self.computer_keyboard.input.take() {
+        if let Some(input) = self.recording.computer_keyboard.input.take() {
             input.cancel();
         }
         self.release_capture_keys();
-        self.computer_keyboard.held.fill(None);
-        self.computer_keyboard.target = None;
-        self.computer_keyboard.prepared = false;
+        self.recording.computer_keyboard.held.fill(None);
+        self.recording.computer_keyboard.target = None;
+        self.recording.computer_keyboard.prepared = false;
     }
 
     pub(super) fn cancel_computer_keyboard(&mut self) {
@@ -31,6 +31,7 @@ impl super::EditorView {
     pub(super) fn release_computer_keyboard_on_deactivate(&mut self) {
         if self.controller_wants_live_notes()
             && let Some(input) = self
+                .recording
                 .computer_keyboard
                 .input
                 .as_ref()
@@ -42,7 +43,7 @@ impl super::EditorView {
         } else {
             self.cancel_computer_keyboard();
         }
-        self.computer_keyboard.suspended = true;
+        self.recording.computer_keyboard.suspended = true;
     }
 
     /// Priority Stop retains only a still-valid ordinary output-bound input root. The output
@@ -54,20 +55,21 @@ impl super::EditorView {
         self.midi_editor.audition.clear();
         if self.reusable_worker_keyboard_input(self.worker_owns_keyboard_publication())
             && self
+                .recording
                 .computer_keyboard
                 .input
                 .as_ref()
                 .is_some_and(|input| input.is_output_bound())
         {
-            if let Some(input) = &self.computer_keyboard.input {
+            if let Some(input) = &self.recording.computer_keyboard.input {
                 input.clear_keys_on_control();
             }
             self.release_physical_keys();
         } else {
             self.cancel_computer_keyboard();
         }
-        self.computer_keyboard.suspended = true;
-        self.computer_keyboard.hardware_retry_blocked = false;
+        self.recording.computer_keyboard.suspended = true;
+        self.recording.computer_keyboard.hardware_retry_blocked = false;
     }
 
     pub(super) fn toggle_computer_keyboard(
@@ -82,15 +84,15 @@ impl super::EditorView {
             return;
         }
         if self.controller_wants_live_notes() {
-            if let Some(input) = &self.computer_keyboard.input {
+            if let Some(input) = &self.recording.computer_keyboard.input {
                 input.clear_keys_on_control();
             }
             self.release_physical_keys();
         } else {
             self.cancel_computer_keyboard();
         }
-        self.computer_keyboard.toggle();
-        self.computer_keyboard.suspended = false;
+        self.recording.computer_keyboard.toggle();
+        self.recording.computer_keyboard.suspended = false;
         if !self.midi_editor.step.enabled || !self.midi_editor.focus.is_focused(window) {
             self.focus.focus(window);
         }
@@ -110,24 +112,29 @@ impl super::EditorView {
     // A model revision is not an input identity; target track, generation and cancellation are.
     fn reusable_worker_keyboard_input(&self, worker_owned: bool) -> bool {
         worker_owned
-            && self.computer_keyboard.input.as_ref().is_some_and(|input| {
-                !input.is_cancelled()
-                    && !input.is_note_audition()
-                    && (!input.is_output_bound()
-                        || self.audio.as_ref().is_some_and(|audio| {
-                            audio.control.computer_keyboard_input_matches_output(input)
-                        }))
-            })
+            && self
+                .recording
+                .computer_keyboard
+                .input
+                .as_ref()
+                .is_some_and(|input| {
+                    !input.is_cancelled()
+                        && !input.is_note_audition()
+                        && (!input.is_output_bound()
+                            || self.audio.as_ref().is_some_and(|audio| {
+                                audio.control.computer_keyboard_input_matches_output(input)
+                            }))
+                })
             && self.state.as_ref().is_some_and(|state| {
-                self.computer_keyboard
-                    .target
-                    .is_some_and(|(generation, revision, track)| {
+                self.recording.computer_keyboard.target.is_some_and(
+                    |(generation, revision, track)| {
                         let live_target = self.live_midi_target_track(&state.project);
                         let track_matches = live_target == Some(track)
                             || (self.midi_editor.audition.enabled
                                 && self.audio_detail.clip_view_open
                                 && self.detail_midi_clip_owner_track() == Some(track)
                                 && self
+                                    .recording
                                     .computer_keyboard
                                     .input
                                     .as_ref()
@@ -138,7 +145,8 @@ impl super::EditorView {
                             && state.project.track(track).is_some_and(|track| {
                                 track.instrument().is_some_and(|device| !device.bypassed())
                             })
-                    })
+                    },
+                )
             })
     }
 
@@ -159,16 +167,18 @@ impl super::EditorView {
             self.live_midi_target_track(&state.project)
                 .map(|track| (self.project_generation, state.revision, track))
         });
-        if target != self.computer_keyboard.target {
-            self.computer_keyboard.hardware_retry_blocked = false;
+        if target != self.recording.computer_keyboard.target {
+            self.recording.computer_keyboard.hardware_retry_blocked = false;
         }
-        let want_computer = self.computer_keyboard.enabled && !self.computer_keyboard.suspended;
-        let want_controller =
-            self.controller_wants_live_notes() && !self.computer_keyboard.hardware_retry_blocked;
+        let want_computer =
+            self.recording.computer_keyboard.enabled && !self.recording.computer_keyboard.suspended;
+        let want_controller = self.controller_wants_live_notes()
+            && !self.recording.computer_keyboard.hardware_retry_blocked;
         if !want_computer && !want_controller {
             return false;
         }
         if self
+            .recording
             .computer_keyboard
             .input
             .as_ref()
@@ -178,12 +188,13 @@ impl super::EditorView {
             // callback rejection before releasing that root; cancellation alone is silent.
             self.error = Some("computer keyboard note refused · unsupported pitch or voice capacity · release keys and toggle keyboard to retry".into());
             self.cancel_computer_keyboard();
-            self.computer_keyboard.suspended = true;
-            self.computer_keyboard.hardware_retry_blocked = true;
+            self.recording.computer_keyboard.suspended = true;
+            self.recording.computer_keyboard.hardware_retry_blocked = true;
             return true;
         }
         if self.controller_wants_live_notes()
             && self
+                .recording
                 .computer_keyboard
                 .input
                 .as_ref()
@@ -194,12 +205,17 @@ impl super::EditorView {
         }
         let retain_input = self.reusable_worker_keyboard_input(worker_owned);
         if worker_owned
-            && self.computer_keyboard.input.as_ref().is_some_and(|input| {
-                input.is_output_bound()
-                    && !self.audio.as_ref().is_some_and(|audio| {
-                        audio.control.computer_keyboard_input_matches_output(input)
-                    })
-            })
+            && self
+                .recording
+                .computer_keyboard
+                .input
+                .as_ref()
+                .is_some_and(|input| {
+                    input.is_output_bound()
+                        && !self.audio.as_ref().is_some_and(|audio| {
+                            audio.control.computer_keyboard_input_matches_output(input)
+                        })
+                })
         {
             // Recovery installs a new endpoint clock. End the old physical root before
             // preparing against that output, even when the canonical track/revision is equal.
@@ -216,25 +232,27 @@ impl super::EditorView {
         {
             self.reprepare_controller_for_recording();
             self.cancel_computer_keyboard();
-            self.computer_keyboard.suspended = true;
+            self.recording.computer_keyboard.suspended = true;
             return true;
         }
         let cancelled = self
+            .recording
             .computer_keyboard
             .input
             .as_ref()
             .is_some_and(|input| input.is_cancelled());
         if cancelled {
             self.cancel_computer_keyboard();
-            self.computer_keyboard.suspended = true;
+            self.recording.computer_keyboard.suspended = true;
             return true;
         }
-        let changed = retain_input && target != self.computer_keyboard.target;
+        let changed = retain_input && target != self.recording.computer_keyboard.target;
         if changed {
-            self.computer_keyboard.target = target;
+            self.recording.computer_keyboard.target = target;
         }
-        if target == self.computer_keyboard.target && !cancelled {
+        if target == self.recording.computer_keyboard.target && !cancelled {
             if self
+                .recording
                 .computer_keyboard
                 .input
                 .as_ref()
@@ -250,14 +268,14 @@ impl super::EditorView {
             return changed;
         }
         if (self.midi_editor.recorder.blocks_edits() && !self.midi_editor.recorder.preparing())
-            || self.audio_recorder.blocks_edits()
-            || self.native_automation_recorder.has_deferred()
+            || self.recording.audio.blocks_edits()
+            || self.recording.native_automation.has_deferred()
         {
             return false;
         }
         let same_physical_target = self.midi_editor.step.enabled
             && target
-                .zip(self.computer_keyboard.target)
+                .zip(self.recording.computer_keyboard.target)
                 .is_some_and(|(new, old)| new.0 == old.0 && new.2 == old.2);
         if same_physical_target {
             self.retire_computer_keyboard_audio();
@@ -270,25 +288,25 @@ impl super::EditorView {
         let Some((generation, revision, track)) = target else {
             return false;
         };
-        self.computer_keyboard.target = target;
+        self.recording.computer_keyboard.target = target;
         if self
             .state
             .as_ref()
             .and_then(|state| state.project.track(track))
             .is_none_or(|track| track.instrument().is_none_or(|device| device.bypassed()))
         {
-            if self.computer_keyboard.enabled {
+            if self.recording.computer_keyboard.enabled {
                 self.error = Some(
                     "select a track with an enabled instrument for the computer keyboard".into(),
                 );
             }
             return true;
         }
-        let Some(request_id) = self.computer_keyboard.request_id.checked_add(1) else {
+        let Some(request_id) = self.recording.computer_keyboard.request_id.checked_add(1) else {
             self.error = Some("computer keyboard request identity exhausted".into());
             return true;
         };
-        self.computer_keyboard.request_id = request_id;
+        self.recording.computer_keyboard.request_id = request_id;
         let input = if worker_owned {
             match self
                 .audio
@@ -300,8 +318,8 @@ impl super::EditorView {
                 Err(error) => {
                     self.error = Some(error.to_string().into());
                     self.cancel_computer_keyboard();
-                    self.computer_keyboard.suspended = true;
-                    self.computer_keyboard.hardware_retry_blocked = true;
+                    self.recording.computer_keyboard.suspended = true;
+                    self.recording.computer_keyboard.hardware_retry_blocked = true;
                     return true;
                 }
             }
@@ -313,7 +331,7 @@ impl super::EditorView {
                 Ok(input) => input,
                 Err(error) => {
                     self.error = Some(error.to_string().into());
-                    self.computer_keyboard.hardware_retry_blocked = true;
+                    self.recording.computer_keyboard.hardware_retry_blocked = true;
                     return true;
                 }
             }
@@ -333,8 +351,8 @@ impl super::EditorView {
                 Ok(input) => input,
                 Err(reason) => {
                     self.error = Some(reason.to_string().into());
-                    self.computer_keyboard.suspended = true;
-                    self.computer_keyboard.hardware_retry_blocked = true;
+                    self.recording.computer_keyboard.suspended = true;
+                    self.recording.computer_keyboard.hardware_retry_blocked = true;
                     return true;
                 }
             }
@@ -342,8 +360,8 @@ impl super::EditorView {
             input
         };
         let input = std::sync::Arc::new(input);
-        self.computer_keyboard.prepared = false;
-        self.computer_keyboard.input = Some(std::sync::Arc::clone(&input));
+        self.recording.computer_keyboard.prepared = false;
+        self.recording.computer_keyboard.input = Some(std::sync::Arc::clone(&input));
         if !self.enqueue(hex_session::service::Request::PrepareComputerKeyboard {
             project_generation: generation,
             revision,
@@ -352,8 +370,8 @@ impl super::EditorView {
             input,
         }) {
             self.cancel_computer_keyboard();
-            self.computer_keyboard.suspended = true;
-            self.computer_keyboard.hardware_retry_blocked = true;
+            self.recording.computer_keyboard.suspended = true;
+            self.recording.computer_keyboard.hardware_retry_blocked = true;
         }
         true
     }
@@ -368,12 +386,12 @@ impl super::EditorView {
         !modifiers.modified()
             && !self.settings.theme.open
             && !self.settings.tuning.open
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && (self.focus.is_focused(window) || self.midi_editor.focus.is_focused(window))
             && (key == "m"
-                || (self.computer_keyboard.enabled
+                || (self.recording.computer_keyboard.enabled
                     && (NOTE_KEYS.contains(&key) || matches!(key, "z" | "x" | "c" | "v"))))
     }
 
@@ -392,7 +410,7 @@ impl super::EditorView {
                 self.toggle_computer_keyboard(window, cx);
             }
         } else {
-            if self.computer_keyboard.suspended && event.is_held {
+            if self.recording.computer_keyboard.suspended && event.is_held {
                 // Stop already revoked this prefix. Autorepeat cannot resume it, but must
                 // not destroy a retained root needed by a newer physical press. Focus/disable
                 // cancellation has already ended its input independently.
@@ -412,14 +430,15 @@ impl super::EditorView {
                 && !retain_input
             {
                 self.cancel_computer_keyboard();
-                self.computer_keyboard.suspended = true;
+                self.recording.computer_keyboard.suspended = true;
                 cx.stop_propagation();
                 return;
             }
-            if self.computer_keyboard.suspended
+            if self.recording.computer_keyboard.suspended
                 && !event.is_held
                 && retain_input
                 && let Some(input) = self
+                    .recording
                     .computer_keyboard
                     .input
                     .as_ref()
@@ -428,15 +447,19 @@ impl super::EditorView {
             {
                 self.error = Some(error.to_string().into());
                 self.cancel_computer_keyboard();
-                self.computer_keyboard.suspended = true;
+                self.recording.computer_keyboard.suspended = true;
                 cx.stop_propagation();
                 return;
             }
-            self.computer_keyboard.suspended = false;
+            self.recording.computer_keyboard.suspended = false;
             self.tick_computer_keyboard();
-            let before = self.computer_keyboard.held;
-            if self.computer_keyboard.key_down(key, event.is_held) {
-                for (prev, next) in before.iter().zip(self.computer_keyboard.held) {
+            let before = self.recording.computer_keyboard.held;
+            if self
+                .recording
+                .computer_keyboard
+                .key_down(key, event.is_held)
+            {
+                for (prev, next) in before.iter().zip(self.recording.computer_keyboard.held) {
                     if prev.is_none()
                         && let Some(held) = next
                     {
@@ -452,10 +475,10 @@ impl super::EditorView {
     }
 
     pub(super) fn computer_keyboard_up(&mut self, key: &str) -> bool {
-        let before = self.computer_keyboard.held;
-        let released = self.computer_keyboard.key_up(key);
+        let before = self.recording.computer_keyboard.held;
+        let released = self.recording.computer_keyboard.key_up(key);
         if released {
-            for (prev, next) in before.iter().zip(self.computer_keyboard.held) {
+            for (prev, next) in before.iter().zip(self.recording.computer_keyboard.held) {
                 if let Some(prev) = prev
                     && next.is_none()
                 {
@@ -468,8 +491,8 @@ impl super::EditorView {
     }
 
     pub(super) fn clear_physical_keys_preserving_audition(&mut self) {
-        if let Some(input) = self.computer_keyboard.input.as_ref() {
-            for (key, held) in self.computer_keyboard.held.iter().enumerate() {
+        if let Some(input) = self.recording.computer_keyboard.input.as_ref() {
+            for (key, held) in self.recording.computer_keyboard.held.iter().enumerate() {
                 if held.is_some() {
                     let _ = input.set_key(key, None);
                 }
@@ -479,20 +502,20 @@ impl super::EditorView {
     }
 
     pub(super) fn publish_computer_keyboard(&mut self) {
-        let Some(input) = &self.computer_keyboard.input else {
+        let Some(input) = &self.recording.computer_keyboard.input else {
             return;
         };
         if input.is_note_audition() {
             return;
         }
-        for (key, held) in self.computer_keyboard.held.iter().enumerate() {
+        for (key, held) in self.recording.computer_keyboard.held.iter().enumerate() {
             if let Err(error) = input.set_key(
                 key,
                 held.map(|held| {
                     (
                         held.pitch,
                         held.velocity,
-                        self.computer_keyboard.tokens[key],
+                        self.recording.computer_keyboard.tokens[key],
                     )
                 }),
             ) {
@@ -591,12 +614,12 @@ mod tests {
         editor.update(cx, |view, _| {
             view.project_generation = 7;
             view.selected_track = Some(track);
-            view.computer_keyboard.enabled = true;
-            view.computer_keyboard.target = Some((7, 1, track));
-            view.computer_keyboard.request_id = 51;
+            view.recording.computer_keyboard.enabled = true;
+            view.recording.computer_keyboard.target = Some((7, 1, track));
+            view.recording.computer_keyboard.request_id = 51;
             let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
-            view.computer_keyboard.input = Some(Arc::clone(&input));
-            assert!(view.computer_keyboard.key_down("a", false));
+            view.recording.computer_keyboard.input = Some(Arc::clone(&input));
+            assert!(view.recording.computer_keyboard.key_down("a", false));
             view.publish_computer_keyboard();
             let held = input.key_word(0).unwrap();
             assert_ne!(held, 0);
@@ -604,13 +627,13 @@ mod tests {
             assert!(view.tick_computer_keyboard_with_policy(true));
             assert!(!input.is_cancelled());
             assert!(Arc::ptr_eq(
-                view.computer_keyboard.input.as_ref().unwrap(),
+                view.recording.computer_keyboard.input.as_ref().unwrap(),
                 &input
             ));
             assert_eq!(input.key_word(0), Some(held));
-            assert_eq!(view.computer_keyboard.target, Some((7, 2, track)));
+            assert_eq!(view.recording.computer_keyboard.target, Some((7, 2, track)));
             assert_eq!(
-                view.computer_keyboard.request_id, 51,
+                view.recording.computer_keyboard.request_id, 51,
                 "the worker already rebound this input"
             );
             view.audio_pub.stopped_playback_restore =
@@ -629,20 +652,32 @@ mod tests {
             );
             view.stop();
             assert!(input.is_cancelled(), "explicit Stop remains terminal");
-            assert!(view.computer_keyboard.held().iter().all(Option::is_none));
+            assert!(
+                view.recording
+                    .computer_keyboard
+                    .held()
+                    .iter()
+                    .all(Option::is_none)
+            );
 
             let terminal =
                 Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
-            view.computer_keyboard.input = Some(Arc::clone(&terminal));
-            view.computer_keyboard.target = Some((7, 2, track));
-            view.computer_keyboard.suspended = false;
-            assert!(view.computer_keyboard.key_down("a", false));
+            view.recording.computer_keyboard.input = Some(Arc::clone(&terminal));
+            view.recording.computer_keyboard.target = Some((7, 2, track));
+            view.recording.computer_keyboard.suspended = false;
+            assert!(view.recording.computer_keyboard.key_down("a", false));
             view.publish_computer_keyboard();
             terminal.cancel();
             assert!(view.tick_computer_keyboard_with_policy(true));
-            assert!(view.computer_keyboard.input.is_none());
-            assert!(view.computer_keyboard.suspended);
-            assert!(view.computer_keyboard.held().iter().all(Option::is_none));
+            assert!(view.recording.computer_keyboard.input.is_none());
+            assert!(view.recording.computer_keyboard.suspended);
+            assert!(
+                view.recording
+                    .computer_keyboard
+                    .held()
+                    .iter()
+                    .all(Option::is_none)
+            );
 
             // Legacy publication, another project generation, and invalid instruments must not
             // inherit the physical activation, even when TrackId values happen to be equal.
@@ -654,15 +689,21 @@ mod tests {
             ] {
                 view.project_generation = generation;
                 view.state = Some(state(project, 3));
-                view.computer_keyboard.suspended = false;
-                view.computer_keyboard.target = Some((7, 2, track));
+                view.recording.computer_keyboard.suspended = false;
+                view.recording.computer_keyboard.target = Some((7, 2, track));
                 let old = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
-                view.computer_keyboard.input = Some(Arc::clone(&old));
-                assert!(view.computer_keyboard.key_down("a", false));
+                view.recording.computer_keyboard.input = Some(Arc::clone(&old));
+                assert!(view.recording.computer_keyboard.key_down("a", false));
                 view.publish_computer_keyboard();
                 assert!(view.tick_computer_keyboard_with_policy(worker_owned));
                 assert!(old.is_cancelled());
-                assert!(view.computer_keyboard.held().iter().all(Option::is_none));
+                assert!(
+                    view.recording
+                        .computer_keyboard
+                        .held()
+                        .iter()
+                        .all(Option::is_none)
+                );
                 view.cancel_computer_keyboard();
             }
         });
@@ -745,11 +786,11 @@ mod tests {
             view.project_generation = 7;
             view.selected_track = Some(track);
             let revision = view.state.as_ref().unwrap().revision;
-            view.computer_keyboard.enabled = true;
-            view.computer_keyboard.target = Some((7, revision, track));
-            view.computer_keyboard.request_id = 51;
-            view.computer_keyboard.input = Some(Arc::clone(&input));
-            assert!(view.computer_keyboard.key_down("a", false));
+            view.recording.computer_keyboard.enabled = true;
+            view.recording.computer_keyboard.target = Some((7, revision, track));
+            view.recording.computer_keyboard.request_id = 51;
+            view.recording.computer_keyboard.input = Some(Arc::clone(&input));
+            assert!(view.recording.computer_keyboard.key_down("a", false));
             view.publish_computer_keyboard();
             assert_ne!(input.key_word(0), Some(0));
             // Same document/target survive recovery while the actual native output closes.
@@ -762,7 +803,7 @@ mod tests {
         assert!(new_client.worker_owns_graph_publication());
         assert!(!new_client.computer_keyboard_input_matches_output(&input));
         editor.update(cx, |view, _| {
-            let target = view.computer_keyboard.target;
+            let target = view.recording.computer_keyboard.target;
             view.audio = Some(crate::editor_backend::EditorAudio {
                 control: new_client,
                 sample_rate: 48_000,
@@ -772,7 +813,7 @@ mod tests {
             });
             assert!(view.tick_computer_keyboard());
             assert!(input.is_cancelled());
-            let next = view.computer_keyboard.input.as_ref().unwrap();
+            let next = view.recording.computer_keyboard.input.as_ref().unwrap();
             assert!(!Arc::ptr_eq(next, &input));
             assert!(
                 view.audio
@@ -783,14 +824,20 @@ mod tests {
             );
             assert_eq!(next.key_word(0), Some(0));
             assert_eq!(
-                view.computer_keyboard.target, target,
+                view.recording.computer_keyboard.target, target,
                 "canonical target/revision did not change"
             );
             assert_eq!(
-                view.computer_keyboard.request_id, 52,
+                view.recording.computer_keyboard.request_id, 52,
                 "new output needs fresh ordinary preparation"
             );
-            assert!(view.computer_keyboard.held().iter().all(Option::is_none));
+            assert!(
+                view.recording
+                    .computer_keyboard
+                    .held()
+                    .iter()
+                    .all(Option::is_none)
+            );
             view.cancel_computer_keyboard();
             view.audio = None;
         });

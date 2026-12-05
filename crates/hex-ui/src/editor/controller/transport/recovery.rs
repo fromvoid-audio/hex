@@ -63,7 +63,7 @@ impl EditorView {
         if self.audio_pub.stopped_playback_restore.is_some()
             || self.audio_pub.recovery.generation().is_some()
             || self.pending_loop_region().is_some()
-            || self.track_gain_controls.has_committed_recovery()
+            || self.tracks.gain_controls.has_committed_recovery()
             || self.stopped_plugin_parameter_terminal_pending()
             || self.paused_republish_blocks_play()
             || self.section_install_pending()
@@ -267,7 +267,8 @@ impl EditorView {
                 let actual_playing = self
                     .audio_status()
                     .is_some_and(|status| status.playing.load(Acquire));
-                current(project, output) && !self.play_intent.desired_playing(actual_playing)
+                current(project, output)
+                    && !self.audio_pub.play_intent.desired_playing(actual_playing)
             }
             _ => false,
         }
@@ -395,8 +396,8 @@ impl EditorView {
                     || self.device_panel.gesture.snapshot().is_some()
                     || self.settings.tuning.client.snapshot().is_some()
                     || self.midi_editor.recorder.blocks_edits()
-                    || self.gain_recorder.blocks_edits()
-                    || self.computer_keyboard.input.is_some()
+                    || self.recording.gain.blocks_edits()
+                    || self.recording.computer_keyboard.input.is_some()
                     || !self.audio_pub.pending_audio_commands.is_empty()
                     || self.session_grid.pending_session_ticket.is_some()
                     || self.audio_pub.pending_seek_ticket.is_some()
@@ -559,8 +560,8 @@ impl EditorView {
                     || self.device_panel.gesture.snapshot().is_some()
                     || self.settings.tuning.client.snapshot().is_some()
                     || self.midi_editor.recorder.blocks_edits()
-                    || self.gain_recorder.blocks_edits()
-                    || self.computer_keyboard.input.is_some()
+                    || self.recording.gain.blocks_edits()
+                    || self.recording.computer_keyboard.input.is_some()
                     || !self.audio_pub.pending_audio_commands.is_empty()
                     || self.session_grid.pending_session_ticket.is_some()
                     || self.audio_pub.pending_seek_ticket.is_some()
@@ -596,7 +597,7 @@ impl EditorView {
                 }
                 // A requested pause has not reached the callback yet; republish
                 // once it reports paused.
-                if playing && !self.play_intent.desired_playing(true) {
+                if playing && !self.audio_pub.play_intent.desired_playing(true) {
                     return false;
                 }
                 // A fresh runtime cuts mutable voices. Until their live-input

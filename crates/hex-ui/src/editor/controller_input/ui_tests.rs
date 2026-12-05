@@ -9,8 +9,8 @@ fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explici
     let (mut visual, editor, _environment, _) = fixture(cx);
     visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
-        assert!(!view.controller_input.preferences.loading);
-        view.controller_input.preferences.value = hex_preferences::MidiInputPreferences {
+        assert!(!view.recording.controller_input.preferences.loading);
+        view.recording.controller_input.preferences.value = hex_preferences::MidiInputPreferences {
             port: Some(hex_preferences::MidiInputPort {
                 id: 42,
                 name: "Original Name".into(),
@@ -18,7 +18,7 @@ fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explici
             channel: 3,
             ..Default::default()
         };
-        view.controller_input.channel = 3;
+        view.recording.controller_input.channel = 3;
         view.install_controller_selectors(
             vec![
                 hex_midi::Port {
@@ -32,7 +32,15 @@ fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explici
             ],
             cx,
         );
-        assert_eq!(view.controller_input.selected_port.as_ref().unwrap().id, 42);
+        assert_eq!(
+            view.recording
+                .controller_input
+                .selected_port
+                .as_ref()
+                .unwrap()
+                .id,
+            42
+        );
         view.install_controller_selectors(
             vec![hex_midi::Port {
                 id: 7,
@@ -40,9 +48,10 @@ fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explici
             }],
             cx,
         );
-        assert!(view.controller_input.selected_port.is_none());
+        assert!(view.recording.controller_input.selected_port.is_none());
         assert_eq!(
-            view.controller_input
+            view.recording
+                .controller_input
                 .preferences
                 .value
                 .port
@@ -67,10 +76,15 @@ fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explici
     editor.update(&mut visual, |view, cx| view.select_controller_port(1, cx));
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(!view.controller_input.preferences.saving);
-        assert!(view.controller_input.preferences.error.is_none());
+        assert!(!view.recording.controller_input.preferences.saving);
+        assert!(view.recording.controller_input.preferences.error.is_none());
         let persisted = hex_preferences::load_midi_input_preferences(
-            view.controller_input.preferences.path.as_ref().unwrap(),
+            view.recording
+                .controller_input
+                .preferences
+                .path
+                .as_ref()
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(persisted.channel, 3);
@@ -102,7 +116,8 @@ fn controller_input_menu_preserves_viewport_and_dismisses_without_editor_actions
             cx,
         );
         // Display the longest endpoint without activating any hardware.
-        view.controller_input
+        view.recording
+            .controller_input
             .port_selector
             .as_ref()
             .unwrap()
@@ -185,10 +200,10 @@ fn controller_input_menu_preserves_viewport_and_dismisses_without_editor_actions
     visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert_eq!(view.controller_input.channel, 15);
+        assert_eq!(view.recording.controller_input.channel, 15);
         assert!(view.controller_input_is_open());
         assert!(
-            view.controller_input.handle.is_none(),
+            view.recording.controller_input.handle.is_none(),
             "menu/choices do not discover hardware"
         );
     });
@@ -207,7 +222,8 @@ fn controller_input_menu_preserves_viewport_and_dismisses_without_editor_actions
     editor.read_with(cx, |view, cx| {
         assert!(view.controller_input_is_open());
         assert_eq!(
-            view.controller_input
+            view.recording
+                .controller_input
                 .port_selector
                 .as_ref()
                 .unwrap()
@@ -215,8 +231,8 @@ fn controller_input_menu_preserves_viewport_and_dismisses_without_editor_actions
                 .selected(),
             0
         );
-        assert!(view.controller_input.selected_port.is_none());
-        assert!(view.controller_input.handle.is_none());
+        assert!(view.recording.controller_input.selected_port.is_none());
+        assert!(view.recording.controller_input.handle.is_none());
     });
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -293,16 +309,16 @@ fn controller_input_streaming_guard_cancels_without_discovery_or_retry(
         .unwrap();
     editor.update(cx, |view, cx| {
         view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::VerifiedStreaming;
-        view.controller_input.input = Some(Arc::clone(&input));
-        view.controller_input.selected_port = Some(hex_midi::Port {
+        view.recording.controller_input.input = Some(Arc::clone(&input));
+        view.recording.controller_input.selected_port = Some(hex_midi::Port {
             id: 1,
             name: "synthetic".into(),
         });
-        view.controller_input.target = Some((0, track, instrument));
+        view.recording.controller_input.target = Some((0, track, instrument));
         let requests = view.worker_requests_pending;
         view.refresh_controller_inputs(cx);
         assert!(
-            view.controller_input.handle.is_none(),
+            view.recording.controller_input.handle.is_none(),
             "streaming refusal must precede discovery/native worker lookup"
         );
         assert_eq!(
@@ -311,12 +327,12 @@ fn controller_input_streaming_guard_cancels_without_discovery_or_retry(
         );
         assert!(view.tick_controller_input(cx));
         assert!(input.is_cancelled());
-        assert!(view.controller_input.selected_port.is_none());
+        assert!(view.recording.controller_input.selected_port.is_none());
         assert_eq!(view.worker_requests_pending, requests);
-        let activation = view.controller_input.activation;
+        let activation = view.recording.controller_input.activation;
         assert!(!view.tick_controller_input(cx));
         assert_eq!(
-            view.controller_input.activation, activation,
+            view.recording.controller_input.activation, activation,
             "refusal must not run a repeated activation/cancellation loop"
         );
     });
@@ -349,23 +365,39 @@ fn midi_recording_reprepare_preserves_configured_hardware_when_replacing_cancell
                 .unwrap()
                 .current_activation_on_control()
                 .unwrap();
-            view.computer_keyboard.enabled = computer_enabled;
-            view.computer_keyboard.input = Some(Arc::clone(&old));
-            view.controller_input.selected_port = Some(hex_midi::Port {
+            view.recording.computer_keyboard.enabled = computer_enabled;
+            view.recording.computer_keyboard.input = Some(Arc::clone(&old));
+            view.recording.controller_input.selected_port = Some(hex_midi::Port {
                 id: 42,
                 name: "configured".into(),
             });
-            view.controller_input.note_input = Some((Arc::clone(&old), token));
-            view.controller_input.connected = true;
+            view.recording.controller_input.note_input = Some((Arc::clone(&old), token));
+            view.recording.controller_input.connected = true;
             view.reprepare_controller_for_recording();
             view.cancel_computer_keyboard();
             assert!(old.is_cancelled());
-            assert!(view.controller_input.note_input.is_none());
-            assert!(!view.controller_input.connected);
-            assert_eq!(view.controller_input.selected_port.as_ref().unwrap().id, 42);
+            assert!(view.recording.controller_input.note_input.is_none());
+            assert!(!view.recording.controller_input.connected);
+            assert_eq!(
+                view.recording
+                    .controller_input
+                    .selected_port
+                    .as_ref()
+                    .unwrap()
+                    .id,
+                42
+            );
             view.tick_controller_input(cx);
-            assert_eq!(view.controller_input.selected_port.as_ref().unwrap().id, 42);
-            view.controller_input.cancel();
+            assert_eq!(
+                view.recording
+                    .controller_input
+                    .selected_port
+                    .as_ref()
+                    .unwrap()
+                    .id,
+                42
+            );
+            view.recording.controller_input.cancel();
         });
         pump(&editor, &mut visual);
     }
@@ -395,7 +427,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
 
     editor.update(&mut visual, |view, cx| {
         assert!(!view.controller_target_supports_mpe_pitch());
-        view.controller_input.handle = Some(handle.clone());
+        view.recording.controller_input.handle = Some(handle.clone());
         view.install_controller_selectors(
             vec![
                 hex_midi::Port {
@@ -456,14 +488,14 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
                 .with_live_notes()
                 .unwrap(),
         );
-        view.computer_keyboard.input = Some(Arc::clone(&live_root));
-        view.computer_keyboard.prepared = true;
-        view.computer_keyboard.target = view
+        view.recording.computer_keyboard.input = Some(Arc::clone(&live_root));
+        view.recording.computer_keyboard.prepared = true;
+        view.recording.computer_keyboard.target = view
             .controller_target()
             .map(|(generation, track, _)| (generation, 0, track));
         view.select_controller_port(1, cx);
         view.controller_expression_prepared();
-        assert!(!view.controller_input.connecting);
+        assert!(!view.recording.controller_input.connecting);
         assert!(
             view.error
                 .as_deref()
@@ -553,7 +585,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             view.error
         );
         assert_eq!(
-            view.controller_input.mpe_zone,
+            view.recording.controller_input.mpe_zone,
             Some(hex_preferences::MidiInputMpeZone {
                 kind: hex_preferences::MidiInputMpeZoneKind::Lower,
                 member_channels: 7,
@@ -562,7 +594,12 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             })
         );
         let persisted = hex_preferences::load_midi_input_preferences(
-            view.controller_input.preferences.path.as_ref().unwrap(),
+            view.recording
+                .controller_input
+                .preferences
+                .path
+                .as_ref()
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -585,16 +622,16 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
                 .with_live_notes()
                 .unwrap(),
         );
-        view.computer_keyboard.input = Some(Arc::clone(&live_root));
-        view.computer_keyboard.prepared = true;
-        view.computer_keyboard.target = view
+        view.recording.computer_keyboard.input = Some(Arc::clone(&live_root));
+        view.recording.computer_keyboard.prepared = true;
+        view.recording.computer_keyboard.target = view
             .controller_target()
             .map(|(generation, track, _)| (generation, 0, track));
         view.select_controller_port(1, cx);
         view.controller_expression_prepared();
-        assert!(view.controller_input.connecting);
-        let held = Arc::clone(view.controller_input.held_notes.as_ref().unwrap());
-        (held, view.controller_input.activation)
+        assert!(view.recording.controller_input.connecting);
+        let held = Arc::clone(view.recording.controller_input.held_notes.as_ref().unwrap());
+        (held, view.recording.controller_input.activation)
     });
     let deadline = crate::test_wait::hang_deadline();
     let worker_reply = loop {
@@ -624,25 +661,31 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     // Detach the hardware worker handle so stale-activation, zone-switch, and device-switch
     // retirement transitions run deterministically without racing CoreMIDI lookup.
     editor.update(&mut visual, |view, cx| {
-        view.controller_input.handle = None;
+        view.recording.controller_input.handle = None;
         view.select_controller_port(1, cx);
     });
     visual.run_until_parked();
     let (first_held, first_input, first_token, first_activation) =
         editor.update(&mut visual, |view, _| {
-            let live_root = Arc::clone(view.computer_keyboard.input.as_ref().unwrap());
+            let live_root = Arc::clone(view.recording.computer_keyboard.input.as_ref().unwrap());
             let token = live_root.begin_live_notes_activation_on_control().unwrap();
             let held = Arc::new(hex_midi::HeldNoteInput::default());
-            view.controller_input.held_notes = Some(Arc::clone(&held));
-            view.controller_input.note_input = Some((Arc::clone(&live_root), token));
-            view.controller_input.connected = true;
-            (held, live_root, token, view.controller_input.activation)
+            view.recording.controller_input.held_notes = Some(Arc::clone(&held));
+            view.recording.controller_input.note_input = Some((Arc::clone(&live_root), token));
+            view.recording.controller_input.connected = true;
+            (
+                held,
+                live_root,
+                token,
+                view.recording.controller_input.activation,
+            )
         });
 
     // Stale activation reply from an older generation cannot cancel or mark the active connection.
     editor.update(&mut visual, |view, _| {
         assert_eq!(
-            view.controller_input
+            view.recording
+                .controller_input
                 .connection_event(first_activation.saturating_sub(1), Err("stale".into())),
             None
         );
@@ -678,7 +721,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     );
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.controller_input.mpe_zone,
+            view.recording.controller_input.mpe_zone,
             Some(hex_preferences::MidiInputMpeZone {
                 kind: hex_preferences::MidiInputMpeZoneKind::Lower,
                 member_channels: 7,
@@ -687,7 +730,12 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             })
         );
         let persisted = hex_preferences::load_midi_input_preferences(
-            view.controller_input.preferences.path.as_ref().unwrap(),
+            view.recording
+                .controller_input
+                .preferences
+                .path
+                .as_ref()
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -715,7 +763,7 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     );
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.controller_input.mpe_zone,
+            view.recording.controller_input.mpe_zone,
             Some(hex_preferences::MidiInputMpeZone {
                 kind: hex_preferences::MidiInputMpeZoneKind::Upper,
                 member_channels: 7,
@@ -724,7 +772,10 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
             })
         );
         assert_eq!(
-            view.controller_input.mpe_zone_summary().as_deref(),
+            view.recording
+                .controller_input
+                .mpe_zone_summary()
+                .as_deref(),
             Some("upper zone · master ch 16 · members ch 9–15")
         );
     });
@@ -732,8 +783,8 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     // Device switch (port 101 -> port 202) retires held notes from port 101 and updates preferences.
     let second_held = editor.update(&mut visual, |view, cx| {
         let held = Arc::new(hex_midi::HeldNoteInput::default());
-        view.controller_input.held_notes = Some(Arc::clone(&held));
-        view.controller_input.connected = true;
+        view.recording.controller_input.held_notes = Some(Arc::clone(&held));
+        view.recording.controller_input.connected = true;
         view.select_controller_port(2, cx);
         held
     });
@@ -744,32 +795,38 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
         let target = view.controller_target().unwrap();
-        view.controller_input.handle = Some(handle.clone());
-        view.controller_input.target = Some(target);
-        view.controller_input.input = Some(Arc::new(LiveExpressionInput::new(
+        view.recording.controller_input.handle = Some(handle.clone());
+        view.recording.controller_input.target = Some(target);
+        view.recording.controller_input.input = Some(Arc::new(LiveExpressionInput::new(
             target.0, target.1, target.2,
         )));
-        view.controller_input.held_notes = Some(Arc::new(hex_midi::HeldNoteInput::default()));
-        view.controller_input.mpe_zone = Some(hex_preferences::MidiInputMpeZone {
+        view.recording.controller_input.held_notes =
+            Some(Arc::new(hex_midi::HeldNoteInput::default()));
+        view.recording.controller_input.mpe_zone = Some(hex_preferences::MidiInputMpeZone {
             kind: hex_preferences::MidiInputMpeZoneKind::Lower,
             member_channels: 0,
             member_pitch_bend_semitones: 48,
             master_pitch_bend_semitones: 2,
         });
-        assert!(view.controller_input.mpe_config().is_err());
+        assert!(view.recording.controller_input.mpe_config().is_err());
         view.controller_expression_prepared();
-        assert!(!view.controller_input.connecting);
+        assert!(!view.recording.controller_input.connecting);
         assert!(view.error.is_some());
         // Turning MPE back off restores ordinary single-channel behavior cleanly.
-        view.controller_input.handle = None;
+        view.recording.controller_input.handle = None;
         view.select_controller_mpe_zone(0, cx);
     });
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.controller_input.mpe_zone, None);
-        assert_eq!(view.controller_input.mpe_config(), Ok(None));
+        assert_eq!(view.recording.controller_input.mpe_zone, None);
+        assert_eq!(view.recording.controller_input.mpe_config(), Ok(None));
         let persisted = hex_preferences::load_midi_input_preferences(
-            view.controller_input.preferences.path.as_ref().unwrap(),
+            view.recording
+                .controller_input
+                .preferences
+                .path
+                .as_ref()
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(persisted.mpe_zone, None);
@@ -802,7 +859,7 @@ fn global_midi_activity_indicator_renders_lights_decays_and_opens_menu(
 
     let t0 = std::time::Instant::now();
     editor.update(&mut visual, |view, cx| {
-        assert!(view.controller_input.activity.observe(1, t0));
+        assert!(view.recording.controller_input.activity.observe(1, t0));
         cx.notify();
     });
     visual.run_until_parked();
@@ -811,7 +868,8 @@ fn global_midi_activity_indicator_renders_lights_decays_and_opens_menu(
 
     editor.update(&mut visual, |view, cx| {
         assert!(
-            view.controller_input
+            view.recording
+                .controller_input
                 .activity
                 .observe(1, t0 + activity::MIDI_ACTIVITY_HOLD)
         );
@@ -843,7 +901,7 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
 
     // Select a hardware MIDI port and insert an empty Sampler (analytic-only until sample load).
     editor.update(&mut visual, |view, cx| {
-        view.controller_input.handle = None;
+        view.recording.controller_input.handle = None;
         view.install_controller_selectors(
             vec![hex_midi::Port {
                 id: 77,
@@ -883,30 +941,38 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
             view.error
         );
         assert_eq!(
-            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            view.recording
+                .controller_input
+                .selected_port
+                .as_ref()
+                .map(|p| p.id),
             Some(77),
             "empty sampler must not clear selected MIDI port"
         );
-        assert!(view.controller_input.note_only);
-        assert!(view.computer_keyboard.prepared);
+        assert!(view.recording.controller_input.note_only);
+        assert!(view.recording.computer_keyboard.prepared);
     });
 
     // Pressing Stop cuts held notes without permanently suspending hardware MIDI note preparation.
     editor.update(&mut visual, |view, _| {
         view.stop_computer_keyboard();
-        assert!(view.computer_keyboard.suspended);
-        assert!(!view.computer_keyboard.prepared);
+        assert!(view.recording.computer_keyboard.suspended);
+        assert!(!view.recording.computer_keyboard.prepared);
         view.tick_computer_keyboard();
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
         assert!(
-            view.computer_keyboard.prepared,
+            view.recording.computer_keyboard.prepared,
             "hardware MIDI live notes must re-prepare cleanly after Stop"
         );
         assert_eq!(
-            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            view.recording
+                .controller_input
+                .selected_port
+                .as_ref()
+                .map(|p| p.id),
             Some(77)
         );
     });
@@ -946,10 +1012,14 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
-        assert!(view.controller_input.expression_prepared);
-        assert!(!view.controller_input.note_only);
+        assert!(view.recording.controller_input.expression_prepared);
+        assert!(!view.recording.controller_input.note_only);
         assert_eq!(
-            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            view.recording
+                .controller_input
+                .selected_port
+                .as_ref()
+                .map(|p| p.id),
             Some(77)
         );
     });
@@ -969,11 +1039,15 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
         assert_eq!(
-            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            view.recording
+                .controller_input
+                .selected_port
+                .as_ref()
+                .map(|p| p.id),
             Some(77),
             "removing an instrument must preserve selected MIDI port"
         );
-        assert!(view.controller_input.target.is_none());
+        assert!(view.recording.controller_input.target.is_none());
     });
 }
 
@@ -1002,12 +1076,12 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
 
     // Select "all ports" and establish an active hardware MIDI note_input + held QWERTY key.
     let (live_root, token, held) = editor.update(&mut visual, |view, cx| {
-        view.controller_input.ports = vec![hex_midi::Port {
+        view.recording.controller_input.ports = vec![hex_midi::Port {
             id: 55,
             name: "keystep".into(),
         }];
-        view.controller_input.all_ports = true;
-        view.computer_keyboard.enabled = true;
+        view.recording.controller_input.all_ports = true;
+        view.recording.computer_keyboard.enabled = true;
         let root = Arc::new(
             hex_engine::computer_keyboard::ComputerKeyboardInput::default()
                 .with_live_notes()
@@ -1017,32 +1091,38 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         let held = Arc::new(hex_midi::HeldNoteInput::default());
         let track = view.selected_track.unwrap();
         let revision = view.state.as_ref().unwrap().revision;
-        view.computer_keyboard.target = Some((view.project_generation, revision, track));
-        view.computer_keyboard.input = Some(Arc::clone(&root));
-        view.computer_keyboard.prepared = true;
-        assert!(view.computer_keyboard.key_down("a", false));
+        view.recording.computer_keyboard.target = Some((view.project_generation, revision, track));
+        view.recording.computer_keyboard.input = Some(Arc::clone(&root));
+        view.recording.computer_keyboard.prepared = true;
+        assert!(view.recording.computer_keyboard.key_down("a", false));
         view.publish_computer_keyboard();
         assert_ne!(root.key_word(0), Some(0));
-        view.controller_input.target = view.controller_target();
-        view.controller_input.note_input = Some((Arc::clone(&root), token));
-        view.controller_input.held_notes = Some(Arc::clone(&held));
-        view.controller_input.connected = true;
-        view.controller_input.expression_prepared = true;
+        view.recording.controller_input.target = view.controller_target();
+        view.recording.controller_input.note_input = Some((Arc::clone(&root), token));
+        view.recording.controller_input.held_notes = Some(Arc::clone(&held));
+        view.recording.controller_input.connected = true;
+        view.recording.controller_input.expression_prepared = true;
 
         // 1. Window deactivation (e.g. focusing a VST3 editor window or another app)
         // must release & suspend QWERTY keys while keeping hardware MIDI live & connected.
         view.release_computer_keyboard_on_deactivate();
-        assert!(view.computer_keyboard.suspended);
-        assert!(view.computer_keyboard.held().iter().all(Option::is_none));
+        assert!(view.recording.computer_keyboard.suspended);
+        assert!(
+            view.recording
+                .computer_keyboard
+                .held()
+                .iter()
+                .all(Option::is_none)
+        );
         assert_eq!(root.key_word(0), Some(0));
         assert!(!root.is_cancelled());
-        assert!(view.controller_input.all_ports);
-        assert!(view.controller_input.connected);
+        assert!(view.recording.controller_input.all_ports);
+        assert!(view.recording.controller_input.connected);
         assert!(view.error.is_none());
 
         view.tick_controller_input(cx);
-        assert!(view.controller_input.all_ports);
-        assert!(view.controller_input.connected);
+        assert!(view.recording.controller_input.all_ports);
+        assert!(view.recording.controller_input.connected);
         assert!(view.error.is_none());
         (root, token, held)
     });
@@ -1054,11 +1134,11 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         view.tick_controller_input(cx);
         assert!(view.error.is_none(), "{:?}", view.error);
         assert!(
-            view.controller_input.all_ports,
+            view.recording.controller_input.all_ports,
             "audio root retirement must not reset all_ports to off"
         );
-        assert!(!view.controller_input.connected);
-        assert!(view.controller_input.note_input.is_none());
+        assert!(!view.recording.controller_input.connected);
+        assert!(view.recording.controller_input.note_input.is_none());
     });
 
     // 3. Genuine activation cancellation (as triggered by a CoreMIDI sink fault) still
@@ -1075,13 +1155,13 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
             .unwrap()
             .cancel_activation(token2)
             .unwrap();
-        view.controller_input.target = view.controller_target();
-        view.controller_input.note_input = Some((root2, token2));
-        view.controller_input.held_notes = Some(Arc::clone(&held));
-        view.controller_input.connected = true;
+        view.recording.controller_input.target = view.controller_target();
+        view.recording.controller_input.note_input = Some((root2, token2));
+        view.recording.controller_input.held_notes = Some(Arc::clone(&held));
+        view.recording.controller_input.connected = true;
         view.tick_controller_input(cx);
         assert!(view.error.is_some());
-        assert!(!view.controller_input.all_ports);
+        assert!(!view.recording.controller_input.all_ports);
         let _ = token;
     });
 }

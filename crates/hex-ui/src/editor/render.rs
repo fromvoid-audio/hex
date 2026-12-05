@@ -24,7 +24,7 @@ impl Render for EditorView {
             self.render_count = self.render_count.saturating_add(1);
         }
         self.refresh_sibling_overlay_flag();
-        self.playback_subviews.begin_editor_render();
+        self.audio_pub.playback_subviews.begin_editor_render();
         let frame_timing_start = super::frame_timing::enabled().then(std::time::Instant::now);
         self.wake_poll_if_busy();
         self.reconcile_update_ready(window, cx);
@@ -69,17 +69,17 @@ impl Render for EditorView {
         self.reconcile_clip_gain();
         self.reconcile_gain_audition();
         if self.audio_detail.clip_view_open
-            && self.gain_lane.track.is_some()
-            && !self.automation_view.enabled
+            && self.tracks.gain_lane.track.is_some()
+            && !self.tracks.automation_view.enabled
         {
             self.cancel_gain_draft(cx);
-            self.gain_lane.track = None;
+            self.tracks.gain_lane.track = None;
         }
-        if !self.automation_view.enabled
+        if !self.tracks.automation_view.enabled
             && let Some(state) = self.state.as_ref()
             && let Some(track) = self.selected_track
         {
-            self.gain_lane.change_owner(track, &state.project);
+            self.tracks.gain_lane.change_owner(track, &state.project);
         }
         self.timeline_caches.clip_content_cache.reconcile(
             self.project_generation,
@@ -93,7 +93,8 @@ impl Render for EditorView {
         );
         self.timeline_caches.drag_layout_generation =
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
-        self.surfaces.detail_plan = self.reconcile_clip_detail_layout(window, cx);
+        let detail_plan = self.reconcile_clip_detail_layout(window, cx);
+        self.surfaces.sync_detail_plan(detail_plan, cx);
         self.reconcile_device_action_menu(window, cx);
         super::device_automation::reconcile_visible_windows(self);
         let workspace = self.render_workspace(window, cx);
@@ -105,16 +106,18 @@ impl Render for EditorView {
             "hex_changelog"
         } else if self.settings.issue_report.is_open() {
             "hex_issue_report"
-        } else if self.track_name.is_editing() {
+        } else if self.tracks.name.is_editing() {
             "hex_track_name hex_text_editing"
-        } else if self.clip_name_edit.is_some() || self.sections.naming() || self.locators.naming()
+        } else if self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.timeline_nav.locators.naming()
         {
             "hex_clip_name hex_text_editing"
         } else if self.browser_inline_text_focused(window, cx) {
             "hex_browser_inline_edit hex_text_editing"
         } else if self.settings.tuning.open {
             "hex_tuning"
-        } else if self.cpu_profiler.is_open() {
+        } else if self.diagnostics.cpu_profiler.is_open() {
             "hex_cpu_profiler"
         } else if self.settings.theme.open {
             "hex_theme_settings"
@@ -122,19 +125,19 @@ impl Render for EditorView {
             "hex_mark_editor"
         } else if self.controller_input_is_open() {
             "hex_controller_input"
-        } else if self.context_menu.is_some() {
+        } else if self.interaction.context_menu.is_some() {
             "hex_context_menu"
         } else if self.project_tempo_editing(cx) {
             "hex_project_tempo_editor hex_text_editing"
         } else if self.gain_numeric_editing(cx) || self.clip_numeric_editing(cx) {
             "hex_gain_numeric_editor"
         } else if self.mode == super::EditorMode::Arrangement
-            && self.automation_view.enabled
+            && self.tracks.automation_view.enabled
             && self.focus.is_focused(window)
         {
             "hex_editor hex_arrangement_automation"
         } else if self.mode == super::EditorMode::Arrangement
-            && self.automation_view.enabled
+            && self.tracks.automation_view.enabled
             && self.track_header_focused(window)
         {
             "hex_editor hex_automation_track_header"
@@ -145,7 +148,7 @@ impl Render for EditorView {
         if self.has_arrangement_sections() {
             key_context.add("hex_arrangement_sections");
         }
-        if self.focal_delete.is_picker_open() {
+        if self.interaction.focal_delete.is_picker_open() {
             key_context.add("hex_mark_menu");
         }
         let root = div()
@@ -277,7 +280,7 @@ mod tests {
         visual.simulate_keystrokes("cmd-shift-z");
         visual.run_until_parked();
         entity.update(&mut visual, |view, cx| {
-            assert!(view.gain_lane.draft.is_none());
+            assert!(view.tracks.gain_lane.draft.is_none());
             assert!(!view.gain_numeric_editing(cx));
             assert_eq!(view.worker_requests_pending, 0);
         });

@@ -137,9 +137,9 @@ impl State {
 
 impl EditorView {
     pub(super) fn tick_track_meters(&mut self, now: Instant) -> bool {
-        let mut scratch = std::mem::take(&mut self.track_meters.scratch);
+        let mut scratch = std::mem::take(&mut self.tracks.meters.scratch);
         let changed = self.observe_track_meters(now, &mut scratch);
-        self.track_meters.scratch = scratch;
+        self.tracks.meters.scratch = scratch;
         changed
     }
 
@@ -153,13 +153,13 @@ impl EditorView {
         readings.clear();
         return_readings.clear();
         let Some(status) = self.audio.as_ref().and_then(|audio| audio.control.status()) else {
-            return self.track_meters.clear();
+            return self.tracks.meters.clear();
         };
         if status.device_fault.load(Acquire)
             || status.render_fault.load(Acquire)
             || status.shutdown_complete.load(Acquire)
         {
-            return self.track_meters.clear();
+            return self.tracks.meters.clear();
         }
         let Some((audible, observation)) =
             self.audio_pub
@@ -171,7 +171,7 @@ impl EditorView {
                         .then_some((audible, audible.observation.as_ref()?))
                 })
         else {
-            return self.track_meters.hold(self.project_generation, now);
+            return self.tracks.meters.hold(self.project_generation, now);
         };
         let identity = (audible.project_generation, audible.audio_revision);
         let project = self.state.as_ref().map(|state| &state.project);
@@ -181,17 +181,21 @@ impl EditorView {
                 console_meter_tracks(
                     project,
                     frozen.as_deref(),
-                    &self.arrangement_focus.projection.console_indices,
+                    &self
+                        .timeline_nav
+                        .arrangement_focus
+                        .projection
+                        .console_indices,
                     self.session_grid.track_start,
                     self.session_grid.visible_columns,
                     self.selected_track,
                     visible,
                 );
             } else {
-                let viewport = self.track_scroll.list.viewport_bounds();
-                let start = self.track_scroll.list.logical_scroll_top().item_ix;
-                for row in start..self.track_scroll.list.item_count() {
-                    let Some(bounds) = self.track_scroll.list.bounds_for_item(row) else {
+                let viewport = self.tracks.scroll.list.viewport_bounds();
+                let start = self.tracks.scroll.list.logical_scroll_top().item_ix;
+                for row in start..self.tracks.scroll.list.item_count() {
+                    let Some(bounds) = self.tracks.scroll.list.bounds_for_item(row) else {
                         break;
                     };
                     if bounds.top() >= viewport.bottom() {
@@ -235,22 +239,24 @@ impl EditorView {
             || status.render_fault.load(Acquire)
             || status.shutdown_complete.load(Acquire)
         {
-            return self.track_meters.clear();
+            return self.tracks.meters.clear();
         }
         if status.applied_revision.load(Acquire) != audible.audio_revision {
-            return self.track_meters.hold(self.project_generation, now);
+            return self.tracks.meters.hold(self.project_generation, now);
         }
-        let changed_identity = self.track_meters.identity != Some(identity);
-        let decay = self.track_meters.adopt(identity, now);
+        let changed_identity = self.tracks.meters.identity != Some(identity);
+        let decay = self.tracks.meters.adopt(identity, now);
         let mut changed = changed_identity;
-        self.track_meters
+        self.tracks
+            .meters
             .levels
             .retain(|id, _| visible.contains(id));
         for &(id, peak) in readings.iter() {
-            let Some(entry) = self.track_meters.levels.get_mut(&id) else {
+            let Some(entry) = self.tracks.meters.levels.get_mut(&id) else {
                 // Peaks retained while a row was offscreen have unknown age.
                 // Discard them before beginning this visible observation.
-                self.track_meters
+                self.tracks
+                    .meters
                     .levels
                     .insert(id, StereoMeterState::default());
                 continue;
@@ -259,15 +265,16 @@ impl EditorView {
             changed |= entry.observe(peak, latched_clip, decay, now);
         }
         if let Some(project) = project {
-            self.track_meters.returns.retain(|id, _| {
+            self.tracks.meters.returns.retain(|id, _| {
                 project
                     .return_tracks()
                     .iter()
                     .any(|track| track.id() == *id)
             });
             for &(id, peak) in return_readings.iter() {
-                let Some(entry) = self.track_meters.returns.get_mut(&id) else {
-                    self.track_meters
+                let Some(entry) = self.tracks.meters.returns.get_mut(&id) else {
+                    self.tracks
+                        .meters
                         .returns
                         .insert(id, StereoMeterState::default());
                     continue;
@@ -629,8 +636,9 @@ mod tests {
         visual.simulate_resize(size(px(1_280.0), px(800.0)));
         let now = Instant::now();
         editor.update(cx, |view, cx| {
-            view.track_meters.adopt((1, 10), now);
-            view.track_meters
+            view.tracks.meters.adopt((1, 10), now);
+            view.tracks
+                .meters
                 .levels
                 .insert(track, StereoMeterState::from_peak([0.8, 0.2], now));
             cx.notify();
@@ -644,9 +652,9 @@ mod tests {
             editor.update(cx, |view, cx| {
                 let time = now + Duration::from_millis(millis);
                 if let Some(revision) = revision {
-                    view.track_meters.adopt((1, revision), time);
+                    view.tracks.meters.adopt((1, revision), time);
                 } else {
-                    view.track_meters.hold(1, time);
+                    view.tracks.meters.hold(1, time);
                 }
                 cx.notify();
             });
@@ -747,9 +755,9 @@ mod tests {
                 .unwrap()
                 .observe_track_output(&[[0.2, -0.6]]);
             view.tick_track_meters(now + Duration::from_millis(32));
-            assert_eq!(view.track_meters.level(track), [0.8, 0.1]);
-            assert_eq!(view.track_meters.return_level(bus), [0.2, 0.6]);
-            let scratch = &view.track_meters.scratch;
+            assert_eq!(view.tracks.meters.level(track), [0.8, 0.1]);
+            assert_eq!(view.tracks.meters.return_level(bus), [0.2, 0.6]);
+            let scratch = &view.tracks.meters.scratch;
             assert_eq!(scratch.visible.len(), 2, "both rows are observed");
             assert_eq!(scratch.readings.len(), 2, "both rows are read");
             (
@@ -761,7 +769,7 @@ mod tests {
         editor.update(cx, |view, _| {
             for tick in 3..10 {
                 view.tick_track_meters(now + Duration::from_millis(16 * tick));
-                let scratch = &view.track_meters.scratch;
+                let scratch = &view.tracks.meters.scratch;
                 assert_eq!(scratch.readings.len(), 2);
                 assert_eq!(
                     (
@@ -789,22 +797,22 @@ mod tests {
                 .unwrap()
                 .observe_track_output(&[[0.3, -0.9]]);
             view.tick_track_meters(now + Duration::from_millis(160));
-            assert_eq!(view.track_meters.scratch.visible, vec![other, track]);
+            assert_eq!(view.tracks.meters.scratch.visible, vec![other, track]);
             assert_eq!(
-                view.track_meters.level(other),
+                view.tracks.meters.level(other),
                 [0.3, 0.9],
                 "visible unselected Console track uses its own stereo observation"
             );
             view.selected_track = None;
             view.tick_track_meters(now + Duration::from_millis(176));
-            assert_eq!(view.track_meters.scratch.visible, vec![other]);
+            assert_eq!(view.tracks.meters.scratch.visible, vec![other]);
             assert_eq!(
-                view.track_meters.level(track),
+                view.tracks.meters.level(track),
                 [0.0; 2],
                 "off-page unselected levels are retired"
             );
-            assert_eq!(view.track_meters.scratch.visible.as_ptr(), pointers.0);
-            assert_eq!(view.track_meters.scratch.readings.as_ptr(), pointers.1);
+            assert_eq!(view.tracks.meters.scratch.visible.as_ptr(), pointers.0);
+            assert_eq!(view.tracks.meters.scratch.readings.as_ptr(), pointers.1);
         });
         editor.update(cx, |view, _| {
             view.audio.take().unwrap().control.close();

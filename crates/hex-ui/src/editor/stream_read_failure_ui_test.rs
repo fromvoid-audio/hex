@@ -19,7 +19,7 @@ fn read_error_notice_preserves_priority_consumption_and_fresh_output(cx: &mut Te
     );
     let (events, receiver) = std::sync::mpsc::channel();
     editor.update(cx, |view, cx| {
-        view.audio_events = receiver;
+        view.audio_pub.audio_events = receiver;
         view.audio = Some(crate::editor_backend::EditorAudio {
             control: client,
             sample_rate: 48_000,

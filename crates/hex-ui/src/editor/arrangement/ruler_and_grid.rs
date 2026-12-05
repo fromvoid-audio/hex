@@ -248,7 +248,7 @@ impl EditorView {
                         }
                         cx.stop_propagation();
                         wheel_entity.update(cx, |view, cx| {
-                            if view.context_menu.is_some()
+                            if view.interaction.context_menu.is_some()
                                 || view.settings.theme.open
                                 || view.settings.tuning.open
                                 || crate::editor::device_panel::picker_is_open(view)

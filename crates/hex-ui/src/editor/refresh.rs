@@ -11,6 +11,7 @@ impl super::EditorView {
         frame: Option<AudioFrame>,
         visible_change: bool,
         now: Instant,
+        cx: &mut Context<Self>,
     ) -> bool {
         let cpu_changed = self.diagnostics.cpu_meter.observe(
             frame
@@ -18,14 +19,16 @@ impl super::EditorView {
                 .map(|f| (f.source, f.cpu, f.deadline_misses)),
             now,
         );
-        let main_changed = self.track_meters.observe_main(frame, now);
+        let main_changed = self.tracks.meters.observe_main(frame, now);
         let availability_changed = self.diagnostics.output_meter_frame.is_some() != frame.is_some();
         self.diagnostics.output_meter_frame = frame;
-        let overload_changed = self
-            .diagnostics
-            .disk_overload
-            .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now);
-        self.redraw_gate.should_redraw(
+        let overload_changed = self.surfaces.transport.update(cx, |surface, _| {
+            surface
+                .state
+                .disk_overload
+                .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now)
+        });
+        self.diagnostics.redraw_gate.should_redraw(
             visible_change
                 || main_changed
                 || availability_changed
@@ -62,15 +65,17 @@ impl super::EditorView {
                 .then_some(&drain_peak as &dyn Fn() -> u32),
             now,
         );
-        let main_changed = self.track_meters.observe_main(frame, now);
+        let main_changed = self.tracks.meters.observe_main(frame, now);
         let availability_changed = self.diagnostics.output_meter_frame.is_some() != frame.is_some();
         self.diagnostics.output_meter_frame = frame;
-        let overload_changed = self
-            .diagnostics
-            .disk_overload
-            .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now);
-        let profiler_needs_redraw = self.cpu_profiler.is_open() && cpu_changed;
-        let decision = self.redraw_gate.evaluate(
+        let overload_changed = self.surfaces.transport.update(cx, |surface, _| {
+            surface
+                .state
+                .disk_overload
+                .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now)
+        });
+        let profiler_needs_redraw = self.diagnostics.cpu_profiler.is_open() && cpu_changed;
+        let decision = self.diagnostics.redraw_gate.evaluate(
             visible_change || availability_changed || overload_changed || profiler_needs_redraw,
             frame,
             now,

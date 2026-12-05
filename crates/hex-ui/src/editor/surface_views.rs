@@ -16,12 +16,14 @@
 use super::{EditorMode, EditorView};
 use crate::theme;
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, MouseUpEvent, Render, WeakEntity, Window, div,
+    AnyElement, App, Context, Entity, IntoElement, MouseUpEvent, Render, WeakEntity, Window, div,
     prelude::*,
 };
+use hex_project::DeviceId;
+use std::{cell::Cell, rc::Rc};
 
 /// Planned clip-detail/device-panel frame geometry computed during pre-render
-/// reconciliation in [`EditorView::render`] and consumed by
+/// reconciliation in [`EditorView::render`] and stored directly on
 /// [`DevicePanelSurfaceView`] and [`ClipDetailSurfaceView`].
 #[derive(Clone, Copy, Default)]
 pub(in crate::editor) struct DetailSurfacePlan {
@@ -32,6 +34,65 @@ pub(in crate::editor) struct DetailSurfacePlan {
     pub(in crate::editor) chrome: f32,
 }
 
+/// View-domain state owned directly by [`TransportSurfaceView`].
+#[derive(Default)]
+pub(in crate::editor) struct TransportSurfaceState {
+    pub(in crate::editor) tempo_control: Option<super::tempo_input::Binding>,
+    pub(in crate::editor) disk_overload: super::disk_overload::DiskOverload,
+}
+
+/// View-domain state owned directly by [`BrowserSurfaceView`].
+pub(in crate::editor) struct BrowserSurfaceState {
+    pub(in crate::editor) audition_gain: f32,
+    pub(in crate::editor) audition_gain_dragging: bool,
+}
+
+impl Default for BrowserSurfaceState {
+    fn default() -> Self {
+        Self {
+            audition_gain: 1.0,
+            audition_gain_dragging: false,
+        }
+    }
+}
+
+/// View-domain state owned directly by [`TimelineSurfaceView`].
+pub(in crate::editor) struct TimelineSurfaceState {
+    pub(in crate::editor) routing_open: bool,
+    pub(in crate::editor) routing_page: usize,
+    pub(in crate::editor) mixer_show_io: bool,
+    pub(in crate::editor) mixer_show_sends: bool,
+    pub(in crate::editor) console_body_height: Rc<Cell<f32>>,
+}
+
+impl Default for TimelineSurfaceState {
+    fn default() -> Self {
+        Self {
+            routing_open: false,
+            routing_page: 0,
+            mixer_show_io: false,
+            mixer_show_sends: true,
+            console_body_height: Rc::new(Cell::new(0.0)),
+        }
+    }
+}
+
+/// View-domain state owned directly by [`DevicePanelSurfaceView`].
+#[derive(Clone, Copy, Default)]
+pub(in crate::editor) struct DevicePanelSurfaceState {
+    pub(in crate::editor) detail_plan: DetailSurfacePlan,
+    pub(in crate::editor) hovered_meter: Option<DeviceId>,
+}
+
+/// View-domain state owned directly by [`ClipDetailSurfaceView`].
+#[derive(Clone, Copy, Default)]
+pub(in crate::editor) struct ClipDetailSurfaceState {
+    pub(in crate::editor) detail_plan: DetailSurfacePlan,
+    pub(in crate::editor) markers_open: bool,
+    pub(in crate::editor) source_gain_open: bool,
+    pub(in crate::editor) point_page: usize,
+}
+
 /// Collection of dedicated child GPUI surface entities owned by [`EditorView`].
 pub(in crate::editor) struct EditorSurfaces {
     pub(in crate::editor) transport: Entity<TransportSurfaceView>,
@@ -39,7 +100,6 @@ pub(in crate::editor) struct EditorSurfaces {
     pub(in crate::editor) timeline: Entity<TimelineSurfaceView>,
     pub(in crate::editor) device_panel: Entity<DevicePanelSurfaceView>,
     pub(in crate::editor) clip_detail: Entity<ClipDetailSurfaceView>,
-    pub(in crate::editor) detail_plan: DetailSurfacePlan,
 }
 
 impl EditorSurfaces {
@@ -53,14 +113,31 @@ impl EditorSurfaces {
             timeline: cx.new(|_| TimelineSurfaceView::new(editor.clone())),
             device_panel: cx.new(|_| DevicePanelSurfaceView::new(editor.clone())),
             clip_detail: cx.new(|_| ClipDetailSurfaceView::new(editor)),
-            detail_plan: DetailSurfacePlan::default(),
         }
+    }
+
+    pub(in crate::editor) fn sync_detail_plan(
+        &self,
+        plan: DetailSurfacePlan,
+        cx: &mut Context<EditorView>,
+    ) {
+        self.device_panel.update(cx, |surface, _| {
+            surface.state.detail_plan = plan;
+        });
+        self.clip_detail.update(cx, |surface, _| {
+            surface.state.detail_plan = plan;
+        });
+    }
+
+    pub(in crate::editor) fn detail_plan(&self, cx: &App) -> DetailSurfacePlan {
+        self.device_panel.read(cx).state.detail_plan
     }
 }
 
 /// Child GPUI view for the top transport bar surface.
 pub(in crate::editor) struct TransportSurfaceView {
     editor: WeakEntity<EditorView>,
+    pub(in crate::editor) state: TransportSurfaceState,
     #[cfg(all(test, feature = "ui-test-support"))]
     render_count: usize,
 }
@@ -69,6 +146,7 @@ impl TransportSurfaceView {
     fn new(editor: WeakEntity<EditorView>) -> Self {
         Self {
             editor,
+            state: TransportSurfaceState::default(),
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
@@ -89,13 +167,17 @@ impl Render for TransportSurfaceView {
         let Some(editor) = self.editor.upgrade() else {
             return div().into_any_element();
         };
-        editor.update(cx, |view, cx| view.transport(window, cx).into_any_element())
+        let tempo_control = &mut self.state.tempo_control;
+        editor.update(cx, |view, cx| {
+            view.transport(tempo_control, window, cx).into_any_element()
+        })
     }
 }
 
 /// Child GPUI view for the left Browser sidebar surface.
 pub(in crate::editor) struct BrowserSurfaceView {
     editor: WeakEntity<EditorView>,
+    pub(in crate::editor) state: BrowserSurfaceState,
     #[cfg(all(test, feature = "ui-test-support"))]
     render_count: usize,
 }
@@ -104,6 +186,7 @@ impl BrowserSurfaceView {
     fn new(editor: WeakEntity<EditorView>) -> Self {
         Self {
             editor,
+            state: BrowserSurfaceState::default(),
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
@@ -124,8 +207,9 @@ impl Render for BrowserSurfaceView {
         let Some(editor) = self.editor.upgrade() else {
             return div().into_any_element();
         };
+        let audition_gain = self.state.audition_gain;
         editor.update(cx, |view, cx| {
-            view.browser_view(window, cx)
+            view.browser_view(audition_gain, window, cx)
                 .debug_selector(|| "resize-browser-hit-region".to_owned())
                 .capture_any_mouse_up(cx.listener(|view, event: &MouseUpEvent, window, cx| {
                     if view.finish_trim_pointer_release(event, true, window, cx) {
@@ -142,6 +226,7 @@ impl Render for BrowserSurfaceView {
 /// Child GPUI view for the main Arrangement Timeline / Console Session workspace surface.
 pub(in crate::editor) struct TimelineSurfaceView {
     editor: WeakEntity<EditorView>,
+    pub(in crate::editor) state: TimelineSurfaceState,
     #[cfg(all(test, feature = "ui-test-support"))]
     render_count: usize,
 }
@@ -150,6 +235,7 @@ impl TimelineSurfaceView {
     fn new(editor: WeakEntity<EditorView>) -> Self {
         Self {
             editor,
+            state: TimelineSurfaceState::default(),
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
@@ -170,9 +256,10 @@ impl Render for TimelineSurfaceView {
         let Some(editor) = self.editor.upgrade() else {
             return div().into_any_element();
         };
+        let timeline_state = &self.state;
         editor.update(cx, |view, cx| {
             let main = if view.mode == EditorMode::Session {
-                view.session_grid(window, cx)
+                view.session_grid(timeline_state, window, cx)
             } else {
                 view.arrangement(window, cx)
             };
@@ -189,6 +276,7 @@ impl Render for TimelineSurfaceView {
 /// Child GPUI view for the bottom Device Panel surface.
 pub(in crate::editor) struct DevicePanelSurfaceView {
     editor: WeakEntity<EditorView>,
+    pub(in crate::editor) state: DevicePanelSurfaceState,
     #[cfg(all(test, feature = "ui-test-support"))]
     render_count: usize,
 }
@@ -197,6 +285,7 @@ impl DevicePanelSurfaceView {
     fn new(editor: WeakEntity<EditorView>) -> Self {
         Self {
             editor,
+            state: DevicePanelSurfaceState::default(),
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
@@ -217,9 +306,18 @@ impl Render for DevicePanelSurfaceView {
         let Some(editor) = self.editor.upgrade() else {
             return div().into_any_element();
         };
+        let plan = self.state.detail_plan;
+        let hovered_meter = &mut self.state.hovered_meter;
         editor.update(cx, |view, cx| {
-            let plan = view.surfaces.detail_plan;
-            render_detail_surface(view, plan, true, window, cx)
+            render_detail_surface(
+                view,
+                plan,
+                true,
+                Some(hovered_meter),
+                ClipDetailSurfaceState::default(),
+                window,
+                cx,
+            )
         })
     }
 }
@@ -227,6 +325,7 @@ impl Render for DevicePanelSurfaceView {
 /// Child GPUI view for the bottom Piano Roll / Audio Clip Detail surface.
 pub(in crate::editor) struct ClipDetailSurfaceView {
     editor: WeakEntity<EditorView>,
+    pub(in crate::editor) state: ClipDetailSurfaceState,
     #[cfg(all(test, feature = "ui-test-support"))]
     render_count: usize,
 }
@@ -235,6 +334,7 @@ impl ClipDetailSurfaceView {
     fn new(editor: WeakEntity<EditorView>) -> Self {
         Self {
             editor,
+            state: ClipDetailSurfaceState::default(),
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
@@ -255,9 +355,10 @@ impl Render for ClipDetailSurfaceView {
         let Some(editor) = self.editor.upgrade() else {
             return div().into_any_element();
         };
+        let state = self.state;
         editor.update(cx, |view, cx| {
-            let plan = view.surfaces.detail_plan;
-            let element = render_detail_surface(view, plan, false, window, cx);
+            let element =
+                render_detail_surface(view, state.detail_plan, false, None, state, window, cx);
             view.restore_clip_control_focus(window, cx);
             element
         })
@@ -268,10 +369,19 @@ fn render_detail_surface(
     view: &mut EditorView,
     plan: DetailSurfacePlan,
     device_panel: bool,
+    hovered_meter: Option<&mut Option<DeviceId>>,
+    clip_detail_state: ClipDetailSurfaceState,
     window: &mut Window,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
-    let clip_view = view.render_clip_detail_surface(plan, device_panel, window, cx);
+    let clip_view = view.render_clip_detail_surface(
+        plan,
+        device_panel,
+        hovered_meter,
+        clip_detail_state,
+        window,
+        cx,
+    );
     if plan.open {
         hex_widgets::panel_frame(theme::workspace_panel_style(), clip_view)
             .debug_selector(|| "workspace-editor-panel".into())
@@ -386,6 +496,77 @@ mod tests {
                 detail_renders_before_switch,
                 "ClipDetailSurfaceView must not render while DevicePanelSurfaceView is active"
             );
+        });
+
+        // Mutating owned state directly on each child surface repaints only that child surface
+        // without triggering a full EditorView::render.
+        let (
+            editor_renders_before,
+            browser_renders_before,
+            timeline_renders_before,
+            transport_renders_before,
+            device_renders_before,
+            browser_entity,
+            timeline_entity,
+            transport_entity,
+            device_entity,
+        ) = editor.read_with(&visual, |view, cx| {
+            (
+                view.render_count,
+                view.surfaces.browser.read(cx).render_count(),
+                view.surfaces.timeline.read(cx).render_count(),
+                view.surfaces.transport.read(cx).render_count(),
+                view.surfaces.device_panel.read(cx).render_count(),
+                view.surfaces.browser.clone(),
+                view.surfaces.timeline.clone(),
+                view.surfaces.transport.clone(),
+                view.surfaces.device_panel.clone(),
+            )
+        });
+        browser_entity.update(&mut visual, |surface, cx| {
+            surface.state.audition_gain = 0.5;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, cx| {
+            assert_eq!(view.render_count, editor_renders_before);
+            assert!(view.surfaces.browser.read(cx).render_count() > browser_renders_before);
+            assert_eq!(view.surfaces.browser.read(cx).state.audition_gain, 0.5);
+            assert_eq!(
+                view.surfaces.timeline.read(cx).render_count(),
+                timeline_renders_before
+            );
+            assert_eq!(
+                view.surfaces.transport.read(cx).render_count(),
+                transport_renders_before
+            );
+            assert_eq!(
+                view.surfaces.device_panel.read(cx).render_count(),
+                device_renders_before
+            );
+        });
+        let browser_after = editor.read_with(&visual, |view, cx| {
+            view.surfaces.browser.read(cx).render_count()
+        });
+        timeline_entity.update(&mut visual, |surface, cx| {
+            surface.state.mixer_show_io = true;
+            cx.notify();
+        });
+        transport_entity.update(&mut visual, |surface, cx| {
+            let _ = surface.state.disk_overload.count();
+            cx.notify();
+        });
+        device_entity.update(&mut visual, |surface, cx| {
+            surface.state.hovered_meter = None;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, cx| {
+            assert_eq!(view.render_count, editor_renders_before);
+            assert_eq!(view.surfaces.browser.read(cx).render_count(), browser_after);
+            assert!(view.surfaces.timeline.read(cx).render_count() > timeline_renders_before);
+            assert!(view.surfaces.transport.read(cx).render_count() > transport_renders_before);
+            assert!(view.surfaces.device_panel.read(cx).render_count() > device_renders_before);
         });
     }
 }

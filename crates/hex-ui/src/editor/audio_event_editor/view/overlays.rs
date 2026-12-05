@@ -243,7 +243,7 @@ pub(super) fn add_foreground_overlays(
         cx,
     ));
     if view.uses_sibling_playback_overlay() {
-        let slots = Rc::clone(&view.playback_subviews.slots);
+        let slots = Rc::clone(&view.audio_pub.playback_subviews.slots);
         let color = theme::color(theme::PaletteRole::Secondary);
         body = body.child(
             canvas(

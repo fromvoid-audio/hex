@@ -22,7 +22,7 @@ fn sample_drag(view: &EditorView, path: std::path::PathBuf) -> BrowserAudioDrag 
         viewport_start: viewport.start,
         viewport_length: viewport.length,
         scroll: Default::default(),
-        snap_grid: view.snap_grid,
+        snap_grid: view.timeline_nav.snap_grid,
         snap_modifier: Rc::new(std::cell::Cell::new(false)),
         copy_modifier: Rc::new(std::cell::Cell::new(false)),
         waveform_slot: Default::default(),

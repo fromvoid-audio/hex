@@ -127,6 +127,7 @@ fn session_group_band_survives_paging_past_its_parent(cx: &mut TestAppContext) {
     editor.update(&mut visual, |view, cx| {
         let project = &view.state.as_ref().unwrap().project;
         let index = view
+            .timeline_nav
             .arrangement_focus
             .projection
             .console_indices
@@ -156,6 +157,7 @@ fn deepest_session_group_keeps_label_below_colour_bands(cx: &mut TestAppContext)
     editor.update(&mut visual, |view, cx| {
         let project = &view.state.as_ref().unwrap().project;
         view.session_grid.track_start = view
+            .timeline_nav
             .arrangement_focus
             .projection
             .console_indices
@@ -280,7 +282,11 @@ fn console_group_drop_keeps_target_until_ack_and_undo(cx: &mut TestAppContext) {
         editor.read_with(&visual, |view, _| (
             view.session_grid.track_start,
             view.session_grid.visible_columns,
-            view.arrangement_focus.projection.console_indices.clone(),
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .console_indices
+                .clone(),
             view.mode
         ))
     );
@@ -449,7 +455,8 @@ fn console_track_drag_turns_left_to_a_group_and_undoes(cx: &mut TestAppContext) 
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     let from = header(&mut visual, ids[size - 1]).center();
     let first = editor.read_with(&visual, |v, _| {
-        let index = v.arrangement_focus.projection.console_indices[v.session_grid.track_start];
+        let index =
+            v.timeline_nav.arrangement_focus.projection.console_indices[v.session_grid.track_start];
         v.state.as_ref().unwrap().project.tracks()[index].id()
     });
     let first_bounds = header(&mut visual, first);
@@ -514,7 +521,8 @@ fn console_track_drag_turns_left_to_a_group_and_undoes(cx: &mut TestAppContext) 
     visual.run_until_parked();
     let from = header(&mut visual, ids[size - 1]).center();
     let first = editor.read_with(&visual, |v, _| {
-        let index = v.arrangement_focus.projection.console_indices[v.session_grid.track_start];
+        let index =
+            v.timeline_nav.arrangement_focus.projection.console_indices[v.session_grid.track_start];
         v.state.as_ref().unwrap().project.tracks()[index].id()
     });
     let first_bounds = header(&mut visual, first);
@@ -563,7 +571,10 @@ fn console_track_drag_turns_right_and_refuses_unpainted_transition(cx: &mut Test
     let (mut visual, editor, ids) = live_tracks(cx, 8, false);
     let target_group = group(&mut visual, &editor, &ids[6..7]);
     editor.update(&mut visual, |v, cx| {
-        v.arrangement_focus.projection.toggle_fold(target_group);
+        v.timeline_nav
+            .arrangement_focus
+            .projection
+            .toggle_fold(target_group);
         v.reconcile_arrangement_focus();
         cx.notify();
     });
@@ -696,7 +707,10 @@ fn console_page_turn_rejects_fold_and_window_changes(cx: &mut TestAppContext) {
                 v.tick_track_reorder(std::time::Instant::now() + std::time::Duration::from_secs(1))
             );
             if change == "fold" {
-                v.arrangement_focus.projection.toggle_fold(group);
+                v.timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .toggle_fold(group);
                 v.reconcile_arrangement_focus();
             }
             cx.notify();

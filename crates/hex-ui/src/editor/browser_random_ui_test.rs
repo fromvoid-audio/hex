@@ -316,7 +316,8 @@ fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_
         view.request_browser_scan(place_a.clone(), cx);
         assert!(view.browser_place_unavailable());
         assert_eq!(view.browser_selected_sample(cx), None);
-        let _ = view.browser_audition_row(cx);
+        let audition_gain = view.surfaces.browser.read(cx).state.audition_gain;
+        let _ = view.browser_audition_row(audition_gain, cx);
         assert!(view.browser.preview_selected.is_none());
         assert!(view.browser.playback_path.is_none());
         folder

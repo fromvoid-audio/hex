@@ -66,7 +66,7 @@ fn paint_fixture(
                 view.state = Some(displayed);
                 view.viewport = Some(super::super::viewport::Viewport::fit(384_000));
                 view.focus.focus(window);
-                view.snap_grid = super::super::musical_time::SnapGrid::Quarter;
+                view.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Quarter;
                 cx.notify();
             });
             editor
@@ -87,7 +87,7 @@ fn double_click_creates_a_clip_in_the_clicked_grid_cell(cx: &mut TestAppContext)
     ] {
         let (handle, editor, track) = paint_fixture(cx, false);
         editor.update(cx, |view, cx| {
-            view.snap_grid = grid;
+            view.timeline_nav.snap_grid = grid;
             cx.notify();
         });
         let mut visual = VisualTestContext::from_window(handle, cx);

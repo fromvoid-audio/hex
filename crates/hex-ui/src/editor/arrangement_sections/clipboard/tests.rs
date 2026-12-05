@@ -56,12 +56,17 @@ fn keyboard_paste_uses_exact_cursor_from_header_or_lower_body_through_exact_ack(
         click_header(&editor, &mut visual, 2);
         visual.simulate_keystrokes("cmd-c");
         let before = editor.read_with(&visual, |view, _| {
-            let captured = view.sections.clipboard.as_ref().expect("copied section");
+            let captured = view
+                .timeline_nav
+                .sections
+                .clipboard
+                .as_ref()
+                .expect("copied section");
             assert_eq!(
                 captured.clipboard.length(),
                 BeatTime::from_quarters(4).unwrap()
             );
-            assert_eq!(view.sections.selected, Some(ids[0]));
+            assert_eq!(view.timeline_nav.sections.selected, Some(ids[0]));
             view.state.as_ref().unwrap().project.snapshot()
         });
         if lower_body {
@@ -77,7 +82,7 @@ fn keyboard_paste_uses_exact_cursor_from_header_or_lower_body_through_exact_ack(
         visual.run_until_parked();
         let (copy_index, gap_index) = editor.read_with(&visual, |view, _| {
             let pending = view
-                .sections
+                .timeline_nav.sections
                 .pending
                 .as_ref()
                 .expect("typed section paste pending");
@@ -127,15 +132,15 @@ fn keyboard_paste_uses_exact_cursor_from_header_or_lower_body_through_exact_ack(
         }
         editor.update(&mut visual, |view, cx| {
             view.receive(terminal);
-            assert!(view.sections.pending.is_none());
-            assert_eq!(view.sections.selected, Some(copy));
+            assert!(view.timeline_nav.sections.pending.is_none());
+            assert_eq!(view.timeline_nav.sections.selected, Some(copy));
             let state = view.state.as_ref().unwrap();
             assert_eq!(
                 state.project.arrangement_section(copy).unwrap().start(),
                 BeatTime::from_quarters(cursor).unwrap()
             );
             assert_eq!(
-                view.sections.cursor.unwrap().beat,
+                view.timeline_nav.sections.cursor.unwrap().beat,
                 BeatTime::from_quarters(cursor + 4).unwrap(),
                 "cursor advances to pasted section end"
             );
@@ -191,17 +196,20 @@ fn cut_commits_on_ack_pastes_repeatedly_and_survives_unrelated_edits(cx: &mut Te
     visual.simulate_keystrokes("cmd-x");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let pending = view.sections.pending.as_ref().expect("pending cut");
+        let pending = view.timeline_nav.sections.pending.as_ref().expect("pending cut");
         assert!(matches!((pending.command).as_section(), Some(hex_project::SectionCommand::DeleteArrangementSection(id)) if id == ids[0]));
         assert!(
-            view.sections.clipboard.is_none(),
+            view.timeline_nav.sections.clipboard.is_none(),
             "clipboard commits only after canonical deletion succeeds"
         );
     });
     acknowledge(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
-        assert!(view.sections.clipboard.is_some());
-        assert_eq!(view.sections.cursor.unwrap().beat, BeatTime::ZERO);
+        assert!(view.timeline_nav.sections.clipboard.is_some());
+        assert_eq!(
+            view.timeline_nav.sections.cursor.unwrap().beat,
+            BeatTime::ZERO
+        );
         assert_eq!(
             view.state
                 .as_ref()
@@ -255,7 +263,7 @@ fn cut_commits_on_ack_pastes_repeatedly_and_survives_unrelated_edits(cx: &mut Te
             )
         );
         assert_eq!(
-            view.sections.cursor.unwrap().beat,
+            view.timeline_nav.sections.cursor.unwrap().beat,
             BeatTime::from_quarters(16).unwrap()
         );
     });
@@ -291,7 +299,8 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
     visual.simulate_mouse_up(at_section, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
     let cut_index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -320,10 +329,11 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
     visual.run_until_parked();
     let paste_index = editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.sections.cursor.unwrap().beat,
+            view.timeline_nav.sections.cursor.unwrap().beat,
             BeatTime::from_quarters(10).unwrap()
         );
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -341,7 +351,7 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(matches!(
-            view.sections.pending.as_ref().map(|p| &p.command),
+            view.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
             Some(Command::PasteArrangementSection { at, .. })
                 if *at == BeatTime::from_quarters(10).unwrap()
         ));
@@ -360,8 +370,8 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
     assert!(replaced.project_replaced);
     editor.update(&mut visual, |view, _| {
         view.receive(replaced);
-        assert!(view.sections.clipboard.is_none());
-        assert!(view.sections.pending.is_none());
+        assert!(view.timeline_nav.sections.clipboard.is_none());
+        assert!(view.timeline_nav.sections.pending.is_none());
     });
 }
 
@@ -441,7 +451,12 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(view.error.is_none(), "{:?}", view.error);
-        let captured = view.sections.clipboard.as_ref().expect("time chunk copied");
+        let captured = view
+            .timeline_nav
+            .sections
+            .clipboard
+            .as_ref()
+            .expect("time chunk copied");
         assert_eq!(
             captured.clipboard.length(),
             BeatTime::from_quarters(4).unwrap()
@@ -520,7 +535,7 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
                 .len(),
             2
         );
-        assert!(view.sections.clipboard.is_some());
+        assert!(view.timeline_nav.sections.clipboard.is_some());
         assert!(view.interaction.time_selection.is_none());
     });
 

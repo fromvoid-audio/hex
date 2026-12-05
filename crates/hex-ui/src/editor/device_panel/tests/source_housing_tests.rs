@@ -341,6 +341,7 @@ fn shared_source_utility_matrix_with_filter(
     visual.run_until_parked();
     let choice = editor.read_with(&visual, |view, _| {
         let item = view
+            .interaction
             .context_menu
             .as_ref()
             .unwrap()
@@ -871,6 +872,7 @@ fn shared_source_mode_inner(
     visual.run_until_parked();
     let choice = editor.read_with(&visual, |view, _| {
         let item = view
+            .interaction
             .context_menu
             .as_ref()
             .unwrap()

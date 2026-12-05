@@ -143,10 +143,10 @@ impl EditorView {
             || !self.device_panel.gesture_barriers.is_empty()
             || self.device_panel.gesture.snapshot().is_some()
             || self.device_panel.has_pending_draft(cx)
-            || self.track_gain_controls.has_pending_draft(cx)
+            || self.tracks.gain_controls.has_pending_draft(cx)
             || self.gain_numeric_editing(cx)
-            || self.gain_lane.draft.is_some()
-            || (self.gain_recorder.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            || self.tracks.gain_lane.draft.is_some()
+            || (self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
         {
             return Err("finish pending edits before dropping a device");
         }

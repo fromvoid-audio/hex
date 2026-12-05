@@ -193,22 +193,23 @@ pub(super) fn classify_track(track: &Track) -> TrackRecordKind {
 
 impl EditorView {
     pub(super) fn is_track_armed(&self, track: TrackId) -> bool {
-        self.record_mode.is_armed(self.project_generation, track)
+        self.recording.mode.is_armed(self.project_generation, track)
             || self
-                .audio_recorder
+                .recording
+                .audio
                 .is_audio_armed(self.project_generation, track)
     }
 
     pub(super) fn automation_record_enabled(&self) -> bool {
-        self.record_mode.automation_record_enabled()
+        self.recording.mode.automation_record_enabled()
     }
 
     pub(super) fn midi_overdub_enabled(&self) -> bool {
-        self.record_mode.midi_overdub_enabled()
+        self.recording.mode.midi_overdub_enabled()
     }
 
     pub(super) fn midi_overdub_label(&self) -> &'static str {
-        if self.record_mode.midi_overdub_enabled() {
+        if self.recording.mode.midi_overdub_enabled() {
             "midi overdub on · merge new notes into existing clips"
         } else {
             "midi overdub · merge new notes into existing clips instead of replacing"
@@ -216,8 +217,8 @@ impl EditorView {
     }
 
     pub(super) fn toggle_midi_overdub(&mut self) {
-        let next = !self.record_mode.midi_overdub_enabled();
-        self.record_mode.set_midi_overdub(next);
+        let next = !self.recording.mode.midi_overdub_enabled();
+        self.recording.mode.set_midi_overdub(next);
         self.status = if next {
             "midi overdub enabled · new recordings merge into existing clips"
         } else {
@@ -228,19 +229,19 @@ impl EditorView {
     }
 
     pub(super) fn normal_record_active(&self) -> bool {
-        self.record_mode.normal_record_enabled()
-            || self.audio_recorder.blocks_edits()
+        self.recording.mode.normal_record_enabled()
+            || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
     }
 
     pub(super) fn normal_record_label(&self) -> &'static str {
-        if self.audio_recorder.blocks_edits() {
-            return self.audio_recorder.label();
+        if self.recording.audio.blocks_edits() {
+            return self.recording.audio.label();
         }
         if self.midi_editor.recorder.blocks_edits() {
             return self.midi_editor.recorder.label();
         }
-        if self.record_mode.normal_record_enabled() {
+        if self.recording.mode.normal_record_enabled() {
             return if self.mode == EditorMode::Session || self.has_any_armed_track() {
                 "record mode on · click to disable"
             } else {
@@ -251,15 +252,18 @@ impl EditorView {
     }
 
     fn has_any_armed_track(&self) -> bool {
-        self.record_mode.has_armed_tracks(self.project_generation)
+        self.recording
+            .mode
+            .has_armed_tracks(self.project_generation)
             || self
-                .audio_recorder
+                .recording
+                .audio
                 .armed_track_for(self.project_generation)
                 .is_some()
     }
 
     pub(super) fn automation_record_label(&self) -> &'static str {
-        if self.record_mode.automation_record_enabled() {
+        if self.recording.mode.automation_record_enabled() {
             "automation record on · click to disable"
         } else {
             "automation record · record automation into armed tracks"
@@ -281,7 +285,8 @@ impl EditorView {
         {
             return Some(selected);
         }
-        self.record_mode
+        self.recording
+            .mode
             .first_armed_instrument(self.project_generation, project)
             .or(self.selected_track)
     }
@@ -302,25 +307,33 @@ impl EditorView {
 
     pub(super) fn reconcile_record_arms(&mut self, project: &Arc<Project>, replaced: bool) {
         let audio = self
-            .record_mode
+            .recording
+            .mode
             .reconcile(self.project_generation, project, replaced);
-        self.audio_recorder.reconcile_audio_arm(project, replaced);
-        self.audio_recorder.set_armed_track(audio);
+        self.recording.audio.reconcile_audio_arm(project, replaced);
+        self.recording.audio.set_armed_track(audio);
         self.sync_automation_record_tracks();
     }
 
     pub(super) fn sync_automation_record_tracks(&mut self) -> bool {
         let mut tracks = Vec::new();
         if self.automation_record_enabled() {
-            tracks.extend(self.record_mode.armed_tracks_for(self.project_generation));
-            if let Some(audio_track) = self.audio_recorder.armed_track_for(self.project_generation)
+            tracks.extend(
+                self.recording
+                    .mode
+                    .armed_tracks_for(self.project_generation),
+            );
+            if let Some(audio_track) = self
+                .recording
+                .audio
+                .armed_track_for(self.project_generation)
             {
                 tracks.push(audio_track);
             }
             tracks.sort_unstable();
             tracks.dedup();
         }
-        if self.record_mode.synced_automation_tracks.as_ref()
+        if self.recording.mode.synced_automation_tracks.as_ref()
             == Some(&(self.project_generation, tracks.clone()))
         {
             return false;
@@ -329,12 +342,12 @@ impl EditorView {
             return false;
         };
         if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
-            || self.native_automation_recorder.has_deferred_or_busy()
+            || self.recording.native_automation.has_deferred_or_busy()
             || self.device_panel.gesture.snapshot().is_some()
             || self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
-            || self.gain_recorder.blocks_edits()
-            || self.gain_recorder.has_deferred_takes()
+            || self.recording.audio.blocks_edits()
+            || self.recording.gain.blocks_edits()
+            || self.recording.gain.has_deferred_takes()
         {
             return false;
         }
@@ -343,7 +356,7 @@ impl EditorView {
             revision: state.revision,
             tracks: tracks.clone(),
         }) {
-            self.record_mode.synced_automation_tracks = Some((self.project_generation, tracks));
+            self.recording.mode.synced_automation_tracks = Some((self.project_generation, tracks));
             true
         } else {
             false
@@ -354,7 +367,7 @@ impl EditorView {
         if generation != self.project_generation {
             return;
         }
-        if self.audio_recorder.blocks_edits() {
+        if self.recording.audio.blocks_edits() {
             self.error = Some("finish the audio recording before changing its armed track".into());
             return;
         }
@@ -378,23 +391,26 @@ impl EditorView {
             return;
         }
         let key = (generation, track);
-        let was_armed = self.record_mode.armed_tracks.contains(&key);
+        let was_armed = self.recording.mode.armed_tracks.contains(&key);
         if additive {
             if was_armed {
-                self.record_mode.armed_tracks.retain(|entry| *entry != key);
+                self.recording
+                    .mode
+                    .armed_tracks
+                    .retain(|entry| *entry != key);
             } else {
-                self.record_mode.armed_tracks.push(key);
+                self.recording.mode.armed_tracks.push(key);
             }
-        } else if self.record_mode.armed_tracks.as_slice() == [key] {
-            self.record_mode.armed_tracks.clear();
+        } else if self.recording.mode.armed_tracks.as_slice() == [key] {
+            self.recording.mode.armed_tracks.clear();
         } else {
-            self.record_mode.armed_tracks.clear();
-            self.record_mode.armed_tracks.push(key);
+            self.recording.mode.armed_tracks.clear();
+            self.recording.mode.armed_tracks.push(key);
         }
-        let audio = self.record_mode.reconcile(generation, &project, false);
-        self.audio_recorder.set_armed_track(audio);
-        self.audio_recorder.mark_paused_input_target_changed();
-        let now_armed = self.record_mode.armed_tracks.contains(&key);
+        let audio = self.recording.mode.reconcile(generation, &project, false);
+        self.recording.audio.set_armed_track(audio);
+        self.recording.audio.mark_paused_input_target_changed();
+        let now_armed = self.recording.mode.armed_tracks.contains(&key);
         self.status = if now_armed {
             match classify_track(track_ref) {
                 TrackRecordKind::Midi => "track armed for midi and automation recording",
@@ -410,10 +426,14 @@ impl EditorView {
     }
 
     pub(super) fn toggle_automation_record(&mut self) {
-        let next = !self.record_mode.automation_record_enabled();
-        self.record_mode.set_automation_record(next);
+        let next = !self.recording.mode.automation_record_enabled();
+        self.recording.mode.set_automation_record(next);
         if next {
-            self.status = if self.record_mode.has_armed_tracks(self.project_generation) {
+            self.status = if self
+                .recording
+                .mode
+                .has_armed_tracks(self.project_generation)
+            {
                 "automation record enabled for armed tracks"
             } else {
                 "automation record enabled · arm a track to record automation"
@@ -431,27 +451,27 @@ impl EditorView {
         self.wake_poll();
         // Turning normal record OFF stops/finishes any active normal recording and
         // leaves automation record unchanged (persistent mode toggle).
-        if self.audio_recorder.blocks_edits() {
-            self.record_mode.disarm_normal_record();
+        if self.recording.audio.blocks_edits() {
+            self.recording.mode.disarm_normal_record();
             self.toggle_audio_recording();
             return;
         }
         if self.midi_editor.recorder.blocks_edits() {
-            self.record_mode.disarm_normal_record();
+            self.recording.mode.disarm_normal_record();
             self.toggle_midi_recording();
             return;
         }
-        if self.record_mode.disarm_normal_record() {
+        if self.recording.mode.disarm_normal_record() {
             self.status = "record mode disabled".into();
             return;
         }
 
         // Normal record mode can always be armed, even when zero tracks are armed;
         // nothing records until one or more tracks are armed while playing.
-        self.record_mode.set_normal_record(true);
+        self.recording.mode.set_normal_record(true);
         self.error = None;
         let synced_new_automation = if self.automation_record_with_record_enabled() {
-            self.record_mode.set_automation_record(true);
+            self.recording.mode.set_automation_record(true);
             self.sync_automation_record_tracks()
         } else {
             false
@@ -463,7 +483,7 @@ impl EditorView {
             .is_some_and(|status| status.playing.load(Acquire));
         if playing {
             self.try_begin_normal_record_capture();
-            if !self.audio_recorder.blocks_edits()
+            if !self.recording.audio.blocks_edits()
                 && !self.midi_editor.recorder.blocks_edits()
                 && self.error.is_none()
             {
@@ -482,17 +502,17 @@ impl EditorView {
                         || self.audio_pub.pending_playback.is_some()
                         || !self.audio_pub.playback_candidates.is_empty()
                     {
-                        self.record_mode.pending_play_for_record = true;
+                        self.recording.mode.pending_play_for_record = true;
                     } else {
                         self.toggle_play();
                     }
                 } else if has_armed {
-                    self.record_mode.disarm_normal_record();
+                    self.recording.mode.disarm_normal_record();
                     self.error = Some("audio output is unavailable".into());
                     return;
                 }
             }
-            if self.record_mode.normal_record_enabled() {
+            if self.recording.mode.normal_record_enabled() {
                 self.status = if has_armed {
                     "starting playback for recording"
                 } else {
@@ -518,8 +538,8 @@ impl EditorView {
     }
 
     fn try_begin_normal_record_capture(&mut self) -> bool {
-        if !self.record_mode.normal_record_enabled()
-            || self.audio_recorder.blocks_edits()
+        if !self.recording.mode.normal_record_enabled()
+            || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
         {
             return false;
@@ -549,8 +569,8 @@ impl EditorView {
             || self.audio_pub.pending_playback.is_some()
             || !self.audio_pub.playback_candidates.is_empty()
             || self.device_panel.gesture.snapshot().is_some()
-            || self.gain_recorder.has_retained_take()
-            || self.automation_take_recovery.unresolved()
+            || self.recording.gain.has_retained_take()
+            || self.recording.take_recovery.unresolved()
         {
             return false;
         }
@@ -562,7 +582,7 @@ impl EditorView {
         ) else {
             return false;
         };
-        if self.record_mode.blocked_capture_attempt == Some(attempt_key) {
+        if self.recording.mode.blocked_capture_attempt == Some(attempt_key) {
             return false;
         }
         let (kind, target_track) = match attempt_key.arm {
@@ -570,7 +590,7 @@ impl EditorView {
             CaptureArm::Single(track, kind) => (kind, Some(track)),
             CaptureArm::Multiple => {
                 self.error = Some("arm one track at a time for audio or midi recording".into());
-                self.record_mode.blocked_capture_attempt = Some(attempt_key);
+                self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                 return true;
             }
         };
@@ -582,7 +602,7 @@ impl EditorView {
                         "finish pending edits and use resident playback before recording midi"
                             .into(),
                     );
-                    self.record_mode.blocked_capture_attempt = Some(attempt_key);
+                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }
                 if !attempt_key.keyboard_enabled && !attempt_key.controller_live {
@@ -590,28 +610,28 @@ impl EditorView {
                         "enable the computer midi keyboard or configure a hardware input before recording"
                             .into(),
                     );
-                    self.record_mode.blocked_capture_attempt = Some(attempt_key);
+                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }
             }
             TrackRecordKind::Audio => {
                 if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
                     self.error = Some("audio recording currently requires macos arm64".into());
-                    self.record_mode.blocked_capture_attempt = Some(attempt_key);
+                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }
                 if attempt_key.monitor_retiring {
                     self.error = Some("wait for software monitoring to finish stopping".into());
-                    self.record_mode.blocked_capture_attempt = Some(attempt_key);
+                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }
             }
         }
 
-        self.record_mode.blocked_capture_attempt = None;
+        self.recording.mode.blocked_capture_attempt = None;
         self.start_normal_record_target(kind, target_track);
-        if !self.audio_recorder.blocks_edits() && !self.midi_editor.recorder.blocks_edits() {
-            self.record_mode.blocked_capture_attempt = Some(attempt_key);
+        if !self.recording.audio.blocks_edits() && !self.midi_editor.recorder.blocks_edits() {
+            self.recording.mode.blocked_capture_attempt = Some(attempt_key);
         }
         true
     }
@@ -630,11 +650,13 @@ impl EditorView {
         } else {
             let eligible = |id| project.track(id).filter(|t| !t.is_group());
             let mut armed = self
-                .record_mode
+                .recording
+                .mode
                 .armed_tracks_for(generation)
                 .filter_map(eligible);
             let first = armed.next().or_else(|| {
-                self.audio_recorder
+                self.recording
+                    .audio
                     .armed_track_for(generation)
                     .and_then(eligible)
             })?;
@@ -656,36 +678,36 @@ impl EditorView {
             step_enabled: midi && self.midi_editor.step.enabled,
             worker_owned: midi && self.worker_owns_keyboard_publication(),
             monitor_retiring: matches!(arm, CaptureArm::Single(_, TrackRecordKind::Audio))
-                && self.audio_recorder.waiting_for_monitor_retirement(),
-            keyboard_enabled: midi && self.computer_keyboard.enabled,
+                && self.recording.audio.waiting_for_monitor_retirement(),
+            keyboard_enabled: midi && self.recording.computer_keyboard.enabled,
             controller_live: midi && self.controller_wants_live_notes(),
         })
     }
 
     fn try_start_pending_record_playback(&mut self) -> bool {
-        if !self.record_mode.pending_play_for_record {
+        if !self.recording.mode.pending_play_for_record {
             return false;
         }
-        if !self.record_mode.normal_record_enabled()
+        if !self.recording.mode.normal_record_enabled()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
         {
-            self.record_mode.pending_play_for_record = false;
+            self.recording.mode.pending_play_for_record = false;
             return false;
         }
         let Some(state) = self.state.as_ref() else {
             return false;
         };
         let Some(status) = self.audio_status() else {
-            self.record_mode.pending_play_for_record = false;
+            self.recording.mode.pending_play_for_record = false;
             return false;
         };
         if status.device_fault.load(Acquire) || status.render_fault.load(Acquire) {
-            self.record_mode.pending_play_for_record = false;
+            self.recording.mode.pending_play_for_record = false;
             return false;
         }
         if status.playing.load(Acquire) {
-            self.record_mode.pending_play_for_record = false;
+            self.recording.mode.pending_play_for_record = false;
             return false;
         }
         let source_ready = status.recording_source().is_some_and(|source| {
@@ -698,7 +720,7 @@ impl EditorView {
         {
             return false;
         }
-        self.record_mode.pending_play_for_record = false;
+        self.recording.mode.pending_play_for_record = false;
         self.toggle_play();
         true
     }
@@ -809,14 +831,15 @@ mod tests {
             let attempt =
                 |view: &EditorView| view.capture_attempt(&state.project, state.revision, 7);
             view.mode = EditorMode::Arrangement;
-            view.record_mode.armed_tracks = vec![(view.project_generation, midi)];
+            view.recording.mode.armed_tracks = vec![(view.project_generation, midi)];
             view.midi_editor.step.enabled = true;
             let blocked = attempt(view).unwrap();
             assert_eq!(blocked.arm, CaptureArm::Single(midi, TrackRecordKind::Midi));
             assert_eq!(attempt(view), Some(blocked));
             view.midi_editor.step.enabled = false;
             assert_ne!(attempt(view), Some(blocked));
-            view.record_mode
+            view.recording
+                .mode
                 .armed_tracks
                 .push((view.project_generation, audio));
             assert_eq!(attempt(view).unwrap().arm, CaptureArm::Multiple);
@@ -959,7 +982,7 @@ mod tests {
         // record mode (and auto-enables automation record), starts playback by
         // default, and records nothing until a track is armed.
         editor.update(cx, |view, _| {
-            view.computer_keyboard.enabled = true;
+            view.recording.computer_keyboard.enabled = true;
             assert!(view.automation_record_with_record_enabled());
             assert!(view.start_playback_on_record_enabled());
             view.toggle_normal_record();
@@ -1006,7 +1029,7 @@ mod tests {
         // normal record, and keeps automation record + track arm enabled.
         editor.update(cx, |view, _| {
             view.toggle_play();
-            assert!(!view.record_mode.normal_record_enabled());
+            assert!(!view.recording.mode.normal_record_enabled());
             assert!(
                 view.automation_record_enabled(),
                 "automation record must stay enabled when recording stops"
@@ -1108,7 +1131,8 @@ mod tests {
             // While stopped, automation record does not start a recording take.
             let mut stopped_client = hex_session::device_gesture::GestureClient::default();
             let stopped_key = view
-                .native_automation_recorder
+                .recording
+                .native_automation
                 .begin_plugin_for_mode(
                     &mut stopped_client,
                     origin,
@@ -1124,7 +1148,8 @@ mod tests {
             // parameter automatically starts recording without per-parameter pre-arming.
             let mut playing_client = hex_session::device_gesture::GestureClient::default();
             let playing_key = view
-                .native_automation_recorder
+                .recording
+                .native_automation
                 .begin_plugin_for_mode(
                     &mut playing_client,
                     origin,
@@ -1174,10 +1199,10 @@ mod tests {
 
             // Simulate PrepareComputerKeyboard in flight for MIDI recording.
             view.midi_editor.recorder.set_test_preparing();
-            view.computer_keyboard.request_id = 42;
-            view.computer_keyboard.target =
+            view.recording.computer_keyboard.request_id = 42;
+            view.recording.computer_keyboard.target =
                 Some((view.project_generation, state.revision, midi_track));
-            view.computer_keyboard.input = Some(Arc::new(
+            view.recording.computer_keyboard.input = Some(Arc::new(
                 hex_engine::computer_keyboard::ComputerKeyboardInput::default(),
             ));
             assert!(view.normal_record_active());
@@ -1204,10 +1229,10 @@ mod tests {
             );
             assert!(!view.midi_editor.recorder.blocks_edits());
             assert!(
-                !view.computer_keyboard.hardware_retry_blocked,
+                !view.recording.computer_keyboard.hardware_retry_blocked,
                 "failed recording prep must not permanently block live hardware MIDI"
             );
-            assert!(!view.computer_keyboard.suspended);
+            assert!(!view.recording.computer_keyboard.suspended);
             assert!(
                 view.error
                     .as_deref()
@@ -1242,13 +1267,13 @@ mod tests {
                 .preferences
                 .automation_record_with_record = true;
             view.settings.playback.preferences.start_playback_on_record = true;
-            view.record_mode.set_automation_record(false);
+            view.recording.mode.set_automation_record(false);
             view.toggle_track_arm(audio_track, view.project_generation, false);
             view.toggle_normal_record();
-            assert!(view.record_mode.normal_record_enabled());
-            assert!(view.record_mode.automation_record_enabled());
+            assert!(view.recording.mode.normal_record_enabled());
+            assert!(view.recording.mode.automation_record_enabled());
             assert!(
-                view.record_mode.pending_play_for_record(),
+                view.recording.mode.pending_play_for_record(),
                 "must defer toggle_play while SetAutomationRecordTracks is pending"
             );
             assert!(view.error.is_none());
@@ -1272,7 +1297,7 @@ mod tests {
             std::thread::yield_now();
         }
         editor.read_with(cx, |view, _| {
-            assert!(!view.record_mode.pending_play_for_record());
+            assert!(!view.recording.mode.pending_play_for_record());
             assert!(view.error.is_none());
         });
         fixture.finish(cx);

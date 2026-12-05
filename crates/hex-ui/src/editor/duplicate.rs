@@ -136,11 +136,11 @@ impl EditorView {
             self.error = Some("finish the close action before editing".into());
             return;
         }
-        if let Some(pending) = &self.duplicate_intent.pending {
+        if let Some(pending) = &self.interaction.duplicate_intent.pending {
             if !self.duplicate_selection_current(pending) {
-                self.duplicate_intent.cancel_chain();
+                self.interaction.duplicate_intent.cancel_chain();
             }
-            if let Err(reason) = self.duplicate_intent.queue_repeat(kind) {
+            if let Err(reason) = self.interaction.duplicate_intent.queue_repeat(kind) {
                 self.error = Some(reason.into());
             }
             return;
@@ -204,7 +204,7 @@ impl EditorView {
                 alias: kind == DuplicateKind::Alias,
             },
         };
-        self.duplicate_intent.pending = Some(Pending {
+        self.interaction.duplicate_intent.pending = Some(Pending {
             generation: self.project_generation,
             revision,
             target,
@@ -214,18 +214,18 @@ impl EditorView {
             receipt: Receipt::new(self.project_generation),
             display: None,
         });
-        self.duplicate_intent.queued = queued;
+        self.interaction.duplicate_intent.queued = queued;
         let accepted = if continuation {
             self.enqueue_duplicate_continuation(request)
         } else {
             self.enqueue(request)
         };
         if !accepted {
-            self.duplicate_intent.reject();
+            self.interaction.duplicate_intent.reject();
         }
     }
     pub(super) fn pending_duplicate_matches(&self, request: &Request) -> bool {
-        let Some(pending) = &self.duplicate_intent.pending else {
+        let Some(pending) = &self.interaction.duplicate_intent.pending else {
             return false;
         };
         if !pending.receipt.is_queued() {
@@ -286,6 +286,7 @@ impl EditorView {
     }
     pub(super) fn retire_abandoned_duplicate(&mut self) -> bool {
         let queued = self
+            .interaction
             .duplicate_intent
             .pending
             .as_ref()
@@ -295,12 +296,12 @@ impl EditorView {
                 .queued_requests()
                 .any(|request| self.pending_duplicate_matches(request))
         {
-            return self.duplicate_intent.reject();
+            return self.interaction.duplicate_intent.reject();
         }
         false
     }
     pub(super) fn duplicate_submitted(&mut self) {
-        if let Some(pending) = &mut self.duplicate_intent.pending {
+        if let Some(pending) = &mut self.interaction.duplicate_intent.pending {
             pending.receipt.submitted(self.worker_requests_pending);
         }
     }
@@ -319,7 +320,7 @@ impl EditorView {
         if !matches!(created, Created::Clips { .. }) {
             return false;
         }
-        let Some(pending) = self.duplicate_intent.pending.as_mut() else {
+        let Some(pending) = self.interaction.duplicate_intent.pending.as_mut() else {
             return false;
         };
         if pending.receipt.is_queued()
@@ -340,7 +341,7 @@ impl EditorView {
     }
 
     pub(super) fn arrangement_duplicate_view(&self) -> Option<&Arc<ViewState>> {
-        let pending = self.duplicate_intent.pending.as_ref()?;
+        let pending = self.interaction.duplicate_intent.pending.as_ref()?;
         let current = self.state.as_ref()?;
         if self.mode != EditorMode::Arrangement
             || self.persistence.opening_project
@@ -353,20 +354,26 @@ impl EditorView {
     }
 
     pub(super) fn take_duplicate_completion(&mut self, event: &mut Event) -> Option<Completion> {
-        let disposition = self.duplicate_intent.pending.as_mut()?.receipt.observe(
-            self.project_generation,
-            event.project_replaced,
-            event.request_complete,
-        );
+        let disposition = self
+            .interaction
+            .duplicate_intent
+            .pending
+            .as_mut()?
+            .receipt
+            .observe(
+                self.project_generation,
+                event.project_replaced,
+                event.request_complete,
+            );
         match disposition {
             Disposition::Waiting => None,
             Disposition::Invalidated => {
-                self.duplicate_intent.reject();
+                self.interaction.duplicate_intent.reject();
                 None
             }
             Disposition::Terminal => {
-                let pending = self.duplicate_intent.pending.take()?;
-                let queued = std::mem::take(&mut self.duplicate_intent.queued);
+                let pending = self.interaction.duplicate_intent.pending.take()?;
+                let queued = std::mem::take(&mut self.interaction.duplicate_intent.queued);
                 let committed_revision =
                     pending.revision.checked_add(1) == Some(event.state.revision);
                 Some(Completion {

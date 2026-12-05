@@ -27,7 +27,7 @@ fn replacement_body_drop_freezes_one_indicator_selection_and_music_until_exact_a
         assert!(visual.debug_bounds("section-drop-replace").is_some());
         assert!(visual.debug_bounds("section-drop-insertion").is_none());
         editor.read_with(cx,|v,_|{
-            let g=v.sections.gesture.as_ref().unwrap();
+            let g=v.timeline_nav.sections.gesture.as_ref().unwrap();
             assert!(matches!(g.command,Some(Command::ReplaceArrangementSection{source,target,copy:mode})if source==ids[source_index]&&target==ids[1-source_index]&&mode==copy));
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(),before);
         });
@@ -55,8 +55,8 @@ fn replacement_body_drop_freezes_one_indicator_selection_and_music_until_exact_a
         }
         let after = editor.update(cx, |v, cx| {
             v.receive(terminal);
-            assert!(v.sections.pending.is_none());
-            assert_eq!(v.sections.selected, Some(selected));
+            assert!(v.timeline_nav.sections.pending.is_none());
+            assert_eq!(v.timeline_nav.sections.selected, Some(selected));
             let p = &v.state.as_ref().unwrap().project;
             assert_eq!(p.snapshot(), expected);
             assert!(p.arrangement_section(ids[1 - source_index]).is_none());
@@ -129,7 +129,15 @@ fn drop_feedback_switches_edges_body_self_marker_only_and_cancel(cx: &mut TestAp
     assert!(visual.debug_bounds("section-drop-replace").is_none());
     assert!(visual.debug_bounds("section-drop-insertion").is_none());
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.gesture.as_ref().unwrap().command.is_none())
+        assert!(
+            v.timeline_nav
+                .sections
+                .gesture
+                .as_ref()
+                .unwrap()
+                .command
+                .is_none()
+        )
     });
     visual.simulate_mouse_move(beyond, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
@@ -145,8 +153,8 @@ fn drop_feedback_switches_edges_body_self_marker_only_and_cancel(cx: &mut TestAp
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.gesture.is_none());
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.gesture.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
     });
 }
 
@@ -166,10 +174,10 @@ fn queued_tempo_completion_keeps_drop_feedback_frozen_until_exact_refusal(cx: &m
     visual.run_until_parked();
     let frozen = visual.debug_bounds("section-drop-replace").unwrap();
     editor.update(cx, |v, _| {
-        let g = v.sections.gesture.take().unwrap();
+        let g = v.timeline_nav.sections.gesture.take().unwrap();
         let mut receipt = Receipt::new(v.project_generation);
         assert!(receipt.submitted(2));
-        v.sections.pending = Some(Pending {
+        v.timeline_nav.sections.pending = Some(Pending {
             copied: None,
             cut_clipboard: None,
             cut_cursor: None,
@@ -194,7 +202,7 @@ fn queued_tempo_completion_keeps_drop_feedback_frozen_until_exact_refusal(cx: &m
             .unwrap();
         let earlier = next(&v.service);
         assert!(earlier.error.is_none());
-        let p = v.sections.pending.as_ref().unwrap();
+        let p = v.timeline_nav.sections.pending.as_ref().unwrap();
         v.service
             .submit(Request::EditArrangementSection {
                 project_generation: p.generation,
@@ -208,7 +216,7 @@ fn queued_tempo_completion_keeps_drop_feedback_frozen_until_exact_refusal(cx: &m
     });
     editor.update(cx, |v, cx| {
         v.receive(earlier);
-        assert!(v.sections.pending.is_some());
+        assert!(v.timeline_nav.sections.pending.is_some());
         cx.notify();
     });
     for _ in 0..3 {
@@ -218,7 +226,7 @@ fn queued_tempo_completion_keeps_drop_feedback_frozen_until_exact_refusal(cx: &m
     }
     editor.update(cx, |v, cx| {
         v.receive(terminal);
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         cx.notify();
     });
     visual.run_until_parked();

@@ -549,7 +549,7 @@ mod tests {
         visual.simulate_click(header.center(), Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert_eq!(view.sections.selected, Some(empty));
+            assert_eq!(view.timeline_nav.sections.selected, Some(empty));
             assert!(view.arrangement_track_indices().is_empty());
             assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         });
@@ -879,7 +879,10 @@ mod tests {
         // Hide tracks in the arranger via group fold, tag filter, Q focus and
         // vertical scroll. Section previews must remain unchanged throughout.
         editor.update(&mut visual, |view, cx| {
-            view.arrangement_focus.projection.toggle_fold(group);
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .toggle_fold(group);
             view.reconcile_arrangement_focus();
             cx.notify();
         });
@@ -898,7 +901,8 @@ mod tests {
         );
 
         editor.update(&mut visual, |view, cx| {
-            view.arrangement_focus
+            view.timeline_nav
+                .arrangement_focus
                 .projection
                 .set_tag_filter(Some(bass.clone()));
             view.reconcile_arrangement_focus();
@@ -923,7 +927,7 @@ mod tests {
         visual.simulate_click(header.center(), Modifiers::default());
         editor.update(&mut visual, |view, cx| {
             view.toggle_arrangement_focus();
-            view.track_scroll.set_offset(point(px(0.0), px(-600.0)));
+            view.tracks.scroll.set_offset(point(px(0.0), px(-600.0)));
             cx.notify();
         });
         visual.run_until_parked();
@@ -1044,7 +1048,9 @@ mod tests {
         // keep each moved section showing its own clips.
         visual.simulate_mouse_up(target_pt, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| assert!(view.sections.pending()));
+        editor.read_with(&visual, |view, _| {
+            assert!(view.timeline_nav.sections.pending())
+        });
         let pending_first = section_preview_quads(&mut visual, "arrangement-section-0");
         let pending_second = section_preview_quads(&mut visual, "arrangement-section-1");
         assert_eq!(pending_first.len(), 1);

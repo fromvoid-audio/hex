@@ -51,7 +51,7 @@ impl EditorView {
                     }
                 }),
             );
-        let track_selected = self.track_selection.contains(track_id);
+        let track_selected = self.tracks.selection.contains(track_id);
         if track_selected {
             clip_area = clip_area.child(
                 div()
@@ -173,7 +173,7 @@ impl EditorView {
                 .absolute()
                 .inset_0()
                 .debug_selector(move || format!("arrangement-clip-layer-{}", track_id.value()))
-                .opacity(if self.automation_view.enabled {
+                .opacity(if self.tracks.automation_view.enabled {
                     0.22
                 } else if bounce_dimmed {
                     crate::editor::bounce_visual::BOUNCE_DIMMED_CLIP_OPACITY
@@ -290,9 +290,9 @@ impl EditorView {
                     view.drop_midi_trim(drag, track_id, cx);
                 },
             ));
-        if self.automation_view.enabled {
-            if self.gain_lane.track == Some(track_id)
-                && !self.automation_view.devices.has_main(
+        if self.tracks.automation_view.enabled {
+            if self.tracks.gain_lane.track == Some(track_id)
+                && !self.tracks.automation_view.devices.has_main(
                     crate::editor::device_panel::DevicePanelOwner::Track(track_id),
                 )
             {

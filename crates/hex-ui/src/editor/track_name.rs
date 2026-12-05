@@ -166,8 +166,8 @@ impl EditorView {
             return true;
         }
         if self.edit_pending()
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
             || self.track_resize_active()
             || self.track_reorder_active()
             || self.interaction.active_clip_drag.is_some()
@@ -183,7 +183,7 @@ impl EditorView {
                 hex_project::TrackCommand::RemoveTracks(tracks),
             )))
         {
-            self.duplicate_intent.cancel_chain();
+            self.interaction.duplicate_intent.cancel_chain();
         }
         true
     }
@@ -205,8 +205,16 @@ impl EditorView {
             return false;
         };
         let visible_indices = match self.mode {
-            super::EditorMode::Arrangement => &self.arrangement_focus.projection.indices,
-            super::EditorMode::Session => &self.arrangement_focus.projection.console_indices,
+            super::EditorMode::Arrangement => {
+                &self.timeline_nav.arrangement_focus.projection.indices
+            }
+            super::EditorMode::Session => {
+                &self
+                    .timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .console_indices
+            }
         };
         let ids: Vec<TrackId> = visible_indices
             .iter()
@@ -216,15 +224,17 @@ impl EditorView {
             return false;
         }
         self.advance_selection_intent();
-        self.duplicate_intent.cancel_chain();
-        self.track_selection.replace(&ids);
+        self.interaction.duplicate_intent.cancel_chain();
+        self.tracks.selection.replace(&ids);
         let primary = ids
             .iter()
             .copied()
             .find(|id| *id == focused)
             .unwrap_or(ids[0]);
         self.selected_track = Some(primary);
-        self.arrangement_focus.observe_active_track(Some(primary));
+        self.timeline_nav
+            .arrangement_focus
+            .observe_active_track(Some(primary));
         self.session_grid.focused_return = None;
         self.session_grid.selected_cell = None;
         self.session_grid.selected_scene = None;
@@ -236,55 +246,60 @@ impl EditorView {
 
     pub(super) fn track_header_focused(&self, window: &Window) -> bool {
         self.mode == super::EditorMode::Arrangement
-            && self.track_name.focuses.iter().any(|(target, focus)| {
+            && self.tracks.name.focuses.iter().any(|(target, focus)| {
                 matches!(target, Target::Track(_)) && focus.is_focused(window)
             })
     }
     pub(super) fn focused_header_target(&self, window: &Window) -> Option<Target> {
-        self.track_name
+        self.tracks
+            .name
             .focuses
             .iter()
             .find_map(|(target, focus)| focus.is_focused(window).then_some(*target))
     }
     pub(super) fn focus_track_header_after_navigation(&self, track: TrackId, window: &mut Window) {
-        self.track_name
+        self.tracks
+            .name
             .focuses
             .get(&Target::Track(track))
             .unwrap_or(&self.focus)
             .focus(window);
     }
     pub(super) fn reconcile_track_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(edit) = &self.track_name.edit {
+        if let Some(edit) = &self.tracks.name.edit {
             super::browser_input::restyle(&edit.input, cx);
         }
         let current = self
             .state
             .as_ref()
             .map(|state| (self.project_generation, state.revision));
-        if self.track_name.scope != current {
+        if self.tracks.name.scope != current {
             let old_focus = self
-                .track_name
+                .tracks
+                .name
                 .focuses
                 .iter()
                 .find(|(_, f)| f.is_focused(window))
                 .map(|(id, _)| *id);
             let generation_changed = self
-                .track_name
+                .tracks
+                .name
                 .scope
                 .is_some_and(|old| current.is_none_or(|new| old.0 != new.0));
             if generation_changed {
-                self.track_name.focuses.clear();
+                self.tracks.name.focuses.clear();
             } else if let Some(state) = &self.state {
-                self.track_name
+                self.tracks
+                    .name
                     .focuses
                     .retain(|target, _| target.name(&state.project).is_some());
             }
-            if old_focus.is_some_and(|id| !self.track_name.focuses.contains_key(&id)) {
+            if old_focus.is_some_and(|id| !self.tracks.name.focuses.contains_key(&id)) {
                 self.focus.focus(window);
             }
-            self.track_name.scope = current;
+            self.tracks.name.scope = current;
         }
-        if let Some(edit) = &self.track_name.edit
+        if let Some(edit) = &self.tracks.name.edit
             && ((edit.tags.is_none() && !edit.target.name_editing_supported(self.mode))
                 || edit.generation != self.project_generation
                 || !self.state.as_ref().is_some_and(|state| {
@@ -292,7 +307,7 @@ impl EditorView {
                 }))
         {
             let focused = edit.input.read(cx).focus_handle().is_focused(window);
-            self.track_name.edit = None;
+            self.tracks.name.edit = None;
             if focused {
                 self.focus.focus(window);
             }
@@ -300,7 +315,7 @@ impl EditorView {
         // An inline tag input can lose actual window focus before GPUI delivers
         // its deferred blur notification. Retire only this current tag draft;
         // no hidden edit may keep the shared header/loop guards active.
-        if self.track_name.edit.as_ref().is_some_and(|edit| {
+        if self.tracks.name.edit.as_ref().is_some_and(|edit| {
             edit.tags.is_some() && !edit.input.read(cx).focus_handle().is_focused(window)
         }) {
             self.commit_track_name(false, cx);
@@ -308,7 +323,8 @@ impl EditorView {
     }
     pub(super) fn begin_track_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self
-            .track_name
+            .tracks
+            .name
             .focuses
             .iter()
             .find_map(|(target, focus)| focus.is_focused(window).then_some(*target))
@@ -366,8 +382,8 @@ impl EditorView {
         }
         if (!tags && !target.name_editing_supported(self.mode))
             || self.edit_pending()
-            || self.track_name.edit.is_some()
-            || self.clip_name_edit.is_some()
+            || self.tracks.name.edit.is_some()
+            || self.interaction.clip_name_edit.is_some()
             || self.interaction.active_clip_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.midi_editor.active_trim_drag.is_some()
@@ -377,7 +393,7 @@ impl EditorView {
         }
         if matches!(target, Target::Return(_))
             && self.mode == super::EditorMode::Session
-            && self.track_gain_controls.has_pending_draft(cx)
+            && self.tracks.gain_controls.has_pending_draft(cx)
         {
             self.error = Some("finish the current numeric edit before renaming the return".into());
             cx.notify();
@@ -421,7 +437,8 @@ impl EditorView {
         let blur = cx.on_blur(&focus, window, move |view, _, cx| {
             // A late notification from a retired input cannot commit its successor.
             if view
-                .track_name
+                .tracks
+                .name
                 .edit
                 .as_ref()
                 .is_some_and(|edit| edit.input.entity_id() == input_id)
@@ -429,7 +446,7 @@ impl EditorView {
                 view.commit_track_name(false, cx);
             }
         });
-        self.track_name.edit = Some(NameEdit {
+        self.tracks.name.edit = Some(NameEdit {
             target,
             generation: self.project_generation,
             revision,
@@ -442,7 +459,7 @@ impl EditorView {
         cx.notify();
     }
     fn commit_track_name(&mut self, keep_invalid: bool, cx: &mut Context<Self>) {
-        let Some(edit) = self.track_name.edit.take() else {
+        let Some(edit) = self.tracks.name.edit.take() else {
             return;
         };
         let name = edit.input.read(cx).text().to_owned();
@@ -463,7 +480,7 @@ impl EditorView {
                     (_, Err(error)) => {
                         self.error = Some(error.to_string().into());
                         if keep_invalid {
-                            self.track_name.edit = Some(edit);
+                            self.tracks.name.edit = Some(edit);
                         }
                     }
                     _ => {}
@@ -483,7 +500,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(edit) = &self.track_name.edit else {
+        let Some(edit) = &self.tracks.name.edit else {
             return true;
         };
         let name = edit.input.read(cx).text();
@@ -515,25 +532,26 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let track = self.track_name.edit.as_ref().map(|edit| edit.target);
+        let track = self.tracks.name.edit.as_ref().map(|edit| edit.target);
         if commit {
             self.commit_track_name(true, cx);
         } else {
-            self.track_name.edit = None;
+            self.tracks.name.edit = None;
         }
-        if let Some(edit) = &self.track_name.edit {
+        if let Some(edit) = &self.tracks.name.edit {
             edit.input.read(cx).focus_handle().focus(window);
             cx.notify();
             return;
         }
         track
-            .and_then(|id| self.track_name.focuses.get(&id))
+            .and_then(|id| self.tracks.name.focuses.get(&id))
             .unwrap_or(&self.focus)
             .focus(window);
         cx.notify();
     }
     pub(super) fn track_tags_input(&self, track: TrackId) -> Option<Entity<TextInput>> {
-        self.track_name
+        self.tracks
+            .name
             .edit
             .as_ref()
             .filter(|edit| edit.target == Target::Track(track) && edit.tags.is_some())
@@ -555,7 +573,8 @@ impl EditorView {
         target: Target,
         cx: &mut Context<Self>,
     ) -> FocusHandle {
-        self.track_name
+        self.tracks
+            .name
             .focuses
             .entry(target)
             .or_insert_with(|| cx.focus_handle())
@@ -578,7 +597,7 @@ impl EditorView {
                 "return-name-input",
             ),
         };
-        let content = if let Some(edit) = &self.track_name.edit
+        let content = if let Some(edit) = &self.tracks.name.edit
             && edit.target == target
             && edit.tags.is_none()
         {
@@ -605,7 +624,8 @@ impl EditorView {
                 cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
                     if view
-                        .track_name
+                        .tracks
+                        .name
                         .edit
                         .as_ref()
                         .is_some_and(|edit| edit.target == target)
@@ -726,7 +746,7 @@ mod tests {
         visual.simulate_input("Verse S 🎹");
         visual.run_until_parked();
         editor.read_with(&visual, |view, cx| {
-            let input = view.track_name.edit.as_ref().unwrap().input.read(cx);
+            let input = view.tracks.name.edit.as_ref().unwrap().input.read(cx);
             assert_eq!(
                 input.text(),
                 "Verse S 🎹",
@@ -740,7 +760,7 @@ mod tests {
         });
         visual.simulate_keystrokes("enter");
         let command = editor.read_with(&visual,|view,_| {
-            assert!(view.track_name.edit.is_none());
+            assert!(view.tracks.name.edit.is_none());
             assert!(matches!(&view.test_probes.last_enqueued_edit,Some(Command::RenameTrack {track:id,name}) if *id==track && name=="Verse S 🎹"));
             view.test_probes.last_enqueued_edit.clone().unwrap()
         });
@@ -772,7 +792,7 @@ mod tests {
         visual.simulate_input("discard");
         visual.simulate_keystrokes("escape");
         editor.read_with(&visual, |view, _| {
-            assert!(view.track_name.edit.is_none());
+            assert!(view.tracks.name.edit.is_none());
             assert!(view.test_probes.last_enqueued_edit.is_none());
         });
         click(
@@ -782,8 +802,8 @@ mod tests {
         visual.simulate_keystrokes("cmd-r");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert!(view.track_name.edit.is_none());
-            assert!(view.clip_name_edit.is_some());
+            assert!(view.tracks.name.edit.is_none());
+            assert!(view.interaction.clip_name_edit.is_some());
             assert!(view.test_probes.last_enqueued_edit.is_none());
         });
     }
@@ -804,14 +824,14 @@ mod tests {
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(
-                view.track_name.edit.as_ref().unwrap().target,
+                view.tracks.name.edit.as_ref().unwrap().target,
                 Target::Track(target)
             )
         });
         visual.simulate_keystrokes("cmd-r");
         editor.read_with(&visual, |view, _| {
             assert_eq!(
-                view.track_name.edit.as_ref().unwrap().target,
+                view.tracks.name.edit.as_ref().unwrap().target,
                 Target::Track(target)
             )
         });
@@ -821,8 +841,8 @@ mod tests {
         });
         visual.simulate_keystrokes("cmd-r");
         editor.read_with(&visual, |view, _| {
-            assert!(view.track_name.edit.is_none());
-            assert!(view.clip_name_edit.is_none());
+            assert!(view.tracks.name.edit.is_none());
+            assert!(view.interaction.clip_name_edit.is_none());
             assert!(view.test_probes.last_enqueued_edit.is_none());
         });
     }

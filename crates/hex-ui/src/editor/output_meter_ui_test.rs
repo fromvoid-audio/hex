@@ -155,7 +155,7 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         let frame = crate::editor::refresh::capture_audio_frame(&status);
         let at = start + std::time::Duration::from_millis(offset_ms);
         editor.update(cx, |view, cx| {
-            assert!(view.observe_audio_frame(Some(frame), false, at));
+            assert!(view.observe_audio_frame(Some(frame), false, at, cx));
             cx.notify();
         });
         visual.run_until_parked();
@@ -203,7 +203,8 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         assert!(view.observe_audio_frame(
             Some(latched_frame),
             false,
-            start + std::time::Duration::from_millis(10_064)
+            start + std::time::Duration::from_millis(10_064),
+            cx,
         ));
         cx.notify();
     });
@@ -222,7 +223,8 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         assert!(view.observe_audio_frame(
             Some(frame),
             false,
-            start + std::time::Duration::from_millis(10_080)
+            start + std::time::Duration::from_millis(10_080),
+            cx,
         ));
         cx.notify();
     });
@@ -237,7 +239,7 @@ fn output_meter_status_snapshot_reaches_actual_editor_at_minimum_size(cx: &mut T
         px(0.0)
     );
     editor.update(cx, |view, cx| {
-        assert!(view.observe_audio_frame(None, false, Instant::now()));
+        assert!(view.observe_audio_frame(None, false, Instant::now(), cx));
         cx.notify();
     });
     visual.run_until_parked();
@@ -272,7 +274,7 @@ fn stream_starvation_lights_compact_disk_overload_until_hold_expires(cx: &mut Te
         let mut frame = crate::editor::refresh::capture_audio_frame(status);
         frame.source = source;
         let redraw = editor.update(&mut visual, |view, cx| {
-            let redraw = view.observe_audio_frame(Some(frame), false, at);
+            let redraw = view.observe_audio_frame(Some(frame), false, at, cx);
             cx.notify();
             redraw
         });
@@ -313,7 +315,10 @@ fn stream_starvation_lights_compact_disk_overload_until_hold_expires(cx: &mut Te
     assert!(redraw && lit.is_none());
     replacement.stream_starved_callbacks.fetch_add(1, Relaxed);
     assert!(observe(&replacement, 2, later).1.is_some());
-    editor.read_with(cx, |view, _| {
-        assert_eq!(view.diagnostics.disk_overload.count(), 10)
+    editor.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.surfaces.transport.read(cx).state.disk_overload.count(),
+            10
+        )
     });
 }

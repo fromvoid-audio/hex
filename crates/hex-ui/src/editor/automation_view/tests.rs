@@ -46,7 +46,7 @@ fn toolbar_roundtrip_fades_audio_and_midi_without_activation_selection_or_histor
     toggle_toolbar(&mut visual);
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.automation_view.enabled);
+        assert!(v.tracks.automation_view.enabled);
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before.0);
         assert_eq!(v.state.as_ref().unwrap().revision, before.1);
         assert_eq!(v.selected_clip_ids(), before.2);
@@ -85,7 +85,7 @@ fn toolbar_roundtrip_fades_audio_and_midi_without_activation_selection_or_histor
                 before.0,
                 "{key}"
             );
-            assert!(v.clip_name_edit.is_none(), "{key}");
+            assert!(v.interaction.clip_name_edit.is_none(), "{key}");
         });
     }
     visual.update(|window, cx| {
@@ -110,7 +110,7 @@ fn toolbar_roundtrip_fades_audio_and_midi_without_activation_selection_or_histor
     toggle_toolbar(&mut visual);
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(!v.automation_view.enabled);
+        assert!(!v.tracks.automation_view.enabled);
         assert_eq!(v.selected_clip_ids(), before.2);
         assert_eq!(v.state.as_ref().unwrap().revision, before.1);
     });
@@ -157,9 +157,9 @@ fn foreground_mode_blocks_single_clip_nudge_and_trim_with_root_or_header_focus(
         }
         visual.simulate_keystrokes("cmd-r");
         visual.run_until_parked();
-        editor.read_with(&visual, |v, _| assert!(v.track_name.is_editing()));
+        editor.read_with(&visual, |v, _| assert!(v.tracks.name.is_editing()));
         visual.simulate_keystrokes("a");
-        editor.read_with(&visual, |v, _| assert!(v.automation_view.enabled));
+        editor.read_with(&visual, |v, _| assert!(v.tracks.automation_view.enabled));
         visual.simulate_keystrokes("escape");
         editor.read_with(&visual, |v, _| {
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
@@ -186,7 +186,7 @@ fn foreground_curve_owns_pointer_and_released_marker_until_exact_worker_terminal
     });
     // Foreground editing requires an explicit parameter selection; A assigns none.
     editor.update(&mut visual, |v, cx| {
-        v.gain_lane.track = Some(track);
+        v.tracks.gain_lane.track = Some(track);
         cx.notify();
     });
     visual.run_until_parked();
@@ -226,7 +226,7 @@ fn foreground_curve_owns_pointer_and_released_marker_until_exact_worker_terminal
             background_selection.1,
             "foreground automation must retain background clip selection"
         );
-        v.gain_lane.draft.unwrap().point
+        v.tracks.gain_lane.draft.unwrap().point
     });
     assert_eq!(authored.beat, beat);
     let held = visual.debug_bounds(marker).unwrap();
@@ -237,13 +237,13 @@ fn foreground_curve_owns_pointer_and_released_marker_until_exact_worker_terminal
         visual.run_until_parked();
         assert_eq!(visual.debug_bounds(marker), Some(held));
         editor.read_with(&visual, |v, _| {
-            assert!(v.gain_lane.draft.is_none() && v.gain_lane.pending.is_some());
+            assert!(v.tracks.gain_lane.draft.is_none() && v.tracks.gain_lane.pending.is_some());
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         });
     }
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(v.gain_lane.pending.is_none());
+        assert!(v.tracks.gain_lane.pending.is_none());
         let p = &v.state.as_ref().unwrap().project;
         assert_eq!(p.track(track).unwrap().gain_envelope(), &[authored]);
         assert_eq!(p.snapshot().tracks[0].content, before.tracks[0].content);
@@ -307,32 +307,36 @@ fn automation_key_preserves_typing_midi_and_held_edits(cx: &mut TestAppContext) 
         keystroke: gpui::Keystroke::parse("a").unwrap(),
         is_held: true,
     });
-    editor.read_with(&visual, |v, _| assert!(!v.automation_view.enabled));
+    editor.read_with(&visual, |v, _| assert!(!v.tracks.automation_view.enabled));
     visual
         .update(|window, cx| editor.read_with(cx, |v, _| v.browser.search.read(cx).focus(window)));
     visual.simulate_keystrokes("a shift-a");
     visual.simulate_input("a");
     visual.run_until_parked();
     editor.read_with(&visual, |v, cx| {
-        assert!(!v.automation_view.enabled);
+        assert!(!v.tracks.automation_view.enabled);
         assert!(v.browser.search.read(cx).text().contains('a'));
     });
     visual.update(|window, cx| editor.read_with(cx, |v, _| v.midi_editor.focus.focus(window)));
     visual.simulate_keystrokes("a shift-a");
-    editor.read_with(&visual, |v, _| assert!(!v.automation_view.enabled));
+    editor.read_with(&visual, |v, _| assert!(!v.tracks.automation_view.enabled));
     visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
-    editor.update(&mut visual, |v, _| v.computer_keyboard.enabled = true);
+    editor.update(&mut visual, |v, _| {
+        v.recording.computer_keyboard.enabled = true
+    });
     visual.simulate_keystrokes("a");
-    editor.read_with(&visual, |v, _| assert!(!v.automation_view.enabled));
+    editor.read_with(&visual, |v, _| assert!(!v.tracks.automation_view.enabled));
     visual.simulate_keystrokes("shift-a");
-    editor.read_with(&visual, |v, _| assert!(v.automation_view.enabled));
-    editor.update(&mut visual, |v, _| v.computer_keyboard.enabled = false);
+    editor.read_with(&visual, |v, _| assert!(v.tracks.automation_view.enabled));
+    editor.update(&mut visual, |v, _| {
+        v.recording.computer_keyboard.enabled = false
+    });
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     for enabled in [false, true, false] {
         visual.simulate_keystrokes("a");
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| {
-            assert_eq!(v.automation_view.enabled, enabled);
+            assert_eq!(v.tracks.automation_view.enabled, enabled);
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             assert_eq!(v.worker_requests_pending, 0);
         });
@@ -345,12 +349,12 @@ fn automation_key_preserves_typing_midi_and_held_edits(cx: &mut TestAppContext) 
     });
     visual.simulate_keystrokes("a");
     visual.run_until_parked();
-    editor.read_with(&visual, |v, _| assert!(v.automation_view.enabled));
+    editor.read_with(&visual, |v, _| assert!(v.tracks.automation_view.enabled));
     let track = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.tracks()[0].id()
     });
     editor.update(&mut visual, |v, cx| {
-        v.gain_lane.track = Some(track);
+        v.tracks.gain_lane.track = Some(track);
         cx.notify();
     });
     visual.run_until_parked();
@@ -361,7 +365,7 @@ fn automation_key_preserves_typing_midi_and_held_edits(cx: &mut TestAppContext) 
     visual.simulate_keystrokes("a");
     editor.read_with(&visual, |v, _| {
         assert!(
-            v.automation_view.enabled && v.gain_lane.draft.is_some(),
+            v.tracks.automation_view.enabled && v.tracks.gain_lane.draft.is_some(),
             "held edit keeps its view"
         );
     });
@@ -369,7 +373,7 @@ fn automation_key_preserves_typing_midi_and_held_edits(cx: &mut TestAppContext) 
     visual.simulate_mouse_up(plot.center(), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.gain_lane.draft.is_none() && v.gain_lane.pending.is_none());
+        assert!(v.tracks.gain_lane.draft.is_none() && v.tracks.gain_lane.pending.is_none());
         assert_eq!(v.worker_requests_pending, 0);
         assert!(
             v.state
@@ -411,7 +415,7 @@ fn earlier_completion_cannot_retire_released_gain_preview_and_own_refusal_does(
         v.state.as_ref().unwrap().project.tracks()[0].id()
     });
     editor.update(&mut visual, |v, cx| {
-        v.gain_lane.track = Some(track);
+        v.tracks.gain_lane.track = Some(track);
         cx.notify();
     });
     visual.run_until_parked();
@@ -420,7 +424,7 @@ fn earlier_completion_cannot_retire_released_gain_preview_and_own_refusal_does(
         .unwrap();
     let at = point(plot.center().x, plot.top() + plot.size.height * 0.25);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-    let draft = editor.read_with(&visual, |v, _| v.gain_lane.draft.unwrap().point);
+    let draft = editor.read_with(&visual, |v, _| v.tracks.gain_lane.draft.unwrap().point);
     // Inject an independently admitted worker edit after the draft starts. The
     // UI rejects new edits here; this models a stale canonical snapshot so the
     // FIFO receipt and refusal paths remain covered despite that admission rule.
@@ -450,7 +454,9 @@ fn earlier_completion_cannot_retire_released_gain_preview_and_own_refusal_does(
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
         assert_eq!(visual.debug_bounds(marker), Some(held));
-        editor.read_with(&visual, |v, _| assert!(v.gain_lane.pending.is_some()));
+        editor.read_with(&visual, |v, _| {
+            assert!(v.tracks.gain_lane.pending.is_some())
+        });
     }
     let refusal = next_event(&editor, &mut visual);
     assert!(
@@ -466,7 +472,7 @@ fn earlier_completion_cannot_retire_released_gain_preview_and_own_refusal_does(
     visual.run_until_parked();
     assert!(visual.debug_bounds(marker).is_none());
     editor.read_with(&visual, |v, _| {
-        assert!(v.gain_lane.pending.is_none());
+        assert!(v.tracks.gain_lane.pending.is_none());
         let track = v.state.as_ref().unwrap().project.track(track).unwrap();
         assert_eq!(track.name(), "renamed");
         assert!(track.gain_envelope().is_empty());
@@ -504,7 +510,7 @@ fn a_and_toolbar_share_global_layers_without_assigning_parameters(cx: &mut TestA
         "automation mode must have a latched surface indicator"
     );
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.enabled);
+        assert!(view.tracks.automation_view.enabled);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before.0);
         assert_eq!(view.selected_clip_ids(), before.1);
         assert_eq!(view.worker_requests_pending, 0);
@@ -567,14 +573,14 @@ fn a_and_toolbar_share_global_layers_without_assigning_parameters(cx: &mut TestA
         );
     }
     editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.enabled);
+        assert!(!view.tracks.automation_view.enabled);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before.0);
         assert_eq!(view.selected_clip_ids(), before.1);
     });
     visual.simulate_keystrokes("/");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.enabled);
+        assert!(!view.tracks.automation_view.enabled);
         let project = &view.state.as_ref().unwrap().project;
         assert_eq!(project.clip_active(audio), Some(false));
         assert_eq!(project.clip_active(midi), Some(true));
@@ -638,7 +644,7 @@ fn automation_lock_toggle_renders_and_gates_time_range_duplicate_and_delete(
     );
 
     let before_rev = editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.locked);
+        assert!(!view.tracks.automation_view.locked);
         assert!(!view.service.automation_locked());
         view.state.as_ref().unwrap().revision
     });
@@ -665,7 +671,7 @@ fn automation_lock_toggle_renders_and_gates_time_range_duplicate_and_delete(
         Some(active)
     );
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.locked);
+        assert!(view.tracks.automation_view.locked);
         assert!(view.service.automation_locked());
         assert_eq!(view.state.as_ref().unwrap().revision, before_rev);
         assert_eq!(view.status, "automation locked");
@@ -735,7 +741,7 @@ fn automation_lock_toggle_renders_and_gates_time_range_duplicate_and_delete(
         Some(inactive)
     );
     editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.locked);
+        assert!(!view.tracks.automation_view.locked);
         assert!(!view.service.automation_locked());
     });
 

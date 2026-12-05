@@ -446,7 +446,7 @@ fn console_scene_context_actual_row_empty_list_focus_and_history(cx: &mut TestAp
     visual.simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(
             menu.items.iter().map(|item| item.label).collect::<Vec<_>>(),
             ["add scene"]
@@ -454,7 +454,9 @@ fn console_scene_context_actual_row_empty_list_focus_and_history(cx: &mut TestAp
     });
     visual.simulate_keystrokes("enter");
     receive_worker(&editor, cx);
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     let inserted = project(&editor, cx);
     assert_eq!(inserted.scenes().len(), 2);
     assert_eq!(
@@ -760,14 +762,18 @@ fn console_release_hit_not_last_move_or_selection_owns_the_drop(cx: &mut TestApp
     let menu_at = bounds(&mut visual, format!("console-scene-menu-{}", first.value())).center();
     visual.simulate_mouse_down(menu_at, MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(menu_at, MouseButton::Right, Modifiers::default());
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_some()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_some())
+    });
     history(
         &editor,
         cx,
         Request::Edit(Command::from(hex_project::ClipCommand::RemoveScene(first))),
     );
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     let before = project(&editor, cx);
     visual.simulate_keystrokes("enter");
     receive_worker(&editor, cx);
@@ -1171,7 +1177,9 @@ fn console_column_paged_narrow_target_uses_painted_anchor_and_rejects_stale_sour
     let anchor = before.tracks()[3].id();
     // Toggling the I/O strip changes the fixed mixer height. Both configurations
     // must keep the actual scene rows available beside the browser.
-    let original_io = editor.read_with(&visual, |view, _| view.session_grid.mixer_show_io);
+    let original_io = editor.read_with(&visual, |view, cx| {
+        view.surfaces.timeline.read(cx).state.mixer_show_io
+    });
     for enabled in [!original_io, original_io] {
         visual.simulate_resize(gpui::size(px(1400.0), px(800.0)));
         visual.run_until_parked();
@@ -1179,10 +1187,11 @@ fn console_column_paged_narrow_target_uses_painted_anchor_and_rejects_stale_sour
         visual.simulate_click(toggle, Modifiers::default());
         visual.simulate_resize(gpui::size(px(900.0), px(600.0)));
         visual.run_until_parked();
-        let (body_height, fader_height, scene_area) = editor.read_with(&visual, |view, _| {
-            assert_eq!(view.session_grid.mixer_show_io, enabled);
+        let (body_height, fader_height, scene_area) = editor.read_with(&visual, |view, cx| {
+            let timeline = &view.surfaces.timeline.read(cx).state;
+            assert_eq!(timeline.mixer_show_io, enabled);
             (
-                view.session_grid.console_body_height.get(),
+                timeline.console_body_height.get(),
                 view.console_mixer_fader_height(),
                 view.session_grid
                     .scene_scroll
@@ -1957,11 +1966,13 @@ fn narrow_console_toolbar_exposes_its_mixer_controls_to_pointer_input(cx: &mut T
             workspace.contains(&io),
             "I/O remains outside the toolbar after scrolling, workspace {workspace:?}, I/O {io:?}, tag editor {tag_editor}"
         );
-        let before = editor.read_with(&visual, |view, _| view.session_grid.mixer_show_io);
+        let before = editor.read_with(&visual, |view, cx| {
+            view.surfaces.timeline.read(cx).state.mixer_show_io
+        });
         visual.simulate_click(io, Modifiers::default());
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| {
-            assert_ne!(view.session_grid.mixer_show_io, before)
+        editor.read_with(&visual, |view, cx| {
+            assert_ne!(view.surfaces.timeline.read(cx).state.mixer_show_io, before)
         });
     }
 }

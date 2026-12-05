@@ -166,7 +166,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn cancel_duplicate_chain(&mut self) {
-        self.duplicate_intent.cancel_chain();
+        self.interaction.duplicate_intent.cancel_chain();
         self.cancel_time_duplicate_repeats();
     }
 

@@ -83,9 +83,9 @@ fn decoder_and_computer_chord_paint_matches_right_arrow_after_real_ack(cx: &mut 
     let input = Arc::new(hex_midi::HeldNoteInput::default());
     editor.update(&mut visual, |view, cx| {
         view.midi_editor.step.enabled = true;
-        view.controller_input.channel = 2;
-        view.controller_input.held_notes = Some(Arc::clone(&input));
-        view.controller_input.target = view.controller_target();
+        view.recording.controller_input.channel = 2;
+        view.recording.controller_input.held_notes = Some(Arc::clone(&input));
+        view.recording.controller_input.target = view.controller_target();
         view.midi_editor.piano_pitch = crate::editor::PitchViewport::from_rows(48, 36).unwrap();
         cx.notify();
     });
@@ -192,9 +192,9 @@ fn live_feedback_clears_on_release_context_and_endpoint_cancellation(cx: &mut Te
     let (mut visual, editor, _environment, _) = fixture(cx);
     let input = Arc::new(hex_midi::HeldNoteInput::default());
     editor.update(&mut visual, |view, cx| {
-        view.controller_input.channel = 2;
-        view.controller_input.held_notes = Some(Arc::clone(&input));
-        view.controller_input.target = view.controller_target();
+        view.recording.controller_input.channel = 2;
+        view.recording.controller_input.held_notes = Some(Arc::clone(&input));
+        view.recording.controller_input.target = view.controller_target();
         cx.notify();
     });
     visual.run_until_parked();

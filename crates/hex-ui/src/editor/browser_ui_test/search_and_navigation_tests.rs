@@ -963,7 +963,9 @@ fn command_f_opens_all_search_and_replaces_query_from_editor_and_results(cx: &mu
     })
     .expect("open context menu");
     cx.simulate_keystrokes(handle, "cmd-f");
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     cx.simulate_input(handle, "écho");
     cx.simulate_keystrokes(handle, "cmd-f");
     cx.simulate_input(handle, "loop");
@@ -993,7 +995,7 @@ fn command_f_commits_clip_name_draft_then_routes_typing_to_browser(cx: &mut Test
     cx.simulate_keystrokes(handle, "cmd-f");
     cx.simulate_input(handle, "mix");
     editor.read_with(cx, |view, cx| {
-        assert!(view.clip_name_edit.is_none());
+        assert!(view.interaction.clip_name_edit.is_none());
         assert!(matches!(&view.test_probes.last_enqueued_edit,
             Some(Command::RenameClip { clip: target, name }) if *target == clip && name == "verse"));
         assert_eq!(view.browser.search.read(cx).text(), "mix");

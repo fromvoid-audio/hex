@@ -7,17 +7,18 @@ impl EditorView {
     /// disappearance and silently turn hardware input off.
     pub(in crate::editor) fn reprepare_controller_for_recording(&mut self) {
         if self.controller_wants_live_notes() {
-            self.controller_input.cancel();
+            self.recording.controller_input.cancel();
         }
     }
     pub(in crate::editor) fn controller_capture_ready(&self) -> bool {
         !self.controller_wants_live_notes()
-            || (self.controller_input.connected
+            || (self.recording.controller_input.connected
                 && self
+                    .recording
                     .controller_input
                     .note_input
                     .as_ref()
-                    .zip(self.computer_keyboard.input.as_ref())
+                    .zip(self.recording.computer_keyboard.input.as_ref())
                     .is_some_and(|((connected, token), input)| {
                         Arc::ptr_eq(connected, input)
                             && input
@@ -33,11 +34,12 @@ impl EditorView {
             return Ok(None);
         }
         let (connected, token) = self
+            .recording
             .controller_input
             .note_input
             .as_ref()
             .ok_or("midi controller is not connected")?;
-        if !self.controller_input.connected
+        if !self.recording.controller_input.connected
             || !Arc::ptr_eq(connected, input)
             || input
                 .live_notes()
@@ -49,36 +51,36 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn stop_controller_notes(&mut self) {
-        if self.controller_input.note_input.is_some() {
-            self.controller_input.cancel();
+        if self.recording.controller_input.note_input.is_some() {
+            self.recording.controller_input.cancel();
         }
     }
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(in crate::editor) fn set_test_audition_port(&mut self) {
-        self.controller_input.selected_port = Some(hex_midi::Port {
+        self.recording.controller_input.selected_port = Some(hex_midi::Port {
             id: 1,
             name: "synthetic input".into(),
         });
-        self.controller_input.target = self.controller_target();
+        self.recording.controller_input.target = self.controller_target();
     }
 
     pub(in crate::editor) fn controller_wants_live_notes(&self) -> bool {
-        self.controller_input.has_selected_ports()
+        self.recording.controller_input.has_selected_ports()
             && self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
     }
     pub(in crate::editor) fn controller_expression_prepared(&mut self) {
-        self.controller_input.expression_prepared = true;
-        self.controller_input.note_only = false;
-        self.controller_input.note_only_state = None;
+        self.recording.controller_input.expression_prepared = true;
+        self.recording.controller_input.note_only = false;
+        self.recording.controller_input.note_only_state = None;
         self.connect_prepared_controller();
     }
     pub(in crate::editor) fn controller_note_only_prepared(&mut self) {
-        if let Some(input) = self.controller_input.input.take() {
+        if let Some(input) = self.recording.controller_input.input.take() {
             input.cancel();
         }
-        self.controller_input.expression_prepared = false;
-        self.controller_input.note_only = true;
-        self.controller_input.note_only_state = self
+        self.recording.controller_input.expression_prepared = false;
+        self.recording.controller_input.note_only = true;
+        self.recording.controller_input.note_only_state = self
             .state
             .as_ref()
             .and_then(|state| {
@@ -89,7 +91,7 @@ impl EditorView {
         self.connect_prepared_controller();
     }
     pub(super) fn controller_target_is_note_only(&self) -> bool {
-        self.controller_target_uses_vst3_notes() || self.controller_input.note_only
+        self.controller_target_uses_vst3_notes() || self.recording.controller_input.note_only
     }
     pub(in crate::editor) fn controller_target(
         &self,
@@ -136,36 +138,38 @@ impl EditorView {
                     .map(|(track, clip)| (self.project_generation, track, clip))
             })
             .flatten();
-        if live_owner != self.controller_input.live_owner {
-            self.controller_input.live_owner = live_owner;
-            self.controller_input.live_computer_floor = self.computer_keyboard.physical_through();
-            self.controller_input.discard_live_prefix();
+        if live_owner != self.recording.controller_input.live_owner {
+            self.recording.controller_input.live_owner = live_owner;
+            self.recording.controller_input.live_computer_floor =
+                self.recording.computer_keyboard.physical_through();
+            self.recording.controller_input.discard_live_prefix();
         }
-        if self.controller_input.live_floor_pending {
-            self.controller_input.discard_live_prefix();
+        if self.recording.controller_input.live_floor_pending {
+            self.recording.controller_input.discard_live_prefix();
         }
         let owner = live_owner.filter(|_| self.midi_editor.step.enabled);
-        if owner != self.controller_input.step_owner {
-            self.controller_input.step_owner = owner;
-            self.controller_input.discard_step_prefix();
+        if owner != self.recording.controller_input.step_owner {
+            self.recording.controller_input.step_owner = owner;
+            self.recording.controller_input.discard_step_prefix();
         }
-        if self.controller_input.step_floor_pending {
-            self.controller_input.discard_step_prefix();
+        if self.recording.controller_input.step_floor_pending {
+            self.recording.controller_input.discard_step_prefix();
         }
     }
     pub(in crate::editor) fn invalidate_hardware_step(&mut self) {
-        self.controller_input.discard_step_prefix();
-        self.controller_input.discard_live_prefix();
-        self.controller_input.live_computer_floor = self.computer_keyboard.physical_through();
+        self.recording.controller_input.discard_step_prefix();
+        self.recording.controller_input.discard_live_prefix();
+        self.recording.controller_input.live_computer_floor =
+            self.recording.computer_keyboard.physical_through();
     }
 
     pub(in crate::editor) fn live_computer_floor(&self) -> u64 {
-        self.controller_input.live_computer_floor
+        self.recording.controller_input.live_computer_floor
     }
 
     pub(in crate::editor) fn live_midi_context(&self) -> bool {
-        self.controller_input.live_owner.is_some()
-            && self.controller_input.live_owner
+        self.recording.controller_input.live_owner.is_some()
+            && self.recording.controller_input.live_owner
                 == self
                     .selected_track
                     .zip(self.detail_clip_id())
@@ -174,17 +178,17 @@ impl EditorView {
 
     pub(in crate::editor) fn hardware_live_notes(&self) -> Option<(hex_midi::HeldNotes, u64, u8)> {
         if !self.live_midi_context()
-            || self.controller_input.live_floor_pending
-            || self.controller_input.step_faulted
-            || self.controller_input.target != self.controller_target()
+            || self.recording.controller_input.live_floor_pending
+            || self.recording.controller_input.step_faulted
+            || self.recording.controller_input.target != self.controller_target()
         {
             return None;
         }
-        match self.controller_input.held_notes.as_ref()?.read() {
+        match self.recording.controller_input.held_notes.as_ref()?.read() {
             hex_midi::HeldNotesRead::Snapshot(notes) => Some((
                 notes,
-                self.controller_input.live_floor,
-                self.controller_input.channel,
+                self.recording.controller_input.live_floor,
+                self.recording.controller_input.channel,
             )),
             _ => None,
         }
@@ -194,8 +198,8 @@ impl EditorView {
     /// even when expression and project state have not changed. No audio writes.
     pub(in crate::editor) fn tick_midi_pitch_feedback(&mut self) -> bool {
         let next = self.hardware_live_notes().map(|(notes, _, _)| notes);
-        let changed = next != self.controller_input.displayed_notes;
-        self.controller_input.displayed_notes = next;
+        let changed = next != self.recording.controller_input.displayed_notes;
+        self.recording.controller_input.displayed_notes = next;
         changed
     }
 
@@ -203,32 +207,32 @@ impl EditorView {
     pub(in crate::editor) fn hardware_step_notes(
         &self,
     ) -> Result<Option<(hex_midi::HeldNotes, u64, u8)>, &'static str> {
-        if self.controller_input.step_faulted {
+        if self.recording.controller_input.step_faulted {
             return Err(
                 "controller note input stopped · choose a port or turn controller input off",
             );
         }
-        let Some(input) = &self.controller_input.held_notes else {
+        let Some(input) = &self.recording.controller_input.held_notes else {
             return Ok(None);
         };
         // Refuse an old instrument lease even before the worker's next port tick.
-        if self.controller_input.target != self.controller_target() {
+        if self.recording.controller_input.target != self.controller_target() {
             return Err("controller target changed · retry after input reconnects");
         }
-        if self.controller_input.step_owner
+        if self.recording.controller_input.step_owner
             != self
                 .selected_track
                 .zip(self.detail_clip_id())
                 .map(|(track, clip)| (self.project_generation, track, clip))
-            || self.controller_input.step_floor_pending
+            || self.recording.controller_input.step_floor_pending
         {
             return Err("controller step input is waiting for a fresh focused context");
         }
         match input.read() {
             hex_midi::HeldNotesRead::Snapshot(notes) => Ok(Some((
                 notes,
-                self.controller_input.step_floor,
-                self.controller_input.channel,
+                self.recording.controller_input.step_floor,
+                self.recording.controller_input.channel,
             ))),
             hex_midi::HeldNotesRead::Busy => {
                 Err("controller note snapshot is busy · retry the step")

@@ -5,7 +5,7 @@ impl EditorView {
     pub(in crate::editor::arrangement_sections) fn section_drag_cursor(
         &self,
     ) -> Option<gpui::CursorStyle> {
-        let g = self.sections.gesture.as_ref()?;
+        let g = self.timeline_nav.sections.gesture.as_ref()?;
         if !self.section_current(g) || !matches!(g.mode, Mode::Reorder(_) | Mode::Move(_)) {
             return None;
         }
@@ -29,7 +29,7 @@ impl EditorView {
         let Some(cursor) = self.section_drag_cursor() else {
             return true;
         };
-        let Some(g) = self.sections.gesture.as_ref() else {
+        let Some(g) = self.timeline_nav.sections.gesture.as_ref() else {
             return true;
         };
         let stamp = (g.generation, g.revision, g.capture.key, g.capture.origin_x);
@@ -54,7 +54,13 @@ impl EditorView {
                     return;
                 };
                 let _ = owner.update(cx, |view, cx| {
-                    if !view.sections.gesture.as_ref().is_some_and(matches) {
+                    if !view
+                        .timeline_nav
+                        .sections
+                        .gesture
+                        .as_ref()
+                        .is_some_and(matches)
+                    {
                         return;
                     }
                     if !view.focus.is_focused(window) {
@@ -79,7 +85,13 @@ impl EditorView {
             },
             move |_, cx| {
                 let _ = cancelled.update(cx, |view, cx| {
-                    if view.sections.gesture.as_ref().is_some_and(matches) {
+                    if view
+                        .timeline_nav
+                        .sections
+                        .gesture
+                        .as_ref()
+                        .is_some_and(matches)
+                    {
                         crate::diagnostics::record_section_capture(cx, "cancel");
                         view.cancel_section_pointer();
                         cx.notify();
@@ -118,7 +130,7 @@ impl EditorView {
                         return;
                     }
                     let captured = down.update(cx, |view, cx| {
-                        if view.context_menu.is_some()
+                        if view.interaction.context_menu.is_some()
                             || view.gain_numeric_editing(cx)
                             || view.clip_numeric_editing(cx)
                             || view.project_tempo_editing(cx)
@@ -204,13 +216,15 @@ impl EditorView {
     /// until its exact terminal installs the canonical state.
     pub(in crate::editor) fn arrangement_rows_state(&self) -> Option<Arc<ViewState>> {
         let state = self.state.as_ref()?;
-        self.sections
+        self.timeline_nav
+            .sections
             .ahead
             .as_ref()
             .filter(|p| p.generation == self.project_generation)
             .and_then(|p| p.layout.clone())
             .or_else(|| {
-                self.sections
+                self.timeline_nav
+                    .sections
                     .pending
                     .as_ref()
                     .filter(|p| p.generation == self.project_generation)
@@ -232,12 +246,13 @@ impl EditorView {
         let Some(current) = self.state.as_ref() else {
             return false;
         };
-        let Some(primary) = self.sections.pending.as_ref() else {
+        let Some(primary) = self.timeline_nav.sections.pending.as_ref() else {
             return false;
         };
         let base = if primary.revision == observation.previous_revision {
             Arc::clone(current)
         } else if self
+            .timeline_nav
             .sections
             .ahead
             .as_ref()
@@ -256,9 +271,9 @@ impl EditorView {
             return false;
         };
         let pending = if primary.revision == observation.previous_revision {
-            self.sections.pending.as_mut()
+            self.timeline_nav.sections.pending.as_mut()
         } else {
-            self.sections.ahead.as_mut()
+            self.timeline_nav.sections.ahead.as_mut()
         };
         let Some(pending) = pending else {
             return false;
@@ -312,7 +327,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn committed_section_copy_view(&self) -> Option<&Arc<ViewState>> {
-        let pending = self.sections.pending.as_ref()?;
+        let pending = self.timeline_nav.sections.pending.as_ref()?;
         if pending.generation != self.project_generation
             || self
                 .state
@@ -321,7 +336,7 @@ impl EditorView {
         {
             return None;
         }
-        if let Some(ahead) = self.sections.ahead.as_ref()
+        if let Some(ahead) = self.timeline_nav.sections.ahead.as_ref()
             && ahead.generation == self.project_generation
             && pending.revision.checked_add(1) == Some(ahead.revision)
             && let Some(layout) = ahead
@@ -344,7 +359,7 @@ impl EditorView {
     ) -> Option<hex_audio::prepared::AppliedAudioSource> {
         use std::sync::atomic::Ordering::Acquire;
 
-        let pending = self.sections.pending.as_ref()?;
+        let pending = self.timeline_nav.sections.pending.as_ref()?;
         let section = match pending.command.as_section() {
             Some(hex_project::SectionCommand::DuplicateArrangementSection(section)) => *section,
             _ => copied_section_source(&pending.command)?,
@@ -353,7 +368,7 @@ impl EditorView {
         let committed = self.committed_section_copy_view()?;
         if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
             || self.selected_clip.is_some()
-            || self.sections.selected_ids() != [section]
+            || self.timeline_nav.sections.selected_ids() != [section]
             || pending.selection_intent_epoch != self.interaction.selection_intent_epoch
             || current.project.tempo_map() != committed.project.tempo_map()
             || current.project.loop_region() != committed.project.loop_region()
@@ -411,12 +426,12 @@ impl EditorView {
     /// Use the selection the successful terminal will install, without
     /// installing that selection or the committed project prematurely.
     pub(in crate::editor) fn section_copy_play_start(&self) -> Option<u64> {
-        let pending = self.sections.pending.as_ref()?;
+        let pending = self.timeline_nav.sections.pending.as_ref()?;
         let Some(source) = copied_section_source(&pending.command) else {
             return Some(self.playback_start_frame());
         };
         let selects_copy = self.device_panel.main_selected == Some(self.project_generation)
-            && self.sections.selected == Some(source)
+            && self.timeline_nav.sections.selected == Some(source)
             && pending.selection_intent_epoch.is_some()
             && pending.selection_intent_epoch == self.interaction.selection_intent_epoch;
         if !selects_copy {
@@ -433,47 +448,54 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn section_install_pending(&self) -> bool {
-        self.sections.pending.as_ref().is_some_and(|pending| {
-            matches!(
-                pending.command.as_section(),
-                Some(
-                    hex_project::SectionCommand::ReorderSectionBefore { .. }
-                        | hex_project::SectionCommand::ReorderSectionAfter { .. }
-                        | hex_project::SectionCommand::ResizeArrangementSection { .. }
-                        | hex_project::SectionCommand::ResizeArrangementSectionEdge { .. }
-                        | hex_project::SectionCommand::ResizeArrangementSectionBoundary {
-                            marker_only: false,
-                            ..
-                        }
-                        | hex_project::SectionCommand::DeleteArrangementSection(_)
-                        | hex_project::SectionCommand::DeleteArrangementTime { .. }
-                        | hex_project::SectionCommand::DuplicateArrangementSection(_)
-                        | hex_project::SectionCommand::DuplicateArrangementTime { .. }
-                        | hex_project::SectionCommand::InsertArrangementTime { .. }
-                        | hex_project::SectionCommand::DuplicateArrangementSectionAt { .. }
-                        | hex_project::SectionCommand::AppendArrangementSectionCopy { .. }
-                        | hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { .. }
-                        | hex_project::SectionCommand::ReplaceArrangementSection { .. }
-                        | hex_project::SectionCommand::PasteArrangementSection { .. }
-                )
-            )
-        }) || self
-            .audio
+        self.timeline_nav
+            .sections
+            .pending
             .as_ref()
-            .and_then(|audio| audio.control.status())
-            .is_some_and(|status| status.stopped_edit_pending())
+            .is_some_and(|pending| {
+                matches!(
+                    pending.command.as_section(),
+                    Some(
+                        hex_project::SectionCommand::ReorderSectionBefore { .. }
+                            | hex_project::SectionCommand::ReorderSectionAfter { .. }
+                            | hex_project::SectionCommand::ResizeArrangementSection { .. }
+                            | hex_project::SectionCommand::ResizeArrangementSectionEdge { .. }
+                            | hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                                marker_only: false,
+                                ..
+                            }
+                            | hex_project::SectionCommand::DeleteArrangementSection(_)
+                            | hex_project::SectionCommand::DeleteArrangementTime { .. }
+                            | hex_project::SectionCommand::DuplicateArrangementSection(_)
+                            | hex_project::SectionCommand::DuplicateArrangementTime { .. }
+                            | hex_project::SectionCommand::InsertArrangementTime { .. }
+                            | hex_project::SectionCommand::DuplicateArrangementSectionAt { .. }
+                            | hex_project::SectionCommand::AppendArrangementSectionCopy { .. }
+                            | hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { .. }
+                            | hex_project::SectionCommand::ReplaceArrangementSection { .. }
+                            | hex_project::SectionCommand::PasteArrangementSection { .. }
+                    )
+                )
+            })
+            || self
+                .audio
+                .as_ref()
+                .and_then(|audio| audio.control.status())
+                .is_some_and(|status| status.stopped_edit_pending())
     }
     pub(in crate::editor::arrangement_sections) fn select_section_metadata(
         &mut self,
         id: Option<SectionId>,
     ) {
         self.advance_selection_intent();
-        self.duplicate_intent.cancel_chain();
-        self.sections.selected = id;
-        self.sections.selection = id.into_iter().collect();
-        self.sections.anchor = id;
+        self.interaction.duplicate_intent.cancel_chain();
+        self.timeline_nav.sections.selected = id;
+        self.timeline_nav.sections.selection = id.into_iter().collect();
+        self.timeline_nav.sections.anchor = id;
         self.selected_track = None;
-        self.arrangement_focus.observe_active_track(None);
+        self.timeline_nav
+            .arrangement_focus
+            .observe_active_track(None);
         self.selected_clip = None;
         self.audio_detail.detail_context = None;
         self.session_grid.focused_return = None;
@@ -482,7 +504,7 @@ impl EditorView {
         self.device_panel.main_selected = Some(self.project_generation);
         self.session_grid.selected_cell = None;
         self.session_grid.selected_scene = None;
-        self.track_selection = Default::default();
+        self.tracks.selection = Default::default();
         self.interaction.time_selection = None;
         self.interaction.time_selection_project_scope = false;
         self.cancel_time_selection_gesture();
@@ -491,27 +513,29 @@ impl EditorView {
         let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
             return;
         };
-        self.sections.cursor = Some(SectionCursor {
+        self.timeline_nav.sections.cursor = Some(SectionCursor {
             beat,
             generation: self.project_generation,
             revision,
         });
         self.selected_track = None;
-        self.arrangement_focus.observe_active_track(None);
+        self.timeline_nav
+            .arrangement_focus
+            .observe_active_track(None);
         self.selected_clip = None;
         self.audio_detail.detail_context = None;
         self.session_grid.focused_return = None;
         self.device_panel.main_selected = Some(self.project_generation);
         self.session_grid.selected_cell = None;
         self.session_grid.selected_scene = None;
-        self.track_selection = Default::default();
+        self.tracks.selection = Default::default();
     }
 
     pub(in crate::editor) fn retire_section_pointer_context_for_range(&mut self) {
-        self.sections.cursor = None;
-        if !self.arrangement_focus.projection.enabled {
-            self.sections.selected = None;
-            self.sections.selection.clear();
+        self.timeline_nav.sections.cursor = None;
+        if !self.timeline_nav.arrangement_focus.projection.enabled {
+            self.timeline_nav.sections.selected = None;
+            self.timeline_nav.sections.selection.clear();
         }
     }
 
@@ -522,7 +546,7 @@ impl EditorView {
             // editing. A stationary Main header point keeps its existing section
             // cursor contract; the range body explicitly retires that cursor.
             && self.interaction.time_selection.is_none_or(|selection| {
-                selection.anchor_frame == selection.end_frame && self.sections.cursor.is_some()
+                selection.anchor_frame == selection.end_frame && self.timeline_nav.sections.cursor.is_some()
             })
             && self.selected_clip.is_none()
             && self.selected_track.is_none()
@@ -536,21 +560,25 @@ impl EditorView {
     /// Unrelated worker requests (such as clip duplication) do not block sections.
     pub(in crate::editor) fn sections_idle(&self) -> bool {
         !self.edit_blocked_outside_request_queue()
-            && self.sections.pending.is_none()
+            && self.timeline_nav.sections.pending.is_none()
             && !self.section_install_pending()
     }
     pub(super) fn pending_section_is_copy(&self) -> bool {
-        self.sections.pending.as_ref().is_some_and(|pending| {
-            matches!(
-                pending.command.as_section(),
-                Some(
-                    hex_project::SectionCommand::DuplicateArrangementSection(_)
-                        | hex_project::SectionCommand::DuplicateArrangementTime { .. }
-                        | hex_project::SectionCommand::InsertArrangementTime { .. }
-                        | hex_project::SectionCommand::PasteArrangementSection { .. }
-                )
-            ) || copied_section_source(&pending.command).is_some()
-        })
+        self.timeline_nav
+            .sections
+            .pending
+            .as_ref()
+            .is_some_and(|pending| {
+                matches!(
+                    pending.command.as_section(),
+                    Some(
+                        hex_project::SectionCommand::DuplicateArrangementSection(_)
+                            | hex_project::SectionCommand::DuplicateArrangementTime { .. }
+                            | hex_project::SectionCommand::InsertArrangementTime { .. }
+                            | hex_project::SectionCommand::PasteArrangementSection { .. }
+                    )
+                ) || copied_section_source(&pending.command).is_some()
+            })
     }
     /// Pointer section gestures are admitted while idle OR while a single
     /// section copy is in flight and no follow-up is queued yet.
@@ -563,18 +591,18 @@ impl EditorView {
         self.section_input_open()
             && !self.edit_blocked_outside_request_queue()
             && !stopped_edit_pending
-            && (self.sections.pending.is_none()
-                || (self.sections.queued.is_none()
-                    && self.sections.ahead.is_none()
+            && (self.timeline_nav.sections.pending.is_none()
+                || (self.timeline_nav.sections.queued.is_none()
+                    && self.timeline_nav.sections.ahead.is_none()
                     && self.pending_section_is_copy()))
     }
     /// No modal owner, text field or other gesture holds editor input.
     pub(in crate::editor::arrangement_sections) fn section_input_open(&self) -> bool {
         self.mode == EditorMode::Arrangement
-            && self.sections.name.is_none()
-            && self.clip_name_edit.is_none()
-            && !self.track_name.is_editing()
-            && self.context_menu.is_none()
+            && self.timeline_nav.sections.name.is_none()
+            && self.interaction.clip_name_edit.is_none()
+            && !self.tracks.name.is_editing()
+            && self.interaction.context_menu.is_none()
             && !crate::editor::device_panel::picker_is_open(self)
             && !self.persistence.save_dialog_open
             && !self.persistence.export_dialog_open
@@ -594,7 +622,7 @@ impl EditorView {
             && self.device_panel.active_native_drag.is_none()
             && self.interaction.time_selection_gesture.is_none()
             && self.interaction.time_range_move_gesture.is_none()
-            && self.gain_lane.draft.is_none()
+            && self.tracks.gain_lane.draft.is_none()
             && self.settings.tuning.client.snapshot().is_none()
             && !self.settings.tuning.client.has_pending_requests()
             && !self.settings.tuning.client.is_recovery_pending()
@@ -604,7 +632,7 @@ impl EditorView {
         self.section_pointer_available()
             && g.generation == self.project_generation
             && self.section_geometry() == Some(g.layout)
-            && g.snap == self.snap_grid
+            && g.snap == self.timeline_nav.snap_grid
             && self.state.as_ref().is_some_and(|s| {
                 s.revision == g.revision && self.visible_viewport(s.timeline_frames) == g.viewport
             })
@@ -617,6 +645,7 @@ impl EditorView {
     ) -> gpui::Stateful<gpui::Div> {
         let generation = self.project_generation;
         let focus = self
+            .timeline_nav
             .sections
             .launch_focus
             .borrow_mut()
@@ -653,7 +682,7 @@ impl EditorView {
                 cx.stop_propagation();
                 if generation == view.project_generation
                     && view.sections_available()
-                    && !view.sections.held()
+                    && !view.timeline_nav.sections.held()
                 {
                     click_focus.focus(window);
                     let looped = view.use_section_loop_key();
@@ -666,7 +695,7 @@ impl EditorView {
                     cx.stop_propagation();
                     if generation == view.project_generation
                         && view.sections_available()
-                        && !view.sections.held()
+                        && !view.timeline_nav.sections.held()
                     {
                         view.launch_section(id, false);
                         cx.notify();
@@ -700,7 +729,7 @@ impl EditorView {
         let Some(anchor) = self.section_pointer(x, y, free) else {
             return false;
         };
-        if self.sections.naming()
+        if self.timeline_nav.sections.naming()
             || self.gain_numeric_editing(cx)
             || self.clip_numeric_editing(cx)
             || self.project_tempo_editing(cx)
@@ -737,18 +766,18 @@ impl EditorView {
         // edge resizing and autoplay; Shift never creates a time rectangle here.
         if extend && let Some(id) = id {
             let selection = section_selection::extend(
-                self.sections.selected_ids().to_vec(),
-                self.sections.selected,
-                self.sections.anchor,
+                self.timeline_nav.sections.selected_ids().to_vec(),
+                self.timeline_nav.sections.selected,
+                self.timeline_nav.sections.anchor,
                 id,
                 intent == RectangleSelection::Toggle,
                 |anchor, clicked| self.section_range(anchor, clicked),
             );
             self.select_section_metadata(Some(id));
-            self.sections.selected = selection.selected;
-            self.sections.selection = selection.members;
-            self.sections.anchor = Some(selection.anchor);
-            self.sections.cursor = None;
+            self.timeline_nav.sections.selected = selection.selected;
+            self.timeline_nav.sections.selection = selection.members;
+            self.timeline_nav.sections.anchor = Some(selection.anchor);
+            self.timeline_nav.sections.cursor = None;
             self.cancel_section_pointer();
             self.interaction.suppress_cursor_click = true;
             return true;
@@ -768,7 +797,7 @@ impl EditorView {
             return false;
         };
 
-        self.sections.cursor = Some(SectionCursor {
+        self.timeline_nav.sections.cursor = Some(SectionCursor {
             beat: anchor,
             generation: self.project_generation,
             revision: state.revision,
@@ -851,12 +880,12 @@ impl EditorView {
         else {
             return false;
         };
-        self.sections.gesture = Some(Gesture {
+        self.timeline_nav.sections.gesture = Some(Gesture {
             launch_eligible,
             generation: self.project_generation,
             revision: state.revision,
             viewport,
-            snap: self.snap_grid,
+            snap: self.timeline_nav.snap_grid,
             layout,
             anchor,
             last_pointer: (x, y),
@@ -895,7 +924,7 @@ impl EditorView {
     ) -> bool {
         let edit = section_input::EditModifiers::from(modifiers);
         let free = edit.invert_snap;
-        let Some(mut g) = self.sections.gesture.take() else {
+        let Some(mut g) = self.timeline_nav.sections.gesture.take() else {
             return false;
         };
         if !self.section_current(&g) || self.section_layout().is_none() {
@@ -917,7 +946,7 @@ impl EditorView {
             g.launch_eligible = false;
         }
         if g.capture.update(x).is_none() {
-            self.sections.gesture = Some(g);
+            self.timeline_nav.sections.gesture = Some(g);
             return true;
         }
         let beat = if let Some(beat) = self.section_pointer(x, y, free) {
@@ -928,7 +957,7 @@ impl EditorView {
             // the last admitted geometry, but still apply live modifier intent.
             beat
         } else {
-            self.sections.gesture = Some(g);
+            self.timeline_nav.sections.gesture = Some(g);
             return true;
         };
         g.command = None;
@@ -994,7 +1023,7 @@ impl EditorView {
                     let delta = i128::from(beat.raw()) - i128::from(g.anchor.raw());
                     let Ok(start) = u64::try_from(i128::from(marker.start.raw()) + delta) else {
                         g.display.markers = canonical_markers();
-                        self.sections.gesture = Some(g);
+                        self.timeline_nav.sections.gesture = Some(g);
                         return true;
                     };
                     let start = BeatTime::from_raw(start);
@@ -1106,6 +1135,7 @@ impl EditorView {
             Mode::Paint => {
                 g.display.markers = canonical_markers();
                 let minimum = self
+                    .timeline_nav
                     .snap_grid
                     .with_platform_modifier(free)
                     .adjacent_beat(&state.project, g.anchor, g.viewport, g.layout[2], true)
@@ -1159,7 +1189,7 @@ impl EditorView {
             .display
             .pointer_hover_at(g.viewport, g.layout, g.last_pointer);
         g.display.held = g.mode.held();
-        self.sections.gesture = Some(g);
+        self.timeline_nav.sections.gesture = Some(g);
         true
     }
     pub(in crate::editor) fn finish_section_pointer(
@@ -1168,11 +1198,11 @@ impl EditorView {
         y: f32,
         modifiers: gpui::Modifiers,
     ) -> bool {
-        if self.sections.gesture.is_none() {
+        if self.timeline_nav.sections.gesture.is_none() {
             return false;
         }
         self.update_section_pointer(x, y, modifiers);
-        let Some(g) = self.sections.gesture.take() else {
+        let Some(g) = self.timeline_nav.sections.gesture.take() else {
             return true;
         };
         let Some(_released) = g.capture.finish(x) else {
@@ -1181,8 +1211,8 @@ impl EditorView {
         self.interaction.suppress_cursor_click = true;
         if self.section_current(&g) {
             if let Some(command) = g.command {
-                if self.sections.pending.is_some() {
-                    self.sections.queued = Some(Queued {
+                if self.timeline_nav.sections.pending.is_some() {
+                    self.timeline_nav.sections.queued = Some(Queued {
                         generation: g.generation,
                         command,
                         display: Some(g.display),
@@ -1201,8 +1231,8 @@ impl EditorView {
         true
     }
     pub(in crate::editor) fn cancel_section_pointer(&mut self) -> bool {
-        let gesture = self.sections.gesture.take().is_some();
-        let scene_drag = self.sections.scene_drag.take().is_some();
+        let gesture = self.timeline_nav.sections.gesture.take().is_some();
+        let scene_drag = self.timeline_nav.sections.scene_drag.take().is_some();
         gesture || scene_drag
     }
 }

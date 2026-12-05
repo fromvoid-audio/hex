@@ -161,15 +161,18 @@ impl EditorView {
     }
 
     fn track_header_cache_allowed_for(&self, track_id: TrackId, cx: &gpui::App) -> bool {
-        self.track_name.editing_track(self.project_generation) != Some(track_id)
+        self.tracks.name.editing_track(self.project_generation) != Some(track_id)
             && !self.track_resize_affects(track_id)
             && !self.track_reorder_active()
-            && !self.track_gain_controls.has_pending_draft_for(track_id, cx)
+            && !self
+                .tracks
+                .gain_controls
+                .has_pending_draft_for(track_id, cx)
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && !self.persistence.save_dialog_open
             && !self.persistence.export_dialog_open
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && self.device_panel.active_native_drag.is_none()
             && self.browser.active_audio_drag.is_none()
             && !self.arrangement_device_preview_affects(track_id)
@@ -265,7 +268,7 @@ impl EditorView {
             .take(64)
             .enumerate()
         {
-            if self.track_selection.contains(ancestor) {
+            if self.tracks.selection.contains(ancestor) {
                 ancestors_selected_mask |= 1u64 << depth;
             }
             if branch_ends(ancestor) {
@@ -284,8 +287,12 @@ impl EditorView {
             scale: scale_factor.to_bits(),
             palette: theme::preferences(),
             selected: self.selected_track() == Some(track_id),
-            track_selected: self.track_selection.contains(track_id),
-            folded: self.arrangement_focus.projection.folded(track_id),
+            track_selected: self.tracks.selection.contains(track_id),
+            folded: self
+                .timeline_nav
+                .arrangement_focus
+                .projection
+                .folded(track_id),
             hierarchy_indent: self
                 .timeline_nav
                 .track_hierarchy_indent
@@ -305,12 +312,14 @@ impl EditorView {
             show_track_latency: self.diagnostics.show_track_latency,
             send_menu_open: self.session_grid.send_menu_track == Some(track_id),
             io_menu_open: self
-                .track_io
+                .tracks
+                .io
                 .menu
                 .filter(|menu| menu.track == track_id && menu.generation == self.project_generation)
                 .map(|menu| menu.kind),
             displayed_gain_bits: self
-                .track_gain_controls
+                .tracks
+                .gain_controls
                 .displayed_track_gain(self.project_generation, track_id)
                 .or_else(|| {
                     self.device_panel

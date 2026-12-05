@@ -59,7 +59,7 @@ fn committed_copy_paints_before_its_terminal_and_keeps_the_same_bounds(cx: &mut 
         }));
         assert!(v.arrangement_duplicate_view().is_none());
         assert!(v.observe_duplicate_view(observation));
-        assert!(v.duplicate_intent.is_pending());
+        assert!(v.interaction.duplicate_intent.is_pending());
         assert_eq!(v.selected_clip, Some(originals[0]));
         assert!(v.state.as_ref().unwrap().project.clip(copied).is_none());
         cx.notify();
@@ -84,7 +84,7 @@ fn committed_copy_paints_before_its_terminal_and_keeps_the_same_bounds(cx: &mut 
         let terminal_created = terminal.created.unwrap();
         v.receive(terminal);
         assert_eq!(v.selected_clip, Some(copied));
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert!(v.arrangement_duplicate_view().is_none());
         assert!(!v.observe_duplicate_view(ArrangementEditViewObservation {
             project_generation: v.project_generation,
@@ -121,8 +121,8 @@ fn shift_selected_audio_group_d_copies_all_members_and_repeats_after_ack(cx: &mu
     press(&editor, &mut visual);
     press(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(v.duplicate_intent.is_pending());
-        assert_eq!(v.duplicate_intent.queued.len(), 1);
+        assert!(v.interaction.duplicate_intent.is_pending());
+        assert_eq!(v.interaction.duplicate_intent.queued.len(), 1);
         assert_eq!(
             v.selected_clip_ids(),
             originals,
@@ -132,7 +132,7 @@ fn shift_selected_audio_group_d_copies_all_members_and_repeats_after_ack(cx: &mu
     pump(&editor, &mut visual);
     let after = editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         let p = &v.state.as_ref().unwrap().project;
         assert_eq!(p.tracks()[0].clips().len(), 9);
         let selected = v.selected_clip_ids();
@@ -278,14 +278,14 @@ fn escape_and_selection_aba_cancel_repeats_but_retain_admitted_duplicate(cx: &mu
         }
         editor.read_with(&visual, |v, _| {
             assert!(
-                v.duplicate_intent.is_pending(),
+                v.interaction.duplicate_intent.is_pending(),
                 "input cancellation cannot abandon admitted custody"
             );
-            assert_eq!(v.duplicate_intent.queued.len(), 0);
+            assert_eq!(v.interaction.duplicate_intent.queued.len(), 0);
         });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
-            assert!(!v.duplicate_intent.is_pending());
+            assert!(!v.interaction.duplicate_intent.is_pending());
             assert_eq!(all_ids(v).len(), originals.len() + 1);
             assert_eq!(
                 v.selected_clip_ids(),
@@ -296,7 +296,7 @@ fn escape_and_selection_aba_cancel_repeats_but_retain_admitted_duplicate(cx: &mu
         press(&editor, &mut visual);
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
-            assert!(!v.duplicate_intent.is_pending());
+            assert!(!v.interaction.duplicate_intent.is_pending());
             assert_ne!(
                 v.selected_clip,
                 Some(originals[0]),
@@ -342,7 +342,7 @@ fn earlier_terminal_and_refusal_without_legacy_duplicate_flag_retire_only_owned_
     assert!(earlier.request_complete && earlier.error.is_none());
     editor.update(&mut visual, |v, _| {
         v.receive(earlier);
-        assert!(v.duplicate_intent.is_pending());
+        assert!(v.interaction.duplicate_intent.is_pending());
     });
     let refusal = receive(&editor, &mut visual);
     assert!(refusal.request_complete);
@@ -359,8 +359,8 @@ fn earlier_terminal_and_refusal_without_legacy_duplicate_flag_retire_only_owned_
     });
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(!v.duplicate_intent.is_pending());
-        assert_eq!(v.duplicate_intent.queued.len(), 0);
+        assert!(!v.interaction.duplicate_intent.is_pending());
+        assert_eq!(v.interaction.duplicate_intent.queued.len(), 0);
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), unchanged);
         assert_eq!(all_ids(v), originals);
     });
@@ -369,7 +369,7 @@ fn earlier_terminal_and_refusal_without_legacy_duplicate_flag_retire_only_owned_
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert_ne!(v.selected_clip, Some(originals[0]));
     });
 }
@@ -388,7 +388,7 @@ fn queued_duplicate_repeats_are_bounded_and_escape_discards_only_repeat_intentio
         }
         v.duplicate_selected();
         assert_eq!(
-            v.duplicate_intent.queued.len(),
+            v.interaction.duplicate_intent.queued.len(),
             usize::from(MAX_QUEUED_REPEATS)
         );
         assert!(v.error.as_deref().unwrap().contains("maximum 32"));
@@ -396,7 +396,7 @@ fn queued_duplicate_repeats_are_bounded_and_escape_discards_only_repeat_intentio
     visual.simulate_keystrokes("escape");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert_eq!(all_ids(v).len(), originals.len() + 1);
     });
 }
@@ -413,10 +413,10 @@ fn close_prompt_preserves_previously_accepted_duplicate_continuations(cx: &mut T
         editor.update(cx, |v, cx| {
             assert!(!v.request_window_close(window, cx));
             assert!(v.persistence.automation_close_preflight.frozen());
-            assert_eq!(v.duplicate_intent.queued.len(), 1);
+            assert_eq!(v.interaction.duplicate_intent.queued.len(), 1);
             v.duplicate_selected();
             assert_eq!(
-                v.duplicate_intent.queued.len(),
+                v.interaction.duplicate_intent.queued.len(),
                 1,
                 "close preflight rejects new presses"
             );
@@ -441,7 +441,7 @@ fn close_prompt_preserves_previously_accepted_duplicate_continuations(cx: &mut T
     }
     editor.read_with(&visual, |v, _| {
         assert!(v.persistence.close_prompt_open);
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         let state = v.state.as_ref().unwrap();
         assert_eq!(state.revision, revision + 2);
         // The second copy overwrites the existing clip at 96,000 under the
@@ -470,7 +470,8 @@ fn discarded_local_duplicate_queue_retires_while_admitted_request_keeps_custody(
         v.pending_requests.push_back(Request::SaveCurrent);
         v.start_clip_duplicate(v.selected_clip_ids(), 1, false);
         assert!(
-            v.duplicate_intent
+            v.interaction
+                .duplicate_intent
                 .pending
                 .as_ref()
                 .unwrap()
@@ -483,9 +484,9 @@ fn discarded_local_duplicate_queue_retires_while_admitted_request_keeps_custody(
         );
         v.pending_requests.clear();
         assert!(v.retire_abandoned_duplicate());
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         v.duplicate_selected();
-        assert!(v.duplicate_intent.is_pending());
+        assert!(v.interaction.duplicate_intent.is_pending());
         assert!(
             !v.retire_abandoned_duplicate(),
             "admitted work needs its terminal even without a local queue"
@@ -493,7 +494,7 @@ fn discarded_local_duplicate_queue_retires_while_admitted_request_keeps_custody(
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert_eq!(all_ids(v).len(), originals.len() + 1);
         assert_ne!(v.selected_clip, Some(originals[0]));
     });
@@ -568,7 +569,8 @@ fn full_real_worker_queue_defers_duplicate_and_retires_its_own_terminal(cx: &mut
         assert!(full, "the real worker channel must reach backpressure");
         v.start_clip_duplicate(v.selected_clip_ids(), 0, false);
         assert!(
-            v.duplicate_intent
+            v.interaction
+                .duplicate_intent
                 .pending
                 .as_ref()
                 .unwrap()
@@ -584,7 +586,7 @@ fn full_real_worker_queue_defers_duplicate_and_retires_its_own_terminal(cx: &mut
     release_tx.try_send(()).unwrap();
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert!(v.error.is_none(), "{:?}", v.error);
         assert_eq!(all_ids(v).len(), originals.len() + 1);
         assert_ne!(v.selected_clip, Some(originals[0]));
@@ -606,10 +608,10 @@ fn confirmed_new_project_cancels_repeats_without_stranding_future_duplication(
             v.new_project(hex_session::DocumentAudioMode::Resident, window, cx);
             assert!(v.persistence.project_open.busy() && !v.persistence.opening_project);
             assert!(
-                v.duplicate_intent.is_pending(),
+                v.interaction.duplicate_intent.is_pending(),
                 "admitted edit still owns its terminal"
             );
-            assert_eq!(v.duplicate_intent.queued.len(), 0);
+            assert_eq!(v.interaction.duplicate_intent.queued.len(), 0);
         })
     });
     pump(&editor, &mut visual);
@@ -620,7 +622,7 @@ fn confirmed_new_project_cancels_repeats_without_stranding_future_duplication(
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.project_generation, 1);
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert!(all_ids(v).is_empty());
         assert!(v.error.is_none(), "{:?}", v.error);
     });
@@ -645,7 +647,7 @@ fn confirmed_new_project_cancels_repeats_without_stranding_future_duplication(
     press(&editor, &mut visual);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert!(v.error.is_none(), "{:?}", v.error);
         assert_eq!(all_ids(v).len(), 2);
     });
@@ -660,11 +662,17 @@ fn alias_and_independent_intentions_keep_order_through_delayed_terminals(cx: &mu
     visual.simulate_keystrokes("cmd-d d cmd-d");
     editor.read_with(&visual, |v, _| {
         assert_eq!(
-            v.duplicate_intent.pending.as_ref().unwrap().kind,
+            v.interaction
+                .duplicate_intent
+                .pending
+                .as_ref()
+                .unwrap()
+                .kind,
             DuplicateKind::Alias
         );
         assert_eq!(
-            v.duplicate_intent
+            v.interaction
+                .duplicate_intent
                 .queued
                 .iter()
                 .copied()
@@ -684,7 +692,7 @@ fn alias_and_independent_intentions_keep_order_through_delayed_terminals(cx: &mu
     pump(&editor, &mut visual);
     let selected = editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         let p = &v.state.as_ref().unwrap().project;
         let at = |start| {
             p.tracks()[0]
@@ -795,12 +803,12 @@ fn console_alias_duplicate_selects_committed_cell_and_repeats_in_order(cx: &mut 
                 Some((track, scene)),
                 "source selection owns held terminal"
             );
-            assert_eq!(v.duplicate_intent.queued.len(), 1);
+            assert_eq!(v.interaction.duplicate_intent.queued.len(), 1);
         });
         pump(&editor, &mut visual);
         let selected = editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
-            assert!(!v.duplicate_intent.is_pending());
+            assert!(!v.interaction.duplicate_intent.is_pending());
             let p = &v.state.as_ref().unwrap().project;
             let (owner, destination) = v.session_grid.selected_cell.unwrap();
             assert_eq!(owner, track);
@@ -860,8 +868,8 @@ fn alias_keys_leave_text_and_foreground_automation_ownership_intact(cx: &mut Tes
     visual.simulate_keystrokes("d i cmd-d");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.clip_name_edit.is_some());
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(v.interaction.clip_name_edit.is_some());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert_eq!(v.state.as_ref().unwrap().revision, revision);
         assert_eq!(
             v.state.as_ref().unwrap().project.clip_alias(clip),
@@ -871,7 +879,7 @@ fn alias_keys_leave_text_and_foreground_automation_ownership_intact(cx: &mut Tes
     visual.simulate_keystrokes("escape");
     visual.update(|window, cx| {
         editor.update(cx, |v, cx| {
-            v.automation_view.enabled = true;
+            v.tracks.automation_view.enabled = true;
             v.focus.focus(window);
             cx.notify();
         })
@@ -880,7 +888,7 @@ fn alias_keys_leave_text_and_foreground_automation_ownership_intact(cx: &mut Tes
     visual.simulate_keystrokes("d i cmd-d");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(!v.duplicate_intent.is_pending());
+        assert!(!v.interaction.duplicate_intent.is_pending());
         assert_eq!(v.state.as_ref().unwrap().revision, revision);
         assert_eq!(
             v.state.as_ref().unwrap().project.clip_alias(clip),

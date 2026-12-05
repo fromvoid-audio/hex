@@ -77,7 +77,7 @@ fn browser_place_icons_input_persistence_identity_fallback_and_geometry(cx: &mut
     visual.run_until_parked();
     visual.update(|window, cx| {
         editor.read_with(cx, |view, cx| {
-            assert!(view.context_menu.is_none());
+            assert!(view.interaction.context_menu.is_none());
             assert!(
                 view.browser
                     .search
@@ -242,7 +242,9 @@ fn browser_place_icons_coalesced_save_errors_and_stale_menu_are_bounded(cx: &mut
         cx.notify();
     });
     visual.run_until_parked();
-    editor.read_with(visual, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(visual, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     std::fs::write(&config, &corrupt).unwrap();
     let (other_handle, other) = place_icon_preferences_window(
         cx,
@@ -290,7 +292,7 @@ fn browser_place_icons_coalesced_save_errors_and_stale_menu_are_bounded(cx: &mut
             let custom = directory.0.join("unsaved");
             view.browser.places.push(custom.clone());
             view.open_browser_place_icons(custom, point(px(50.0), px(50.0)), window, cx);
-            assert!(view.context_menu.is_none());
+            assert!(view.interaction.context_menu.is_none());
         })
     });
     assert_eq!(std::fs::read(&config).unwrap(), corrupt);
@@ -320,14 +322,14 @@ fn browser_place_icons_catalog_uses_same_bounds_expanded_and_collapsed(cx: &mut 
                 );
                 view.open_browser_place_icons(path, point(px(0.0), px(0.0)), window, cx);
                 assert!(
-                    view.context_menu.is_none(),
+                    view.interaction.context_menu.is_none(),
                     "these built-ins are absent from this custom-only fixture"
                 );
             }
             view.browser.preferences_loading = true;
             view.open_browser_place_icons(directory.0.clone(), point(px(0.0), px(0.0)), window, cx);
             assert!(
-                view.context_menu.is_none(),
+                view.interaction.context_menu.is_none(),
                 "no icon choice may race startup load"
             );
             view.browser.preferences_loading = false;
@@ -495,7 +497,8 @@ fn browser_place_icon_grid_uses_clicked_row_reset_and_reopens(cx: &mut TestAppCo
         visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
         visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
         let current = editor.read_with(visual, |view, _| {
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -525,7 +528,7 @@ fn browser_place_icon_grid_uses_clicked_row_reset_and_reopens(cx: &mut TestAppCo
         assert_eq!(hex_preferences::load(&config).unwrap().icon(path), expected);
         visual.update(|window, cx| {
             editor.read_with(cx, |view, cx| {
-                assert!(view.context_menu.is_none());
+                assert!(view.interaction.context_menu.is_none());
                 assert_eq!(view.browser.section, source);
                 assert_eq!(view.browser.playback_generation, generation);
                 assert!(
@@ -816,12 +819,12 @@ fn sampler_menu_captures_stale_target_and_correlates_cancel_without_duplicate_lo
             view.selected_track = Some(tracks[0]);
             view.open_first_sampler_menu(path, point(px(20.0), px(100.0)), window, cx);
             let EditorContextAction::LoadFirstSampler(target) =
-                view.context_menu.as_ref().unwrap().items[0].action.clone()
+                view.interaction.context_menu.as_ref().unwrap().items[0].action.clone()
             else {
                 panic!("sampler menu action")
             };
             assert_eq!(
-                view.context_menu.as_ref().unwrap().items[0].label,
+                view.interaction.context_menu.as_ref().unwrap().items[0].label,
                 "load into sampler"
             );
             assert!(

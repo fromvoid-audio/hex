@@ -61,8 +61,11 @@ fn focused_project_arrows_adjust_local_draft_then_commit_exact_micro_bpm(cx: &mu
     visual.simulate_keystrokes("up");
     editor.read_with(&visual, |view, cx| {
         let numeric = view
-            .timeline_nav
-            .project_tempo_control
+            .surfaces
+            .transport
+            .read(cx)
+            .state
+            .tempo_control
             .as_ref()
             .unwrap()
             .entity
@@ -81,8 +84,11 @@ fn focused_project_arrows_adjust_local_draft_then_commit_exact_micro_bpm(cx: &mu
     visual.simulate_keystrokes("shift-down");
     editor.read_with(&visual, |view, cx| {
         assert_eq!(
-            view.timeline_nav
-                .project_tempo_control
+            view.surfaces
+                .transport
+                .read(cx)
+                .state
+                .tempo_control
                 .as_ref()
                 .unwrap()
                 .entity
@@ -145,8 +151,11 @@ fn focused_project_arrows_adjust_local_draft_then_commit_exact_micro_bpm(cx: &mu
 
 fn project_text(editor: &Entity<EditorView>, visual: &VisualTestContext) -> String {
     editor.read_with(visual, |view, cx| {
-        view.timeline_nav
-            .project_tempo_control
+        view.surfaces
+            .transport
+            .read(cx)
+            .state
+            .tempo_control
             .as_ref()
             .unwrap()
             .entity
@@ -192,8 +201,11 @@ fn project_steps_preserve_bounds_precision_cancel_invalid_and_composition(cx: &m
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             let entity = view
-                .timeline_nav
-                .project_tempo_control
+                .surfaces
+                .transport
+                .read(cx)
+                .state
+                .tempo_control
                 .as_ref()
                 .unwrap()
                 .entity

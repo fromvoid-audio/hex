@@ -190,7 +190,7 @@ fn project_tempo_direct_input_validation_cancel_focus_and_canonical_commit(
     visual.simulate_keystrokes("m space z x c v l s");
     editor.read_with(cx, |view, _| {
         assert!(
-            !view.computer_keyboard.enabled,
+            !view.recording.computer_keyboard.enabled,
             "text entry must not toggle keyboard"
         )
     });
@@ -272,7 +272,7 @@ fn project_tempo_blur_commits_valid_text_and_invalid_blur_releases_editor_shortc
             visual.simulate_keystrokes("m");
             editor.read_with(cx, |view, _| {
                 assert!(
-                    view.computer_keyboard.enabled,
+                    view.recording.computer_keyboard.enabled,
                     "invalid unfocused tempo draft must not suppress editor shortcuts"
                 )
             });

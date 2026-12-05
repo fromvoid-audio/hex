@@ -111,11 +111,12 @@ impl EditorView {
         // stable TrackId. Advance only this input's authoring correlation; never
         // replace its lease, held notes, request identity or slot reservations.
         if self
+            .recording
             .computer_keyboard
             .input
             .as_ref()
             .is_some_and(|input| !input.is_cancelled())
-            && let Some((generation, revision, _)) = &mut self.computer_keyboard.target
+            && let Some((generation, revision, _)) = &mut self.recording.computer_keyboard.target
             && *generation == self.project_generation
             && *revision == previous_revision
         {
@@ -229,7 +230,7 @@ impl EditorView {
             audio.mode == hex_session::DocumentAudioMode::Resident
                 && audio.control.output_identity().is_some()
                 && audio.control.status().is_some()
-        }) && !self.gain_recorder.busy()
+        }) && !self.recording.gain.busy()
             && self
                 .audio_pub
                 .pending_audio_result
@@ -649,7 +650,8 @@ impl EditorView {
                             metadata.computer_keyboard_request,
                             audio_revision,
                         );
-                        self.gain_recorder
+                        self.recording
+                            .gain
                             .published(metadata.gain_recording_track, audio_revision);
                     }
                 }
@@ -732,7 +734,7 @@ impl EditorView {
     pub(in crate::editor) fn poll_editor_audio_events(&mut self, cx: &mut App) -> bool {
         let mut changed = false;
         for _ in 0..UI_EVENT_BUDGET {
-            let event = match self.audio_events.try_recv() {
+            let event = match self.audio_pub.audio_events.try_recv() {
                 Ok(event) => event,
                 Err(std::sync::mpsc::TryRecvError::Empty)
                 | Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
@@ -1123,7 +1125,7 @@ impl EditorView {
                         ),
                     );
                 }
-                self.gain_recorder.published(
+                self.recording.gain.published(
                     pending
                         .prepared_revision
                         .as_ref()

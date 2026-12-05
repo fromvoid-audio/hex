@@ -234,7 +234,7 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
             );
         }
         if view.uses_sibling_playback_overlay() {
-            let slots = std::rc::Rc::clone(&view.playback_subviews.slots);
+            let slots = std::rc::Rc::clone(&view.audio_pub.playback_subviews.slots);
             let color = theme::color(theme::PaletteRole::Secondary);
             bars = bars.child(
                 gpui::canvas(

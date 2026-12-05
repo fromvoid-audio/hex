@@ -53,11 +53,11 @@ impl EditorView {
 
     fn clip_paint_available(&self) -> bool {
         self.mode == EditorMode::Arrangement
-            && !self.automation_view.enabled
-            && self.clip_name_edit.is_none()
-            && !self.track_name.is_editing()
+            && !self.tracks.automation_view.enabled
+            && self.interaction.clip_name_edit.is_none()
+            && !self.tracks.name.is_editing()
             && !self.edit_pending()
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && !self.persistence.save_dialog_open
@@ -80,7 +80,7 @@ impl EditorView {
                 paint.generation == self.project_generation
                     && paint.revision == state.revision
                     && paint.viewport == self.visible_viewport(state.timeline_frames)
-                    && paint.snap == self.snap_grid
+                    && paint.snap == self.timeline_nav.snap_grid
                     && state.project.track(paint.track).is_some()
             })
     }
@@ -99,7 +99,7 @@ impl EditorView {
         let Some(frame) = super::seek::pointer_to_frame(x, lane.left, lane.width, viewport) else {
             return false;
         };
-        let grid = self.snap_grid.with_platform_modifier(free);
+        let grid = self.timeline_nav.snap_grid.with_platform_modifier(free);
         let tempo = state.project.tempo_map();
         let Some(nearest) = tempo
             .frame_to_beat(frame)
@@ -150,7 +150,7 @@ impl EditorView {
                 generation: self.project_generation,
                 revision: state.revision,
                 viewport,
-                snap: self.snap_grid,
+                snap: self.timeline_nav.snap_grid,
             },
             source: Arc::clone(state),
             receipt: None,
@@ -261,12 +261,11 @@ impl EditorView {
             && let Some(frame) =
                 super::seek::pointer_to_frame(x, lane.left, lane.width, paint.viewport)
             && let Ok(beat) = state.project.tempo_map().frame_to_beat(frame)
-            && let Some(end) = self.snap_grid.with_platform_modifier(free).snap_beat(
-                &state.project,
-                beat,
-                paint.viewport,
-                lane.width,
-            )
+            && let Some(end) = self
+                .timeline_nav
+                .snap_grid
+                .with_platform_modifier(free)
+                .snap_beat(&state.project, beat, paint.viewport, lane.width)
         {
             paint.start = end.min(paint.anchor);
             paint.end = if end == paint.anchor {

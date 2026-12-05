@@ -71,12 +71,12 @@ impl EditorView {
         }
         if self.update_blocks_close()
             || super::super::device_panel::source_naming(self)
-            || self.gain_recorder.blocks_edits()
-            || self.gain_recorder.has_deferred_takes()
+            || self.recording.gain.blocks_edits()
+            || self.recording.gain.has_deferred_takes()
             || self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
-            || self.native_automation_recorder.has_deferred_or_busy()
-            || self.automation_take_recovery.unresolved()
+            || self.recording.audio.blocks_edits()
+            || self.recording.native_automation.has_deferred_or_busy()
+            || self.recording.take_recovery.unresolved()
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
             || self.persistence.project_open.busy()
@@ -130,7 +130,7 @@ impl EditorView {
             cx.notify();
             return;
         };
-        let Ok(request) = self.native_automation_recorder.reserve_request() else {
+        let Ok(request) = self.recording.native_automation.reserve_request() else {
             self.release_automation_close(cx);
             self.error = Some("automation request limit reached".into());
             if quit {
@@ -231,9 +231,9 @@ impl EditorView {
             && self.pending_requests.is_empty()
             && self.worker_requests_pending == 0
             && !self.device_gesture_pending()
-            && !self.native_automation_recorder.has_deferred_or_busy()
-            && !self.gain_recorder.has_deferred_takes()
-            && !self.automation_take_recovery.unresolved()
+            && !self.recording.native_automation.has_deferred_or_busy()
+            && !self.recording.gain.has_deferred_takes()
+            && !self.recording.take_recovery.unresolved()
             && self.settings.tuning.client.snapshot().is_none()
         {
             self.submit_automation_close_query(quit, deadline, cx);
@@ -351,9 +351,9 @@ impl EditorView {
                 .is_some_and(|state| state.revision == revision)
             && self.pending_requests.is_empty()
             && self.worker_requests_pending == 0
-            && !self.native_automation_recorder.has_deferred_or_busy()
-            && !self.gain_recorder.has_deferred_takes()
-            && !self.automation_take_recovery.unresolved()
+            && !self.recording.native_automation.has_deferred_or_busy()
+            && !self.recording.gain.has_deferred_takes()
+            && !self.recording.take_recovery.unresolved()
             && !self.device_gesture_pending();
         if !valid {
             self.release_automation_close(cx);
@@ -434,7 +434,7 @@ impl EditorView {
         }
         let mut ok = true;
         ok &= self.device_panel.sample_recorder.shutdown(remaining());
-        ok &= self.audio_recorder.shutdown(remaining());
+        ok &= self.recording.audio.shutdown(remaining());
         ok &= self
             .timeline_caches
             .waveform_geometry_cache
@@ -481,7 +481,7 @@ impl EditorView {
             self.state.as_ref().is_some_and(|state| state.unsaved),
             self.worker_requests_pending,
             self.pending_requests.len(),
-            self.duplicate_intent.is_pending(),
+            self.interaction.duplicate_intent.is_pending(),
             self.persistence.opening_project,
             self.persistence.export_pending,
             self.device_gesture_pending()

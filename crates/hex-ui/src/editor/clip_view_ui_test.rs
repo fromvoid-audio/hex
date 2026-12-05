@@ -97,7 +97,10 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
             "the upper rail must move the selected range right, got {:?}",
             view.test_probes.last_enqueued_edit
         );
-        assert_eq!(view.snap_grid, super::musical_time::SnapGrid::Adaptive);
+        assert_eq!(
+            view.timeline_nav.snap_grid,
+            super::musical_time::SnapGrid::Adaptive
+        );
     });
 }
 

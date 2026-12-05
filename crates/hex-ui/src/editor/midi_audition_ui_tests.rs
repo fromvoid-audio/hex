@@ -91,7 +91,7 @@ fn paint_drag_and_keyboard_move_audition_the_result_once(cx: &mut TestAppContext
                 .iter()
                 .any(|note| note.pitch() == 62)
         );
-        assert!(v.computer_keyboard.input.is_none());
+        assert!(v.recording.computer_keyboard.input.is_none());
     });
 
     toggle(&mut visual);
@@ -232,7 +232,9 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     let b = position(&mut visual, &editor, 3.125, 64);
     visual.simulate_click(a, Modifiers::default());
     pump(&editor, &mut visual);
-    editor.read_with(&visual, |v, _| assert!(v.computer_keyboard.input.is_none()));
+    editor.read_with(&visual, |v, _| {
+        assert!(v.recording.computer_keyboard.input.is_none())
+    });
     toggle(&mut visual);
     assert_eq!(visual.debug_bounds(AUDITION), Some(button_bounds));
     assert_ne!(visual.rendered_background(AUDITION), Some(disabled_fill));
@@ -246,12 +248,12 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     visual.simulate_click(b, Modifiers::default());
     pump(&editor, &mut visual);
     let (single, request, single_id) = editor.read_with(&visual, |v, _| {
-        let input = v.computer_keyboard.input.as_ref().unwrap();
+        let input = v.recording.computer_keyboard.input.as_ref().unwrap();
         assert!(input.has_live_audition());
         assert_eq!((input.live_audition_word(0).unwrap() >> 8) & 255, 93);
         (
             Arc::clone(input),
-            v.computer_keyboard.request_id,
+            v.recording.computer_keyboard.request_id,
             input.live_audition_id(),
         )
     });
@@ -261,10 +263,10 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
         pump(&editor, &mut visual);
     }
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.request_id, request);
+        assert_eq!(v.recording.computer_keyboard.request_id, request);
         assert!(Arc::ptr_eq(
             &single,
-            v.computer_keyboard.input.as_ref().unwrap()
+            v.recording.computer_keyboard.input.as_ref().unwrap()
         ));
         assert_eq!(single.live_audition_id(), single_id);
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
@@ -276,9 +278,9 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     visual.simulate_click(a, shift);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        let input = v.computer_keyboard.input.as_ref().unwrap();
+        let input = v.recording.computer_keyboard.input.as_ref().unwrap();
         assert!(Arc::ptr_eq(&single, input));
-        assert_eq!(v.computer_keyboard.request_id, request);
+        assert_eq!(v.recording.computer_keyboard.request_id, request);
         assert_eq!((input.live_audition_word(0).unwrap() >> 8) & 255, 37);
         assert_eq!((input.live_audition_word(1).unwrap() >> 8) & 255, 93);
     });
@@ -288,8 +290,9 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     let (request, before_marquee_id) = editor.read_with(&visual, |v, _| {
         assert_eq!(v.midi_editor.selection.len(), 1);
         (
-            v.computer_keyboard.request_id,
-            v.computer_keyboard
+            v.recording.computer_keyboard.request_id,
+            v.recording
+                .computer_keyboard
                 .input
                 .as_ref()
                 .unwrap()
@@ -302,8 +305,9 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     visual.simulate_mouse_move(end, Some(MouseButton::Left), shift);
     visual.run_until_parked();
     let marquee_id = editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.request_id, request);
+        assert_eq!(v.recording.computer_keyboard.request_id, request);
         let id = v
+            .recording
             .computer_keyboard
             .input
             .as_ref()
@@ -315,9 +319,9 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     visual.simulate_mouse_up(end, MouseButton::Left, shift);
     pump(&editor, &mut visual);
     let chord = editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.request_id, request);
+        assert_eq!(v.recording.computer_keyboard.request_id, request);
         assert_eq!(v.midi_editor.selection.len(), 2);
-        let input = v.computer_keyboard.input.as_ref().unwrap();
+        let input = v.recording.computer_keyboard.input.as_ref().unwrap();
         assert_eq!(
             input.live_audition_id(),
             marquee_id,
@@ -331,9 +335,10 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     visual.simulate_mouse_up(end, MouseButton::Left, shift);
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.request_id, request);
+        assert_eq!(v.recording.computer_keyboard.request_id, request);
         assert!(
-            v.computer_keyboard
+            v.recording
+                .computer_keyboard
                 .input
                 .as_ref()
                 .unwrap()
@@ -347,7 +352,7 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     editor.read_with(&visual, |v, _| assert!(!v.midi_editor.audition.enabled));
     assert!(chord.is_cancelled());
     editor.read_with(&visual, |v, _| {
-        assert!(v.computer_keyboard.input.is_none());
+        assert!(v.recording.computer_keyboard.input.is_none());
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
 }
@@ -365,7 +370,7 @@ fn physical_keys_defer_the_latest_selection_and_stale_preparation_or_focus_canno
     });
     pump(&editor, &mut visual);
     let performance = editor.read_with(&visual, |v, _| {
-        Arc::clone(v.computer_keyboard.input.as_ref().unwrap())
+        Arc::clone(v.recording.computer_keyboard.input.as_ref().unwrap())
     });
     let b = position(&mut visual, &editor, 3.125, 64);
     visual.simulate_click(b, Modifiers::default());
@@ -373,9 +378,9 @@ fn physical_keys_defer_the_latest_selection_and_stale_preparation_or_focus_canno
     editor.read_with(&visual, |v, _| {
         assert!(Arc::ptr_eq(
             &performance,
-            v.computer_keyboard.input.as_ref().unwrap()
+            v.recording.computer_keyboard.input.as_ref().unwrap()
         ));
-        assert_eq!(v.computer_keyboard.physical_notes().count(), 1);
+        assert_eq!(v.recording.computer_keyboard.physical_notes().count(), 1);
     });
     let [start, one, both] = marquee_points(&mut visual, &editor, false);
     let shift = Modifiers {
@@ -389,7 +394,7 @@ fn physical_keys_defer_the_latest_selection_and_stale_preparation_or_focus_canno
         editor.read_with(&visual, |v, _| {
             assert!(Arc::ptr_eq(
                 &performance,
-                v.computer_keyboard.input.as_ref().unwrap()
+                v.recording.computer_keyboard.input.as_ref().unwrap()
             ))
         });
     }
@@ -400,7 +405,8 @@ fn physical_keys_defer_the_latest_selection_and_stale_preparation_or_focus_canno
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(
-            v.computer_keyboard
+            v.recording
+                .computer_keyboard
                 .input
                 .as_ref()
                 .unwrap()
@@ -420,7 +426,7 @@ fn physical_keys_defer_the_latest_selection_and_stale_preparation_or_focus_canno
     pump(&editor, &mut visual);
     let old = editor.update(&mut visual, |v, _| {
         assert!(v.computer_keyboard_up("a"));
-        Arc::clone(v.computer_keyboard.input.as_ref().unwrap())
+        Arc::clone(v.recording.computer_keyboard.input.as_ref().unwrap())
     });
     visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
     visual.run_until_parked();
@@ -428,7 +434,9 @@ fn physical_keys_defer_the_latest_selection_and_stale_preparation_or_focus_canno
     assert_eq!(old.live_audition_id(), 0);
     pump(&editor, &mut visual);
     assert_eq!(old.live_audition_id(), 0);
-    editor.read_with(&visual, |v, _| assert!(v.computer_keyboard.input.is_none()));
+    editor.read_with(&visual, |v, _| {
+        assert!(v.recording.computer_keyboard.input.is_none())
+    });
 }
 #[gpui::test]
 fn over_capacity_selection_refuses_the_whole_chord_without_project_changes(
@@ -505,18 +513,20 @@ fn clip_owner_wins_over_track_selection_and_stop_or_source_loss_cannot_retrigger
     visual.simulate_click(a, Modifiers::default());
     pump(&editor, &mut visual);
     let input = editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.target.unwrap().2, owner);
-        let input = v.computer_keyboard.input.as_ref().unwrap();
+        assert_eq!(v.recording.computer_keyboard.target.unwrap().2, owner);
+        let input = v.recording.computer_keyboard.input.as_ref().unwrap();
         assert_ne!(input.live_audition_word(0), Some(0));
         Arc::clone(input)
     });
     editor.update(&mut visual, |v, _| v.stop_computer_keyboard());
     assert!(input.is_cancelled());
-    editor.read_with(&visual, |v, _| assert!(v.computer_keyboard.input.is_none()));
+    editor.read_with(&visual, |v, _| {
+        assert!(v.recording.computer_keyboard.input.is_none())
+    });
     visual.simulate_click(a, Modifiers::default());
     let pending = editor.update(&mut visual, |v, cx| {
         v.tick(cx);
-        let input = Arc::clone(v.computer_keyboard.input.as_ref().unwrap());
+        let input = Arc::clone(v.recording.computer_keyboard.input.as_ref().unwrap());
         v.project_generation += 1;
         input
     });
@@ -579,10 +589,10 @@ fn configured_controller_keeps_its_root_during_note_and_marquee_audition(cx: &mu
         playback
             .prepare_computer_keyboard(&state.project, track, Arc::clone(&input))
             .unwrap();
-        v.computer_keyboard.target = Some((v.project_generation, state.revision, track));
-        v.computer_keyboard.input = Some(Arc::clone(&input));
-        v.computer_keyboard.prepared = true;
-        v.computer_keyboard.suspended = false;
+        v.recording.computer_keyboard.target = Some((v.project_generation, state.revision, track));
+        v.recording.computer_keyboard.input = Some(Arc::clone(&input));
+        v.recording.computer_keyboard.prepared = true;
+        v.recording.computer_keyboard.suspended = false;
         v.set_test_audition_port();
         playback
     });
@@ -606,12 +616,13 @@ fn configured_controller_keeps_its_root_during_note_and_marquee_audition(cx: &mu
                 v.error
             );
             assert!(
-                v.computer_keyboard.prepared,
+                v.recording.computer_keyboard.prepared,
                 "{step}: input no longer prepared, {:?}",
                 v.error
             );
             assert!(
-                v.computer_keyboard
+                v.recording
+                    .computer_keyboard
                     .input
                     .as_ref()
                     .is_some_and(|root| Arc::ptr_eq(root, &input)),
@@ -648,7 +659,7 @@ fn configured_controller_keeps_its_root_during_note_and_marquee_audition(cx: &mu
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(Arc::ptr_eq(
-            v.computer_keyboard.input.as_ref().unwrap(),
+            v.recording.computer_keyboard.input.as_ref().unwrap(),
             &input
         ));
         assert!(v.midi_editor.selection.len() >= 2);
@@ -731,7 +742,7 @@ fn configured_controller_keeps_its_root_during_note_and_marquee_audition(cx: &mu
 
 fn assert_audition_silent(editor: &Entity<super::EditorView>, visual: &VisualTestContext) {
     editor.read_with(visual, |v, _| {
-        if let Some(input) = v.computer_keyboard.input.as_ref() {
+        if let Some(input) = v.recording.computer_keyboard.input.as_ref() {
             assert_eq!(
                 input.live_audition_id(),
                 0,
@@ -748,10 +759,12 @@ fn assert_audition_bank(
     expected: &[(u8, u8)],
 ) -> Arc<hex_engine::computer_keyboard::ComputerKeyboardInput> {
     editor.read_with(visual, |v, _| {
-        let input =
-            v.computer_keyboard.input.as_ref().unwrap_or_else(|| {
-                panic!("no worker audition for {expected:?}, error={:?}", v.error)
-            });
+        let input = v
+            .recording
+            .computer_keyboard
+            .input
+            .as_ref()
+            .unwrap_or_else(|| panic!("no worker audition for {expected:?}, error={:?}", v.error));
         assert!(input.has_live_audition());
         assert_ne!(
             input.live_audition_id(),
@@ -810,7 +823,7 @@ fn held_marquees_select_and_audition_only_new_contacts_without_release_or_repain
         pump(&editor, &mut visual); // Real preparation completes while capture stays held.
         let first_input = assert_audition_bank(&editor, &visual, &[(60, 37)]);
         let first_id = first_input.live_audition_id();
-        let request = editor.read_with(&visual, |v, _| v.computer_keyboard.request_id);
+        let request = editor.read_with(&visual, |v, _| v.recording.computer_keyboard.request_id);
         for _ in 0..3 {
             visual.simulate_mouse_move(
                 one + point(gpui::px(1.0), gpui::px(0.0)),
@@ -822,11 +835,11 @@ fn held_marquees_select_and_audition_only_new_contacts_without_release_or_repain
             pump(&editor, &mut visual);
         }
         editor.read_with(&visual, |v, _| {
-            assert_eq!(v.computer_keyboard.request_id, request);
+            assert_eq!(v.recording.computer_keyboard.request_id, request);
             assert!(v.midi_editor.marquee.is_some() || v.velocity_marquee_active());
             assert!(Arc::ptr_eq(
                 &first_input,
-                v.computer_keyboard.input.as_ref().unwrap()
+                v.recording.computer_keyboard.input.as_ref().unwrap()
             ));
             assert_eq!(first_input.live_audition_id(), first_id);
         });
@@ -837,7 +850,7 @@ fn held_marquees_select_and_audition_only_new_contacts_without_release_or_repain
         let second_id = second_input.live_audition_id();
         assert!(second_id > first_id);
         editor.read_with(&visual, |v, _| {
-            assert_eq!(v.computer_keyboard.request_id, request)
+            assert_eq!(v.recording.computer_keyboard.request_id, request)
         });
         visual.simulate_mouse_move(one, Some(MouseButton::Left), shift);
         pump(&editor, &mut visual);
@@ -847,7 +860,7 @@ fn held_marquees_select_and_audition_only_new_contacts_without_release_or_repain
             "leaving revokes the finite chord even when that pitch belongs to the additive baseline"
         );
         editor.read_with(&visual, |v, _| {
-            assert_eq!(v.computer_keyboard.request_id, request)
+            assert_eq!(v.recording.computer_keyboard.request_id, request)
         });
         visual.simulate_mouse_move(both, Some(MouseButton::Left), shift);
         pump(&editor, &mut visual);
@@ -857,10 +870,10 @@ fn held_marquees_select_and_audition_only_new_contacts_without_release_or_repain
         visual.simulate_mouse_up(both, MouseButton::Left, shift);
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
-            assert_eq!(v.computer_keyboard.request_id, request);
+            assert_eq!(v.recording.computer_keyboard.request_id, request);
             assert!(Arc::ptr_eq(
                 &reentered,
-                v.computer_keyboard.input.as_ref().unwrap()
+                v.recording.computer_keyboard.input.as_ref().unwrap()
             ));
             assert_eq!(reentered.live_audition_id(), reentered_id);
             assert_eq!(v.midi_editor.selection.ids(), [first, baseline]);
@@ -888,7 +901,7 @@ fn canceling_held_marquee_revokes_unreceived_real_preparation_and_restores_basel
         let input = editor.update(&mut visual, |v, _| {
             assert_eq!(v.tick_midi_audition(), Some(true));
             assert!(v.edit_pending());
-            Arc::clone(v.computer_keyboard.input.as_ref().unwrap())
+            Arc::clone(v.recording.computer_keyboard.input.as_ref().unwrap())
         });
         visual.simulate_mouse_move(both, Some(MouseButton::Left), shift);
         visual.run_until_parked();
@@ -929,8 +942,8 @@ fn marquee_audition_off_is_silent_and_new_contact_overflow_refuses_whole_batch(
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.midi_editor.selection.len(), 2);
-        assert!(v.computer_keyboard.input.is_none());
-        assert_eq!(v.computer_keyboard.request_id, 0);
+        assert!(v.recording.computer_keyboard.input.is_none());
+        assert_eq!(v.recording.computer_keyboard.request_id, 0);
     });
     visual.simulate_mouse_up(one, MouseButton::Left, shift);
     visual.run_until_parked();
@@ -1094,7 +1107,7 @@ fn real_project_replacement_cancels_live_marquee_without_reviving_old_selection_
             assert!(v.midi_editor.selection.is_empty());
             assert!(v.midi_editor.marquee.is_none());
             assert!(!v.velocity_marquee_active());
-            assert!(v.computer_keyboard.input.is_none());
+            assert!(v.recording.computer_keyboard.input.is_none());
         });
     }
 }
@@ -1108,14 +1121,15 @@ fn mouse_down_click_and_vertical_drag_audition_immediately_without_waiting_for_r
     pump(&editor, &mut visual);
     assert_audition_silent(&editor, &visual);
     let prepared_request = editor.read_with(&visual, |v, _| {
-        assert!(v.computer_keyboard.prepared);
+        assert!(v.recording.computer_keyboard.prepared);
         assert!(
-            v.computer_keyboard
+            v.recording
+                .computer_keyboard
                 .input
                 .as_ref()
                 .is_some_and(|input| input.has_live_audition())
         );
-        v.computer_keyboard.request_id
+        v.recording.computer_keyboard.request_id
     });
 
     // Clicking a note auditions immediately on mouse-down (before mouse-up) with zero worker roundtrips.
@@ -1130,7 +1144,7 @@ fn mouse_down_click_and_vertical_drag_audition_immediately_without_waiting_for_r
             "drag gesture stays active"
         );
         assert_eq!(
-            v.computer_keyboard.request_id, prepared_request,
+            v.recording.computer_keyboard.request_id, prepared_request,
             "no extra PrepareComputerKeyboard on mouse-down"
         );
         assert!(!v.edit_pending());
@@ -1145,7 +1159,7 @@ fn mouse_down_click_and_vertical_drag_audition_immediately_without_waiting_for_r
     let moved_id = drag_input.live_audition_id();
     assert!(moved_id > down_id);
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.request_id, prepared_request);
+        assert_eq!(v.recording.computer_keyboard.request_id, prepared_request);
     });
 
     // Horizontal move at the same pitch does not spam-retrigger.
@@ -1168,7 +1182,7 @@ fn mouse_down_click_and_vertical_drag_audition_immediately_without_waiting_for_r
     visual.simulate_click(second, shift);
     pump(&editor, &mut visual);
     let chord_input = assert_audition_bank(&editor, &visual, &[(65, 37), (64, 93)]);
-    let chord_request = editor.read_with(&visual, |v, _| v.computer_keyboard.request_id);
+    let chord_request = editor.read_with(&visual, |v, _| v.recording.computer_keyboard.request_id);
     let chord_select_id = chord_input.live_audition_id();
 
     visual.simulate_mouse_down(second, MouseButton::Left, Modifiers::default());
@@ -1181,7 +1195,7 @@ fn mouse_down_click_and_vertical_drag_audition_immediately_without_waiting_for_r
     assert_audition_bank(&editor, &visual, &[(67, 37), (66, 93)]);
     assert!(chord_input.live_audition_id() > chord_down_id);
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.request_id, chord_request);
+        assert_eq!(v.recording.computer_keyboard.request_id, chord_request);
     });
     visual.simulate_mouse_up(chord_up, MouseButton::Left, Modifiers::default());
     pump(&editor, &mut visual);
@@ -1194,7 +1208,7 @@ fn double_click_creation_and_draw_mode_audition_immediately_on_mouse_down_and_dr
     let (mut visual, editor, _environment, _) = authored(cx);
     toggle(&mut visual);
     pump(&editor, &mut visual);
-    let request = editor.read_with(&visual, |v, _| v.computer_keyboard.request_id);
+    let request = editor.read_with(&visual, |v, _| v.recording.computer_keyboard.request_id);
 
     // Double-click creation auditions immediately on the second mouse-down before release.
     let create_at = position(&mut visual, &editor, 0.55, 62);
@@ -1204,7 +1218,7 @@ fn double_click_creation_and_draw_mode_audition_immediately_on_mouse_down_and_dr
     let create_id = created_input.live_audition_id();
     editor.read_with(&visual, |v, _| {
         assert!(v.midi_editor.creation.is_some());
-        assert_eq!(v.computer_keyboard.request_id, request);
+        assert_eq!(v.recording.computer_keyboard.request_id, request);
     });
     // Canceling creation with Escape silences audition immediately.
     visual.simulate_keystrokes("escape");
@@ -1232,7 +1246,7 @@ fn double_click_creation_and_draw_mode_audition_immediately_on_mouse_down_and_dr
     assert_audition_bank(&editor, &visual, &[(67, 100)]);
     assert!(created_input.live_audition_id() > draw_down_id);
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.request_id, request);
+        assert_eq!(v.recording.computer_keyboard.request_id, request);
     });
     visual.simulate_mouse_up(draw_next, MouseButton::Left, melodic);
     pump(&editor, &mut visual);

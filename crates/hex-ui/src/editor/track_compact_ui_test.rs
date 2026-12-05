@@ -116,7 +116,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         }),
     );
     editor.update(&mut visual, |view, cx| {
-        view.snap_grid = super::musical_time::SnapGrid::Off;
+        view.timeline_nav.snap_grid = super::musical_time::SnapGrid::Off;
         cx.notify();
     });
     visual.run_until_parked();

@@ -16,7 +16,7 @@ impl EditorView {
             .and_then(|state| crate::editor::section_layout_preview::build(state, &command));
         let deferred = (self.worker_requests_pending != 0 || !self.pending_requests.is_empty())
             && self.pending_requests.len() < crate::editor::UI_REQUEST_CAPACITY;
-        self.sections.pending = Some(Pending {
+        self.timeline_nav.sections.pending = Some(Pending {
             generation,
             revision,
             command: command.clone(),
@@ -36,7 +36,7 @@ impl EditorView {
                 command,
             })
         {
-            self.sections.pending = None;
+            self.timeline_nav.sections.pending = None;
         }
     }
     pub(in crate::editor) fn pending_section_matches(&self, request: &Request) -> bool {
@@ -48,10 +48,11 @@ impl EditorView {
         else {
             return false;
         };
-        self.sections
+        self.timeline_nav
+            .sections
             .pending
             .iter()
-            .chain(self.sections.ahead.iter())
+            .chain(self.timeline_nav.sections.ahead.iter())
             .any(|pending| {
                 !pending.deferred_submission
                     && pending.receipt.is_queued()
@@ -62,12 +63,14 @@ impl EditorView {
     }
     pub(in crate::editor) fn section_submitted(&mut self) {
         if let Some(p) = self
+            .timeline_nav
             .sections
             .ahead
             .as_mut()
             .filter(|p| !p.deferred_submission && p.receipt.is_queued())
             .or_else(|| {
-                self.sections
+                self.timeline_nav
+                    .sections
                     .pending
                     .as_mut()
                     .filter(|p| !p.deferred_submission && p.receipt.is_queued())
@@ -77,11 +80,11 @@ impl EditorView {
         }
     }
     pub(in crate::editor) fn retire_pending_section(&mut self) -> bool {
-        let pending = self.sections.pending.take().is_some();
-        self.sections.ahead.take().is_some() || pending
+        let pending = self.timeline_nav.sections.pending.take().is_some();
+        self.timeline_nav.sections.ahead.take().is_some() || pending
     }
     pub(in crate::editor) fn refuse_section(&mut self, request: &Request) -> bool {
-        if let Some(ahead) = self.sections.ahead.as_ref()
+        if let Some(ahead) = self.timeline_nav.sections.ahead.as_ref()
             && let Request::EditArrangementSection {
                 project_generation,
                 revision,
@@ -92,39 +95,53 @@ impl EditorView {
             && *revision == ahead.revision
             && same_command(command, &ahead.command)
         {
-            return self.sections.ahead.take().is_some();
+            return self.timeline_nav.sections.ahead.take().is_some();
         }
         self.retire_pending_section()
     }
     pub(in crate::editor) fn section_request_complete(&mut self, event: &Event) {
-        if self.sections.ahead.as_mut().is_some_and(|ahead| {
-            ahead.receipt.observe(
-                self.project_generation,
-                event.project_replaced,
-                event.request_complete,
-            ) == Disposition::Invalidated
-        }) {
-            self.sections.ahead = None;
+        if self
+            .timeline_nav
+            .sections
+            .ahead
+            .as_mut()
+            .is_some_and(|ahead| {
+                ahead.receipt.observe(
+                    self.project_generation,
+                    event.project_replaced,
+                    event.request_complete,
+                ) == Disposition::Invalidated
+            })
+        {
+            self.timeline_nav.sections.ahead = None;
         }
-        if self.sections.pending.as_mut().is_some_and(|p| {
-            if p.deferred_submission {
-                return event.project_replaced || p.generation != self.project_generation;
-            }
-            p.receipt.observe(
-                self.project_generation,
-                event.project_replaced,
-                event.request_complete,
-            ) != Disposition::Waiting
-        }) {
+        if self
+            .timeline_nav
+            .sections
+            .pending
+            .as_mut()
+            .is_some_and(|p| {
+                if p.deferred_submission {
+                    return event.project_replaced || p.generation != self.project_generation;
+                }
+                p.receipt.observe(
+                    self.project_generation,
+                    event.project_replaced,
+                    event.request_complete,
+                ) != Disposition::Waiting
+            })
+        {
             if event.error.is_none()
                 && !event.project_replaced
                 && self.device_panel.main_selected == Some(self.project_generation)
                 && let Some(hex_project::SectionCommand::MergeArrangementSections(selected)) = self
+                    .timeline_nav
                     .sections
                     .pending
                     .as_ref()
                     .and_then(|p| p.command.as_section())
                 && self
+                    .timeline_nav
                     .sections
                     .selected
                     .is_some_and(|id| selected.contains(&id))
@@ -135,10 +152,11 @@ impl EditorView {
                     .iter()
                     .find(|section| selected.contains(&section.id()))
             {
-                self.sections.selected = Some(kept.id());
-                self.sections.selection = vec![kept.id()];
+                self.timeline_nav.sections.selected = Some(kept.id());
+                self.timeline_nav.sections.selection = vec![kept.id()];
             }
             let cut_time_start = match self
+                .timeline_nav
                 .sections
                 .pending
                 .as_ref()
@@ -151,12 +169,12 @@ impl EditorView {
             };
             if event.error.is_none()
                 && !event.project_replaced
-                && let Some(pending) = self.sections.pending.as_mut()
+                && let Some(pending) = self.timeline_nav.sections.pending.as_mut()
                 && let Some(captured) = pending.cut_clipboard.take()
             {
-                self.sections.clipboard = Some(captured);
+                self.timeline_nav.sections.clipboard = Some(captured);
                 if let Some(beat) = pending.cut_cursor.take() {
-                    self.sections.cursor = Some(SectionCursor {
+                    self.timeline_nav.sections.cursor = Some(SectionCursor {
                         beat,
                         generation: self.project_generation,
                         revision: event.state.revision,
@@ -187,7 +205,7 @@ impl EditorView {
                 && !event.project_replaced
                 && let Some(beat) = cut_time_start
             {
-                self.sections.cursor = Some(SectionCursor {
+                self.timeline_nav.sections.cursor = Some(SectionCursor {
                     beat,
                     generation: self.project_generation,
                     revision: event.state.revision,
@@ -209,33 +227,40 @@ impl EditorView {
                 }
                 self.status = "time deleted".into();
             }
-            let time_chunk_kind = self.sections.pending.as_ref().and_then(|pending| {
-                let current_intent = pending
-                    .selection_intent_epoch
-                    .is_some_and(|epoch| Some(epoch) == self.interaction.selection_intent_epoch);
-                if !current_intent {
-                    return None;
-                }
-                match pending.command.as_section()? {
-                    hex_project::SectionCommand::PasteArrangementSection { .. } => Some("paste"),
-                    hex_project::SectionCommand::DuplicateArrangementTime { .. } => {
-                        Some("duplicate")
+            let time_chunk_kind = self
+                .timeline_nav
+                .sections
+                .pending
+                .as_ref()
+                .and_then(|pending| {
+                    let current_intent = pending.selection_intent_epoch.is_some_and(|epoch| {
+                        Some(epoch) == self.interaction.selection_intent_epoch
+                    });
+                    if !current_intent {
+                        return None;
                     }
-                    hex_project::SectionCommand::InsertArrangementTime { .. } => Some("insert"),
-                    _ => None,
-                }
-            });
+                    match pending.command.as_section()? {
+                        hex_project::SectionCommand::PasteArrangementSection { .. } => {
+                            Some("paste")
+                        }
+                        hex_project::SectionCommand::DuplicateArrangementTime { .. } => {
+                            Some("duplicate")
+                        }
+                        hex_project::SectionCommand::InsertArrangementTime { .. } => Some("insert"),
+                        _ => None,
+                    }
+                });
             if event.error.is_none()
                 && !event.project_replaced
                 && let Some(kind) = time_chunk_kind
                 && let Some(hex_project::Created::ArrangementSection(id)) = event.created.as_ref()
             {
                 if self.device_panel.main_selected == Some(self.project_generation) {
-                    self.sections.selected = Some(*id);
-                    self.sections.selection = vec![*id];
+                    self.timeline_nav.sections.selected = Some(*id);
+                    self.timeline_nav.sections.selection = vec![*id];
                 }
                 if let Some(created_section) = event.state.project.arrangement_section(*id) {
-                    self.sections.cursor = Some(SectionCursor {
+                    self.timeline_nav.sections.cursor = Some(SectionCursor {
                         beat: created_section.end(),
                         generation: self.project_generation,
                         revision: event.state.revision,
@@ -277,38 +302,42 @@ impl EditorView {
                 }
                 .into();
             }
-            let copy_source = self.sections.pending.as_ref().and_then(|pending| {
-                if pending
-                    .selection_intent_epoch
-                    .is_none_or(|epoch| Some(epoch) != self.interaction.selection_intent_epoch)
-                {
-                    return None;
-                }
-                copied_section_source(&pending.command)
-            });
+            let copy_source =
+                self.timeline_nav
+                    .sections
+                    .pending
+                    .as_ref()
+                    .and_then(|pending| {
+                        if pending.selection_intent_epoch.is_none_or(|epoch| {
+                            Some(epoch) != self.interaction.selection_intent_epoch
+                        }) {
+                            return None;
+                        }
+                        copied_section_source(&pending.command)
+                    });
             let select_copy = event.error.is_none()
                 && !event.project_replaced
                 && self.device_panel.main_selected == Some(self.project_generation)
                 && copy_source.is_some()
-                && copy_source == self.sections.selected;
+                && copy_source == self.timeline_nav.sections.selected;
             if let Some(hex_project::Created::ArrangementSection(id)) =
                 event.created.as_ref().filter(|_| select_copy)
             {
-                self.sections.selected = Some(*id);
-                self.sections.selection = vec![*id];
+                self.timeline_nav.sections.selected = Some(*id);
+                self.timeline_nav.sections.selection = vec![*id];
             }
             if (event.error.is_some() || event.project_replaced)
-                && self.sections.queued.take().is_some()
+                && self.timeline_nav.sections.queued.take().is_some()
             {
                 // It was chosen against the refused preview; never apply it
                 // to different content. The terminal error stays visible.
                 self.status = "queued section edit dropped".into();
             }
-            self.sections.pending = self.sections.ahead.take();
+            self.timeline_nav.sections.pending = self.timeline_nav.sections.ahead.take();
         }
         if event.project_replaced {
-            self.sections = Sections::default();
-        } else if let Some(g) = self.sections.gesture.as_mut()
+            self.timeline_nav.sections = Sections::default();
+        } else if let Some(g) = self.timeline_nav.sections.gesture.as_mut()
             && g.revision != event.state.revision
         {
             let sections_unchanged = self.state.as_ref().is_some_and(|old| {
@@ -336,6 +365,7 @@ impl EditorView {
     /// drained) or queued follow-up once its predecessor is acknowledged.
     pub(in crate::editor) fn submit_queued_section(&mut self) -> bool {
         if self
+            .timeline_nav
             .sections
             .pending
             .as_ref()
@@ -349,13 +379,14 @@ impl EditorView {
             };
             let revision = state.revision;
             let layout = self
+                .timeline_nav
                 .sections
                 .pending
                 .as_ref()
                 .and_then(|p| crate::editor::section_layout_preview::build(state, &p.command));
-            if let Some(p) = self.sections.pending.as_mut() {
+            if let Some(p) = self.timeline_nav.sections.pending.as_mut() {
                 if p.generation != self.project_generation {
-                    self.sections.pending = None;
+                    self.timeline_nav.sections.pending = None;
                     return true;
                 }
                 p.revision = revision;
@@ -368,21 +399,22 @@ impl EditorView {
                     revision,
                     command,
                 }) {
-                    self.sections.pending = None;
+                    self.timeline_nav.sections.pending = None;
                 }
                 return true;
             }
         }
         if self
+            .timeline_nav
             .sections
             .queued
             .as_ref()
             .is_some_and(|q| q.generation != self.project_generation)
         {
-            self.sections.queued = None;
+            self.timeline_nav.sections.queued = None;
             return true;
         }
-        if self.sections.queued.is_none()
+        if self.timeline_nav.sections.queued.is_none()
             || !self.sections_available()
             || self.worker_requests_pending != 0
             || !self.pending_requests.is_empty()
@@ -391,7 +423,7 @@ impl EditorView {
         }
         let Some(Queued {
             command, display, ..
-        }) = self.sections.queued.take()
+        }) = self.timeline_nav.sections.queued.take()
         else {
             return false;
         };
@@ -408,7 +440,7 @@ impl EditorView {
     /// Undo/Redo order behind the in-flight edit; a queued section follow-up
     /// was aimed at the state they replace, so it is dropped visibly.
     pub(in crate::editor) fn cancel_queued_section(&mut self) {
-        if self.sections.queued.take().is_some() {
+        if self.timeline_nav.sections.queued.take().is_some() {
             self.status = "queued section edit cancelled by undo/redo".into();
         }
     }
@@ -417,28 +449,34 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(edit) = &self.sections.name {
+        if let Some(edit) = &self.timeline_nav.sections.name {
             crate::editor::browser_input::restyle(&edit.input, cx);
         }
-        let focuses = self.sections.launch_focus.get_mut();
-        if !focuses.is_empty() || !self.sections.selection.is_empty() {
+        let focuses = self.timeline_nav.sections.launch_focus.get_mut();
+        if !focuses.is_empty() || !self.timeline_nav.sections.selection.is_empty() {
             let project = self.state.as_ref().map(|state| &state.project);
             if let Some(project) = project {
                 let current = Arc::downgrade(project);
-                if !current.ptr_eq(&self.sections.live_ids_project) {
-                    self.sections.live_ids.clear();
-                    self.sections.live_ids.extend(
+                if !current.ptr_eq(&self.timeline_nav.sections.live_ids_project) {
+                    self.timeline_nav.sections.live_ids.clear();
+                    self.timeline_nav.sections.live_ids.extend(
                         project
                             .arrangement_sections()
                             .iter()
                             .map(ArrangementSection::id),
                     );
-                    self.sections.live_ids.sort_unstable();
-                    self.sections.live_ids_project = current;
+                    self.timeline_nav.sections.live_ids.sort_unstable();
+                    self.timeline_nav.sections.live_ids_project = current;
                 }
             }
             let live = |id: &SectionId| {
-                project.is_some() && self.sections.live_ids.binary_search(id).is_ok()
+                project.is_some()
+                    && self
+                        .timeline_nav
+                        .sections
+                        .live_ids
+                        .binary_search(id)
+                        .is_ok()
             };
             let mut removed_focus = false;
             focuses.retain(|id, focus| {
@@ -449,10 +487,11 @@ impl EditorView {
             if removed_focus {
                 self.focus.focus(window);
             }
-            self.sections.selection.retain(live);
+            self.timeline_nav.sections.selection.retain(live);
         }
 
         if self
+            .timeline_nav
             .sections
             .gesture
             .as_ref()
@@ -460,7 +499,8 @@ impl EditorView {
         {
             self.cancel_section_pointer();
         }
-        if (self.sections.selected.is_some() || self.sections.cursor.is_some())
+        if (self.timeline_nav.sections.selected.is_some()
+            || self.timeline_nav.sections.cursor.is_some())
             && (self.mode != EditorMode::Arrangement
                 || self.selected_clip.is_some()
                 || self.selected_track.is_some()
@@ -469,40 +509,43 @@ impl EditorView {
                 || (!self.focus.is_focused(window)
                     && !self.section_focus_toggle_focused(window, cx)
                     && !self
+                        .timeline_nav
                         .sections
                         .launch_focus
                         .borrow()
                         .values()
                         .any(|focus| focus.is_focused(window))
-                    && !self.sections.naming()
-                    && self.context_menu.is_none()))
+                    && !self.timeline_nav.sections.naming()
+                    && self.interaction.context_menu.is_none()))
         {
-            if !self.arrangement_focus.projection.enabled {
-                self.sections.selected = None;
-                self.sections.selection.clear();
+            if !self.timeline_nav.arrangement_focus.projection.enabled {
+                self.timeline_nav.sections.selected = None;
+                self.timeline_nav.sections.selection.clear();
             }
-            self.sections.cursor = None;
+            self.timeline_nav.sections.cursor = None;
         }
-        if self.sections.selected.is_some_and(|id| {
+        if self.timeline_nav.sections.selected.is_some_and(|id| {
             self.state
                 .as_ref()
                 .is_none_or(|s| s.project.arrangement_section(id).is_none())
         }) {
-            self.sections.selected = None;
-            self.sections.selection.clear();
+            self.timeline_nav.sections.selected = None;
+            self.timeline_nav.sections.selection.clear();
         }
         if self
+            .timeline_nav
             .sections
             .name
             .as_ref()
             .is_some_and(|n| !self.section_stamp_current(n.generation, n.revision, n.id))
         {
             let focused = self
+                .timeline_nav
                 .sections
                 .name
                 .as_ref()
                 .is_some_and(|n| n.input.read(cx).focus_handle().is_focused(window));
-            self.sections.name = None;
+            self.timeline_nav.sections.name = None;
             if focused {
                 self.focus.focus(window);
             }

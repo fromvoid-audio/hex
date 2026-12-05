@@ -281,7 +281,7 @@ impl EditorView {
                 | view.cancel_audio_loop_gesture()
                 | view.cancel_loop_rail_gesture()
                 | view.cancel_locked_play_start_drag()
-                | view.locators.cancel_drag()
+                | view.timeline_nav.locators.cancel_drag()
                 | view.project_spectrum_splitter_event(
                     hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
                     window,
@@ -300,7 +300,7 @@ impl EditorView {
                 | view.cancel_trim_gesture(cx)
                 | view.cancel_track_resize(cx)
                 | view.cancel_track_reorder()
-                | view.track_io.menu.take().is_some()
+                | view.tracks.io.menu.take().is_some()
             {
                 cx.stop_active_drag(window);
                 cx.stop_propagation();

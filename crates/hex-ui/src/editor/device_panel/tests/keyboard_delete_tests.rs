@@ -1071,7 +1071,7 @@ fn device_slash_toggles_focused_effect_and_instrument_with_history_and_save(
         editor.read_with(cx, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project, original);
             assert!(
-                !view.automation_view.enabled,
+                !view.tracks.automation_view.enabled,
                 "a focused card keeps its own context"
             );
         });
@@ -1495,14 +1495,14 @@ fn automation_key_works_while_adjusting_and_focusing_device_parameter_but_not_ty
     visual.simulate_mouse_move(dragged, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
-        assert!(!view.automation_view.enabled);
+        assert!(!view.tracks.automation_view.enabled);
         assert!(view.device_panel.has_pending_draft(cx));
     });
     visual.simulate_keystrokes("a");
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
         assert!(
-            view.automation_view.enabled,
+            view.tracks.automation_view.enabled,
             "pressing a while adjusting a parameter must reveal automation lanes"
         );
         assert!(
@@ -1523,12 +1523,12 @@ fn automation_key_works_while_adjusting_and_focusing_device_parameter_but_not_ty
     visual.simulate_keystrokes("a");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.enabled);
+        assert!(!view.tracks.automation_view.enabled);
     });
     visual.simulate_keystrokes("shift-a");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.enabled);
+        assert!(view.tracks.automation_view.enabled);
     });
 
     // 3. Typing inside the parameter's numeric text field still blocks `a`.
@@ -1546,7 +1546,7 @@ fn automation_key_works_while_adjusting_and_focusing_device_parameter_but_not_ty
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
         assert!(
-            view.automation_view.enabled,
+            view.tracks.automation_view.enabled,
             "typing in a numeric value field must not toggle automation view"
         );
         assert!(view.device_panel.has_pending_text_edit(cx));

@@ -830,7 +830,7 @@ fn scrolled_variable_rows_and_held_edge_autoscroll_map_to_painted_boundaries(
     );
     visual.simulate_keystrokes("escape");
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.list.scroll_to(gpui::ListOffset {
+        v.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 48,
             offset_in_item: px(23.0),
         });
@@ -860,7 +860,7 @@ fn scrolled_variable_rows_and_held_edge_autoscroll_map_to_painted_boundaries(
     // Wheel/scrollbar movement with a stationary held pointer must repaint
     // the new nearest gap rather than retaining an obsolete viewport Y.
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.list.scroll_to(gpui::ListOffset {
+        v.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 49,
             offset_in_item: px(10.0),
         });
@@ -885,14 +885,14 @@ fn scrolled_variable_rows_and_held_edge_autoscroll_map_to_painted_boundaries(
     let body = visual.debug_bounds("arrangement-content").unwrap();
     let edge = point(from.x, body.origin.y + body.size.height - px(2.0));
     visual.simulate_mouse_move(edge, MouseButton::Left, Modifiers::default());
-    let old = editor.read_with(&visual, |v, _| v.track_scroll.list.logical_scroll_top());
+    let old = editor.read_with(&visual, |v, _| v.tracks.scroll.list.logical_scroll_top());
     editor.update(&mut visual, |v, cx| {
         assert!(v.tick_track_reorder(Instant::now() + std::time::Duration::from_millis(100)));
         cx.notify();
     });
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        let new = v.track_scroll.list.logical_scroll_top();
+        let new = v.tracks.scroll.list.logical_scroll_top();
         assert!(new.item_ix > old.item_ix || new.offset_in_item > old.offset_in_item);
     });
     visual.simulate_keystrokes("escape");
@@ -1006,7 +1006,7 @@ fn track_reorder_full_ui_latency(cx: &mut TestAppContext) {
     let mut samples = Vec::new();
     for i in 0..12 {
         editor.update(&mut visual, |v, cx| {
-            v.track_scroll.list.scroll_to(gpui::ListOffset {
+            v.tracks.scroll.list.scroll_to(gpui::ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.0),
             });
@@ -1081,7 +1081,7 @@ fn scrolled_variable_height_drop_commits_the_visible_gap_and_retains_sizes(
 ) {
     let (mut visual, editor, ids) = live_tracks(cx, 12, false);
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.list.scroll_to(gpui::ListOffset {
+        v.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 6,
             offset_in_item: px(11.0),
         });

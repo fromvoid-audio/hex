@@ -244,7 +244,7 @@ impl EditorView {
         if !self.settings.audio_device.can_apply() {
             return;
         }
-        if self.audio_recorder.blocks_edits() {
+        if self.recording.audio.blocks_edits() {
             self.settings.audio_device.error =
                 Some("stop recording before changing the audio output device".into());
             cx.notify();

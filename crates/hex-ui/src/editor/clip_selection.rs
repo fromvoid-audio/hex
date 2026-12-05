@@ -148,9 +148,9 @@ impl EditorView {
         let Some((track, clip)) = primary else {
             return false;
         };
-        self.clip_selection.apply_members(members);
-        self.clip_selection.anchor = Some((track, clip));
-        self.clip_selection.scope = Some((self.project_generation, state.revision));
+        self.interaction.clip_selection.apply_members(members);
+        self.interaction.clip_selection.anchor = Some((track, clip));
+        self.interaction.clip_selection.scope = Some((self.project_generation, state.revision));
         self.selected_track = Some(track);
         self.selected_clip = Some(clip);
         self.midi_editor.selection.clear();
@@ -196,33 +196,39 @@ impl EditorView {
         project: &Project,
         revision: u64,
     ) -> Option<ClipId> {
-        self.clip_selection
+        self.interaction
+            .clip_selection
             .reconcile(project, self.project_generation, revision);
-        self.clip_selection.members.first().copied()
+        self.interaction.clip_selection.members.first().copied()
     }
 
     pub(super) fn reconcile_clip_selection(&mut self) {
         // A lane/header focus change clears the visible clip selection. A later
         // additive click must not resurrect those now invisible members.
         if self.selected_clip.is_none() {
-            self.clip_selection.apply_members(BTreeSet::new());
-            self.clip_selection.anchor = None;
+            self.interaction
+                .clip_selection
+                .apply_members(BTreeSet::new());
+            self.interaction.clip_selection.anchor = None;
         }
         if let Some(state) = &self.state {
-            self.clip_selection
-                .reconcile(&state.project, self.project_generation, state.revision);
+            self.interaction.clip_selection.reconcile(
+                &state.project,
+                self.project_generation,
+                state.revision,
+            );
         }
     }
     pub(super) fn clip_is_selected(&self, clip: ClipId) -> bool {
         self.selected_clip == Some(clip)
             || self.selected_clip.is_some_and(|primary| {
-                self.clip_selection.members.contains(&primary)
-                    && self.clip_selection.members.contains(&clip)
+                self.interaction.clip_selection.members.contains(&primary)
+                    && self.interaction.clip_selection.members.contains(&clip)
             })
     }
     fn selected_group_members(&self) -> Option<&BTreeSet<ClipId>> {
         let primary = self.selected_clip?;
-        let members = &self.clip_selection.members;
+        let members = &self.interaction.clip_selection.members;
         members.contains(&primary).then_some(members)
     }
 
@@ -247,10 +253,10 @@ impl EditorView {
             return false;
         };
         let track_id = track.id();
-        let single_primary = !self.clip_selection.members.contains(&primary)
-            || self.clip_selection.members.len() == 1;
+        let single_primary = !self.interaction.clip_selection.members.contains(&primary)
+            || self.interaction.clip_selection.members.len() == 1;
         if single_primary {
-            if let Some((anchor_track, anchor_clip)) = self.clip_selection.anchor
+            if let Some((anchor_track, anchor_clip)) = self.interaction.clip_selection.anchor
                 && anchor_clip == primary
             {
                 return anchor_track == track_id;
@@ -261,11 +267,11 @@ impl EditorView {
         track
             .clips()
             .iter()
-            .any(|c| self.clip_selection.members.contains(&c.id()))
+            .any(|c| self.interaction.clip_selection.members.contains(&c.id()))
             || track
                 .midi_clips()
                 .iter()
-                .any(|c| self.clip_selection.members.contains(&c.id()))
+                .any(|c| self.interaction.clip_selection.members.contains(&c.id()))
     }
     pub(super) fn select_clip_header(
         &mut self,
@@ -276,7 +282,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.reconcile_clip_selection();
-        let mut selection = self.clip_selection.clone();
+        let mut selection = self.interaction.clip_selection.clone();
         if !self.set_selected_clip(track, clip, window, cx) {
             return;
         }
@@ -292,8 +298,8 @@ impl EditorView {
         if let Some(state) = &self.state {
             selection.select(&state.project, track, clip, modifiers);
             if modifiers.shift
-                && (self.arrangement_focus.projection.enabled
-                    || self.arrangement_focus.projection.filtering())
+                && (self.timeline_nav.arrangement_focus.projection.enabled
+                    || self.timeline_nav.arrangement_focus.projection.filtering())
                 && self.mode == super::EditorMode::Arrangement
             {
                 selection.apply_members(
@@ -323,7 +329,7 @@ impl EditorView {
         if let Some((owner, primary)) = next_focus {
             self.set_selected_clip(owner, primary, window, cx);
         }
-        self.clip_selection = selection;
+        self.interaction.clip_selection = selection;
         self.fit_clip_editor_to_selected_clip();
         let count = self.selected_clip_count();
         self.status = if count == 1 {

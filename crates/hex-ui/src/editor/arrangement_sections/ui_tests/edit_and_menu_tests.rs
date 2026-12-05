@@ -272,8 +272,8 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
         // The acknowledgement is delayed: nothing ticks the worker yet.
         visual.simulate_keystrokes(keys);
         editor.read_with(cx, |v, _| {
-            assert!(v.sections.pending.is_some(), "{keys}");
-            let queued = v.sections.queued.as_ref().map(|q| &q.command);
+            assert!(v.timeline_nav.sections.pending.is_some(), "{keys}");
+            let queued = v.timeline_nav.sections.queued.as_ref().map(|q| &q.command);
             match keys {
                 "backspace" => assert!(
                     matches!(queued, Some(Command::DeleteArrangementSection(id)) if *id == ids[0])
@@ -323,12 +323,12 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
                 color: ElementColor::Green,
             },
         ));
-        assert!(v.sections.pending.is_some());
+        assert!(v.timeline_nav.sections.pending.is_some());
     });
     visual.simulate_keystrokes("g");
     editor.read_with(cx, |v, _| {
         assert!(matches!(
-            v.sections.queued.as_ref().map(|q| &q.command),
+            v.timeline_nav.sections.queued.as_ref().map(|q| &q.command),
             Some(Command::MergeArrangementSections(_))
         ));
     });
@@ -343,13 +343,13 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
                 color: ElementColor::Blue,
             },
         ));
-        assert!(v.sections.pending.is_some());
+        assert!(v.timeline_nav.sections.pending.is_some());
     });
     visual.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(a, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |v, _| {
         assert_eq!(v.error.as_deref(), Some(SECTION_BUSY));
-        assert!(v.sections.gesture.is_none());
+        assert!(v.timeline_nav.sections.gesture.is_none());
     });
     settle(&editor, &mut visual);
 }
@@ -405,8 +405,8 @@ fn resize_keeps_one_selected_surface_every_frame_through_delayed_ack(cx: &mut Te
                 "seam {seam} {modifiers:?} step {step}: section lost its selected edge"
             );
             editor.read_with(cx, |v, _| {
-                assert_eq!(v.sections.selected, Some(ids[0]));
-                assert!(v.sections.gesture.is_some());
+                assert_eq!(v.timeline_nav.sections.selected, Some(ids[0]));
+                assert!(v.timeline_nav.sections.gesture.is_some());
             });
             frames.push((
                 painted_fill(&mut visual, 0),
@@ -448,7 +448,7 @@ fn resize_keeps_one_selected_surface_every_frame_through_delayed_ack(cx: &mut Te
                 .is_some()
         );
         editor.read_with(cx, |v, _| {
-            assert_eq!(v.sections.selected, Some(ids[0]));
+            assert_eq!(v.timeline_nav.sections.selected, Some(ids[0]));
             assert_eq!(
                 v.state
                     .as_ref()
@@ -503,8 +503,8 @@ fn g_merges_a_selected_span_outside_strict_section_focus_and_explains_empty(
     });
     editor.update(cx, |v, _| {
         v.error = None;
-        v.sections.selected = Some(ids[0]);
-        v.sections.selection = ids.to_vec();
+        v.timeline_nav.sections.selected = Some(ids[0]);
+        v.timeline_nav.sections.selection = ids.to_vec();
         // Main no longer owns the device view, so the strict section-focus
         // test fails, yet the section span is the only grouping selection.
         v.device_panel.main_selected = None;
@@ -513,7 +513,7 @@ fn g_merges_a_selected_span_outside_strict_section_focus_and_explains_empty(
     editor.read_with(cx, |v, _| {
         assert!(
             matches!(
-                v.sections.pending.as_ref().map(|p| &p.command),
+                v.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
                 Some(Command::MergeArrangementSections(_))
             ),
             "{:?}",
@@ -596,7 +596,10 @@ fn section_copy_then_immediate_pointer_edit_succeeds_without_refusal_or_flicker(
     visual.simulate_keystrokes("cmd-d");
 
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.pending.is_some(), "section copy is in flight");
+        assert!(
+            v.timeline_nav.sections.pending.is_some(),
+            "section copy is in flight"
+        );
         assert_eq!(v.worker_requests_pending, 1);
         assert!(
             v.section_pointer_available(),
@@ -629,7 +632,8 @@ fn section_copy_then_immediate_pointer_edit_succeeds_without_refusal_or_flicker(
     visual.simulate_mouse_move(target, Some(MouseButton::Left), marker_only);
     visual.run_until_parked();
     let held_end = editor.read_with(cx, |v, _| {
-        v.sections
+        v.timeline_nav
+            .sections
             .gesture
             .as_ref()
             .and_then(|g| g.display.markers.iter().find(|m| m.id == Some(ids[0])))
@@ -649,10 +653,11 @@ fn section_copy_then_immediate_pointer_edit_succeeds_without_refusal_or_flicker(
             "section pointer edit during section copy must not show SECTION_BUSY refusal"
         );
         assert!(
-            v.sections.queued.is_some(),
+            v.timeline_nav.sections.queued.is_some(),
             "released section edit must queue behind the in-flight copy"
         );
         let queued_end = v
+            .timeline_nav
             .sections
             .queued
             .as_ref()
@@ -670,8 +675,8 @@ fn section_copy_then_immediate_pointer_edit_succeeds_without_refusal_or_flicker(
     settle(&editor, &mut visual);
     editor.read_with(cx, |v, _| {
         assert_eq!(v.error, None);
-        assert!(v.sections.pending.is_none());
-        assert!(v.sections.queued.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.queued.is_none());
         let project = &v.state.as_ref().unwrap().project;
         assert_eq!(
             project.arrangement_sections().len(),

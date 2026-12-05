@@ -79,7 +79,7 @@ impl EditorView {
         };
         if self.mode != EditorMode::Arrangement
             || self.edit_pending()
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || super::device_panel::picker_is_open(self)
             || self.settings.theme.open
             || self.settings.tuning.open
@@ -183,7 +183,7 @@ impl EditorView {
             || gesture.viewport != self.visible_viewport(state.timeline_frames)
             || modifiers.alt
             || modifiers.control
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || super::device_panel::picker_is_open(self)
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -208,7 +208,7 @@ impl EditorView {
             || (f32::from(position.y) - f32::from(gesture.pointer_down.y)).abs() > 3.0;
         let input = ProjectionInput {
             frame,
-            grid: self.snap_grid,
+            grid: self.timeline_nav.snap_grid,
             unsnapped: modifiers.platform,
             stepped: modifiers.shift,
             moved: gesture.moved,
@@ -442,7 +442,7 @@ pub(super) fn view(
                                         return;
                                     }
                                     let started = down_entity.update(cx, |view, cx| {
-                                        if view.track_name.is_editing() || view.clip_name_edit.is_some()
+                                        if view.tracks.name.is_editing() || view.interaction.clip_name_edit.is_some()
                                             || view.project_tempo_editing(cx) || view.gain_numeric_editing(cx)
                                             || view.clip_numeric_editing(cx) { return false; }
                                         let started = view.begin_loop_rail_gesture(
@@ -557,7 +557,9 @@ fn snap_frame(
     if free {
         return Some(frame);
     }
-    view.snap_grid.snap_frame(project, frame, viewport, width)
+    view.timeline_nav
+        .snap_grid
+        .snap_frame(project, frame, viewport, width)
 }
 
 fn loop_grid_layer(lines: &[GridLine], viewport: Viewport) -> Div {

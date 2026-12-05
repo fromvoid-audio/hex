@@ -101,7 +101,7 @@ fn midi_recording_captures_input_quantization_before_worker_preparation(
         .unwrap();
     editor.update(&mut visual, |view, _| {
         view.audio = Some(audio(client));
-        view.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.enabled = true;
         // This fixture authoring happened before it had an audio output.
         // Its offline candidate is redundant with the same canonical source
         // actually installed above; retire it on control, not as a fake ACK.
@@ -145,13 +145,13 @@ fn midi_recording_captures_input_quantization_before_worker_preparation(
         );
         view.set_input_quantization(hex_project::InputQuantization::Quarter);
         assert_eq!(
-            view.input_quantization,
+            view.recording.input_quantization,
             hex_project::InputQuantization::Sixteenth
         );
         let binding = Arc::clone(view.midi_editor.recorder.binding.as_ref().unwrap());
         // Later display state cannot reinterpret the retained admission.
-        view.input_quantization = hex_project::InputQuantization::Off;
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Off;
+        view.recording.input_quantization = hex_project::InputQuantization::Off;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Off;
         let command = hex_session::midi_recording::finish_take(
             &project,
             &binding,
@@ -266,10 +266,10 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
         .unwrap();
     editor.update(&mut visual, |view, _| {
         view.audio = Some(audio(client));
-        view.computer_keyboard.enabled = true;
-        view.computer_keyboard.prepared = true; // worker submission has completed
-        view.computer_keyboard.request_id = 42;
-        view.computer_keyboard.input = Some(Arc::clone(&input));
+        view.recording.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.prepared = true; // worker submission has completed
+        view.recording.computer_keyboard.request_id = 42;
+        view.recording.computer_keyboard.input = Some(Arc::clone(&input));
         view.midi_editor.recorder.mode = Mode::Preparing;
         view.midi_editor.recorder.binding = Some(Arc::new(
             MidiTakeBinding::capture(&project, track, clip).unwrap(),

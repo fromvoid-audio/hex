@@ -14,7 +14,11 @@ impl EditorView {
         let selection = self.state.as_ref().and_then(|state| {
             crate::editor::session_navigation::resolve_visible_navigation(
                 &state.project,
-                &self.arrangement_focus.projection.console_indices,
+                &self
+                    .timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .console_indices,
                 self.session_grid.selected_cell,
                 self.session_grid.selected_scene,
                 direction,
@@ -68,6 +72,7 @@ impl EditorView {
         let revision = state.revision;
         if self.session_grid.selected_cell.is_some_and(|(track, _)| {
             !self
+                .timeline_nav
                 .arrangement_focus
                 .projection
                 .console_indices
@@ -214,7 +219,11 @@ impl EditorView {
         visible_columns: usize,
     ) -> Arc<TrackPage> {
         self.pending_console_reorder_page().unwrap_or_else(|| {
-            let visible = &self.arrangement_focus.projection.console_indices;
+            let visible = &self
+                .timeline_nav
+                .arrangement_focus
+                .projection
+                .console_indices;
             Arc::new(TrackPage::capture_with_proposals(
                 project,
                 visible,
@@ -232,7 +241,11 @@ impl EditorView {
         let Some(state) = &self.state else {
             return;
         };
-        let visible = &self.arrangement_focus.projection.console_indices;
+        let visible = &self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .console_indices;
         let Some(index) = anchor_ordinal(state.project.tracks(), visible, before) else {
             return;
         };
@@ -374,7 +387,8 @@ impl EditorView {
         let positions = self.state.as_ref().map(|state| {
             (
                 track.and_then(|track| {
-                    self.arrangement_focus
+                    self.timeline_nav
+                        .arrangement_focus
                         .projection
                         .console_indices
                         .iter()

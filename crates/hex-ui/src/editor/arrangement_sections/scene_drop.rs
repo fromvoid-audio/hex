@@ -51,14 +51,14 @@ impl gpui::Render for ConsoleSceneDragGhost {
 
 impl EditorView {
     pub(in crate::editor) fn begin_console_scene_drag(&mut self, payload: ConsoleSceneDrag) {
-        self.sections.scene_drag = Some(ActiveSceneDrag {
+        self.timeline_nav.sections.scene_drag = Some(ActiveSceneDrag {
             payload,
             preview_span: None,
         });
     }
 
     pub(in crate::editor) fn clear_console_scene_drag_preview(&mut self) -> bool {
-        if let Some(drag) = self.sections.scene_drag.as_mut()
+        if let Some(drag) = self.timeline_nav.sections.scene_drag.as_mut()
             && drag.preview_span.is_some()
         {
             drag.preview_span = None;
@@ -68,10 +68,16 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn clear_console_scene_drag(&mut self, generation: u64, scene: SceneId) {
-        if self.sections.scene_drag.as_ref().is_some_and(|active| {
-            active.payload.project_generation == generation && active.payload.scene == scene
-        }) {
-            self.sections.scene_drag = None;
+        if self
+            .timeline_nav
+            .sections
+            .scene_drag
+            .as_ref()
+            .is_some_and(|active| {
+                active.payload.project_generation == generation && active.payload.scene == scene
+            })
+        {
+            self.timeline_nav.sections.scene_drag = None;
         }
     }
 
@@ -171,7 +177,7 @@ impl EditorView {
     }
 
     pub(super) fn console_scene_drag_preview_display(&self) -> Option<Display> {
-        let active = self.sections.scene_drag.as_ref()?;
+        let active = self.timeline_nav.sections.scene_drag.as_ref()?;
         let (start, end) = active.preview_span?;
         let state = self.state.as_ref()?;
         if active.payload.project_generation != self.project_generation
@@ -192,7 +198,7 @@ impl EditorView {
         let span = self
             .resolve_console_scene_drop_span(drag, x, y, modifiers)
             .ok();
-        match self.sections.scene_drag.as_mut() {
+        match self.timeline_nav.sections.scene_drag.as_mut() {
             Some(active)
                 if active.payload.project_generation == drag.project_generation
                     && active.payload.scene == drag.scene =>
@@ -204,7 +210,7 @@ impl EditorView {
                 false
             }
             _ => {
-                self.sections.scene_drag = Some(ActiveSceneDrag {
+                self.timeline_nav.sections.scene_drag = Some(ActiveSceneDrag {
                     payload: drag.clone(),
                     preview_span: span,
                 });
@@ -220,7 +226,7 @@ impl EditorView {
         y: f32,
         modifiers: gpui::Modifiers,
     ) -> bool {
-        self.sections.scene_drag = None;
+        self.timeline_nav.sections.scene_drag = None;
         let (start, end) = match self.resolve_console_scene_drop_span(drag, x, y, modifiers) {
             Ok(span) => span,
             Err(reason) => {

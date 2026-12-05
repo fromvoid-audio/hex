@@ -41,7 +41,7 @@ impl EditorView {
             .or(reset.then_some(0))
             .or(clip_start)?;
         let automation_point_cursor =
-            self.automation_view.enabled && self.project_point_cursor().is_some();
+            self.tracks.automation_view.enabled && self.project_point_cursor().is_some();
         let (start, end) = if automation_point_cursor {
             (cursor_frame, cursor_frame)
         } else {
@@ -127,7 +127,7 @@ impl EditorView {
             && let Some(position) = viewport.fraction(frame)
             && let Some(mut marker) = if locked.is_some() && self.uses_sibling_playback_overlay() {
                 if position.is_finite() && (0.0..=1.0).contains(&position) {
-                    let slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+                    let slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
                     let bottom_entity =
                         (edge == hex_widgets::TimeMarkerEdge::Bottom).then(|| cx.entity());
                     Some(
@@ -333,7 +333,7 @@ impl EditorView {
         let line = line.and_then(|(frame, color, selector, pulsing)| {
             let position = viewport.fraction(frame)?;
             if pulsing && self.uses_sibling_playback_overlay() {
-                let slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+                let slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
                 return Some(
                     div()
                         .absolute()

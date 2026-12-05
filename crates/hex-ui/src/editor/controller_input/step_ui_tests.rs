@@ -10,9 +10,9 @@ fn hardware_chord_step_uses_native_decoder_velocities_channel_ack_and_history(
     let input = Arc::new(hex_midi::HeldNoteInput::default());
     editor.update(&mut visual, |view, cx| {
         view.midi_editor.step.enabled = true;
-        view.controller_input.channel = 2;
-        view.controller_input.held_notes = Some(Arc::clone(&input));
-        view.controller_input.target = view.controller_target();
+        view.recording.controller_input.channel = 2;
+        view.recording.controller_input.held_notes = Some(Arc::clone(&input));
+        view.recording.controller_input.target = view.controller_target();
         cx.notify();
     });
     visual.run_until_parked();
@@ -118,8 +118,8 @@ fn hardware_step_discontinuity_excludes_old_keys_and_cancel_refuses_false_rest(
     let input = Arc::new(hex_midi::HeldNoteInput::default());
     editor.update(&mut visual, |view, cx| {
         view.midi_editor.step.enabled = true;
-        view.controller_input.held_notes = Some(Arc::clone(&input));
-        view.controller_input.target = view.controller_target();
+        view.recording.controller_input.held_notes = Some(Arc::clone(&input));
+        view.recording.controller_input.target = view.controller_target();
         cx.notify();
     });
     visual.run_until_parked();
@@ -207,9 +207,9 @@ fn hardware_step_full_pitch_bank_combines_computer_priority_and_grows_once(
     let input = Arc::new(hex_midi::HeldNoteInput::default());
     editor.update(&mut visual, |view, cx| {
         view.midi_editor.step.enabled = true;
-        view.controller_input.channel = 2;
-        view.controller_input.held_notes = Some(Arc::clone(&input));
-        view.controller_input.target = view.controller_target();
+        view.recording.controller_input.channel = 2;
+        view.recording.controller_input.held_notes = Some(Arc::clone(&input));
+        view.recording.controller_input.target = view.controller_target();
         view.midi_editor.marker = Some(8 * hex_project::BeatTime::ONE.raw());
         cx.notify();
     });
@@ -305,14 +305,14 @@ fn hardware_step_refuses_old_instrument_before_port_reconciliation(cx: &mut gpui
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
         view.midi_editor.step.enabled = true;
-        view.controller_input.held_notes = Some(Arc::default());
-        view.controller_input.target = view.controller_target();
+        view.recording.controller_input.held_notes = Some(Arc::default());
+        view.recording.controller_input.target = view.controller_target();
         cx.notify();
     });
     visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
         assert!(view.hardware_step_notes().is_ok());
-        let device = view.controller_input.target.unwrap().2;
+        let device = view.recording.controller_input.target.unwrap().2;
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,

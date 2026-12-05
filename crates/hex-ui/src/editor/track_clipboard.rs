@@ -49,7 +49,7 @@ impl EditorView {
 
     fn track_members(&self, target: Option<TrackId>) -> Vec<TrackId> {
         match target {
-            Some(id) if !self.track_selection.contains(id) => vec![id],
+            Some(id) if !self.tracks.selection.contains(id) => vec![id],
             _ => self.selected_track_ids(),
         }
     }
@@ -71,8 +71,8 @@ impl EditorView {
     ) {
         if self.edit_pending()
             || self.pending_edits.pending_track_clipboard.is_some()
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
             || self.track_reorder_active()
             || self.track_resize_active()
             || self.interaction.active_clip_drag.is_some()
@@ -242,7 +242,7 @@ impl EditorView {
         if ids.is_empty() {
             return;
         }
-        self.track_selection.replace(&ids);
+        self.tracks.selection.replace(&ids);
         self.selected_track = ids.first().copied();
         self.selected_clip = None;
         self.session_grid.selected_cell = None;

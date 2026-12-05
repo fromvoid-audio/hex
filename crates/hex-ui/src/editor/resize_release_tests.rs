@@ -97,7 +97,7 @@ fn fixture_at_rate(
                 assert_eq!(v.browser.directory, directory.join("samples"));
                 assert_eq!(v.browser.places, vec![directory.join("samples")]);
                 v.state = Some(event.state);
-                v.snap_grid = SnapGrid::default().with_platform_modifier(true);
+                v.timeline_nav.snap_grid = SnapGrid::default().with_platform_modifier(true);
                 v.focus.focus(window);
                 cx.notify();
             });
@@ -646,6 +646,7 @@ fn released_resize_survives_earlier_completion_until_project_replacement(cx: &mu
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         let menu = v
+            .interaction
             .context_menu
             .as_ref()
             .expect("preview extension hits the clip");
@@ -978,7 +979,7 @@ fn browser_resize_stationary_command_preview_and_release_use_the_last_timeline_p
             let (_files, handle, editor, clip) = fixture(cx);
             let mut visual = VisualTestContext::from_window(handle, cx);
             editor.update(&mut visual, |v, cx| {
-                v.snap_grid = SnapGrid::default();
+                v.timeline_nav.snap_grid = SnapGrid::default();
                 cx.notify();
             });
             visual.run_until_parked();

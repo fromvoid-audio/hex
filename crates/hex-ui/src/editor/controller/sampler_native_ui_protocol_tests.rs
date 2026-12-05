@@ -344,7 +344,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
         view.audio_pub
             .audio_admission
             .applied(canonical_project, canonical_revision);
-        view.expected_clip_preview = Some(clip_identity);
+        view.interaction.expected_clip_preview = Some(clip_identity);
         view.pending_edits.clip_preview_may_apply = true;
         metadata.clip_preview = Some(clip_identity);
         let clip_revision = publish(&mut output);
@@ -393,7 +393,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
         view.tick(cx);
         assert!(view.audio_pub.audible_playback.is_none());
         assert_eq!(
-            view.applied_clip_preview,
+            view.interaction.applied_clip_preview,
             Some((clip_revision, clip_identity))
         );
         assert!(view.audio_pub.applied_project_revision.is_none());
@@ -409,9 +409,9 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             mode: hex_session::service::ArrangementMoveMode::Copy,
             ..clip_identity
         };
-        view.expected_clip_preview = Some(next_identity);
+        view.interaction.expected_clip_preview = Some(next_identity);
         assert_eq!(
-            view.applied_clip_preview,
+            view.interaction.applied_clip_preview,
             Some((clip_revision, clip_identity))
         );
         for _ in 0..128 {
@@ -428,7 +428,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             backend.status().unwrap().rejected_revision()
         );
         assert!(view.audio_pub.audible_playback.is_none());
-        assert!(view.applied_clip_preview.is_none());
+        assert!(view.interaction.applied_clip_preview.is_none());
         assert!(view.audio_pub.applied_project_revision.is_none());
         metadata.clip_preview = Some(next_identity);
         view.retain_publication_observation(
@@ -442,7 +442,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
         );
         view.tick(cx);
         assert_eq!(
-            view.applied_clip_preview,
+            view.interaction.applied_clip_preview,
             Some((stale_revision, next_identity))
         );
         metadata.clip_preview = Some(clip_identity);
@@ -457,10 +457,10 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
         );
         view.tick(cx);
         assert_eq!(
-            view.applied_clip_preview,
+            view.interaction.applied_clip_preview,
             Some((stale_revision, next_identity))
         );
-        view.expected_clip_preview = None;
+        view.interaction.expected_clip_preview = None;
         metadata.clip_preview = None;
         let restored_revision = publish(&mut output);
         view.retain_publication_observation(
@@ -482,7 +482,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
                 .audio_revision,
             restored_revision
         );
-        assert!(view.applied_clip_preview.is_none());
+        assert!(view.interaction.applied_clip_preview.is_none());
         if loaded_sampler {
             view.audio = None;
             return;

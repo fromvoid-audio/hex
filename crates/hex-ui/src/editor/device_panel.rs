@@ -338,8 +338,11 @@ mod header_style_unit_tests {
 pub(in crate::editor) fn set_hovered_meter_for_test(
     view: &mut EditorView,
     device: Option<DeviceId>,
+    cx: &mut Context<EditorView>,
 ) {
-    view.device_panel.hovered_meter = device;
+    view.surfaces.device_panel.update(cx, |surface, _| {
+        surface.state.hovered_meter = device;
+    });
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -552,11 +555,13 @@ mod owner_reset_tests {
         visual.run_until_parked();
 
         // Populate meter/hover state and verify rattle preview + EQ/EQ8 graphs exist.
-        let (eq_graph, eq8_graph) = editor.update(&mut visual, |view, _| {
+        let (eq_graph, eq8_graph) = editor.update(&mut visual, |view, cx| {
             view.device_panel
                 .meter_states
                 .insert(rattle, device_meter::MeterState::default());
-            view.device_panel.hovered_meter = Some(rattle);
+            view.surfaces.device_panel.update(cx, |surface, _| {
+                surface.state.hovered_meter = Some(rattle);
+            });
             assert!(view.device_panel.rattle_previews.contains_key(&rattle));
             assert!(view.device_panel.eq_panels.contains_key(&eq));
             assert!(view.device_panel.eq8_graphs.contains_key(&eq8));
@@ -575,10 +580,17 @@ mod owner_reset_tests {
             cx.notify();
         });
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| {
+        editor.read_with(&visual, |view, cx| {
             assert!(view.device_panel.rattle_previews.is_empty());
             assert!(view.device_panel.meter_states.is_empty());
-            assert!(view.device_panel.hovered_meter.is_none());
+            assert!(
+                view.surfaces
+                    .device_panel
+                    .read(cx)
+                    .state
+                    .hovered_meter
+                    .is_none()
+            );
             assert!(view.device_panel.eq_panels.is_empty());
             assert!(view.device_panel.eq8_graphs.is_empty());
         });
@@ -590,11 +602,13 @@ mod owner_reset_tests {
             cx.notify();
         });
         visual.run_until_parked();
-        let (eq_graph_2, eq8_graph_2) = editor.update(&mut visual, |view, _| {
+        let (eq_graph_2, eq8_graph_2) = editor.update(&mut visual, |view, cx| {
             view.device_panel
                 .meter_states
                 .insert(rattle, device_meter::MeterState::default());
-            view.device_panel.hovered_meter = Some(rattle);
+            view.surfaces.device_panel.update(cx, |surface, _| {
+                surface.state.hovered_meter = Some(rattle);
+            });
             assert!(view.device_panel.rattle_previews.contains_key(&rattle));
             (
                 eq_panel::graph_for_test(view, eq),
@@ -611,10 +625,17 @@ mod owner_reset_tests {
             cx.notify();
         });
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| {
+        editor.read_with(&visual, |view, cx| {
             assert!(view.device_panel.rattle_previews.is_empty());
             assert!(view.device_panel.meter_states.is_empty());
-            assert!(view.device_panel.hovered_meter.is_none());
+            assert!(
+                view.surfaces
+                    .device_panel
+                    .read(cx)
+                    .state
+                    .hovered_meter
+                    .is_none()
+            );
         });
         assert!(!eq8_graph_2.read_with(&visual, |g, _| g.is_dragging()));
         let _ = (eq8_graph, eq_graph_2);
