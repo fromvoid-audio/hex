@@ -4,6 +4,8 @@ use super::*;
 
 // Text drafts own printable keys; modified commands retain their finalization paths.
 const EDITOR_PRINTABLE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing";
+const METRONOME_KEY_CONTEXT: &str =
+    "hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control";
 const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_midi && !hex_audio_events && !hex_device_selection";
 
@@ -27,6 +29,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
+        KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
+        KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
         KeyBinding::new("s", ToggleSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("shift-s", AdditiveSolo, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new(
@@ -266,4 +270,135 @@ pub(super) fn escape_binding() -> KeyBinding {
         CancelDragOrStop,
         Some("hex_editor && !hex_mark_menu"),
     )
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_key_metronome_binding_parses_and_respects_text_and_numeric_contexts() {
+        let keystroke = gpui::Keystroke::parse("§").expect("§ keystroke must parse");
+        assert_eq!(keystroke.key, "§");
+        assert_eq!(keystroke.modifiers, gpui::Modifiers::none());
+
+        let editor_predicate =
+            gpui::KeyBindingContextPredicate::parse(METRONOME_KEY_CONTEXT).unwrap();
+        let browser_predicate = gpui::KeyBindingContextPredicate::parse("hex_browser").unwrap();
+        let matches = |predicate: &gpui::KeyBindingContextPredicate, stack: &[&str]| {
+            let contexts: Vec<_> = stack
+                .iter()
+                .map(|ctx| gpui::KeyContext::parse(ctx).unwrap())
+                .collect();
+            predicate.depth_of(&contexts).is_some()
+        };
+
+        assert!(matches(&editor_predicate, &["hex_editor"]));
+        assert!(matches(&editor_predicate, &["hex_editor", "hex_midi"]));
+        assert!(!matches(
+            &editor_predicate,
+            &["hex_editor hex_text_editing"]
+        ));
+        assert!(!matches(
+            &editor_predicate,
+            &["hex_editor", "hex_text_input"]
+        ));
+        assert!(!matches(
+            &editor_predicate,
+            &["hex_editor", "hex_numeric_control"]
+        ));
+        assert!(!matches(&editor_predicate, &["hex_browser_search"]));
+
+        assert!(matches(&browser_predicate, &["hex_browser"]));
+        assert!(!matches(&browser_predicate, &["hex_browser_search"]));
+        assert!(!matches(
+            &browser_predicate,
+            &["hex_browser_inline_edit hex_text_editing"]
+        ));
+
+        let editor_binding = KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT));
+        let browser_binding = KeyBinding::new("§", ToggleMetronome, Some("hex_browser"));
+        assert_eq!(editor_binding.keystrokes().len(), 1);
+        assert_eq!(browser_binding.keystrokes().len(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod metronome_shortcut_ui_tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use hex_engine::PlaybackAction;
+    use std::sync::Arc;
+
+    #[gpui::test]
+    fn section_key_toggles_metronome_in_editor_and_browser_but_types_in_search(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(bind_editor_keys);
+        let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
+            cx,
+            hex_project::Project::new(48_000).unwrap(),
+            Arc::default(),
+        );
+        let visual = &mut VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+
+        // Editor focus: `§` queues a metronome toggle.
+        visual.update(|window, cx| editor.read(cx).focus.focus(window));
+        visual.simulate_keystrokes("§");
+        visual.run_until_parked();
+        editor.update(visual, |view, _| {
+            assert!(
+                view.audio_pub
+                    .pending_audio_commands
+                    .iter()
+                    .any(|pending| matches!(pending.action, PlaybackAction::SetMetronome(true))),
+                "pressing § in editor must queue metronome enable"
+            );
+            view.audio_pub.pending_audio_commands.clear();
+        });
+
+        // Browser results focus: `§` also toggles the metronome.
+        editor.update(visual, |view, cx| {
+            view.browser.open = true;
+            view.browser.section = super::super::browser::BrowserSection::Instruments;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| view.browser_next(window, cx));
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert_eq!(
+                editor.read(cx).browser_key_context(window, cx),
+                "hex_browser"
+            );
+        });
+        visual.simulate_keystrokes("§");
+        visual.run_until_parked();
+        editor.update(visual, |view, _| {
+            assert!(
+                view.audio_pub
+                    .pending_audio_commands
+                    .iter()
+                    .any(|pending| matches!(pending.action, PlaybackAction::SetMetronome(true))),
+                "pressing § in browser results must queue metronome enable"
+            );
+            view.audio_pub.pending_audio_commands.clear();
+        });
+
+        // Browser search focus: `§` types into search and does not toggle metronome.
+        let search = visual.debug_bounds("browser-search").unwrap().center();
+        visual.simulate_click(search, Modifiers::default());
+        visual.simulate_keystrokes("§");
+        visual.run_until_parked();
+        editor.read_with(visual, |view, cx| {
+            assert_eq!(view.browser.search.read(cx).text(), "§");
+            assert!(
+                view.audio_pub.pending_audio_commands.is_empty(),
+                "pressing § in search must not toggle metronome"
+            );
+        });
+    }
 }

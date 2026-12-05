@@ -73,9 +73,11 @@ impl EditorView {
             .flex_shrink_0()
             .child(field)
             .child(
-                self.control_icon(
+                self.control_icon_description(
                     "m",
                     "toggle metronome",
+                    "toggle metronome · §".into(),
+                    theme::action_style(),
                     |view, _, _| view.toggle_metronome(),
                     cx,
                 )

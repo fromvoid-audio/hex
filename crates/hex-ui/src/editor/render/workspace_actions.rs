@@ -5,7 +5,7 @@ use super::super::{
     OpenAutomationRecovery, OpenProject, OpenRecentProject, OpenRelinkedProject,
     OpenStreamingProject, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
     RecoverUntitledProject, Redo, SaveAsProject, SaveProject, SelectAllMidiNotes, Stop,
-    ToggleMidiDrawMode, TogglePlay, Undo,
+    ToggleMetronome, ToggleMidiDrawMode, TogglePlay, Undo,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -230,6 +230,10 @@ impl EditorView {
         )
         .on_action(cx.trace(|view, _: &TogglePlay, window, cx| {
             view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ToggleMetronome, _, cx| {
+            view.toggle_metronome();
             cx.notify();
         }))
         .on_action(cx.trace(|view, stop: &Stop, window, cx| {
