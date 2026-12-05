@@ -38,16 +38,18 @@ pub(crate) fn encode_test_flac(
         let stream_offset = frame_bytes.len() as u64;
         seekpoints.push((offset as u64, stream_offset, bs as u16));
         let frame = encode_test_frame(
-            sample_rate,
-            channels,
-            bits_per_sample,
-            bs,
-            frame_idx,
-            offset as u64,
-            bs != block_size,
+            TestFrameSpec {
+                sample_rate,
+                channels,
+                bits_per_sample,
+                bs,
+                frame_idx,
+                sample_idx: offset as u64,
+                variable_bs: bs != block_size,
+                offset,
+                use_fixed_predictor,
+            },
             samples,
-            offset,
-            use_fixed_predictor,
         );
         frame_bytes.extend_from_slice(&frame);
         offset += bs;
@@ -92,8 +94,8 @@ pub(crate) fn encode_test_flac(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-fn encode_test_frame(
+#[derive(Clone, Copy)]
+struct TestFrameSpec {
     sample_rate: u32,
     channels: u16,
     bits_per_sample: u16,
@@ -101,10 +103,22 @@ fn encode_test_frame(
     frame_idx: u64,
     sample_idx: u64,
     variable_bs: bool,
-    samples: &[Vec<i32>],
     offset: usize,
     use_fixed_predictor: bool,
-) -> Vec<u8> {
+}
+
+fn encode_test_frame(spec: TestFrameSpec, samples: &[Vec<i32>]) -> Vec<u8> {
+    let TestFrameSpec {
+        sample_rate,
+        channels,
+        bits_per_sample,
+        bs,
+        frame_idx,
+        sample_idx,
+        variable_bs,
+        offset,
+        use_fixed_predictor,
+    } = spec;
     struct BitWriter {
         bytes: Vec<u8>,
         cur: u8,
@@ -534,8 +548,34 @@ mod writer_tests {
         si[13] = ((bps & 0x0F) << 4) as u8;
         si[14..18].copy_from_slice(&48_u32.to_be_bytes());
         flac.extend_from_slice(&si);
-        let frame0 = encode_test_frame(48_000, 2, 16, 16, 0, 0, true, &samples, 0, false);
-        let frame1_gap = encode_test_frame(48_000, 2, 16, 16, 1, 32, true, &samples, 32, false);
+        let frame0 = encode_test_frame(
+            TestFrameSpec {
+                sample_rate: 48_000,
+                channels: 2,
+                bits_per_sample: 16,
+                bs: 16,
+                frame_idx: 0,
+                sample_idx: 0,
+                variable_bs: true,
+                offset: 0,
+                use_fixed_predictor: false,
+            },
+            &samples,
+        );
+        let frame1_gap = encode_test_frame(
+            TestFrameSpec {
+                sample_rate: 48_000,
+                channels: 2,
+                bits_per_sample: 16,
+                bs: 16,
+                frame_idx: 1,
+                sample_idx: 32,
+                variable_bs: true,
+                offset: 32,
+                use_fixed_predictor: false,
+            },
+            &samples,
+        );
         flac.extend_from_slice(&frame0);
         flac.extend_from_slice(&frame1_gap);
 

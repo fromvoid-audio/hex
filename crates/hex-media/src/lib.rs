@@ -3,12 +3,12 @@
 //! encoding, verified source readers, sample-rate conversion and waveform summaries.
 //!
 //! # Dependencies
-//! Uses hex-engine/hex-project data contracts and sha2 for source verification.
+//! Uses `hex-pcm` and `hex-project` data contracts and `sha2` for source verification.
 //!
 //! # Does not own
 //! Does not edit projects, schedule device playback or open callback-owned files. Original-rate
 //! source coordinates remain distinct from project-rate derivatives.
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::{
     fmt,
     io::{self, Read},
@@ -24,8 +24,6 @@ mod flac;
 mod media;
 pub use file_identity::SourceFileIdentity;
 pub use media::{MediaFormat, detect_format};
-mod native_source;
-pub use native_source::{NativeDecodedAudio, NativeSourceRefusal};
 mod preview;
 pub use preview::{PreviewPcm, decode_audio_file_for_preview};
 mod resample;
@@ -126,6 +124,34 @@ impl DecodedAudio {
 
     pub const fn frames(&self) -> usize {
         self.frames
+    }
+
+    /// Consume this decoded audio handle into its raw owned fields without copying PCM.
+    pub fn into_parts(self) -> (PathBuf, Audio, u32, usize, Option<SourceFileIdentity>) {
+        (
+            self.path,
+            self.audio,
+            self.sample_rate,
+            self.frames,
+            self.file_identity,
+        )
+    }
+
+    /// Reconstruct a decoded audio handle from previously disassembled parts.
+    pub fn from_parts(
+        path: PathBuf,
+        audio: Audio,
+        sample_rate: u32,
+        frames: usize,
+        file_identity: Option<SourceFileIdentity>,
+    ) -> Self {
+        Self {
+            path,
+            audio,
+            sample_rate,
+            frames,
+            file_identity,
+        }
     }
 
     /// The decoded output is always stereo; mono input is duplicated.
@@ -450,28 +476,8 @@ mod tests {
         }
     }
 
-    fn floats(audio: &Audio, frame_count: usize) -> Vec<hex_engine::Frame> {
-        // Audio intentionally exposes no mutable buffer; use renderer output to inspect samples.
-        let project = hex_engine::Project::new(
-            48_000,
-            vec![
-                hex_engine::Track::new(
-                    vec![
-                        hex_engine::Clip::new(audio.clone(), 0, frame_count as u64, false)
-                            .expect("test clip"),
-                    ],
-                    1.0,
-                    false,
-                )
-                .expect("test track"),
-            ],
-        )
-        .expect("test project");
-        let mut renderer = hex_engine::Renderer::new(&project);
-        renderer.play();
-        let mut frames = vec![[0.0; 2]; frame_count];
-        renderer.render(&mut frames).expect("test render");
-        frames
+    fn floats(audio: &Audio, frame_count: usize) -> Vec<hex_pcm::Frame> {
+        audio.frames()[..frame_count].to_vec()
     }
 
     #[test]

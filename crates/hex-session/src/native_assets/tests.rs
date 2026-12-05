@@ -623,3 +623,24 @@ fn peak_budget_and_late_precommit_cancellation_preserve_source_editor_history_an
     assert_eq!(s.source_overview_usage(), usage);
     assert_eq!(s.native_assets.ids().count(), 1);
 }
+
+#[test]
+fn decoded_into_native_source_on_control_enforces_unique_ownership_and_cancellation() {
+    let fixture = Fixture::new();
+    let cancel = AtomicBool::new(false);
+    let decoded = fixture.decoded();
+    let (path, source) = decoded_into_native_source_on_control(decoded, 1024, &cancel)
+        .expect("uniquely owned decoded audio transfers without copy");
+    assert_eq!(path, fixture.0);
+    assert_eq!(source.sample_rate(), 8000);
+    assert_eq!(source.frames(), 4);
+
+    // Shared backing must be refused rather than silently cloned.
+    let shared_decoded = fixture.decoded();
+    let _extra_ref = shared_decoded.audio().clone();
+    assert!(decoded_into_native_source_on_control(shared_decoded, 1024, &cancel).is_err());
+
+    // Pre-cancelled conversion must be refused cleanly.
+    let cancelled = AtomicBool::new(true);
+    assert!(decoded_into_native_source_on_control(fixture.decoded(), 1024, &cancelled).is_err());
+}

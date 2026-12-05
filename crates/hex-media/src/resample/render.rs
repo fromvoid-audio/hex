@@ -1,12 +1,12 @@
 //! Windowed V1/V2 polyphase resampling inner loop.
 use super::kernels::{
-    advance_resample_cursor, checked_sample, dot_v1_batch4, dot_v2_batch4, render_v1_frame,
-    render_v2_frame, target_rate_recip, v1_frame_position, v2_frame_position,
+    ResampleSourceWindow, advance_resample_cursor, checked_sample, dot_v1_batch4, dot_v2_batch4,
+    render_v1_frame, render_v2_frame, target_rate_recip, v1_frame_position, v2_frame_position,
 };
 use super::*;
 use crate::resample_kernel::{CompactResampleKernel, PHASE_COUNT, V2_PHASE_COUNT};
 
-pub(super) use hex_engine::all_finite_frames;
+pub(super) use hex_pcm::all_finite_frames;
 
 impl ResamplePlan {
     pub(super) fn render_window_inner(
@@ -71,13 +71,15 @@ impl ResamplePlan {
             ));
         }
         render_window_with_table(
-            self.source_rate(),
-            self.target_rate(),
-            self.source_frames,
-            self.kernel.version(),
-            self.kernel.inner.radius,
-            taps,
-            &self.kernel.inner.weights,
+            TableRenderSpec {
+                source_rate: self.source_rate(),
+                target_rate: self.target_rate(),
+                source_frames: self.source_frames,
+                version: self.kernel.version(),
+                radius: self.kernel.inner.radius,
+                taps,
+                table: &self.kernel.inner.weights,
+            },
             |phase| phase * taps,
             source_start,
             source,
@@ -113,13 +115,15 @@ pub(super) fn render_compact_window(
     }
     let row_starts = kernel.row_starts.as_slice();
     render_window_with_table(
-        kernel.source_rate,
-        kernel.target_rate,
-        source_frames,
-        kernel.version,
-        kernel.radius,
-        kernel.taps,
-        &kernel.weights,
+        TableRenderSpec {
+            source_rate: kernel.source_rate,
+            target_rate: kernel.target_rate,
+            source_frames,
+            version: kernel.version,
+            radius: kernel.radius,
+            taps: kernel.taps,
+            table: &kernel.weights,
+        },
         |phase| row_starts[phase],
         0,
         source,
@@ -128,25 +132,29 @@ pub(super) fn render_compact_window(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_window_with_table(
-    source_rate_u32: u32,
-    target_rate_u32: u32,
+#[derive(Clone, Copy)]
+struct TableRenderSpec<'a> {
+    source_rate: u32,
+    target_rate: u32,
     source_frames: u64,
     version: ResampleVersion,
-    radius_usize: usize,
+    radius: usize,
     taps: usize,
-    table: &[f64],
+    table: &'a [f64],
+}
+
+fn render_window_with_table(
+    spec: TableRenderSpec<'_>,
     row_start: impl Fn(usize) -> usize,
     source_start: u64,
     source: &[[f32; 2]],
     global_output_start: u64,
     output: &mut [[f32; 2]],
 ) -> Result<(), ImportError> {
-    let radius = u64::try_from(radius_usize)
+    let radius = u64::try_from(spec.radius)
         .map_err(|_| ImportError::Invalid("resampling radius exceeds project range"))?;
-    let source_rate = u64::from(source_rate_u32);
-    let target_rate = u64::from(target_rate_u32);
+    let source_rate = u64::from(spec.source_rate);
+    let target_rate = u64::from(spec.target_rate);
     let target_recip = target_rate_recip(target_rate);
     let initial_pos = u128::from(global_output_start)
         .checked_mul(u128::from(source_rate))
@@ -156,10 +164,21 @@ fn render_window_with_table(
     let mut remainder = (initial_pos % u128::from(target_rate)) as u64;
     let step_whole = source_rate / target_rate;
     let step_rem = source_rate % target_rate;
-    let interior_end = source_frames.saturating_sub(radius);
+    let interior_end = spec.source_frames.saturating_sub(radius);
     let last_offset = output.len() - 1;
+    let taps = spec.taps;
+    let table = spec.table;
+    let win = ResampleSourceWindow {
+        table,
+        source,
+        source_start,
+        source_frames: spec.source_frames,
+        radius,
+        interior_end,
+        taps,
+    };
 
-    match version {
+    match spec.version {
         ResampleVersion::V1 => {
             let half_target = target_rate / 2;
             let mut offset = 0_usize;
@@ -224,17 +243,7 @@ fn render_window_with_table(
                         .iter_mut()
                         .zip([(c0, p0), (c1, p1), (c2, p2), (c3, p3)])
                     {
-                        *slot = render_v1_frame(
-                            table,
-                            source,
-                            source_start,
-                            source_frames,
-                            center,
-                            row_start(phase_index),
-                            radius,
-                            interior_end,
-                            taps,
-                        )?;
+                        *slot = render_v1_frame(win, center, row_start(phase_index))?;
                     }
                 }
                 offset += 4;
@@ -242,17 +251,7 @@ fn render_window_with_table(
             while offset < output.len() {
                 let (center, phase_index) =
                     v1_frame_position(raw_center, remainder, half_target, target_recip)?;
-                output[offset] = render_v1_frame(
-                    table,
-                    source,
-                    source_start,
-                    source_frames,
-                    center,
-                    row_start(phase_index),
-                    radius,
-                    interior_end,
-                    taps,
-                )?;
+                output[offset] = render_v1_frame(win, center, row_start(phase_index))?;
                 if offset < last_offset {
                     advance_resample_cursor(
                         &mut raw_center,
@@ -367,17 +366,11 @@ fn render_window_with_table(
                         .zip([(c0, p0, f0), (c1, p1, f1), (c2, p2, f2), (c3, p3, f3)])
                     {
                         *slot = render_v2_frame(
-                            table,
-                            source,
-                            source_start,
-                            source_frames,
+                            win,
                             center,
                             row_start(phase_index),
                             row_start(phase_index + 1),
                             fraction,
-                            radius,
-                            interior_end,
-                            taps,
                         )?;
                     }
                 }
@@ -392,17 +385,11 @@ fn render_window_with_table(
                     target_recip,
                 );
                 output[offset] = render_v2_frame(
-                    table,
-                    source,
-                    source_start,
-                    source_frames,
+                    win,
                     center,
                     row_start(phase_index),
                     row_start(phase_index + 1),
                     fraction,
-                    radius,
-                    interior_end,
-                    taps,
                 )?;
                 if offset < last_offset {
                     advance_resample_cursor(

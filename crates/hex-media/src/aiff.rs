@@ -10,7 +10,7 @@
 //! Unknown metadata chunks are skipped under `header_limit`. Truncated `SSND`
 //! data reports [`ImportError::Truncated`] unless recovered explicitly.
 use crate::{ImportError, WavTruncation, wav};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::{
     io::{Cursor, Read, Seek, SeekFrom},
     sync::atomic::AtomicBool,

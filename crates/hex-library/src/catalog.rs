@@ -13,7 +13,6 @@ use std::{
 mod database;
 mod directory;
 mod fingerprint;
-mod header;
 mod lookup;
 #[cfg(test)]
 mod taxonomy_tests;
@@ -21,7 +20,7 @@ mod taxonomy_tests;
 mod tests;
 
 pub use fingerprint::{FINGERPRINT_BLOCK, Fingerprint};
-pub use header::{AudioCodec, AudioHeaderMetadata, parse_audio_header};
+pub use hex_pcm::header::{AudioCodec, AudioHeaderMetadata, parse_audio_header};
 pub use lookup::{CatalogMatch, MAX_CANDIDATES, MatchKind, MissingSample};
 
 pub const MAX_SAMPLES: usize = 50_000;

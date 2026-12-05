@@ -29,8 +29,7 @@ impl Waveform {
 mod tests {
     use super::*;
     use crate::waveform::{Repeat, summarize, summarize_repeated, summarize_sparse};
-    use hex_engine::{Audio, PreparedRevision, SineTable};
-    use hex_project::{AudioEventEdit, Command, Created, Editor, Project};
+    use hex_pcm::{Audio, SparseFrameMap, SparseFrameSpan};
     use std::sync::Arc;
 
     #[test]
@@ -69,39 +68,16 @@ mod tests {
         )
         .unwrap();
         assert!(repeated.bounded_samples(0..1, 1).is_none());
-        // Obtain an authentic packed layout through its public preparation owner.
-        let mut editor = Editor::new(Project::new(44_100).unwrap(), 4).unwrap();
-        let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-                name: "source".into(),
-                path: "source.wav".into(),
-                sample_rate: 44_100,
-                frames: 4,
-            }))
-            .unwrap()
-        else {
-            panic!("import")
-        };
-        editor
-            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
-                clip,
-                operation: AudioEventEdit::Place {
-                    event: 1,
-                    start: 1_000_000,
-                },
-            }))
-            .unwrap();
-        let prepared = PreparedRevision::prepare_with_audio_transforms(
-            editor.project(),
-            &std::collections::BTreeMap::from([(asset, audio)]),
-            Arc::new(SineTable::new()),
-            None,
-            &hex_engine::audio_transform::AudioTransformPreparation::default(),
-        )
-        .unwrap();
-        let view = &prepared.arrangement().audio_clip_views()[0];
-        let sparse =
-            summarize_sparse(&view.audio, Arc::clone(view.sparse.as_ref().unwrap()), 2).unwrap();
+        let sparse_map = Arc::new(SparseFrameMap::from_parts(
+            1_000_004,
+            4,
+            vec![SparseFrameSpan {
+                start: 1_000_000,
+                end: 1_000_004,
+                packed_start: 0,
+            }],
+        ));
+        let sparse = summarize_sparse(&audio, sparse_map, 2).unwrap();
         assert!(sparse.bounded_samples(1_000_000..1_000_001, 1).is_none());
     }
 }

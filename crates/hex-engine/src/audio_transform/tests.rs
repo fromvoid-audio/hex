@@ -755,7 +755,7 @@ fn tiny_derived_roots_cannot_accumulate_large_original_source_cache_owners() {
     let mut audible = Vec::new();
     for generation in 0..4 {
         let audio = Audio::new(16_000, vec![[0.1 + generation as f32 * 0.1; 2]; 8_000]).unwrap();
-        let weak = Arc::downgrade(&audio.frames);
+        let weak = audio.downgrade_data();
         let media = BTreeMap::from([(asset, audio)]);
         audible.push(prepare(&editor, &media, &context));
         drop(media);
@@ -777,7 +777,7 @@ fn tiny_derived_roots_cannot_accumulate_large_original_source_cache_owners() {
             for generation in 0..4 {
                 let source =
                     Audio::new(16_000, vec![[0.5 + generation as f32 * 0.05; 2]; 8_000]).unwrap();
-                let weak = Arc::downgrade(&source.frames);
+                let weak = source.downgrade_data();
                 let canonical = editor.project().clip(clip).unwrap();
                 let asset = editor.project().asset(asset).unwrap();
                 let _ = context.prepare_audio(
@@ -1078,12 +1078,12 @@ fn projected_fade_samples_match_prepared_pcm_after_crop_and_tempo_change() {
 fn derived_and_raw_audio_never_gain_private_constructor_provenance() {
     let budget = Arc::new(budget::Budget::new(1024));
     let reservation = budget.reserve(64).unwrap();
-    let mut audio = Audio::from_derived(48_000, vec![[0.0; 2]; 8], reservation).unwrap();
+    let mut audio = crate::audio_from_derived(48_000, vec![[0.0; 2]; 8], reservation).unwrap();
     // Even a deliberately forged test receipt cannot relabel a derived owner.
-    audio.pcm_arc_receipt = crate::pcm_arc::PcmArcReceipt::current(
-        audio.frames.values.len(),
-        audio.frames.values.capacity(),
-    );
+    audio.set_receipt(crate::pcm_arc::current_receipt(
+        audio.frames().len(),
+        audio.pcm_capacity_frames(),
+    ));
     let source = crate::OwnedAudioSource {
         kind: crate::audio_only_inputs::SourceKind::Resident(audio),
         handle: crate::audio_only_inputs::handle().unwrap(),
@@ -2985,7 +2985,7 @@ fn nonfinite_tail_refusal_releases_derived_pcm_and_preserves_resident_ownership(
     let mut frames = vec![[0.25; 2]; 9];
     frames[8][1] = f32::NEG_INFINITY;
     let reservation = budget.reserve(72).unwrap();
-    assert!(Audio::from_derived(8_000, frames.clone(), reservation).is_err());
+    assert!(crate::audio_from_derived(8_000, frames.clone(), reservation).is_err());
     assert_eq!(budget.used(), 0);
     let pointer = frames.as_ptr();
     let refusal = crate::OwnedAudioSource::try_resident(8_000, frames)
@@ -2999,7 +2999,7 @@ fn nonfinite_tail_refusal_releases_derived_pcm_and_preserves_resident_ownership(
 fn derived_pcm_ingress_refusal_keeps_its_actual_reservation_and_buffer() {
     let budget = Arc::new(budget::Budget::new(1024));
     let reservation = budget.reserve(32).unwrap();
-    let audio = Audio::from_derived(8_000, vec![[0.25; 2]; 4], reservation).unwrap();
+    let audio = crate::audio_from_derived(8_000, vec![[0.25; 2]; 4], reservation).unwrap();
     let pointer = audio.frames().as_ptr();
     let refused = crate::OwnedAudioSource::try_from_decoded_audio_on_control(
         audio,
@@ -3015,7 +3015,7 @@ fn derived_pcm_ingress_refusal_keeps_its_actual_reservation_and_buffer() {
         )
     );
     assert_eq!(refused.audio.frames().as_ptr(), pointer);
-    assert!(refused.audio.frames._derived.is_some());
+    assert!(refused.audio.has_custody());
     assert_eq!(budget.used(), 32);
     drop(refused);
     assert_eq!(budget.used(), 0);

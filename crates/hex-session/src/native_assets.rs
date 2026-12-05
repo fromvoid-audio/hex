@@ -24,6 +24,19 @@ fn pcm_bytes(frames: u64) -> Result<usize, SessionError> {
         .and_then(|n| n.checked_mul(mem::size_of::<hex_engine::Frame>()))
         .ok_or(SessionError::Invalid("resident pcm byte count overflow"))
 }
+
+/// Consuming control-side bridge from `hex_media::DecodedAudio` into
+/// `hex_engine::OwnedAudioSource` without copying the retained PCM `Vec`.
+fn decoded_into_native_source_on_control(
+    decoded: hex_media::DecodedAudio,
+    max_scan_frames: u64,
+    cancel: &AtomicBool,
+) -> Result<(PathBuf, hex_engine::OwnedAudioSource), ResourcePreparationError> {
+    let (path, audio, _sample_rate, _frames, _file_identity) = decoded.into_parts();
+    hex_engine::OwnedAudioSource::try_from_decoded_audio_on_control(audio, max_scan_frames, cancel)
+        .map(|source| (path, source))
+        .map_err(|refused| refused.reason)
+}
 pub(crate) enum NativeAssetDestination {
     Unassigned,
     NewInstrument {
@@ -197,10 +210,9 @@ impl Session {
         let source_rate = decoded.sample_rate();
         let frames = u64::try_from(decoded.frames())
             .map_err(|_| SessionError::Invalid("source frame count exceeds project range"))?;
-        let native = decoded
-            .into_native_source_on_control(reservation.max_scan_frames, cancel)
-            .map_err(|refused| SessionError::from(refused.reason))?;
-        let (path, source) = native.into_parts();
+        let (path, source) =
+            decoded_into_native_source_on_control(decoded, reservation.max_scan_frames, cancel)
+                .map_err(SessionError::from)?;
         let media = self.media_bank();
         let table = self.sine_table();
         let legacy = pcm_bytes(self.resident_frames)?;
@@ -397,10 +409,9 @@ impl Session {
             .try_reserve_exact(originals.len())
             .map_err(|_| SessionError::Invalid("could not reserve native original identities"))?;
         for (id, decoded) in originals {
-            let native = decoded
-                .into_native_source_on_control(reservation.max_scan_frames, cancel)
-                .map_err(|refused| SessionError::from(refused.reason))?;
-            let (_, source) = native.into_parts();
+            let (_, source) =
+                decoded_into_native_source_on_control(decoded, reservation.max_scan_frames, cancel)
+                    .map_err(SessionError::from)?;
             sources.push((id, source));
             staged_ids.push(id);
         }

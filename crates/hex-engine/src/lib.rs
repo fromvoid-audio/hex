@@ -118,6 +118,8 @@ pub mod compiled_fade_conformance;
 mod owned_shared;
 mod pcm_arc;
 mod sparse_audio;
+pub(crate) use hex_pcm::AudioData;
+pub use hex_pcm::{Audio, Frame, SparseFrameMap, all_finite_frames};
 pub use midi_preview::persistent::{AudioPreviewCapacity, AudioPreviewMetadata};
 pub use native_device_view::{
     NativeDeviceCatalogEntry, NativeDeviceClass, NativeDeviceParameterView, NativeDeviceView,
@@ -134,7 +136,6 @@ pub use native_device_view::{
     validate_sampler_replacement_on_control,
 };
 pub use signal_graph::validate_project_device_port_graph;
-pub use sparse_audio::SparseFrameMap;
 
 mod device_automation;
 mod device_modulation;
@@ -217,8 +218,6 @@ pub use streamed::{
     BorrowedMediaPage, GranularStreamIdentity, MediaPages, RepitchStreamIdentity,
     STREAM_PAGE_FRAMES, StreamSourceKey, StreamedSourceMetadata,
 };
-
-pub type Frame = [f32; 2];
 
 /// Stable identity and post-node signal for an actually processed native
 /// device. This is an observation-only engine boundary; it does not expose
@@ -431,11 +430,8 @@ mod renderer;
 mod streamed_span;
 mod track;
 
-pub use clip::{
-    Audio, Clip, PreparedAudioClipView, PreparedAudioPeak, PreparedAudioRepeat, Tempo,
-    all_finite_frames,
-};
-pub(crate) use clip::{AudioData, ClipMetadata, MusicalRepeat};
+pub use clip::{Clip, PreparedAudioClipView, PreparedAudioPeak, PreparedAudioRepeat, Tempo};
+pub(crate) use clip::{ClipMetadata, MusicalRepeat, audio_from_derived};
 pub use project::{PreparedMasterGain, Project};
 pub use renderer::Renderer;
 pub(crate) use renderer::{RendererRuntime, render_source_generators};
@@ -453,6 +449,11 @@ impl fmt::Display for Invalid {
     }
 }
 impl std::error::Error for Invalid {}
+impl From<hex_pcm::PcmError> for Invalid {
+    fn from(error: hex_pcm::PcmError) -> Self {
+        Self(error.0)
+    }
+}
 impl From<hex_project::Invalid> for Invalid {
     fn from(error: hex_project::Invalid) -> Self {
         Self(error.0)

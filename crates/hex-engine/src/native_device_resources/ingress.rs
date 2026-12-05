@@ -32,22 +32,22 @@ impl crate::OwnedAudioSource {
     ) -> Result<Self, ResidentAudioIngressRefusal> {
         let checked = (|| {
             cancellation(cancel)?;
-            if u64::try_from(audio.frames.values.len()).map_err(|_| AudioStorageError::Overflow)?
+            if u64::try_from(audio.frames().len()).map_err(|_| AudioStorageError::Overflow)?
                 > max_scan_frames
             {
                 return Err(ResourcePreparationError::WorkCapacity);
             }
-            if audio.sample_rate == 0 || audio.frames.values.is_empty() {
+            if audio.sample_rate() == 0 || audio.frames().is_empty() {
                 return Err(ResourcePreparationError::InvalidSource);
             }
             // Counts only refuse outstanding aliases; they never establish provenance.
-            if audio.frames._derived.is_some()
-                || Arc::strong_count(&audio.frames) != 1
-                || Arc::weak_count(&audio.frames) != 0
+            if audio.has_custody()
+                || Arc::strong_count(audio.shared_data()) != 1
+                || Arc::weak_count(audio.shared_data()) != 0
             {
                 return Err(AudioStorageError::SourceMismatch.into());
             }
-            for chunk in audio.frames.values.chunks(256) {
+            for chunk in audio.frames().chunks(256) {
                 cancellation(cancel)?;
                 if !crate::all_finite_frames(chunk) {
                     return Err(ResourcePreparationError::InvalidSource);
@@ -56,11 +56,9 @@ impl crate::OwnedAudioSource {
             if !supported {
                 return Err(AudioStorageError::UnsupportedConstructor.into());
             }
-            let receipt = crate::pcm_arc::PcmArcReceipt::current(
-                audio.frames.values.len(),
-                audio.frames.values.capacity(),
-            )
-            .ok_or(AudioStorageError::UnsupportedConstructor)?;
+            let receipt =
+                crate::pcm_arc::current_receipt(audio.frames().len(), audio.pcm_capacity_frames())
+                    .ok_or(AudioStorageError::UnsupportedConstructor)?;
             let handle = crate::audio_only_inputs::handle()?;
             cancellation(cancel)?;
             Ok((receipt, handle))
@@ -69,24 +67,12 @@ impl crate::OwnedAudioSource {
             Ok(checked) => checked,
             Err(reason) => return Err(ResidentAudioIngressRefusal { reason, audio }),
         };
-        let Audio {
-            sample_rate,
-            frames,
-            pcm_arc_receipt,
-        } = audio;
-        let values = match Arc::try_unwrap(frames) {
-            Ok(AudioData {
-                values,
-                _derived: _,
-            }) => values,
-            Err(frames) => {
+        let (sample_rate, values) = match audio.try_unwrap_frames() {
+            Ok(parts) => parts,
+            Err(audio) => {
                 return Err(ResidentAudioIngressRefusal {
                     reason: AudioStorageError::SourceMismatch.into(),
-                    audio: Audio {
-                        sample_rate,
-                        frames,
-                        pcm_arc_receipt,
-                    },
+                    audio,
                 });
             }
         };
@@ -94,14 +80,11 @@ impl crate::OwnedAudioSource {
         // constructor-paired allocation around the actual retained Vec, not
         // a receipt attached to an unknown or caller-shared Arc allocation.
         Ok(Self {
-            kind: SourceKind::Resident(Audio {
+            kind: SourceKind::Resident(Audio::from_arc_with_receipt(
                 sample_rate,
-                frames: Arc::new(AudioData {
-                    values,
-                    _derived: None,
-                }),
-                pcm_arc_receipt: Some(receipt),
-            }),
+                Arc::new(AudioData::from_retained_vec(values)),
+                Some(receipt),
+            )),
             handle,
         })
     }
@@ -125,10 +108,10 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(refused.reason, AudioStorageError::SourceMismatch.into());
-        assert!(Arc::ptr_eq(&refused.audio.frames, &alias.frames));
-        assert!(refused.audio.pcm_arc_receipt.is_none());
+        assert!(refused.audio.shares_pcm_with(&alias));
+        assert!(refused.audio.receipt().is_none());
         drop(alias);
-        let weak = Arc::downgrade(&refused.audio.frames);
+        let weak = refused.audio.downgrade_data();
         let refused = crate::OwnedAudioSource::try_from_decoded_audio_on_control(
             refused.audio,
             4,
@@ -137,7 +120,10 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(refused.reason, AudioStorageError::SourceMismatch.into());
-        assert!(Arc::ptr_eq(&refused.audio.frames, &weak.upgrade().unwrap()));
+        assert!(Arc::ptr_eq(
+            refused.audio.shared_data(),
+            &weak.upgrade().unwrap()
+        ));
         drop(weak);
         let refused = crate::OwnedAudioSource::try_from_decoded_audio_on_control(
             refused.audio,
@@ -177,9 +163,8 @@ mod tests {
         assert_eq!(audio.frames(), [[0.25, -0.75]; 4]);
         assert!(
             audio
-                .pcm_arc_receipt
-                .unwrap()
-                .checked_allocations(audio)
+                .receipt()
+                .and_then(|receipt| crate::pcm_arc::checked_allocations(receipt, audio))
                 .is_some()
         );
     }
@@ -201,6 +186,6 @@ mod unsupported_test {
             AudioStorageError::UnsupportedConstructor.into()
         );
         assert_eq!(refused.audio.frames().as_ptr(), pointer);
-        assert!(refused.audio.pcm_arc_receipt.is_none());
+        assert!(refused.audio.receipt().is_none());
     }
 }

@@ -10,6 +10,8 @@ ALLOWED = {
     'hex-mts': {'hex-tuning'},
     'hex-tuning': set(),
     'hex-dsp': set(),
+    # Zero-dependency PCM frame/buffer contracts and audio container header metadata scanner.
+    'hex-pcm': set(),
     'hex-midi': set(),
     # Standalone scanner executables share one Linux child supervisor; no library
     # or host may depend on it because it owns process-wide child disposition.
@@ -33,15 +35,15 @@ ALLOWED = {
     'hex-devices': {'hex-lattice', 'hex-lattice-contract', 'hex-dsp'},
     # Generic installed `.hexdevice` C ABI host adapters; owns the narrow `hex-device-abi` edge.
     'hex-device-packages': {'hex-lattice', 'hex-lattice-contract'},
-    'hex-media': {'hex-engine', 'hex-project'},
+    'hex-media': {'hex-pcm', 'hex-project'},
     'hex-storage': {'hex-project', 'hex-text', 'hex-lattice-contract', 'hex-tuning', 'hex-plugin-state'},
     # Pure captured-save envelope validation; no native runtime/ABI ownership.
     'hex-session': {'hex-tuning', 'hex-project', 'hex-media', 'hex-engine', 'hex-storage', 'hex-export', 'hex-preferences', 'hex-lattice-contract', 'hex-plugin-state'},
     'hex-warp': set(),
-    'hex-engine': {'hex-warp', 'hex-project', 'hex-devices', 'hex-lattice', 'hex-lattice-contract'},
+    'hex-engine': {'hex-pcm', 'hex-warp', 'hex-project', 'hex-devices', 'hex-lattice', 'hex-lattice-contract'},
     'hex-stream': {'hex-engine', 'hex-media', 'hex-project', 'hex-storage', 'hex-warp'},
     'hex-export': {'hex-engine', 'hex-media'},
-    'hex-library': set(),
+    'hex-library': {'hex-pcm'},
     'hex-preferences': set(),
     'hex-widgets': set(),
     # Pure GPUI-free UI geometry, viewport, musical time, MIDI/section models, and display-handoff state math.
@@ -62,8 +64,6 @@ ALLOWED = {
 # mutable-instrument fixtures. They do not grant production audio/export code
 # ownership of editing or device implementations.
 DEV_ALLOWED = {
-    # Real decoded WAV -> sealed source scope -> sampler PCM oracles only.
-    'hex-media': {'hex-devices', 'hex-lattice', 'hex-lattice-contract'},
     # Worker/key-handler/native gallery fixtures and complete EQ upgrade codec round trips.
     # Storage is test-only; production UI continues through Session save commands.
     'hex-ui': {'hex-media', 'hex-devices', 'hex-storage'},

@@ -1,6 +1,6 @@
 //! Resident file decoding under the browser's converted playback length limit.
 use crate::{ImportError, Limits, SourceFileIdentity, media, wav, with_source_bytes};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 /// Original-rate audio, or validated timing when the converted result cannot fit.

@@ -211,7 +211,7 @@ impl AudioTransformPreparation {
         if self.cancelled() {
             return Err(Invalid("audio preparation cancelled"));
         }
-        let audio = Audio::from_derived(source.sample_rate(), frames, reservation)?;
+        let audio = crate::audio_from_derived(source.sample_rate(), frames, reservation)?;
         self.retain(Entry {
             source: source.clone(),
             key: EntryKey::View {
@@ -492,7 +492,7 @@ impl AudioTransformPreparation {
                 base.swap(i, last);
             }
         }
-        let base = Audio::from_derived(source.sample_rate(), base, reservation)?;
+        let base = crate::audio_from_derived(source.sample_rate(), base, reservation)?;
         let resampler = super::warp_law(law);
         for i in 0..projection.occurrence_count() {
             if self.cancelled() {

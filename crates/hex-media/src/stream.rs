@@ -1,7 +1,7 @@
 //! Bounded control-side random-access audio source decoding (WAV, RF64/BW64, AIFF/AIFC, FLAC).
 use crate::file_identity::{Observation, check_metadata, open_source};
 use crate::{ImportError, aiff, flac, media, wav};
-use hex_engine::Frame;
+use hex_pcm::Frame;
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -235,12 +235,14 @@ impl WavFrameReader {
                 read_pcm_window(
                     &mut self.file,
                     &mut self.scratch,
-                    self.identity.len(),
-                    wav_layout.frames,
-                    wav_layout.data_offset,
-                    format.block_align,
-                    start_frame,
-                    requested,
+                    PcmWindowSpec {
+                        captured_len: self.identity.len(),
+                        total_frames: wav_layout.frames,
+                        data_offset: wav_layout.data_offset,
+                        block_align: format.block_align,
+                        start_frame,
+                        requested,
+                    },
                     output,
                     cancelled,
                     |bytes, dst| wav::decode_chunk_into(bytes, format, dst),
@@ -251,12 +253,14 @@ impl WavFrameReader {
                 read_pcm_window(
                     &mut self.file,
                     &mut self.scratch,
-                    self.identity.len(),
-                    aiff_layout.frames,
-                    aiff_layout.data_offset,
-                    format.block_align,
-                    start_frame,
-                    requested,
+                    PcmWindowSpec {
+                        captured_len: self.identity.len(),
+                        total_frames: aiff_layout.frames,
+                        data_offset: aiff_layout.data_offset,
+                        block_align: format.block_align,
+                        start_frame,
+                        requested,
+                    },
                     output,
                     cancelled,
                     |bytes, dst| aiff::decode_chunk_into(bytes, format, dst),
@@ -268,44 +272,49 @@ impl WavFrameReader {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn read_pcm_window(
-    file: &mut File,
-    scratch: &mut [u8],
+#[derive(Clone, Copy)]
+struct PcmWindowSpec {
     captured_len: u64,
     total_frames: u64,
     data_offset: u64,
     block_align: usize,
     start_frame: u64,
     requested: u64,
+}
+
+fn read_pcm_window(
+    file: &mut File,
+    scratch: &mut [u8],
+    spec: PcmWindowSpec,
     output: &mut [Frame],
     mut cancelled: impl FnMut() -> bool,
     mut decode_chunk: impl FnMut(&[u8], &mut [Frame]) -> Result<(), ImportError>,
 ) -> Result<usize, ImportError> {
-    let available = total_frames - start_frame;
-    let decode_count = usize::try_from(available.min(requested))
+    let available = spec.total_frames - spec.start_frame;
+    let decode_count = usize::try_from(available.min(spec.requested))
         .map_err(|_| ImportError::Invalid("window frame count exceeds address space"))?;
     if decode_count == 0 {
         return Ok(0);
     }
-    let frames_per_chunk = scratch.len() / block_align;
+    let frames_per_chunk = scratch.len() / spec.block_align;
     if frames_per_chunk == 0 {
         return Err(ImportError::Invalid("decoder scratch is too small"));
     }
-    let start_byte = start_frame
-        .checked_mul(block_align as u64)
-        .and_then(|offset| data_offset.checked_add(offset))
+    let start_byte = spec
+        .start_frame
+        .checked_mul(spec.block_align as u64)
+        .and_then(|offset| spec.data_offset.checked_add(offset))
         .ok_or(ImportError::Invalid("source byte offset overflow"))?;
     let total_bytes = u64::try_from(decode_count)
         .ok()
-        .and_then(|frames| frames.checked_mul(block_align as u64))
+        .and_then(|frames| frames.checked_mul(spec.block_align as u64))
         .ok_or(ImportError::Invalid(
             "window byte count exceeds file offsets",
         ))?;
     let end_byte = start_byte
         .checked_add(total_bytes)
         .ok_or(ImportError::Invalid("source byte range overflow"))?;
-    if end_byte > captured_len {
+    if end_byte > spec.captured_len {
         return Err(ImportError::Invalid("source data exceeds captured file"));
     }
     file.seek(SeekFrom::Start(start_byte))?;
@@ -316,7 +325,7 @@ fn read_pcm_window(
         }
         let count = (decode_count - decoded).min(frames_per_chunk);
         let byte_count = count
-            .checked_mul(block_align)
+            .checked_mul(spec.block_align)
             .ok_or(ImportError::Invalid("window byte count overflow"))?;
         file.read_exact(&mut scratch[..byte_count])?;
         decode_chunk(
@@ -332,7 +341,6 @@ fn read_pcm_window(
 mod tests {
     use super::*;
     use crate::{Limits, decode_wav};
-    use hex_engine::{Clip, Project, Renderer, Track};
     use std::{
         fs::{self, OpenOptions},
         io::{Seek, SeekFrom, Write},
@@ -447,15 +455,8 @@ mod tests {
         wave_from_chunks(&chunks, b"trailing bytes outside RIFF")
     }
 
-    fn render_audio(audio: &hex_engine::Audio, frames: usize) -> Vec<Frame> {
-        let clip = Clip::new(audio.clone(), 0, frames as u64, false).expect("fixture clip");
-        let track = Track::new(vec![clip], 1.0, false).expect("fixture track");
-        let project = Project::new(48_000, vec![track]).expect("fixture project");
-        let mut renderer = Renderer::new(&project);
-        renderer.play();
-        let mut result = vec![[0.0; 2]; frames];
-        renderer.render(&mut result).expect("fixture render");
-        result
+    fn render_audio(audio: &hex_pcm::Audio, frames: usize) -> Vec<Frame> {
+        audio.frames()[..frames].to_vec()
     }
 
     #[test]

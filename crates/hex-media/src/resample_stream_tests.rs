@@ -2,7 +2,7 @@ use crate::{
     ImportError, Limits, ResampleLimits, ResamplePlan, WavFrameReader, WavReaderLimits, decode_wav,
     resample,
 };
-use hex_engine::Audio;
+use hex_pcm::Audio;
 use std::{
     fs::{self, OpenOptions},
     io::{Seek, SeekFrom, Write},

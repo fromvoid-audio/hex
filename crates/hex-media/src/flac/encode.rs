@@ -21,7 +21,6 @@ pub const FLAC_DEFAULT_BLOCK_SIZE: usize = 4096;
 /// `VERBATIM` so output is always lossless and never expands past verbatim.
 pub struct FlacStreamWriter<W: Write + Seek> {
     writer: W,
-    sample_rate: u32,
     channels: u16,
     bits_per_sample: u16,
     block_size: usize,
@@ -186,7 +185,6 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
 
         Ok(Self {
             writer,
-            sample_rate,
             channels,
             bits_per_sample,
             block_size,
@@ -320,10 +318,11 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
         encode_flac_frame_into(
             &mut self.frame_buf,
             &mut self.folded_scratch,
-            self.sample_rate,
-            self.channels,
-            self.bits_per_sample,
-            sample_index,
+            FlacFrameSpec {
+                channels: self.channels,
+                bits_per_sample: self.bits_per_sample,
+                sample_index,
+            },
             &self.left,
             if self.channels == 2 {
                 Some(&self.right)
@@ -663,14 +662,17 @@ fn encode_subframe(
     w.push_verbatim(slice, bps);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn encode_flac_frame_into(
-    out: &mut Vec<u8>,
-    folded_scratch: &mut Vec<u32>,
-    _sample_rate: u32,
+#[derive(Clone, Copy)]
+struct FlacFrameSpec {
     channels: u16,
     bits_per_sample: u16,
     sample_index: u64,
+}
+
+fn encode_flac_frame_into(
+    out: &mut Vec<u8>,
+    folded_scratch: &mut Vec<u32>,
+    spec: FlacFrameSpec,
     left: &[i32],
     right: Option<&[i32]>,
 ) -> Result<(), ImportError> {
@@ -684,9 +686,9 @@ fn encode_flac_frame_into(
     w.push_byte(0xF9);
     // bs_code = 7 (16-bit explicit block size - 1), sr_code = 0 (from STREAMINFO)
     w.push_byte(0x70);
-    let ch_assign: u8 = if channels == 1 { 0 } else { 1 };
+    let ch_assign: u8 = if spec.channels == 1 { 0 } else { 1 };
     w.push_byte(ch_assign << 4); // ss_code = 0 (from STREAMINFO)
-    push_utf8_coded_number(&mut w, sample_index)?;
+    push_utf8_coded_number(&mut w, spec.sample_index)?;
     let bs_minus_1 = (bs - 1) as u16;
     w.push_byte((bs_minus_1 >> 8) as u8);
     w.push_byte((bs_minus_1 & 0xFF) as u8);
@@ -697,7 +699,7 @@ fn encode_flac_frame_into(
     }
     w.push_byte(crc8);
 
-    let bps = u32::from(bits_per_sample);
+    let bps = u32::from(spec.bits_per_sample);
     let mask = if bps == 32 {
         u32::MAX as u64
     } else {

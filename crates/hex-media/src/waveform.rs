@@ -1,6 +1,6 @@
 //! Control-side peak summaries. Compute once after import, cache for visible UI.
 use crate::ImportError;
-use hex_engine::{Audio, SparseFrameMap};
+use hex_pcm::{Audio, SparseFrameMap};
 use std::{
     ops::Range,
     sync::{Arc, atomic::AtomicBool},

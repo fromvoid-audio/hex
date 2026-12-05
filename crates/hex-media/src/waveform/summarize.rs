@@ -146,6 +146,13 @@ pub fn summarize_repeated(
     mean_squares
         .try_reserve_exact(count)
         .map_err(|_| ImportError::AllocationFailed)?;
+    let root_query = RootQueryCtx {
+        root,
+        summary: &root_summary,
+        sum_sq_tree: &sum_sq_tree,
+        use_tree,
+        root_width,
+    };
     let width = frames / count;
     let extra = frames % count;
     let mut index = repeat.phase;
@@ -160,29 +167,11 @@ pub fn summarize_repeated(
             ];
             if rem > 0 {
                 let first_len = rem.min(repeat.period - index);
-                let (_, s0) = query_root_interval(
-                    root,
-                    &root_summary,
-                    &sum_sq_tree,
-                    use_tree,
-                    root_width,
-                    index,
-                    index + first_len,
-                    false,
-                );
+                let (_, s0) = root_query.query(index, index + first_len, false);
                 sum_sq[0] += s0[0];
                 sum_sq[1] += s0[1];
                 if first_len < rem {
-                    let (_, s1) = query_root_interval(
-                        root,
-                        &root_summary,
-                        &sum_sq_tree,
-                        use_tree,
-                        root_width,
-                        0,
-                        rem - first_len,
-                        false,
-                    );
+                    let (_, s1) = root_query.query(0, rem - first_len, false);
                     sum_sq[0] += s1[0];
                     sum_sq[1] += s1[1];
                 }
@@ -190,28 +179,10 @@ pub fn summarize_repeated(
             (root_peaks, sum_sq)
         } else {
             let first_len = rem.min(repeat.period - index);
-            let (p0, mut sum_sq) = query_root_interval(
-                root,
-                &root_summary,
-                &sum_sq_tree,
-                use_tree,
-                root_width,
-                index,
-                index + first_len,
-                true,
-            );
+            let (p0, mut sum_sq) = root_query.query(index, index + first_len, true);
             let mut peaks = p0.unwrap_or([Peak { min: 0.0, max: 0.0 }; 2]);
             if first_len < rem {
-                let (p1, s1) = query_root_interval(
-                    root,
-                    &root_summary,
-                    &sum_sq_tree,
-                    use_tree,
-                    root_width,
-                    0,
-                    rem - first_len,
-                    true,
-                );
+                let (p1, s1) = root_query.query(0, rem - first_len, true);
                 if let Some(other) = p1 {
                     merge(&mut peaks, other);
                 }
@@ -240,84 +211,84 @@ pub fn summarize_repeated(
     Ok(waveform)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn query_root_interval(
-    root: &[[f32; 2]],
-    root_summary: &Waveform,
-    sum_sq_tree: &SumSqTree,
+struct RootQueryCtx<'a> {
+    root: &'a [[f32; 2]],
+    summary: &'a Waveform,
+    sum_sq_tree: &'a SumSqTree,
     use_tree: bool,
     root_width: usize,
-    start: usize,
-    end: usize,
-    need_peaks: bool,
-) -> (Option<[Peak; 2]>, [f64; 2]) {
-    if start >= end {
-        return (None, [0.0; 2]);
-    }
-    let scan_direct = |slice: &[[f32; 2]]| -> (Option<[Peak; 2]>, [f64; 2]) {
-        if need_peaks {
-            let first = slice[0];
-            let mut peaks = first.map(|sample| Peak {
-                min: sample,
-                max: sample,
-            });
-            let mut sq = [
-                f64::from(first[0]) * f64::from(first[0]),
-                f64::from(first[1]) * f64::from(first[1]),
-            ];
-            // `identical_channels` is already computed on `root_summary`; skip
-            // redundant channel-diff scanning during boundary interval queries.
-            let mut diff = 1_u32;
-            accumulate_peaks_rms_and_diff(&slice[1..], &mut peaks, &mut sq, &mut diff);
-            (Some(peaks), sq)
+}
+
+impl RootQueryCtx<'_> {
+    fn query(&self, start: usize, end: usize, need_peaks: bool) -> (Option<[Peak; 2]>, [f64; 2]) {
+        if start >= end {
+            return (None, [0.0; 2]);
+        }
+        let scan_direct = |slice: &[[f32; 2]]| -> (Option<[Peak; 2]>, [f64; 2]) {
+            if need_peaks {
+                let first = slice[0];
+                let mut peaks = first.map(|sample| Peak {
+                    min: sample,
+                    max: sample,
+                });
+                let mut sq = [
+                    f64::from(first[0]) * f64::from(first[0]),
+                    f64::from(first[1]) * f64::from(first[1]),
+                ];
+                // `identical_channels` is already computed on `root_summary`; skip
+                // redundant channel-diff scanning during boundary interval queries.
+                let mut diff = 1_u32;
+                accumulate_peaks_rms_and_diff(&slice[1..], &mut peaks, &mut sq, &mut diff);
+                (Some(peaks), sq)
+            } else {
+                (None, scan_sum_sq_slice(slice))
+            }
+        };
+        if !self.use_tree || end - start <= 2 * (self.root_width + 1) {
+            return scan_direct(&self.root[start..end]);
+        }
+        let layout = &self.summary.bin_layout;
+        let first = layout.bin_at(start);
+        let last = layout.bin_at(end - 1);
+        let whole_start = if start == layout.boundary(first) {
+            start
         } else {
-            (None, scan_sum_sq_slice(slice))
+            layout.boundary(first + 1)
+        };
+        let whole_end = if end == layout.boundary(last + 1) {
+            end
+        } else {
+            layout.boundary(last)
+        };
+        if whole_start >= whole_end {
+            return scan_direct(&self.root[start..end]);
         }
-    };
-    if !use_tree || end - start <= 2 * (root_width + 1) {
-        return scan_direct(&root[start..end]);
-    }
-    let layout = &root_summary.bin_layout;
-    let first = layout.bin_at(start);
-    let last = layout.bin_at(end - 1);
-    let whole_start = if start == layout.boundary(first) {
-        start
-    } else {
-        layout.boundary(first + 1)
-    };
-    let whole_end = if end == layout.boundary(last + 1) {
-        end
-    } else {
-        layout.boundary(last)
-    };
-    if whole_start >= whole_end {
-        return scan_direct(&root[start..end]);
-    }
-    let first_whole = first + usize::from(start < whole_start);
-    let after_whole = last + usize::from(whole_end == end);
-    let mut sum_sq = sum_sq_tree.query_bins(first_whole, after_whole);
-    let mut peaks = if need_peaks {
-        root_summary.cached_peaks_for_bins(first_whole, after_whole)
-    } else {
-        None
-    };
-    if start < whole_start {
-        let (p, s) = scan_direct(&root[start..whole_start]);
-        if let Some(p) = p {
-            include(&mut peaks, p);
+        let first_whole = first + usize::from(start < whole_start);
+        let after_whole = last + usize::from(whole_end == end);
+        let mut sum_sq = self.sum_sq_tree.query_bins(first_whole, after_whole);
+        let mut peaks = if need_peaks {
+            self.summary.cached_peaks_for_bins(first_whole, after_whole)
+        } else {
+            None
+        };
+        if start < whole_start {
+            let (p, s) = scan_direct(&self.root[start..whole_start]);
+            if let Some(p) = p {
+                include(&mut peaks, p);
+            }
+            sum_sq[0] += s[0];
+            sum_sq[1] += s[1];
         }
-        sum_sq[0] += s[0];
-        sum_sq[1] += s[1];
-    }
-    if whole_end < end {
-        let (p, s) = scan_direct(&root[whole_end..end]);
-        if let Some(p) = p {
-            include(&mut peaks, p);
+        if whole_end < end {
+            let (p, s) = scan_direct(&self.root[whole_end..end]);
+            if let Some(p) = p {
+                include(&mut peaks, p);
+            }
+            sum_sq[0] += s[0];
+            sum_sq[1] += s[1];
         }
-        sum_sq[0] += s[0];
-        sum_sq[1] += s[1];
+        (peaks, sum_sq)
     }
-    (peaks, sum_sq)
 }
 
 /// Peak-only browser metadata. Decoded PCM is borrowed during construction and

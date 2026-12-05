@@ -2,7 +2,7 @@ use crate::{
     ImportError, Limits, ResamplePlan, VerifiedWavReader, VerifiedWavReaderLimits, WavReaderLimits,
     decode_wav,
 };
-use hex_engine::Frame;
+use hex_pcm::Frame;
 use sha2::{Digest, Sha256};
 use sha2_legacy::{Digest as LegacyDigest, Sha256 as LegacySha256};
 use std::{
@@ -1255,4 +1255,120 @@ fn single_pass_wav_frame_visitor_matches_random_access_across_multi_mib_and_stra
     .unwrap();
     assert!(!nan_complete);
     assert!(!nan_reader.manifest().has_finite_samples());
+}
+
+#[test]
+fn verified_open_checks_float_aiff_finiteness_for_fl32_and_fl64() {
+    fn build_float_aifc(
+        compression: &[u8; 4],
+        bits: u16,
+        sample_bytes: &[u8],
+        frames: u32,
+    ) -> Vec<u8> {
+        let mut comm = Vec::new();
+        comm.extend_from_slice(&2_u16.to_be_bytes()); // stereo
+        comm.extend_from_slice(&frames.to_be_bytes());
+        comm.extend_from_slice(&bits.to_be_bytes());
+        comm.extend_from_slice(&crate::aiff::encode_ieee_extended_rate(48_000));
+        comm.extend_from_slice(compression);
+        comm.push(0); // empty pstring
+        comm.push(0); // pad to even
+
+        let mut ssnd = Vec::with_capacity(8 + sample_bytes.len());
+        ssnd.extend_from_slice(&0_u32.to_be_bytes()); // offset
+        ssnd.extend_from_slice(&0_u32.to_be_bytes()); // block_size
+        ssnd.extend_from_slice(sample_bytes);
+
+        let form_size = 4 + (8 + comm.len()) + (8 + ssnd.len());
+        let mut bytes = Vec::with_capacity(8 + form_size);
+        bytes.extend_from_slice(b"FORM");
+        bytes.extend_from_slice(&(form_size as u32).to_be_bytes());
+        bytes.extend_from_slice(b"AIFC");
+        bytes.extend_from_slice(b"COMM");
+        bytes.extend_from_slice(&(comm.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&comm);
+        bytes.extend_from_slice(b"SSND");
+        bytes.extend_from_slice(&(ssnd.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&ssnd);
+        bytes
+    }
+
+    // 1) fl32 stereo >64 KiB so samples straddle page 0 -> page 1 boundary.
+    let frames_32 = 9_000_u32; // 72,000 bytes of sample data
+    let mut fl32_data = Vec::with_capacity(frames_32 as usize * 8);
+    for i in 0..frames_32 {
+        let s = (i as f32 / frames_32 as f32) - 0.5;
+        fl32_data.extend_from_slice(&s.to_be_bytes());
+        fl32_data.extend_from_slice(&(-s).to_be_bytes());
+    }
+    let finite_32 = build_float_aifc(b"fl32", 32, &fl32_data, frames_32);
+    let file_ok_32 = TempFile::create(&finite_32);
+    let reader_ok_32 = VerifiedWavReader::open_verifying_finite_with_progress(
+        file_ok_32.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .expect("finite fl32 AIFF-C opens");
+    assert!(reader_ok_32.manifest().has_finite_samples());
+
+    // Inject NaN into page 1 of fl32 AIFF-C.
+    let mut nan_32_data = fl32_data.clone();
+    let bad_offset = 8_500 * 8;
+    nan_32_data[bad_offset..bad_offset + 4].copy_from_slice(&f32::NAN.to_be_bytes());
+    let nan_32 = build_float_aifc(b"fl32", 32, &nan_32_data, frames_32);
+    let file_nan_32 = TempFile::create(&nan_32);
+    let reader_nan_32 = VerifiedWavReader::open_verifying_finite_with_progress(
+        file_nan_32.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .expect("NaN fl32 AIFF-C opens with non-finite manifest flag");
+    assert!(!reader_nan_32.manifest().has_finite_samples());
+
+    // Inject +Inf into page 0 of fl32 AIFF-C.
+    let mut inf_32_data = fl32_data;
+    inf_32_data[16..20].copy_from_slice(&f32::INFINITY.to_be_bytes());
+    let inf_32 = build_float_aifc(b"fl32", 32, &inf_32_data, frames_32);
+    let file_inf_32 = TempFile::create(&inf_32);
+    let reader_inf_32 = VerifiedWavReader::open_verifying_finite_with_progress(
+        file_inf_32.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .expect("Inf fl32 AIFF-C opens with non-finite manifest flag");
+    assert!(!reader_inf_32.manifest().has_finite_samples());
+
+    // 2) fl64 stereo finite and NaN.
+    let frames_64 = 16_u32;
+    let mut fl64_data = Vec::with_capacity(frames_64 as usize * 16);
+    for i in 0..frames_64 {
+        let s = (i as f64 / 32.0) - 0.25;
+        fl64_data.extend_from_slice(&s.to_be_bytes());
+        fl64_data.extend_from_slice(&(-s).to_be_bytes());
+    }
+    let finite_64 = build_float_aifc(b"fl64", 64, &fl64_data, frames_64);
+    let file_ok_64 = TempFile::create(&finite_64);
+    let reader_ok_64 = VerifiedWavReader::open_verifying_finite_with_progress(
+        file_ok_64.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .expect("finite fl64 AIFF-C opens");
+    assert!(reader_ok_64.manifest().has_finite_samples());
+
+    fl64_data[32..40].copy_from_slice(&f64::NAN.to_be_bytes());
+    let nan_64 = build_float_aifc(b"fl64", 64, &fl64_data, frames_64);
+    let file_nan_64 = TempFile::create(&nan_64);
+    let reader_nan_64 = VerifiedWavReader::open_verifying_finite_with_progress(
+        file_nan_64.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .expect("NaN fl64 AIFF-C opens with non-finite manifest flag");
+    assert!(!reader_nan_64.manifest().has_finite_samples());
 }

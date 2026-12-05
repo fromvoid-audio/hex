@@ -41,7 +41,7 @@ pub(super) fn source_charge<'a>(
     let mut add = |audio: &Audio| -> Result<(), Invalid> {
         seen.try_reserve(1)
             .map_err(|_| Invalid("audio source accounting allocation failed"))?;
-        if seen.insert(Arc::as_ptr(&audio.frames)) {
+        if seen.insert(Arc::as_ptr(audio.shared_data())) {
             bytes = bytes
                 .checked_add(
                     audio

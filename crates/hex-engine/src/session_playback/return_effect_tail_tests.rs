@@ -492,7 +492,7 @@ fn capture_retired_only_and_same_id_replacement_preserve_original_tail_routing()
         let source_project = Project::from_snapshot(snapshot).unwrap();
         let source_project = super::tests::with_utility_filter_state(&source_project, true, false);
         let audio = crate::Audio::new(48_000, vec![[0.4, -0.2]; 32]).unwrap();
-        let original_pcm = Arc::downgrade(&audio.frames);
+        let original_pcm = audio.downgrade_data();
         let media = BTreeMap::from([(source_project.assets().next().unwrap().id(), audio)]);
         let table = Arc::new(hex_devices::SineTable::new());
         let prepare = |project: &Project| {

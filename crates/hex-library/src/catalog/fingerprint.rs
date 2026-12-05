@@ -7,7 +7,7 @@
 //! key, not proof of identity: two files that differ only in their middle bytes
 //! share a fingerprint. Relinking therefore keeps its decoded frame/rate check as
 //! confirmation; no full-content hash is computed or stored.
-use super::header::{AudioHeaderMetadata, parse_audio_header_with_reader};
+use hex_pcm::header::{AudioHeaderMetadata, parse_audio_header_with_reader};
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},

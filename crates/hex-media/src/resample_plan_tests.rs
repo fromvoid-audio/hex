@@ -1,5 +1,5 @@
 use crate::{ImportError, ResampleLimits, ResamplePlan, resample};
-use hex_engine::Audio;
+use hex_pcm::Audio;
 
 const PHASE_COUNT: usize = 1_024;
 const LIMITS: ResampleLimits = ResampleLimits {

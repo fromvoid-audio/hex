@@ -127,9 +127,7 @@ pub(super) fn same_clip(a: &crate::Clip, b: &crate::Clip) -> bool {
         && a.audio
             .as_ref()
             .zip(b.audio.as_ref())
-            .is_some_and(|(a, b)| {
-                a.sample_rate == b.sample_rate && std::sync::Arc::ptr_eq(&a.frames, &b.frames)
-            })
+            .is_some_and(|(a, b)| a.sample_rate() == b.sample_rate() && a.shares_pcm_with(b))
         && match (&a.metadata, &b.metadata) {
             (None, None) => true,
             (Some(a), Some(b)) => {

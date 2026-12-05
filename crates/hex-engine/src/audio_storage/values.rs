@@ -67,8 +67,7 @@ impl<'a> AudioRootStorageLedger<'a> {
         self.bytes(
             Owner::shared(map),
             Location("sparse-frame-map", 0),
-            map.retained_bytes()
-                .ok_or(AudioStorageError::UnknownStorage)?,
+            crate::sparse_audio::retained_bytes(map).ok_or(AudioStorageError::UnknownStorage)?,
         )
     }
     pub(crate) fn map(&mut self, map: &'a hex_project::TempoMap) -> Result<(), AudioStorageError> {

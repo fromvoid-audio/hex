@@ -131,7 +131,8 @@ impl AudioTransformPreparation {
                 }
                 reversed.push(frame);
             }
-            let reversed_audio = Audio::from_derived(audio.sample_rate(), reversed, reservation)?;
+            let reversed_audio =
+                crate::audio_from_derived(audio.sample_rate(), reversed, reservation)?;
             let compiled = Clip::region(
                 reversed_audio,
                 clip.start(),

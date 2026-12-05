@@ -55,7 +55,14 @@ impl EditorView {
         });
         let worker_cancel = Arc::clone(&cancelled);
         let task = cx.background_executor().spawn(async move {
-            source.detect_source_transients(&mut || worker_cancel.load(Ordering::Acquire))
+            source
+                .resident_source_pcm()
+                .map(|pcm| {
+                    hex_engine::detect_transients(pcm.frames(), pcm.sample_rate(), &mut || {
+                        worker_cancel.load(Ordering::Acquire)
+                    })
+                })
+                .transpose()
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
