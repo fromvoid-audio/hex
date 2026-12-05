@@ -1,14 +1,19 @@
 //! # Purpose
 //! Own bounded controlled CLAP discovery/offline records, explicit user-folder
-//! CLAP bundle discovery/static inspection, and validation.
+//! CLAP bundle discovery/static Mach-O inspection, macOS Seatbelt containment
+//! (`containment_macos`), controlled darwin receipt custody (`receipt_macos`),
+//! and the isolated persistent macOS CLAP session supervisor (`persistent_macos`).
 //!
 //! # Dependencies
-//! Uses serde/serde_json for records and sha2 for exact artifact identity; native execution is
-//! confined to the separate controlled helper boundary.
+//! Uses `hex-scan-supervisor` for shared supervisor/folder/Mach-O primitives,
+//! `serde`/`serde_json` for strict records, `sha2` for exact artifact identity,
+//! and `rustix` (Unix) for event-driven pipe/process polling without `thread::sleep`.
+//! Native CLAP execution stays confined to the separate controlled C++ helper boundary.
 //!
 //! # Does not own
-//! Does not expose a Rust plugin loader, persistent plugin instance or engine audio-host API.
-//! Discovery evidence does not qualify foreign code for realtime processing.
+//! Does not expose a Rust plugin loader, in-process foreign binary loading, or
+//! engine audio-callback host API. Discovery and isolated offline/persistent
+//! containment evidence do not qualify foreign code for realtime callbacks.
 pub use hex_scan_supervisor::common::{
     License, LinuxFixtureReceiptFields, LinuxFixtureReceiptSpec, MAX_BINARY, Module,
     binary_identity, controlled_path, digest_hex, file_bytes, hash, hex_digest,
