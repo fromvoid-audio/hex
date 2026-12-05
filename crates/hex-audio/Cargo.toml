@@ -56,6 +56,10 @@ workspace = true
 name = "profile_stream_callback"
 required-features = ["allocation-probe"]
 
+[[example]]
+name = "profile_endurance_soak"
+required-features = ["allocation-probe"]
+
 # Cargo gates these targets before linking and launching empty harnesses.
 [[test]]
 name = "allocation_probes"

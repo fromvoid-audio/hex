@@ -30,7 +30,10 @@ use transport::record_callback_timing_optional;
 use transport::{copy_host_chunk, finish_transport_copy, mono_mean, record_callback_timing};
 pub(crate) use transport::{finish_host_chunk, valid_transport_buffer};
 #[cfg(feature = "worker-test-support")]
-pub(crate) use transport::{headless_worker_output, headless_worker_output_with_outcomes};
+pub(crate) use transport::{
+    headless_worker_output, headless_worker_output_with_options,
+    headless_worker_output_with_outcomes,
+};
 
 #[cfg(test)]
 use crate::prepared;
