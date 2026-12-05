@@ -49,7 +49,7 @@ impl Target {
             && self.audio_revision != 0
             && self.output_identity != 0
             && self.transport_epoch != 0
-            && (8000..=192_000).contains(&self.capture.sample_rate)
+            && hex_lattice_contract::is_supported_device_sample_rate(self.capture.sample_rate)
             && self.capture.first_frame < self.capture.end_frame
             && self
                 .capture

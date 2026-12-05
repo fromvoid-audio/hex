@@ -40,8 +40,8 @@ pub const MIN_FREQUENCY_HZ: f64 = 20.0;
 pub const MAX_FREQUENCY_HZ: f64 = 20_000.0;
 pub const FLOOR_DBFS: f32 = -120.0;
 
-const MIN_SAMPLE_RATE_HZ: u32 = 8_000;
-const MAX_SAMPLE_RATE_HZ: u32 = 192_000;
+const MIN_SAMPLE_RATE_HZ: u32 = hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE;
+const MAX_SAMPLE_RATE_HZ: u32 = hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE;
 /// The bass stage runs at the highest rate of the form `rate / 2^n`, n <= 3,
 /// that stays at or above this rate.
 const MIN_BASS_RATE_HZ: u32 = 4_000;
@@ -108,7 +108,7 @@ impl fmt::Display for SpectrumError {
             Self::InvalidSampleRate(rate) => {
                 write!(
                     formatter,
-                    "spectrum sample rate {rate} is outside 8000..=192000 hz"
+                    "spectrum sample rate {rate} is outside {MIN_SAMPLE_RATE_HZ}..={MAX_SAMPLE_RATE_HZ} hz"
                 )
             }
             Self::InvalidSettings => formatter.write_str("spectrum settings are out of range"),

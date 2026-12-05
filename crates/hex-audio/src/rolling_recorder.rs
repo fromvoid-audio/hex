@@ -36,9 +36,9 @@ use std::sync::{
 /// Default rolling RAM retention window in seconds.
 pub const ROLLING_WINDOW_SECONDS: u32 = 60;
 /// Maximum supported sample rate for rolling RAM allocation.
-pub const MAX_ROLLING_SAMPLE_RATE: u32 = 192_000;
+pub const MAX_ROLLING_SAMPLE_RATE: u32 = hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE;
 /// Minimum supported sample rate for rolling RAM allocation.
-pub const MIN_ROLLING_SAMPLE_RATE: u32 = 8_000;
+pub const MIN_ROLLING_SAMPLE_RATE: u32 = hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE;
 /// Maximum frames per callback packet (matches `sample_recording::FRAMES`).
 pub(crate) const FRAMES: usize = crate::sample_recording::FRAMES;
 /// Preallocated packet pool depth between callback and control/collector (~341 ms @ 48 kHz).

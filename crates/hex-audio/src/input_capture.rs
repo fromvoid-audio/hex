@@ -209,7 +209,9 @@ impl Shared {
 struct Lease;
 impl Lease {
     fn acquire(config: InputConfig) -> Result<Self, InputCaptureError> {
-        if !(8_000..=192_000).contains(&config.sample_rate) || !(1..=2).contains(&config.channels) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(config.sample_rate)
+            || !(1..=2).contains(&config.channels)
+        {
             return Err(InputCaptureError::InvalidConfiguration);
         }
         INPUT_OCCUPIED

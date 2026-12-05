@@ -32,12 +32,17 @@ pub enum RecoveryOpenError {
 }
 impl fmt::Display for RecoveryOpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::InvalidRate => "recovery sample rate must be 8000..192000 hz",
-            Self::Busy => "audio recovery open is already pending",
-            Self::QueueFull => "audio lifecycle queue is full",
-            Self::WorkerClosed => "audio lifecycle worker is unavailable",
-        })
+        match self {
+            Self::InvalidRate => write!(
+                f,
+                "recovery sample rate must be {}..{} hz",
+                hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE,
+                hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE,
+            ),
+            Self::Busy => f.write_str("audio recovery open is already pending"),
+            Self::QueueFull => f.write_str("audio lifecycle queue is full"),
+            Self::WorkerClosed => f.write_str("audio lifecycle worker is unavailable"),
+        }
     }
 }
 impl std::error::Error for RecoveryOpenError {}
@@ -123,7 +128,9 @@ pub fn request_worker_open_with_selection(
     selection: crate::output_devices::OutputDeviceSelection,
     reliable: bool,
 ) -> Result<WorkerRecoveryOpen, RecoveryOpenError> {
-    if expected_sample_rate.is_some_and(|rate| !(8_000..=192_000).contains(&rate)) {
+    if expected_sample_rate
+        .is_some_and(|rate| !hex_lattice_contract::is_supported_device_sample_rate(rate))
+    {
         return Err(RecoveryOpenError::InvalidRate);
     }
     let sender = service().map_err(|_| RecoveryOpenError::WorkerClosed)?;
@@ -170,7 +177,7 @@ pub(super) fn enqueue_worker_open<T: Send + 'static, R: Send + 'static>(
 /// Drop the handle to abandon interest in its result; any late stream is retired
 /// by the lifecycle worker.
 pub fn request_recovery_open(expected_sample_rate: u32) -> Result<RecoveryOpen, RecoveryOpenError> {
-    if !(8_000..=192_000).contains(&expected_sample_rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(expected_sample_rate) {
         return Err(RecoveryOpenError::InvalidRate);
     }
     request_open(Some(expected_sample_rate))

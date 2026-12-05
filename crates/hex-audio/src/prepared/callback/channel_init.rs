@@ -71,7 +71,7 @@ pub(crate) fn channel_with_interface_and_buffer(
     interface_sample_rate: Option<u32>,
     buffer_size_frames: Option<u32>,
 ) -> Result<(Control, Callback), Invalid> {
-    if !(8_000..=192_000).contains(&rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
         return Err(Invalid("unsupported playback sample rate"));
     }
     let (input_monitor, callback_input_monitor) = input_monitor::channel(rate);

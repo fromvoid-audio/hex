@@ -62,7 +62,7 @@ pub(in super::super) struct InsightBlock<'a> {
 
 impl MainInsightAnalyzer {
     pub(in super::super) fn new(rate: u32) -> Result<Self, SpectrumWorkerError> {
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(SpectrumWorkerError::InvalidSampleRate(rate));
         }
         let samples_per_column = (rate / MAIN_WAVEFORM_COLUMNS_PER_SEC).max(1) as usize;

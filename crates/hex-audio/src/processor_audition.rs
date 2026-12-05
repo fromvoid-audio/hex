@@ -371,7 +371,7 @@ fn validate(
     if activation_floor == 0 {
         return Err(TargetError::InvalidActivationFloor);
     }
-    if !(8_000..=192_000).contains(&sample_rate_hz) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate_hz) {
         return Err(TargetError::UnsupportedSampleRate(sample_rate_hz));
     }
     // The channel is device-neutral. The exact active runtime capability
