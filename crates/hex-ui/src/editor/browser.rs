@@ -314,8 +314,10 @@ pub(super) struct BrowserState {
     results_focused: bool,
     selected_index: usize,
     project_sample_selection: Option<BrowserItemKey>,
-    /// Randomly auditioned sample inside a collapsed subfolder (`Cmd+R`),
-    /// cleared on any ordinary selection, navigation, filter, or source change.
+    /// Randomly auditioned sample awaiting automatic ancestor folder expansion
+    /// (`Cmd+R`), or retained as fallback if expansion hits tree limits; cleared
+    /// once the file is focused or on any selection, navigation, filter, or
+    /// source change.
     pub(super) random_context_sample: Option<LibraryEntry>,
     scroll: gpui::UniformListScrollHandle,
     scrollbar: scrollbar::State,

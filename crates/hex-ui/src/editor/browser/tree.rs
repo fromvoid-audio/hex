@@ -32,7 +32,9 @@ impl EditorView {
             let _ = this.update(cx, |view, cx| {
                 let selection = view.browser_selected_item(cx);
                 view.browser.tree.complete(request, result);
-                view.restore_browser_tree_selection(selection, cx);
+                if !view.reconcile_random_context_reveal(cx) {
+                    view.restore_browser_tree_selection(selection, cx);
+                }
                 view.start_browser_tree_worker(cx);
                 cx.notify();
             });
@@ -185,6 +187,23 @@ impl EditorView {
                 cx.notify();
             }
         }
+    }
+
+    pub(super) fn expand_browser_ancestors(
+        &mut self,
+        ancestor: &std::path::Path,
+        target: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        let base_depth = self.browser.tree.depth(ancestor);
+        let chain = state::ancestor_chain(ancestor, target);
+        for (offset, dir) in chain.into_iter().enumerate() {
+            if base_depth.saturating_add(offset) >= MAX_DEPTH {
+                break;
+            }
+            self.browser.tree.open(dir, false);
+        }
+        self.start_browser_tree_worker(cx);
     }
 
     pub(super) fn refresh_browser_tree(&mut self, cx: &mut Context<Self>) {
