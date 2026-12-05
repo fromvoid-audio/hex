@@ -747,16 +747,16 @@ fn retirement_case(
         .unwrap();
     let binding = if grouped {
         let (build, source, preparation) = input();
-        root.begin_native_source(
-            identity(),
-            12,
-            &build,
-            source.with_grouped_editor_callbacks(),
+        root.begin_native_source(NativeSourcePreparationRequest {
+            identity: identity(),
+            graph: 12,
+            build: &build,
+            source: source.with_grouped_editor_callbacks(),
             preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+            restore: None,
+            trust: native::TrustUserCode::Acknowledged,
+            timings: None,
+        })
         .unwrap()
     } else {
         start(&root)

@@ -190,7 +190,7 @@ fn native_dense_carrier_preserves_shifted_segments_and_rejects_wrong_epoch() {
         0,
     )
     .unwrap();
-    let config = effect.callback.configuration.clone();
+    let config = effect.callback.inner.configuration.clone();
     let node = ForeignProcessorNode {
         output_gain: 0.5,
         ..node(&config)

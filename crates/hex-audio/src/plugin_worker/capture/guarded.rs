@@ -3,24 +3,27 @@ use super::*;
 use crate::plugin_worker::NativeWorkerControllerQuery;
 use hex_plugin_host::transport::ParameterInputSource;
 
-/// Captured state linked to a completed guarded write on the original worker.
-/// A later host parameter write admitted through this worker or transport
-/// revocation invalidates its input permit. The capture can also contain
-/// SDK-side changes admitted before the actual state snapshot.
-pub struct NativeWorkerStateAfterGuardedWrite {
+struct StateAfterGuardedWriteInner {
     state: NativeDeviceState,
     source: Weak<Signal>,
     binding: Binding,
     parameter_ordinal: NonZeroU64,
 }
 
+/// Captured state linked to a completed guarded write on the original worker.
+/// A later host parameter write admitted through this worker or transport
+/// revocation invalidates its input permit. The capture can also contain
+/// SDK-side changes admitted before the actual state snapshot.
+pub struct NativeWorkerStateAfterGuardedWrite {
+    inner: Box<StateAfterGuardedWriteInner>,
+}
+
 impl NativeWorkerStateAfterGuardedWrite {
     pub fn state(&self) -> &NativeDeviceState {
-        &self.state
+        &self.inner.state
     }
 }
 
-#[allow(clippy::large_enum_variant)] // Transfer the original capture without allocating.
 pub enum NativeWorkerGuardedCaptureProgress {
     Pending,
     Captured(NativeWorkerStateAfterGuardedWrite),
@@ -53,10 +56,12 @@ impl NativeWorker {
             NativeWorkerCaptureProgress::Refused(reason) => Progress::Refused(reason),
             NativeWorkerCaptureProgress::Captured(state) => {
                 Progress::Captured(NativeWorkerStateAfterGuardedWrite {
-                    state,
-                    source: Arc::downgrade(&self.reaper.completed),
-                    binding: self.binding,
-                    parameter_ordinal,
+                    inner: Box::new(StateAfterGuardedWriteInner {
+                        state,
+                        source: Arc::downgrade(&self.reaper.completed),
+                        binding: self.binding,
+                        parameter_ordinal,
+                    }),
                 })
             }
         })
@@ -68,8 +73,8 @@ impl NativeWorker {
         &self,
         fact: &NativeWorkerStateAfterGuardedWrite,
     ) -> Option<ParameterInputSource> {
-        if fact.binding != self.binding
-            || fact.source.as_ptr() != Arc::as_ptr(&self.reaper.completed)
+        if fact.inner.binding != self.binding
+            || fact.inner.source.as_ptr() != Arc::as_ptr(&self.reaper.completed)
             || self.retirement_requested
             || !self.transport_is_live_on_control()
             || !self.retains_original_source_on_control()
@@ -78,6 +83,6 @@ impl NativeWorker {
         }
         self.reaper
             .control
-            .observe_parameter_input_on_control(fact.parameter_ordinal)
+            .observe_parameter_input_on_control(fact.inner.parameter_ordinal)
     }
 }

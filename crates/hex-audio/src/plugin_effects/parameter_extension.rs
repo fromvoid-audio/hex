@@ -79,7 +79,7 @@ pub(super) fn bases(
 
 impl NativeEffect {
     pub(crate) fn matches_constructor_bases(&self, facts: &CapturedCanonicalBases) -> bool {
-        matches_constructor(&self.callback.configuration, facts)
+        matches_constructor(&self.callback.inner.configuration, facts)
     }
 
     pub(crate) fn begin_parameter_extension(
@@ -89,7 +89,8 @@ impl NativeEffect {
         steps: u32,
         query: hex_plugin_host::protocol::ParameterPageQuery,
     ) -> Result<NativeWorkerControllerQuery, &'static str> {
-        self.worker
+        self.inner
+            .worker
             .begin_authored_parameter_extension_on_control(class, id, steps, query)
     }
     pub(crate) fn complete_parameter_extension(
@@ -98,15 +99,17 @@ impl NativeEffect {
         facts: Option<&CapturedCanonicalBases>,
     ) -> Result<Progress, &'static str> {
         let progress = self
+            .inner
             .worker
             .poll_authored_parameter_extension_on_control(token)?;
         if let (Progress::Armed { id, steps, .. }, Some(facts)) = (progress, facts) {
-            let next = extended(&self.callback.configuration, facts, id, steps)?;
+            let next = extended(&self.callback.inner.configuration, facts, id, steps)?;
             self.callback
+                .inner
                 .configuration
                 .reserve_program_revision_on_control()?;
-            self.source_metadata.authored_bases = bases(&next);
-            self.callback.configuration.authored = next;
+            self.inner.source_metadata.authored_bases = bases(&next);
+            self.callback.inner.configuration.authored = next;
         }
         Ok(progress)
     }

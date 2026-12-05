@@ -345,7 +345,6 @@ impl Hosting {
     /// otherwise the canonical state must match the constructor's frozen bases.
     /// Other component/controller bytes remain part of the actual capture. Save owns
     /// the canonical context and cancellation, without a live-delivery claim.
-    #[allow(clippy::too_many_arguments)] // Exact saved source/state plus optional isolated canonical facts.
     pub fn begin_saved_base_capture_on_control(
         &self,
         output: &mut PublicationControl,

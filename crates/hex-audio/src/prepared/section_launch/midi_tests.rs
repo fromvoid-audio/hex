@@ -74,7 +74,7 @@ fn queue(control: &mut Control, playback: Playback, revision: u64, policy: Publi
     // constructor/lease admission is covered by the original-worker fixtures.
     control
         .publications
-        .push(QueuedPublication::Ordinary(Publication {
+        .push(QueuedPublication::Ordinary(Box::new(Publication {
             pcm_frames: 0,
             forwarded_pcm: false,
             revision,
@@ -89,7 +89,7 @@ fn queue(control: &mut Control, playback: Playback, revision: u64, policy: Publi
             native_continuation: None,
             native_references: None,
             playback: Box::new(playback),
-        }))
+        })))
         .unwrap();
 }
 

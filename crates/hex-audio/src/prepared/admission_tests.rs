@@ -90,7 +90,7 @@ fn rejected_candidate_is_held_until_control_reclaims_retirement_space() {
         callback
             .custody
             .retired_mut()
-            .push(ReturnedPublication::Ordinary(Publication {
+            .push(ReturnedPublication::Ordinary(Box::new(Publication {
                 pcm_frames: 0,
                 forwarded_pcm: false,
                 revision,
@@ -106,7 +106,7 @@ fn rejected_candidate_is_held_until_control_reclaims_retirement_space() {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 native_continuation: None,
                 playback: Box::new(graph().0),
-            }))
+            })))
             .unwrap();
     }
     assert!(callback.custody.retired().is_full());

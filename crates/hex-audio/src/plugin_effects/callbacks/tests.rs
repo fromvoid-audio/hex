@@ -1095,7 +1095,7 @@ fn endpoints() -> (NativeEffectCallbacks, Vec<Endpoint>) {
             facts: Facts {
                 identity,
                 state: state.clone(),
-                prepared: callback.configuration.prepared,
+                prepared: callback.inner.configuration.prepared,
             },
             _control: control,
             worker,
@@ -1840,12 +1840,12 @@ fn settled_main_pass_copy_uses_committed_519_frame_ring_without_allocating() {
         hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
     let (control, transport, _worker) = channel(binding, 256).unwrap();
     let mut callback = NativeEffectCallback::for_test(identity, binding, state, transport);
-    callback.configuration.prepared =
+    callback.inner.configuration.prepared =
         hex_lattice::foreign::PreparedForeignProcessor::new(256, 7, 512)
             .unwrap()
             .with_binding(binding)
             .unwrap();
-    callback.dry.resize(LATENCY, [0.0; 2]);
+    callback.inner.dry.resize(LATENCY, [0.0; 2]);
     let input = |index: usize| [index as f32 / 1024.0, -(index as f32) / 1024.0];
     let prefix: [_; LATENCY + 13] = std::array::from_fn(input);
     for block in prefix.chunks(256) {
@@ -1854,7 +1854,7 @@ fn settled_main_pass_copy_uses_committed_519_frame_ring_without_allocating() {
     let mut entry = NativeEffectEntry::new(callback);
     assert!(entry.settled_main_pass_delay(519).unwrap().is_none());
     for bypassed in [false, true] {
-        entry.callback.bypass.process(
+        entry.callback.inner.bypass.process(
             &mut [[0.0; 2]; 256],
             &[[0.0; 2]; 256],
             bypassed,
@@ -1906,9 +1906,10 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
     // The signed pass test checks their real worker and render progression.
     entry
         .callback
+        .inner
         .bypass
         .process(&mut [[0.0; 2]; 256], &[[0.0; 2]; 256], true, 48_000, 1.0);
-    entry.callback.return_bypass_frame = std::num::NonZeroU64::new(768);
+    entry.callback.inner.return_bypass_frame = std::num::NonZeroU64::new(768);
     let other = ProcessorInstanceIdentity::new(ProcessorChainOwner::Return(6), 2).unwrap();
     assert_eq!(
         allocations_during(|| {
@@ -1937,11 +1938,14 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
         track_entry.settled_return_pass(track_identity, 256, 512),
         Ok(false)
     );
-    track_entry
-        .callback
-        .bypass
-        .process(&mut [[0.0; 2]; 256], &[[0.0; 2]; 256], true, 48_000, 1.0);
-    track_entry.callback.return_bypass_frame = std::num::NonZeroU64::new(512);
+    track_entry.callback.inner.bypass.process(
+        &mut [[0.0; 2]; 256],
+        &[[0.0; 2]; 256],
+        true,
+        48_000,
+        1.0,
+    );
+    track_entry.callback.inner.return_bypass_frame = std::num::NonZeroU64::new(512);
     assert_eq!(
         allocations_during(|| {
             assert_eq!(
@@ -1976,7 +1980,7 @@ fn late_native_effect_replies_use_aligned_dry_and_resume_wet() {
     let facts = Facts {
         identity,
         state,
-        prepared: endpoint.configuration.prepared,
+        prepared: endpoint.inner.configuration.prepared,
     };
     let mut position = 0;
     let mut render = |expected: &[f32], concealed| {
@@ -1999,7 +2003,7 @@ fn late_native_effect_replies_use_aligned_dry_and_resume_wet() {
         for (frame, &value) in frames.iter().zip(expected) {
             assert_eq!(*frame, [value, -value]);
         }
-        assert_eq!(endpoint.concealed_output, concealed);
+        assert_eq!(endpoint.inner.concealed_output, concealed);
         position += frames.len();
     };
     let respond = |worker: &mut Worker, sequence| {
@@ -2069,10 +2073,10 @@ fn one_endpoint_missing_its_reply_degrades_alone_while_the_other_keeps_processin
     let healthy = &callbacks.entries[0];
     let degraded = &callbacks.entries[1];
     assert!(healthy.transport_is_live());
-    assert_eq!(healthy.callback.transport.fault(), None);
+    assert_eq!(healthy.callback.inner.transport.fault(), None);
     assert!(!degraded.transport_is_live());
     assert_eq!(
-        degraded.callback.transport.fault(),
+        degraded.callback.inner.transport.fault(),
         Some(Fault::MissingOutput)
     );
     // Control sees the degraded entry through its own worker lease only.

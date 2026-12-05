@@ -7,7 +7,7 @@ pub(super) enum Custody {
     Probe(ChildCustody),
     // A native refusal can follow a failed memory reservation. Move the
     // existing lease into the failure without allocating disposal storage.
-    Native(Lease),
+    Native(Box<Lease>),
 }
 
 /// Physical native refusal cleanup only. Neither result admits a native source,
@@ -56,7 +56,7 @@ impl PreparationFailure {
             deadline: None,
         }
     }
-    pub(super) fn native(cause: Error, lease: Lease, retirement: Duration) -> Self {
+    pub(super) fn native(cause: Error, lease: Box<Lease>, retirement: Duration) -> Self {
         lease.cancel_native();
         Self {
             cause,

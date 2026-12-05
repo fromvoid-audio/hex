@@ -167,7 +167,7 @@ pub use route_transitions::{
 };
 pub use status::Status;
 
-use control::capture_runtime_fence;
+use control::{AdmittedPublishOptions, UnaccountedPublishOptions, capture_runtime_fence};
 use policy::{
     ActivePublication, CommandCut, DeferredPublication, QueuedCommand, QueuedPublication,
     RenderOutcome, action_invalidates_processor_audition, command_cut, enqueue_legacy,

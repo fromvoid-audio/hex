@@ -7,10 +7,10 @@ impl Callback {
             .deferred()
             .and_then(DeferredPublication::ordinary)
     }
-    pub(in crate::prepared) fn take_deferred_ordinary(&mut self) -> Option<Publication> {
+    pub(in crate::prepared) fn take_deferred_ordinary(&mut self) -> Option<Box<Publication>> {
         DeferredPublication::take_ordinary(self.custody.deferred_slot_mut())
     }
-    pub(in crate::prepared) fn set_deferred_ordinary(&mut self, value: Publication) {
+    pub(in crate::prepared) fn set_deferred_ordinary(&mut self, value: Box<Publication>) {
         self.custody
             .set_deferred(DeferredPublication::Ordinary(value));
     }
@@ -210,7 +210,7 @@ impl Callback {
             && native_endpoints_drained
     }
 
-    pub(in crate::prepared) fn return_graph(&mut self, publication: Publication) {
+    pub(in crate::prepared) fn return_graph(&mut self, publication: Box<Publication>) {
         self.return_graph_inner(publication, false);
     }
 
@@ -219,11 +219,11 @@ impl Callback {
     /// receipt never see a stale `publication_in_flight()` window (for example,
     /// when offering device-insert consent). Keeps the receipt owned inside
     /// `publication` so no `Arc` can drop on the audio callback thread.
-    pub(in crate::prepared) fn return_rejected_graph(&mut self, publication: Publication) {
+    pub(in crate::prepared) fn return_rejected_graph(&mut self, publication: Box<Publication>) {
         self.return_graph_inner(publication, true);
     }
 
-    fn return_graph_inner(&mut self, mut publication: Publication, clear_pending: bool) {
+    fn return_graph_inner(&mut self, mut publication: Box<Publication>, clear_pending: bool) {
         if publication.approved_device_insert().is_some() {
             self.release_device_insert_fade_pins();
         }

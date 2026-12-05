@@ -328,15 +328,25 @@ impl Bank {
         })
     }
 }
-#[allow(clippy::large_enum_variant)] // Reserve the entire pending packet in each Root cell before SDK start.
 enum Owner {
-    Pending(Pending),
+    Pending(Box<Pending>),
     Prepared(native::Prepared),
     Quiescent(native::Quiescent),
     Effect(crate::plugin_effects::NativeEffect),
     Loaned(crate::plugin_effects::NativeEffectControl),
     WorkerRefused(crate::plugin_worker::NativeWorkerStartFailure),
     Refused(PreparationFailure),
+}
+
+pub struct NativeSourcePreparationRequest<'a> {
+    pub identity: ProcessorInstanceIdentity,
+    pub graph: u64,
+    pub build: &'a InstanceBuild,
+    pub source: native::Source,
+    pub preparation: native::Preparation,
+    pub restore: Option<NativeDeviceState>,
+    pub trust: native::TrustUserCode,
+    pub timings: Option<&'a mut native::StartupTimings>,
 }
 #[derive(Default)]
 struct Execution {
@@ -448,49 +458,36 @@ impl Custody {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)] // Complete typed native request, with Root-derived binding and cancellation.
     pub(in crate::candidate_custody) fn begin_native_source(
         &self,
-        identity: ProcessorInstanceIdentity,
-        graph: u64,
-        build: &InstanceBuild,
-        source: native::Source,
-        preparation: native::Preparation,
-        restore: Option<NativeDeviceState>,
-        trust: native::TrustUserCode,
-        timings: Option<&mut native::StartupTimings>,
+        request: NativeSourcePreparationRequest<'_>,
     ) -> Result<Binding, &'static str> {
         self.begin_native_source_between(
-            identity,
-            graph,
-            build,
-            source,
-            preparation,
-            restore,
-            trust,
-            timings,
+            request,
             native::PreparationCancellation::new_on_control,
             || {},
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn begin_native_source_between(
         &self,
-        identity: ProcessorInstanceIdentity,
-        graph: u64,
-        build: &InstanceBuild,
-        source: native::Source,
-        mut preparation: native::Preparation,
-        restore: Option<NativeDeviceState>,
-        trust: native::TrustUserCode,
-        timings: Option<&mut native::StartupTimings>,
+        request: NativeSourcePreparationRequest<'_>,
         make_cancellation: impl FnOnce() -> Result<
             native::PreparationCancellation,
             hex_plugin_host::Error,
         >,
         after_reservation: impl FnOnce(),
     ) -> Result<Binding, &'static str> {
+        let NativeSourcePreparationRequest {
+            identity,
+            graph,
+            build,
+            source,
+            mut preparation,
+            restore,
+            trust,
+            timings,
+        } = request;
         let Ok(mut work) = self.work.try_lock() else {
             return Err("native preparation is busy");
         };
@@ -625,7 +622,7 @@ impl Custody {
         let facts = match result {
             Ok(Ok(owner)) => {
                 let facts = owner.facts();
-                cell.owner = Some(Owner::Pending(owner));
+                cell.owner = Some(Owner::Pending(Box::new(owner)));
                 Some(facts)
             }
             Ok(Err(owner)) => {
@@ -1028,29 +1025,12 @@ impl CandidateRoot {
         self.require_native_source_control_open()?;
         self.0.eligible.configure_native_sources(capacity, limits)
     }
-    #[allow(clippy::too_many_arguments)] // Same complete source request as the public control boundary.
     pub(crate) fn begin_native_source_preparation(
         &self,
-        identity: ProcessorInstanceIdentity,
-        graph: u64,
-        build: &InstanceBuild,
-        source: native::Source,
-        preparation: native::Preparation,
-        restore: Option<NativeDeviceState>,
-        trust: native::TrustUserCode,
-        timings: Option<&mut native::StartupTimings>,
+        request: NativeSourcePreparationRequest<'_>,
     ) -> Result<Binding, &'static str> {
         self.require_native_source_control_open()?;
-        let result = self.0.eligible.begin_native_source(
-            identity,
-            graph,
-            build,
-            source,
-            preparation,
-            restore,
-            trust,
-            timings,
-        );
+        let result = self.0.eligible.begin_native_source(request);
         // A failed or late-closing construction already belongs to Root. Its
         // disposal must progress even when the preparing caller stops polling.
         crate::lifecycle::request_candidate_cleanup(self);

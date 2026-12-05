@@ -168,18 +168,22 @@ impl NativeEndpointBank {
         }
     }
 }
+#[derive(Default)]
+struct SegmentInputs<'a> {
+    sidechain: Option<&'a [[f32; 2]]>,
+    parameters: &'a [hex_lattice_contract::ForeignParameterPoint],
+    notes: &'a [ForeignNote],
+    clock: Option<&'a dyn hex_lattice::NativeInstrumentClock>,
+    lane: Option<ForeignModulationSamples<'a>>,
+}
+
 impl NativeEndpointBank {
-    #[allow(clippy::too_many_arguments)] // Borrowed views share one physical acceptance.
     fn stage_segment(
         &mut self,
         node: ForeignProcessorNode<'_>,
         offset: usize,
         frames: &mut [[f32; 2]],
-        sidechain: Option<&[[f32; 2]]>,
-        parameters: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[ForeignNote],
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        lane: Option<ForeignModulationSamples<'_>>,
+        inputs: SegmentInputs<'_>,
     ) -> Result<(), DeviceContractError> {
         let selected = node.prepared.binding().and_then(|binding| {
             self.routing[..self.routing_len]
@@ -196,7 +200,17 @@ impl NativeEndpointBank {
                 .ok_or(DeviceContractError::ForeignProcessingUnavailable)
                 .and_then(|entry| {
                     entry.process(
-                        extent, node, offset, frames, sidechain, parameters, notes, clock, lane,
+                        extent,
+                        crate::plugin_effects::SegmentInput {
+                            node,
+                            offset,
+                            frames,
+                            sidechain: inputs.sidechain,
+                            parameters: inputs.parameters,
+                            notes: inputs.notes,
+                            clock: inputs.clock,
+                            lane: inputs.lane,
+                        },
                     )
                 }),
             _ => Err(DeviceContractError::ForeignProcessingUnavailable),
@@ -240,7 +254,17 @@ impl ForeignProcessors for NativeEndpointBank {
         notes: &[ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(node, offset, frames, None, parameters, notes, clock, None)
+        self.stage_segment(
+            node,
+            offset,
+            frames,
+            SegmentInputs {
+                parameters,
+                notes,
+                clock,
+                ..Default::default()
+            },
+        )
     }
     fn process_segment_with_sidechain(
         &mut self,
@@ -255,11 +279,12 @@ impl ForeignProcessors for NativeEndpointBank {
             node,
             offset,
             frames,
-            Some(sidechain),
-            parameters,
-            &[],
-            clock,
-            None,
+            SegmentInputs {
+                sidechain: Some(sidechain),
+                parameters,
+                clock,
+                ..Default::default()
+            },
         )
     }
     fn process_segment_with_modulation(
@@ -270,7 +295,16 @@ impl ForeignProcessors for NativeEndpointBank {
         lane: ForeignModulationSamples<'_>,
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(node, offset, frames, None, &[], &[], clock, Some(lane))
+        self.stage_segment(
+            node,
+            offset,
+            frames,
+            SegmentInputs {
+                clock,
+                lane: Some(lane),
+                ..Default::default()
+            },
+        )
     }
     fn committed_tail_is_drained(&self, node: ForeignProcessorNode<'_>) -> bool {
         !self.cycle.revoked()

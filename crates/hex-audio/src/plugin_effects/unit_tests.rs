@@ -21,25 +21,27 @@ fn program_revision_reservation_never_wraps_or_changes_processing_state() {
     let mut callback = NativeEffectCallback::for_test(identity, binding, state.clone(), transport);
     assert_eq!(
         callback
+            .inner
             .configuration
             .reserve_program_revision_on_control()
             .unwrap()
             .get(),
         5
     );
-    assert_eq!(callback.configuration.state, state);
-    callback.configuration.program_revision = std::num::NonZeroU64::MAX;
+    assert_eq!(callback.inner.configuration.state, state);
+    callback.inner.configuration.program_revision = std::num::NonZeroU64::MAX;
     assert!(
         callback
+            .inner
             .configuration
             .reserve_program_revision_on_control()
             .is_err()
     );
     assert_eq!(
-        callback.configuration.program_revision,
+        callback.inner.configuration.program_revision,
         std::num::NonZeroU64::MAX
     );
-    assert_eq!(callback.configuration.state, state);
+    assert_eq!(callback.inner.configuration.state, state);
 }
 
 #[test]
@@ -60,8 +62,8 @@ fn unreserved_or_wrong_dense_target_refuses_before_any_request() {
         let (control, transport, mut worker) = channel(BINDING, 8).unwrap();
         let mut callback =
             NativeEffectCallback::for_test(identity, BINDING, state.clone(), transport);
-        callback.configuration.dense_raw_id = expected;
-        let config = callback.configuration.clone();
+        callback.inner.configuration.dense_raw_id = expected;
+        let config = callback.inner.configuration.clone();
         callback.begin_host_callback(8).unwrap();
         let node = ForeignProcessorNode {
             owner: config.identity.owner(),

@@ -210,7 +210,6 @@ impl OrdinaryStreams {
             },
         }
     }
-    #[allow(clippy::too_many_arguments)] // Actual borrowed predecessor and exact finite block/command prefix.
     pub(crate) fn prepare_install(
         &mut self,
         playback: &mut hex_engine::playback::Playback,
@@ -219,14 +218,7 @@ impl OrdinaryStreams {
             hex_engine::AudioSourceContext,
             u64,
         )>,
-        domains: &mut [Option<DomainEnvelope>; 2],
-        pending_play: bool,
-        prefix: u64,
-        frames: usize,
-        fenced_restart: bool,
-        foreign_continuation: bool,
-        confirmed_fade: Option<u32>,
-        tempo_cut: Option<super::TempoStreamWindow<'_>>,
+        install: &mut StreamInstall<'_>,
     ) -> Result<Option<hex_engine::StreamChunkWindow>, hex_engine::Invalid> {
         let mut empty = None;
         let mut old = previous.map(|(runtime, context, revision)| StateView {
@@ -243,16 +235,7 @@ impl OrdinaryStreams {
         });
         self.view(playback).state.prepare_stream_window(
             old.as_mut(),
-            &mut StreamInstall {
-                domains,
-                pending_play,
-                command_prefix: prefix,
-                frames,
-                fenced_restart,
-                foreign_continuation,
-                confirmed_fade,
-                tempo_cut,
-            },
+            install,
             hex_stream::ProtectionRole::Candidate,
         )
     }

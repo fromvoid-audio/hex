@@ -46,16 +46,16 @@ fn root_compiler_borrow_selects_exact_source_epoch_with_equal_device_state() {
                 hex_plugin_state::decode(&state).unwrap().identity
             );
             outer
-                .begin_native_source_preparation(
-                    identity(),
-                    12,
-                    &build,
+                .begin_native_source_preparation(NativeSourcePreparationRequest {
+                    identity: identity(),
+                    graph: 12,
+                    build: &build,
                     source,
                     preparation,
-                    Some(state),
-                    native::TrustUserCode::Acknowledged,
-                    None,
-                )
+                    restore: Some(state),
+                    trust: native::TrustUserCode::Acknowledged,
+                    timings: None,
+                })
                 .unwrap()
         } else {
             start(root)
@@ -177,16 +177,16 @@ fn root_compiler_borrow_selects_exact_source_epoch_with_equal_device_state() {
     );
     let (build, source, preparation) = input();
     assert_eq!(
-        outer.begin_native_source_preparation(
-            identity(),
-            12,
-            &build,
+        outer.begin_native_source_preparation(NativeSourcePreparationRequest {
+            identity: identity(),
+            graph: 12,
+            build: &build,
             source,
             preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        ),
+            restore: None,
+            trust: native::TrustUserCode::Acknowledged,
+            timings: None,
+        }),
         Err("native source control is closing")
     );
     assert!(

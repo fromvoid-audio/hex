@@ -18,8 +18,8 @@ pub(crate) use native_sources::{
 pub(super) mod publication;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use native_sources::{
-    NativeSourceDataReservation, NativeSourcePreparationProgress, NativeSourcePreparationReturn,
-    RetiringEditLease, RetiringEditProgress, RetiringEditReceipt,
+    NativeSourceDataReservation, NativeSourcePreparationProgress, NativeSourcePreparationRequest,
+    NativeSourcePreparationReturn, RetiringEditLease, RetiringEditProgress, RetiringEditReceipt,
 };
 pub(crate) use pages::DomainEnvelope;
 pub(super) use publication::OrdinaryReservation;

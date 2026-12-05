@@ -241,35 +241,60 @@ impl Signal {
 // Keep this enum `Copy` (no heap allocation on the callback/worker path).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[derive(Clone, Copy)]
-#[allow(clippy::large_enum_variant)]
-pub(super) enum EditorPlan {
-    Single(hex_plugin_host::protocol::EditorTouchPlan),
-    Group(hex_plugin_host::protocol::EditorTouchPlanSet),
+pub(super) struct EditorPlan {
+    single: Option<hex_plugin_host::protocol::EditorTouchPlan>,
+    group: Option<hex_plugin_host::protocol::EditorTouchPlanSet>,
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 impl EditorPlan {
+    pub(super) fn single(plan: hex_plugin_host::protocol::EditorTouchPlan) -> Self {
+        Self {
+            single: Some(plan),
+            group: None,
+        }
+    }
+
+    pub(super) fn group(plan: hex_plugin_host::protocol::EditorTouchPlanSet) -> Self {
+        Self {
+            single: None,
+            group: Some(plan),
+        }
+    }
+
+    pub(super) fn as_single(&self) -> Option<hex_plugin_host::protocol::EditorTouchPlan> {
+        self.single
+    }
+
+    pub(super) fn as_group(&self) -> Option<&hex_plugin_host::protocol::EditorTouchPlanSet> {
+        self.group.as_ref()
+    }
+
     pub(super) fn scope(self) -> std::num::NonZeroU64 {
-        match self {
-            Self::Single(plan) => plan.scope,
-            Self::Group(plan) => plan.scope(),
+        if let Some(plan) = self.single {
+            plan.scope
+        } else if let Some(plan) = self.group {
+            plan.scope()
+        } else {
+            std::num::NonZeroU64::MIN
         }
     }
 
     pub(super) fn has_prepared_restore(self, authored: bool, block: &Block) -> bool {
-        match self {
-            Self::Single(_) => true,
-            Self::Group(plan) => {
-                authored
-                    && plan.targets().iter().all(|target| {
-                        block
-                            .parameters
-                            .as_slice()
-                            .iter()
-                            .any(|point| point.frame == 0 && point.id == target.parameter)
-                    })
-            }
+        if self.single.is_some() {
+            return true;
         }
+        let Some(plan) = self.group else {
+            return false;
+        };
+        authored
+            && plan.targets().iter().all(|target| {
+                block
+                    .parameters
+                    .as_slice()
+                    .iter()
+                    .any(|point| point.frame == 0 && point.id == target.parameter)
+            })
     }
 }
 
@@ -287,16 +312,17 @@ impl EditorPlanSignal {
         use hex_plugin_host::protocol::EditorTouchTarget;
         use std::sync::atomic::Ordering::SeqCst;
         let single;
-        let targets = match &plan {
-            EditorPlan::Single(plan) => {
-                single = [EditorTouchTarget {
-                    parameter: plan.parameter,
-                    base: plan.base,
-                    reading: plan.reading,
-                }];
-                &single[..]
-            }
-            EditorPlan::Group(group) => group.targets(),
+        let targets = if let Some(plan) = plan.as_single() {
+            single = [EditorTouchTarget {
+                parameter: plan.parameter,
+                base: plan.base,
+                reading: plan.reading,
+            }];
+            &single[..]
+        } else if let Some(group) = plan.as_group() {
+            group.targets()
+        } else {
+            &[]
         };
         self.scope.store(0, SeqCst);
         self.count.store(targets.len() as u64, SeqCst);
@@ -332,7 +358,7 @@ impl EditorPlanSignal {
             return None;
         }
         if let [target] = targets {
-            return Some(EditorPlan::Single(EditorTouchPlan {
+            return Some(EditorPlan::single(EditorTouchPlan {
                 scope,
                 parameter: target.parameter,
                 reading: target.reading,
@@ -341,6 +367,6 @@ impl EditorPlanSignal {
         }
         EditorTouchPlanSet::new(scope, targets)
             .ok()
-            .map(EditorPlan::Group)
+            .map(EditorPlan::group)
     }
 }

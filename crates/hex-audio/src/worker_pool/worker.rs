@@ -49,15 +49,17 @@ fn pop_local_or_steal(
 fn run_slot(task: &mut WaveTaskSlot, clock: &WaveClockSpec, sample_timing: bool) -> u32 {
     if sample_timing {
         let t0 = Instant::now();
-        match clock {
-            WaveClockSpec::Uniform(uniform) => task.run_uniform(uniform),
-            WaveClockSpec::General(window) => task.run(window),
+        if let Some(uniform) = clock.as_uniform() {
+            task.run_uniform(uniform);
+        } else if let Some(window) = clock.as_general() {
+            task.run(window);
         }
         t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32
     } else {
-        match clock {
-            WaveClockSpec::Uniform(uniform) => task.run_uniform(uniform),
-            WaveClockSpec::General(window) => task.run(window),
+        if let Some(uniform) = clock.as_uniform() {
+            task.run_uniform(uniform);
+        } else if let Some(window) = clock.as_general() {
+            task.run(window);
         }
         0
     }
@@ -126,10 +128,7 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
                     std::hint::spin_loop();
                 }
             }
-            let reply_clock = match clock {
-                WaveClockSpec::Uniform(_) => None,
-                WaveClockSpec::General(window) => Some(window),
-            };
+            let reply_clock = clock.into_general();
             if !push_reply_until_shutdown(
                 &mut tx,
                 &shared,

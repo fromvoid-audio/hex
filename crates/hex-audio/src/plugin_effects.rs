@@ -30,6 +30,7 @@ mod callback_endpoint;
 mod definition;
 mod prepare;
 mod segment;
+pub(crate) use segment::SegmentInput;
 mod tail;
 mod transport;
 pub use definition::{
@@ -96,14 +97,18 @@ impl Configuration {
     }
 }
 
+struct NativeEffectInner {
+    worker: NativeWorker,
+    source_metadata: EffectSourceMetadata,
+    state_authority: hex_lattice_contract::Vst3StateAuthority,
+}
+
 /// One actually prepared native source and its exact constructor-paired queues.
 /// Borrow this owner during graph preparation; split only when transferring the
 /// worker and callback to the output's respective existing custody owners.
 pub struct NativeEffect {
-    worker: NativeWorker,
+    inner: Box<NativeEffectInner>,
     callback: NativeEffectCallback,
-    source_metadata: EffectSourceMetadata,
-    state_authority: hex_lattice_contract::Vst3StateAuthority,
 }
 
 /// Original-source facts retained by Root or private offline preparation while
@@ -149,10 +154,7 @@ impl NativeEffectStorage {
     }
 }
 
-/// One source's callback endpoint and aligned dry history. All storage is
-/// allocated on control. Move/return this through the output's real carrier;
-/// never finally destroy it or the matching worker on the callback lane.
-pub struct NativeEffectCallback {
+struct NativeEffectCallbackInner {
     configuration: Configuration,
     transport: EffectTransport,
     callback_clock: crate::callback_clock::CallbackClock,
@@ -169,6 +171,13 @@ pub struct NativeEffectCallback {
     // Validated segment-relative MIDI output events emitted during the current
     // callback, preserving Note-Off / release events under ring overflow.
     output_events: segment::OutputMidiQueue,
+}
+
+/// One source's callback endpoint and aligned dry history. All storage is
+/// allocated on control. Move/return this through the output's real carrier;
+/// never finally destroy it or the matching worker on the callback lane.
+pub struct NativeEffectCallback {
+    inner: Box<NativeEffectCallbackInner>,
 }
 
 #[cfg(test)]

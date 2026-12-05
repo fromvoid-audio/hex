@@ -61,10 +61,6 @@ impl PublicationAdmission {
     pub(super) fn recording_active(&self) -> bool {
         self.0.load(Ordering::Acquire) & (GAIN | MIDI | PARAMETER_INPUT) != 0
     }
-    #[allow(dead_code)]
-    pub(super) fn midi_active(&self) -> bool {
-        self.0.load(Ordering::Acquire) & MIDI != 0
-    }
     pub(super) fn reserve_parameter_input(&self) -> bool {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {

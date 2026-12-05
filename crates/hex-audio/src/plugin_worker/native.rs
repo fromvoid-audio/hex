@@ -106,7 +106,7 @@ impl NativeWorker {
         let signal = &self.reaper.completed.editor_plan;
         self.reaper
             .control
-            .arm_editor_pcm_after(plan.scope, || signal.publish(EditorPlan::Single(plan)))
+            .arm_editor_pcm_after(plan.scope, || signal.publish(EditorPlan::single(plan)))
     }
     pub(crate) fn arm_editor_group_touch_on_control(
         &mut self,
@@ -121,7 +121,7 @@ impl NativeWorker {
         let signal = &self.reaper.completed.editor_plan;
         self.reaper
             .control
-            .arm_editor_pcm_after(plan.scope(), || signal.publish(EditorPlan::Group(plan)))
+            .arm_editor_pcm_after(plan.scope(), || signal.publish(EditorPlan::group(plan)))
     }
     /// The unique loan control retains this worker while its paired callback
     /// is elsewhere. Source handoff clears the original constructor receipt.

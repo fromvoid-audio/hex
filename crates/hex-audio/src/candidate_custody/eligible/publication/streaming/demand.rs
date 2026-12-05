@@ -904,6 +904,13 @@ pub(crate) struct StreamOutcome {
     pub(crate) action_applied: Option<u64>,
     pub(crate) activated: Option<u64>,
 }
+#[derive(Default)]
+pub(crate) struct StreamRenderLanes<'a, 'b, 'c, 'w> {
+    pub(crate) observer: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
+    pub(crate) project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
+    pub(crate) foreign: Option<&'a mut dyn hex_lattice::foreign::ForeignProcessors>,
+    pub(crate) wave: Option<&'w mut dyn hex_engine::WaveExecutor>,
+}
 impl ActiveView<'_> {
     pub(crate) fn clear_stream_roles(&mut self, domains: &mut [Option<DomainEnvelope>; 2]) {
         self.state.clear_stream_roles(domains);
@@ -933,26 +940,28 @@ impl ActiveView<'_> {
             pending_play,
             command_prefix,
             output,
-            observer,
-            None,
-            None,
-            None,
+            StreamRenderLanes {
+                observer,
+                ..Default::default()
+            },
         )
     }
     // The window/transport arguments and borrowed observation lanes have
     // independent owners; foreign endpoints add no stored or adopted resource.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_streamed_with_foreign(
         &mut self,
         domains: &mut [Option<DomainEnvelope>; 2],
         pending_play: bool,
         command_prefix: u64,
         output: &mut [hex_engine::Frame],
-        mut observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,
-        mut project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
-        mut foreign: Option<&mut dyn hex_lattice::foreign::ForeignProcessors>,
-        mut wave: Option<&mut dyn hex_engine::WaveExecutor>,
+        lanes: StreamRenderLanes<'_, '_, '_, '_>,
     ) -> StreamOutcome {
+        let StreamRenderLanes {
+            mut observer,
+            mut project,
+            mut foreign,
+            mut wave,
+        } = lanes;
         if let Some(workspace) = self.state.streaming.as_mut() {
             workspace.capacity_conflict = false;
             if pending_play || workspace.pending_action.is_some() {

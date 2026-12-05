@@ -55,7 +55,7 @@ pub(super) fn decide_and_commit_ordinary_promotions(
 impl Callback {
     pub(super) fn commit_ordinary_installation(
         &mut self,
-        mut next: Publication,
+        mut next: Box<Publication>,
         ctx: OrdinaryInstallContext,
     ) {
         if let Some(streams) = next.streams.as_mut() {

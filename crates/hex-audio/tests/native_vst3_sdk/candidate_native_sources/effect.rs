@@ -203,16 +203,16 @@ fn actual_root_effect_constructor_refusal_retains_the_source_until_observed_disp
         ],
     );
     let binding = root
-        .begin_native_source(
-            identity(),
-            12,
-            &build,
+        .begin_native_source(NativeSourcePreparationRequest {
+            identity: identity(),
+            graph: 12,
+            build: &build,
             source,
             preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+            restore: None,
+            trust: native::TrustUserCode::Acknowledged,
+            timings: None,
+        })
         .unwrap();
     root.complete_native_source(binding, None).unwrap();
     root.start_native_effect(binding).unwrap(); // Retained refusal, never effect acceptance.

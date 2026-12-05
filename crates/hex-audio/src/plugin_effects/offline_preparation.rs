@@ -79,7 +79,7 @@ impl OfflineEffectPreparation {
         authored: Option<AuthoredSelection>,
         bypassed: bool,
     ) -> Result<Self, String> {
-        let mut configuration = effect.callback.configuration.clone();
+        let mut configuration = effect.callback.inner.configuration.clone();
         let original_bytes = effect
             .constructor_storage_on_control()
             .and_then(|s| s.data_bytes())

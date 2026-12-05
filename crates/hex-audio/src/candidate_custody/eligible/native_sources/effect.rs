@@ -4,15 +4,6 @@ use super::*;
 use crate::plugin_effects::{AuthoredSelection, NativeEffect};
 
 impl Custody {
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(in crate::candidate_custody) fn start_native_effect(
-        &self,
-        binding: Binding,
-    ) -> Result<(), &'static str> {
-        self.start_native_effect_with_selection(binding, None)
-    }
-
     pub(in crate::candidate_custody) fn start_native_effect_with_selection(
         &self,
         binding: Binding,
@@ -96,12 +87,6 @@ impl Custody {
 }
 
 impl CandidateRoot {
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn start_native_effect(&self, binding: Binding) -> Result<(), &'static str> {
-        self.start_native_effect_with_authored_selection(binding, None)
-    }
-
     pub(crate) fn start_native_effect_with_authored_selection(
         &self,
         binding: Binding,
@@ -114,5 +99,24 @@ impl CandidateRoot {
             .start_native_effect_with_selection(binding, authored);
         crate::lifecycle::request_candidate_cleanup(self);
         result
+    }
+}
+
+crate::include_vst3_sdk_tests! {
+    impl Custody {
+        #[cfg(test)]
+        pub(in crate::candidate_custody) fn start_native_effect(
+            &self,
+            binding: Binding,
+        ) -> Result<(), &'static str> {
+            self.start_native_effect_with_selection(binding, None)
+        }
+    }
+
+    impl CandidateRoot {
+        #[cfg(test)]
+        pub(crate) fn start_native_effect(&self, binding: Binding) -> Result<(), &'static str> {
+            self.start_native_effect_with_authored_selection(binding, None)
+        }
     }
 }

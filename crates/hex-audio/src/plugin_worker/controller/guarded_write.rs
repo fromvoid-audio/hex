@@ -5,8 +5,8 @@ use hex_plugin_host::protocol::{FlushDisposition, MAX_EDITOR_FLUSH_PARAMETERS};
 
 #[derive(Clone, Copy)]
 pub(super) struct GuardedWrite {
-    expected_editor_admission: u64,
-    parameters: Parameters,
+    pub(super) expected_editor_admission: u64,
+    pub(super) parameters: Parameters,
     pub(super) previous: Option<NonZeroU64>,
 }
 
@@ -113,7 +113,7 @@ impl NativeWorker {
         let previous = after
             .map(|token| self.guarded_write_ordinal(token))
             .transpose()?;
-        self.begin_query(Operation::Guarded(GuardedWrite::new(
+        self.begin_query(Operation::guarded(GuardedWrite::new(
             expected_editor_admission,
             points,
             previous,

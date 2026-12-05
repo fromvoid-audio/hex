@@ -492,6 +492,7 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.clear_gain_recording_override(),
         }
     }
+    #[cfg(test)]
     pub(super) fn set_gain_recording_override(
         &mut self,
         track: u64,
@@ -526,7 +527,7 @@ impl RuntimeMut<'_> {
         }
     }
     /// Apply one desired input without clearing a still-active override.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(super) fn set_gain_recording_input(
         &mut self,
         input: Option<(u64, f32)>,

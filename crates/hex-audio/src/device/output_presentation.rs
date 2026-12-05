@@ -23,11 +23,7 @@ impl WorkerPreparedOutput {
             .publication
             .owner_ref()?
             .plugin_output_fence_on_control()?;
-        let stream = match self._stream.stream_on_control()?.as_inner() {
-            StreamInner::CoreAudio(stream) => stream,
-            #[allow(unreachable_patterns)] // Other backends are optional on macOS.
-            _ => return None,
-        };
+        let StreamInner::CoreAudio(stream) = self._stream.stream_on_control()?.as_inner();
         let observation = PluginOutputObservation {
             native: stream.watch_output_timing_on_control().ok()?,
             output,
@@ -48,11 +44,7 @@ impl WorkerPreparedOutput {
         if control.plugin_output_fence_on_control()? != observation.output {
             return None;
         }
-        let stream = match self._stream.stream_on_control()?.as_inner() {
-            StreamInner::CoreAudio(stream) => stream,
-            #[allow(unreachable_patterns)] // Other backends are optional on macOS.
-            _ => return None,
-        };
+        let StreamInner::CoreAudio(stream) = self._stream.stream_on_control()?.as_inner();
         let timing = stream
             .revalidate_output_timing_on_control(observation.native)
             .ok()?;

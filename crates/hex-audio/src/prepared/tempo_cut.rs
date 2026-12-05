@@ -73,12 +73,14 @@ impl PublicationControl {
     ) -> Result<u64, AdmittedPublishError<E>> {
         self.publish_admitted_with_source(
             playback,
-            PublicationPolicy::InheritAtTempoCut(cut.fence),
-            context.project_generation,
-            Some(context),
-            Some(FencedAdmission::TempoCut(cut)),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            None,
+            AdmittedPublishOptions {
+                policy: PublicationPolicy::InheritAtTempoCut(cut.fence),
+                control_context_generation: context.project_generation,
+                source_context: Some(context),
+                admission: Some(FencedAdmission::TempoCut(cut)),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_continuation: None,
+            },
             admit,
         )
     }
@@ -194,14 +196,16 @@ impl Callback {
             .prepare_install(
                 &mut next.playback,
                 Some((&mut old.playback, context, old.revision)),
-                domain_pages,
-                false,
-                stream_prefix,
-                TEMPO_STREAM_WINDOW_FRAMES,
-                false,
-                false,
-                None,
-                Some(TempoStreamWindow::Forecast(&cut.anchor)),
+                &mut crate::candidate_custody::StreamInstall {
+                    domains: domain_pages,
+                    pending_play: false,
+                    command_prefix: stream_prefix,
+                    frames: TEMPO_STREAM_WINDOW_FRAMES,
+                    fenced_restart: false,
+                    foreign_continuation: false,
+                    confirmed_fade: None,
+                    tempo_cut: Some(TempoStreamWindow::Forecast(&cut.anchor)),
+                },
             )
             .is_err()
         {

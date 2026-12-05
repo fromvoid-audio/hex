@@ -136,6 +136,15 @@ pub struct CanonicalBasesCapture {
     phase: Phase,
 }
 
+struct CanonicalQueryRequest<'a> {
+    source: AppliedAudioSource,
+    binding: Binding,
+    canonical: &'a NativeDeviceState,
+    selection: &'a AuthoredSelection,
+    playing: bool,
+    fence: Option<StoppedEditFence>,
+}
+
 impl Hosting {
     /// Restore and inspect only the private sibling. The requested state must
     /// be the original canonical configuration or carry its private-capture
@@ -149,7 +158,17 @@ impl Hosting {
         selection: &AuthoredSelection,
         playing: bool,
     ) -> Result<CanonicalBasesCapture, String> {
-        self.begin_canonical_query(output, source, binding, canonical, selection, playing, None)
+        self.begin_canonical_query(
+            output,
+            CanonicalQueryRequest {
+                source,
+                binding,
+                canonical,
+                selection,
+                playing,
+                fence: None,
+            },
+        )
     }
 
     /// Query a renewed original source after its ordinary graph returned.
@@ -166,26 +185,30 @@ impl Hosting {
     ) -> Result<CanonicalBasesCapture, String> {
         self.begin_canonical_query(
             output,
+            CanonicalQueryRequest {
+                source,
+                binding,
+                canonical,
+                selection,
+                playing: false,
+                fence: Some(fence),
+            },
+        )
+    }
+
+    fn begin_canonical_query(
+        &self,
+        output: &mut PublicationControl,
+        request: CanonicalQueryRequest<'_>,
+    ) -> Result<CanonicalBasesCapture, String> {
+        let CanonicalQueryRequest {
             source,
             binding,
             canonical,
             selection,
-            false,
-            Some(fence),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)] // Exact source plus its optional held restore fence.
-    fn begin_canonical_query(
-        &self,
-        output: &mut PublicationControl,
-        source: AppliedAudioSource,
-        binding: Binding,
-        canonical: &NativeDeviceState,
-        selection: &AuthoredSelection,
-        playing: bool,
-        fence: Option<StoppedEditFence>,
-    ) -> Result<CanonicalBasesCapture, String> {
+            playing,
+            fence,
+        } = request;
         let identity = Self::saved_identity_on_control(canonical)?;
         if selection.parameters().0 != identity.class {
             return Err("native canonical base class differs".into());

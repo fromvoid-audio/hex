@@ -264,7 +264,7 @@ fn saturated_queue_runs_tasks_inline_without_skipping_or_wedging_clock() {
     saturated_tx
         .push(WorkerRequest::BeginWave {
             wave_epoch: 0,
-            clock: WaveClockSpec::General(Arc::new(WaveClockWindow::default())),
+            clock: WaveClockSpec::general(Arc::new(WaveClockWindow::default())),
             sample_timing: false,
             worker_count: 2,
         })
@@ -416,7 +416,7 @@ fn worker_shutdown_breaks_out_of_full_reply_queue_cleanly() {
     req_tx
         .push(WorkerRequest::BeginWave {
             wave_epoch: 1,
-            clock: WaveClockSpec::General(clock),
+            clock: WaveClockSpec::general(clock),
             sample_timing: false,
             worker_count: 1,
         })

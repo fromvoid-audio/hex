@@ -10,6 +10,19 @@ use hex_plugin_host::{
     },
 };
 
+pub(super) struct EffectPcmSegment<'a, F> {
+    pub(super) offset: usize,
+    pub(super) input: &'a [[f32; 2]],
+    pub(super) sidechain: Option<&'a [[f32; 2]]>,
+    pub(super) events: &'a [MidiEvent],
+    pub(super) parameters: &'a [ParameterPoint],
+    pub(super) frames: &'a mut [[f32; 2]],
+    pub(super) timing: SegmentTiming<F>,
+    pub(super) origins: EffectSegmentOrigins<'a>,
+    pub(super) lane: Option<DenseParameterLane<'a>>,
+    pub(super) output_events: &'a mut hex_plugin_host::transport::Events,
+}
+
 pub(super) enum EffectTransport {
     Ordinary(Callback),
     Dense(DenseEffectCallback),
@@ -64,7 +77,6 @@ impl EffectTransport {
         }
     }
 
-    #[allow(clippy::result_large_err)] // Refusal retains the inline custody packet without late error-path allocation.
     pub(super) fn into_quiescent_on_control(
         self,
         worker: NativeWorker,
@@ -82,20 +94,22 @@ impl EffectTransport {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // Borrowed request data stays within the physical extent.
-    pub(super) fn stage_effect_pcm_segment(
+    pub(super) fn stage_effect_pcm_segment<F: FnMut(usize) -> Option<ProcessTiming>>(
         &mut self,
-        offset: usize,
-        input: &[[f32; 2]],
-        sidechain: Option<&[[f32; 2]]>,
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        frames: &mut [[f32; 2]],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
-        lane: Option<DenseParameterLane<'_>>,
-        output_events: &mut hex_plugin_host::transport::Events,
+        segment: EffectPcmSegment<'_, F>,
     ) -> Result<Option<(usize, usize)>, Fault> {
+        let EffectPcmSegment {
+            offset,
+            input,
+            sidechain,
+            events,
+            parameters,
+            frames,
+            timing,
+            origins,
+            lane,
+            output_events,
+        } = segment;
         match self {
             Self::Ordinary(callback) if lane.is_none() => callback
                 .stage_effect_pcm_and_events_segment_with_sidechain(

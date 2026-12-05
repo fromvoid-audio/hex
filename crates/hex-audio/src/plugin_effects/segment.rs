@@ -165,7 +165,16 @@ impl ForeignProcessors for NativeEffectCallback {
         notes: &[ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(node, offset, frames, None, parameters, notes, clock, None)
+        self.stage_segment(SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain: None,
+            parameters,
+            notes,
+            clock,
+            lane: None,
+        })
     }
 
     fn process_segment_with_sidechain(
@@ -177,16 +186,16 @@ impl ForeignProcessors for NativeEffectCallback {
         parameters: &[hex_lattice_contract::ForeignParameterPoint],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(
+        self.stage_segment(SegmentInput {
             node,
             offset,
             frames,
-            Some(sidechain),
+            sidechain: Some(sidechain),
             parameters,
-            &[],
+            notes: &[],
             clock,
-            None,
-        )
+            lane: None,
+        })
     }
 
     fn process_segment_with_modulation(
@@ -197,7 +206,16 @@ impl ForeignProcessors for NativeEffectCallback {
         lane: ForeignModulationSamples<'_>,
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(node, offset, frames, None, &[], &[], clock, Some(lane))
+        self.stage_segment(SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain: None,
+            parameters: &[],
+            notes: &[],
+            clock,
+            lane: Some(lane),
+        })
     }
 
     fn drain_output_notes(
@@ -205,48 +223,61 @@ impl ForeignProcessors for NativeEffectCallback {
         node: ForeignProcessorNode<'_>,
         out: &mut hex_lattice::foreign::ForeignOutputEvents,
     ) -> Result<usize, DeviceContractError> {
-        if !self.matches(node) || self.transport.is_revoked() {
+        if !self.matches(node) || self.inner.transport.is_revoked() {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
-        let drained = self.output_events.drain_into(out);
+        let drained = self.inner.output_events.drain_into(out);
         Ok(drained)
     }
 
     fn committed_tail_is_drained(&self, node: ForeignProcessorNode<'_>) -> bool {
         // Scalar compensated rendering only finishes staging on the last
         // segment. Avoid comparing processor facts for an incomplete callback.
-        self.transport.has_complete_staged_callback()
+        self.inner.transport.has_complete_staged_callback()
             && self.reported_tail_is_drained()
             && self.matches(node)
     }
 
     fn reject_callback(&mut self) {
-        self.output_events.clear();
-        self.transport.reject(Fault::Revoked);
+        self.inner.output_events.clear();
+        self.inner.transport.reject(Fault::Revoked);
     }
 }
 
+pub(crate) struct SegmentInput<'a> {
+    pub(crate) node: ForeignProcessorNode<'a>,
+    pub(crate) offset: usize,
+    pub(crate) frames: &'a mut [[f32; 2]],
+    pub(crate) sidechain: Option<&'a [[f32; 2]]>,
+    pub(crate) parameters: &'a [hex_lattice_contract::ForeignParameterPoint],
+    pub(crate) notes: &'a [ForeignNote],
+    pub(crate) clock: Option<&'a dyn hex_lattice::NativeInstrumentClock>,
+    pub(crate) lane: Option<ForeignModulationSamples<'a>>,
+}
+
 impl NativeEffectCallback {
-    #[allow(clippy::too_many_arguments)] // Separate borrowed views share one physical acceptance.
     pub(super) fn stage_segment(
         &mut self,
-        node: ForeignProcessorNode<'_>,
-        offset: usize,
-        frames: &mut [[f32; 2]],
-        sidechain: Option<&[[f32; 2]]>,
-        parameters: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[ForeignNote],
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        lane: Option<ForeignModulationSamples<'_>>,
+        input: SegmentInput<'_>,
     ) -> Result<(), DeviceContractError> {
+        let SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain,
+            parameters,
+            notes,
+            clock,
+            lane,
+        } = input;
         if !self.matches(node)
-            || lane.is_some_and(|lane| Some(lane.id) != self.configuration.dense_raw_id)
+            || lane.is_some_and(|lane| Some(lane.id) != self.inner.configuration.dense_raw_id)
             || node.automation.is_some_and(|program| {
-                program.binding != self.configuration.binding
-                    || !self.configuration.authored.has_metadata_container()
+                program.binding != self.inner.configuration.binding
+                    || !self.inner.configuration.authored.has_metadata_container()
                     || !parameters.is_empty()
             })
-            || (!notes.is_empty() && !self.configuration.prepared.is_instrument_profile())
+            || (!notes.is_empty() && !self.inner.configuration.prepared.is_instrument_profile())
             || sidechain.is_some_and(|key| key.len() != frames.len())
             || frames.len() > MAX_FRAMES
             || !node.input_gain.is_finite()
@@ -274,16 +305,16 @@ impl NativeEffectCallback {
                     inner: clock,
                     base: start,
                 };
-                self.stage_segment_contiguous(
+                self.stage_segment_contiguous(SegmentInput {
                     node,
-                    offset + start,
-                    &mut frames[start..end],
-                    sidechain.map(|key| &key[start..end]),
-                    &[],
-                    &[],
-                    Some(&shifted),
-                    None,
-                )?;
+                    offset: offset + start,
+                    frames: &mut frames[start..end],
+                    sidechain: sidechain.map(|key| &key[start..end]),
+                    parameters: &[],
+                    notes: &[],
+                    clock: Some(&shifted),
+                    lane: None,
+                })?;
                 if end == frames.len() {
                     return Ok(());
                 }
@@ -292,23 +323,32 @@ impl NativeEffectCallback {
                     .unwrap_or(frames.len());
             }
         }
-        self.stage_segment_contiguous(
-            node, offset, frames, sidechain, parameters, notes, clock, lane,
-        )
+        self.stage_segment_contiguous(SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain,
+            parameters,
+            notes,
+            clock,
+            lane,
+        })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn stage_segment_contiguous(
         &mut self,
-        node: ForeignProcessorNode<'_>,
-        offset: usize,
-        frames: &mut [[f32; 2]],
-        sidechain: Option<&[[f32; 2]]>,
-        parameters: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[ForeignNote],
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        lane: Option<ForeignModulationSamples<'_>>,
+        input: SegmentInput<'_>,
     ) -> Result<(), DeviceContractError> {
+        let SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain,
+            parameters,
+            notes,
+            clock,
+            lane,
+        } = input;
         let mut events;
         let events: &[MidiEvent] = if notes.is_empty() {
             &[]
@@ -347,17 +387,17 @@ impl NativeEffectCallback {
             }
             events.as_slice()
         };
-        if self.configuration.prepared.is_instrument_profile() {
+        if self.inner.configuration.prepared.is_instrument_profile() {
             frames.fill([0.0; 2]);
         }
-        self.input[..frames.len()].copy_from_slice(frames);
+        self.inner.input[..frames.len()].copy_from_slice(frames);
         // Keep the untrimmed source in dry history; wet input trim must not
         // contaminate samples heard after a later aligned bypass transition.
         // The aligned dry output also serves a staging failure (#3977).
-        self.tail.input(frames);
+        self.inner.tail.input(frames);
         self.advance_dry(frames);
         if node.input_gain != 1.0 {
-            for frame in &mut self.input[..frames.len()] {
+            for frame in &mut self.inner.input[..frames.len()] {
                 frame[0] *= node.input_gain;
                 frame[1] *= node.input_gain;
             }
@@ -389,7 +429,7 @@ impl NativeEffectCallback {
                 })
             },
         };
-        let input = &self.input[..frames.len()];
+        let input = &self.inner.input[..frames.len()];
         let authored_program = node.automation.map(automation::TransportProgram);
         let authored_origin = |index| clock?.authored_arrangement_frame_at_offset(index);
         let manual_origin = |index| {
@@ -401,32 +441,35 @@ impl NativeEffectCallback {
             })
         };
         let mut raw_output_events = hex_plugin_host::transport::Events::default();
-        let result = self.transport.stage_effect_pcm_segment(
-            offset,
-            input,
-            sidechain,
-            events,
-            parameters,
-            frames,
-            timing,
-            EffectSegmentOrigins {
-                authored: authored_program.as_ref().map(|program| AuthoredSegment {
-                    program,
-                    origin: &authored_origin,
-                }),
-                manual: Some(&manual_origin),
-            },
-            lane.map(|lane| hex_plugin_host::transport::DenseParameterLane {
-                id: lane.id,
-                normalized: lane.normalized,
-            }),
-            &mut raw_output_events,
-        );
+        let result =
+            self.inner
+                .transport
+                .stage_effect_pcm_segment(super::transport::EffectPcmSegment {
+                    offset,
+                    input,
+                    sidechain,
+                    events,
+                    parameters,
+                    frames,
+                    timing,
+                    origins: EffectSegmentOrigins {
+                        authored: authored_program.as_ref().map(|program| AuthoredSegment {
+                            program,
+                            origin: &authored_origin,
+                        }),
+                        manual: Some(&manual_origin),
+                    },
+                    lane: lane.map(|lane| hex_plugin_host::transport::DenseParameterLane {
+                        id: lane.id,
+                        normalized: lane.normalized,
+                    }),
+                    output_events: &mut raw_output_events,
+                });
         let Ok(concealed_output) = result else {
-            self.output_events.clear();
+            self.inner.output_events.clear();
             // The transport revoked only this endpoint's epoch. Leave the
             // aligned dry input so a containing carrier can keep rendering.
-            frames.copy_from_slice(&self.dry_output[..frames.len()]);
+            frames.copy_from_slice(&self.inner.dry_output[..frames.len()]);
             if !node.bypassed {
                 for frame in frames.iter_mut() {
                     frame[0] *= node.output_gain;
@@ -439,21 +482,21 @@ impl NativeEffectCallback {
             // The transport still owns this epoch. Replace just the missing
             // wet samples with the same latency-aligned dry history used for
             // bypass. An instrument's dry history is already silence.
-            frames[start..end].copy_from_slice(&self.dry_output[start..end]);
-            self.concealed_output = true;
-            self.output_events.clear();
+            frames[start..end].copy_from_slice(&self.inner.dry_output[start..end]);
+            self.inner.concealed_output = true;
+            self.inner.output_events.clear();
         } else if !node.bypassed {
             for &event in raw_output_events.as_slice() {
                 if let Some(translated) = translate_output_midi_event(event, offset) {
-                    self.output_events.push(translated);
+                    self.inner.output_events.push(translated);
                 }
             }
         }
         // Both paths advance. Refusal irreversibly revokes this epoch, so dry
         // and foreign history are never rolled back or replayed.
-        self.bypass.process(
+        self.inner.bypass.process(
             frames,
-            &self.dry_output[..frames.len()],
+            &self.inner.dry_output[..frames.len()],
             node.bypassed,
             node.sample_rate,
             node.output_gain,
@@ -464,7 +507,7 @@ impl NativeEffectCallback {
                 ProcessorChainOwner::Return(_) | ProcessorChainOwner::Track(_)
             )
         {
-            self.return_bypass_frame = frames
+            self.inner.return_bypass_frame = frames
                 .len()
                 .checked_sub(1)
                 .and_then(|last| clock?.performance_frame_at_offset(last))

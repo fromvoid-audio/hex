@@ -187,18 +187,16 @@ pub struct NativeWorkerCapture {
     after: Option<CapturedInput>,
 }
 
-#[cfg(test)]
-#[allow(dead_code)]
-impl NativeWorkerCapture {
-    pub(crate) fn original_worker_released_on_control(&self) -> bool {
-        self.source.upgrade().is_none()
+crate::include_vst3_sdk_tests! {
+    #[cfg(test)]
+    impl NativeWorkerCapture {
+        pub(crate) fn original_worker_released_on_control(&self) -> bool {
+            self.source.upgrade().is_none()
+        }
     }
 }
 
-/// State observed after one exact input on this worker, explicitly recording
-/// whether it was processed in PCM or acknowledged by an idle flush. This is
-/// an ordering fact, not PCM delivery, controller readback or graph authority.
-pub struct NativeWorkerStateAfterParameter {
+struct StateAfterParameterInner {
     state: NativeDeviceState,
     source: Weak<Signal>,
     binding: Binding,
@@ -208,27 +206,33 @@ pub struct NativeWorkerStateAfterParameter {
     application: NativeWorkerParameterApplication,
 }
 
+/// State observed after one exact input on this worker, explicitly recording
+/// whether it was processed in PCM or acknowledged by an idle flush. This is
+/// an ordering fact, not PCM delivery, controller readback or graph authority.
+pub struct NativeWorkerStateAfterParameter {
+    inner: Box<StateAfterParameterInner>,
+}
+
 impl NativeWorkerStateAfterParameter {
     pub fn state(&self) -> &NativeDeviceState {
-        &self.state
+        &self.inner.state
     }
 
     pub fn parameter(&self) -> u32 {
-        self.parameter
+        self.inner.parameter
     }
 
     /// How this worker acknowledged the input; this never proves final output.
     pub fn application(&self) -> NativeWorkerParameterApplication {
-        self.application
+        self.inner.application
     }
 
     /// The value actually sent in the SDK input, not plugin readback.
     pub fn normalized_input(&self) -> f64 {
-        f64::from_bits(self.normalized_bits)
+        f64::from_bits(self.inner.normalized_bits)
     }
 }
 
-#[allow(clippy::large_enum_variant)] // One bounded control-side result; keep capture transfer allocation-free.
 pub enum NativeWorkerSequencedCaptureProgress {
     Pending,
     Captured(NativeWorkerStateAfterParameter),
@@ -424,13 +428,15 @@ impl NativeWorker {
             }
             NativeWorkerCaptureProgress::Captured(state) => {
                 let fact = NativeWorkerStateAfterParameter {
-                    state,
-                    source: Arc::downgrade(&self.reaper.completed),
-                    binding: self.binding,
-                    parameter_ordinal: applied.ordinal,
-                    parameter: applied.parameter,
-                    normalized_bits: applied.normalized_bits,
-                    application: applied.application,
+                    inner: Box::new(StateAfterParameterInner {
+                        state,
+                        source: Arc::downgrade(&self.reaper.completed),
+                        binding: self.binding,
+                        parameter_ordinal: applied.ordinal,
+                        parameter: applied.parameter,
+                        normalized_bits: applied.normalized_bits,
+                        application: applied.application,
+                    }),
                 };
                 Ok(NativeWorkerSequencedCaptureProgress::Captured(fact))
             }
@@ -443,8 +449,8 @@ impl NativeWorker {
         &self,
         fact: &NativeWorkerStateAfterParameter,
     ) -> Result<bool, &'static str> {
-        if fact.binding != self.binding
-            || fact.source.as_ptr() != Arc::as_ptr(&self.reaper.completed)
+        if fact.inner.binding != self.binding
+            || fact.inner.source.as_ptr() != Arc::as_ptr(&self.reaper.completed)
         {
             return Ok(false);
         }
@@ -460,10 +466,10 @@ impl NativeWorker {
             Err(TryLockError::Poisoned(_)) => return Err("native capture mailbox failed"),
         };
         Ok(AppliedParameter {
-            ordinal: fact.parameter_ordinal,
-            parameter: fact.parameter,
-            normalized_bits: fact.normalized_bits,
-            application: fact.application,
+            ordinal: fact.inner.parameter_ordinal,
+            parameter: fact.inner.parameter,
+            normalized_bits: fact.inner.normalized_bits,
+            application: fact.inner.application,
         }
         .current(&slot.parameter_change))
     }
@@ -479,7 +485,7 @@ impl NativeWorker {
         if !self.sequenced_capture_is_current_on_control(fact)? {
             return Ok(None);
         }
-        let Some(ordinal) = std::num::NonZeroU64::new(fact.parameter_ordinal) else {
+        let Some(ordinal) = std::num::NonZeroU64::new(fact.inner.parameter_ordinal) else {
             return Ok(None);
         };
         Ok(self

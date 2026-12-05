@@ -421,8 +421,8 @@ impl WaveExecutor for AudioWorkerPool {
                 continue;
             }
             let clock_spec = match current_uniform {
-                Some(uniform) => WaveClockSpec::Uniform(uniform),
-                None => WaveClockSpec::General(Arc::clone(&self.clocks[self.active_clock])),
+                Some(uniform) => WaveClockSpec::uniform(uniform),
+                None => WaveClockSpec::general(Arc::clone(&self.clocks[self.active_clock])),
             };
             let total_workers = self.workers.len();
             if self.workers[w]

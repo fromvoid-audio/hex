@@ -286,8 +286,8 @@ impl NativeEffect {
             return Err("native guarded capture is not current");
         }
         approve(
-            &self.state_authority,
-            &self.callback.configuration,
+            &self.inner.state_authority,
+            &self.callback.inner.configuration,
             fact.state(),
         )
     }
@@ -300,8 +300,8 @@ impl NativeEffect {
             return Err("native sequenced capture is not current");
         }
         approve(
-            &self.state_authority,
-            &self.callback.configuration,
+            &self.inner.state_authority,
+            &self.callback.inner.configuration,
             fact.state(),
         )
     }
@@ -309,12 +309,17 @@ impl NativeEffect {
         &mut self,
         facts: &CapturedCanonicalBases,
     ) -> Result<NativeDeviceState, &'static str> {
-        let state = approve_processing(&self.state_authority, &self.callback.configuration, facts)?;
+        let state = approve_processing(
+            &self.inner.state_authority,
+            &self.callback.inner.configuration,
+            facts,
+        )?;
         self.callback
+            .inner
             .configuration
             .manual_persistence
             .observe_canonical_bases(
-                &self.callback.configuration.authored,
+                &self.callback.inner.configuration.authored,
                 facts.canonical_state(),
                 &facts.capabilities,
             );
@@ -325,29 +330,38 @@ impl NativeEffect {
         captured: &CompletedManualBase,
     ) -> Result<NativeDeviceState, &'static str> {
         let state = approve(
-            &self.state_authority,
-            &self.callback.configuration,
+            &self.inner.state_authority,
+            &self.callback.inner.configuration,
             captured.state(),
         )?;
         if let Some(observation) = captured.manual_flush() {
             self.callback
+                .inner
                 .configuration
                 .manual_persistence
                 .observe_manual_base(
-                    &self.callback.configuration.state,
-                    &self.callback.configuration.authored,
+                    &self.callback.inner.configuration.state,
+                    &self.callback.inner.configuration.authored,
                     observation,
                 );
         }
         Ok(state)
     }
+}
+
+crate::include_vst3_sdk_tests! {
     #[cfg(all(test, feature = "vst3-sdk-tests"))]
-    #[allow(dead_code)]
-    pub(crate) fn approve_captured_state_on_control(
-        &self,
-        state: &NativeDeviceState,
-    ) -> Result<NativeDeviceState, &'static str> {
-        approve(&self.state_authority, &self.callback.configuration, state)
+    impl NativeEffect {
+        pub(crate) fn approve_captured_state_on_control(
+            &self,
+            state: &NativeDeviceState,
+        ) -> Result<NativeDeviceState, &'static str> {
+            approve(
+                &self.inner.state_authority,
+                &self.callback.inner.configuration,
+                state,
+            )
+        }
     }
 }
 
@@ -359,7 +373,11 @@ impl NativeEffectControl {
         if self.observe_guarded_capture_input(fact).is_none() {
             return Err("native guarded capture is not current");
         }
-        approve(&self.state_authority, &self.configuration, fact.state())
+        approve(
+            &self.inner.state_authority,
+            &self.inner.configuration,
+            fact.state(),
+        )
     }
 
     pub(crate) fn approve_sequenced_capture_on_control(
@@ -369,17 +387,26 @@ impl NativeEffectControl {
         if !self.sequenced_capture_is_current(fact)? {
             return Err("native sequenced capture is not current");
         }
-        approve(&self.state_authority, &self.configuration, fact.state())
+        approve(
+            &self.inner.state_authority,
+            &self.inner.configuration,
+            fact.state(),
+        )
     }
     pub(crate) fn approve_canonical_processing_on_control(
         &mut self,
         facts: &CapturedCanonicalBases,
     ) -> Result<NativeDeviceState, &'static str> {
-        let state = approve_processing(&self.state_authority, &self.configuration, facts)?;
-        self.configuration
+        let state = approve_processing(
+            &self.inner.state_authority,
+            &self.inner.configuration,
+            facts,
+        )?;
+        self.inner
+            .configuration
             .manual_persistence
             .observe_canonical_bases(
-                &self.configuration.authored,
+                &self.inner.configuration.authored,
                 facts.canonical_state(),
                 &facts.capabilities,
             );
@@ -389,13 +416,20 @@ impl NativeEffectControl {
         &mut self,
         captured: &CompletedManualBase,
     ) -> Result<NativeDeviceState, &'static str> {
-        let state = approve(&self.state_authority, &self.configuration, captured.state())?;
+        let state = approve(
+            &self.inner.state_authority,
+            &self.inner.configuration,
+            captured.state(),
+        )?;
         if let Some(observation) = captured.manual_flush() {
-            self.configuration.manual_persistence.observe_manual_base(
-                &self.configuration.state,
-                &self.configuration.authored,
-                observation,
-            );
+            self.inner
+                .configuration
+                .manual_persistence
+                .observe_manual_base(
+                    &self.inner.configuration.state,
+                    &self.inner.configuration.authored,
+                    observation,
+                );
         }
         Ok(state)
     }
