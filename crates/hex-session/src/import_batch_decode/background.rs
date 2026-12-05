@@ -3,6 +3,7 @@
 //! validate a live destination or publish a project/history revision.
 use super::*;
 use crate::{DocumentAudioMode, SourcePlanReservation, VerifiedAudioFile, service::Request};
+use std::fmt;
 use std::sync::{atomic::AtomicBool, mpsc};
 
 #[derive(Debug)]
