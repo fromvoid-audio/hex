@@ -1,5 +1,14 @@
 use super::*;
 
+pub(super) struct ProjectionParts {
+    pub clock: AudioDomainClock,
+    pub view: std::ops::Range<u64>,
+    pub start: i128,
+    pub placement: Option<AudioViewPlacement>,
+    pub displacement: i128,
+    pub repeat_period: Option<u64>,
+}
+
 impl<'a> AudioViewProjection<'a> {
     pub fn new(clip: &'a Clip, tempo: &'a TempoMap) -> Result<Self, Invalid> {
         let value = Self::from_clip(clip, tempo)?;
@@ -33,12 +42,14 @@ impl<'a> AudioViewProjection<'a> {
         Self::from_parts_with_period(
             self.clip,
             self.tempo,
-            AudioDomainClock::Frames(self.domain_length),
-            self.view_start..end,
-            self.start,
-            Some(placement),
-            self.displacement,
-            Some(period),
+            ProjectionParts {
+                clock: AudioDomainClock::Frames(self.domain_length),
+                view: self.view_start..end,
+                start: self.start,
+                placement: Some(placement),
+                displacement: self.displacement,
+                repeat_period: Some(period),
+            },
         )
     }
 
@@ -158,12 +169,14 @@ impl<'a> AudioViewProjection<'a> {
         Self::from_parts_with_period(
             clip,
             tempo,
-            clock,
-            view_start..view_end,
-            reference_start_raw.unwrap_or(i128::from(clip.start)),
-            placement,
-            displacement,
-            edit.and_then(|edit| edit.repeat_period),
+            ProjectionParts {
+                clock,
+                view: view_start..view_end,
+                start: reference_start_raw.unwrap_or(i128::from(clip.start)),
+                placement,
+                displacement,
+                repeat_period: edit.and_then(|edit| edit.repeat_period),
+            },
         )
     }
 
@@ -179,29 +192,33 @@ impl<'a> AudioViewProjection<'a> {
         Self::from_parts_with_period(
             clip,
             tempo,
-            clock,
-            view,
-            start,
-            placement,
-            displacement,
-            None,
+            ProjectionParts {
+                clock,
+                view,
+                start,
+                placement,
+                displacement,
+                repeat_period: None,
+            },
         )
     }
 
     // Internal preparation for a future independent repeat period. No saved or
     // editable state supplies it until all playback and display consumers can
     // represent gaps; musical and directed gaps require their own contracts.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn from_parts_with_period(
         clip: &'a Clip,
         tempo: &'a TempoMap,
-        clock: AudioDomainClock,
-        view: std::ops::Range<u64>,
-        start: i128,
-        placement: Option<AudioViewPlacement>,
-        displacement: i128,
-        repeat_period: Option<u64>,
+        parts: ProjectionParts,
     ) -> Result<Self, Invalid> {
+        let ProjectionParts {
+            clock,
+            view,
+            start,
+            placement,
+            displacement,
+            repeat_period,
+        } = parts;
         let (view_start, view_end) = (view.start, view.end);
         let audible = view_end
             .checked_sub(view_start)

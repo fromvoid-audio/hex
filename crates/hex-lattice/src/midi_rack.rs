@@ -28,7 +28,7 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 
-pub use self::definition::{MidiRackDefinition, PreparedMidiRack};
+pub use self::definition::{MidiRackCaps, MidiRackDefinition, PreparedMidiRack};
 
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, MAX_NATIVE_DEVICE_STATE_BYTES, NativeDeviceState,
@@ -116,69 +116,71 @@ impl Default for MidiRackSpec {
     }
 }
 
-impl MidiRackSpec {
-    pub fn validate(&self) -> Result<(), DeviceContractError> {
-        let mut seen_racks = [0_u64; 3];
-        let mut seen_racks_len = 0_usize;
-        let mut seen_branches = [0_u64; 6];
-        let mut seen_branches_len = 0_usize;
-        let mut seen_devices = [0_u64; 6];
-        let mut seen_devices_len = 0_usize;
-        self.validate_at_depth(
-            1,
-            &mut seen_racks,
-            &mut seen_racks_len,
-            &mut seen_branches,
-            &mut seen_branches_len,
-            &mut seen_devices,
-            &mut seen_devices_len,
-        )
+struct MidiRackSeenIds {
+    racks: [u64; 3],
+    racks_len: usize,
+    branches: [u64; 6],
+    branches_len: usize,
+    devices: [u64; 6],
+    devices_len: usize,
+}
+
+impl MidiRackSeenIds {
+    fn new() -> Self {
+        Self {
+            racks: [0; 3],
+            racks_len: 0,
+            branches: [0; 6],
+            branches_len: 0,
+            devices: [0; 6],
+            devices_len: 0,
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn push_unique<const N: usize>(
+        ids: &mut [u64; N],
+        len: &mut usize,
+        raw: u64,
+    ) -> Result<(), DeviceContractError> {
+        if ids[..*len].contains(&raw) {
+            return Err(DeviceContractError::InvalidId);
+        }
+        if *len >= ids.len() {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        ids[*len] = raw;
+        *len += 1;
+        Ok(())
+    }
+}
+
+impl MidiRackSpec {
+    pub fn validate(&self) -> Result<(), DeviceContractError> {
+        let mut seen = MidiRackSeenIds::new();
+        self.validate_at_depth(1, &mut seen)
+    }
+
     fn validate_at_depth(
         &self,
         depth: usize,
-        seen_racks: &mut [u64; 3],
-        seen_racks_len: &mut usize,
-        seen_branches: &mut [u64; 6],
-        seen_branches_len: &mut usize,
-        seen_devices: &mut [u64; 6],
-        seen_devices_len: &mut usize,
+        seen: &mut MidiRackSeenIds,
     ) -> Result<(), DeviceContractError> {
         if depth == 0 || depth > MIDI_RACK_MAX_DEPTH {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }
-        let rack_raw = self.rack_id.get();
-        if seen_racks[..*seen_racks_len].contains(&rack_raw) {
-            return Err(DeviceContractError::InvalidId);
-        }
-        if *seen_racks_len >= seen_racks.len() {
-            return Err(DeviceContractError::UnsupportedProcessingClass);
-        }
-        seen_racks[*seen_racks_len] = rack_raw;
-        *seen_racks_len += 1;
+        MidiRackSeenIds::push_unique(&mut seen.racks, &mut seen.racks_len, self.rack_id.get())?;
 
         for branch in &self.branches {
-            let b_raw = branch.branch_id.get();
-            if seen_branches[..*seen_branches_len].contains(&b_raw) {
-                return Err(DeviceContractError::InvalidId);
-            }
-            if *seen_branches_len >= seen_branches.len() {
-                return Err(DeviceContractError::UnsupportedProcessingClass);
-            }
-            seen_branches[*seen_branches_len] = b_raw;
-            *seen_branches_len += 1;
-
-            let d_raw = branch.device_id.get();
-            if seen_devices[..*seen_devices_len].contains(&d_raw) {
-                return Err(DeviceContractError::InvalidId);
-            }
-            if *seen_devices_len >= seen_devices.len() {
-                return Err(DeviceContractError::UnsupportedProcessingClass);
-            }
-            seen_devices[*seen_devices_len] = d_raw;
-            *seen_devices_len += 1;
+            MidiRackSeenIds::push_unique(
+                &mut seen.branches,
+                &mut seen.branches_len,
+                branch.branch_id.get(),
+            )?;
+            MidiRackSeenIds::push_unique(
+                &mut seen.devices,
+                &mut seen.devices_len,
+                branch.device_id.get(),
+            )?;
 
             if let Some(state) = &branch.state {
                 state.type_id().validate()?;
@@ -193,15 +195,7 @@ impl MidiRackSpec {
                         return Err(DeviceContractError::UnsupportedProcessingClass);
                     }
                     let nested = Self::decode_state_raw(state)?;
-                    nested.validate_at_depth(
-                        depth + 1,
-                        seen_racks,
-                        seen_racks_len,
-                        seen_branches,
-                        seen_branches_len,
-                        seen_devices,
-                        seen_devices_len,
-                    )?;
+                    nested.validate_at_depth(depth + 1, seen)?;
                 }
             }
         }

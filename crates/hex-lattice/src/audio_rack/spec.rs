@@ -30,6 +30,14 @@ pub struct AudioRackSpec {
     pub variations: Vec<AudioRackMacroVariation>,
 }
 
+struct AudioRackValidationState {
+    expected_rate: u32,
+    seen_racks: Vec<u64>,
+    seen_branches: Vec<u64>,
+    seen_devices: Vec<u64>,
+    total_devices: usize,
+}
+
 impl AudioRackSpec {
     /// Validate rack metadata, unique rack/branch/child identities across all
     /// levels, finite gains, device/nested caps, and bounded nesting depth.
@@ -47,51 +55,42 @@ impl AudioRackSpec {
         {
             return Err(AudioRackError::RuntimeBudgetExceeded);
         }
-        let mut seen_racks = Vec::new();
-        let mut seen_branches = Vec::new();
-        let mut seen_devices = Vec::new();
-        let mut total_devices = 0_usize;
-        self.validate_at_depth(
-            limits,
-            1,
-            self.sample_rate,
-            &mut seen_racks,
-            &mut seen_branches,
-            &mut seen_devices,
-            &mut total_devices,
-        )?;
+        let mut state = AudioRackValidationState {
+            expected_rate: self.sample_rate,
+            seen_racks: Vec::new(),
+            seen_branches: Vec::new(),
+            seen_devices: Vec::new(),
+            total_devices: 0,
+        };
+        self.validate_at_depth(limits, 1, &mut state)?;
         macros::validate_macros(self)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn validate_at_depth(
         &self,
         limits: &AudioRackLimits,
         depth: usize,
-        expected_rate: u32,
-        seen_racks: &mut Vec<u64>,
-        seen_branches: &mut Vec<u64>,
-        seen_devices: &mut Vec<u64>,
-        total_devices: &mut usize,
+        state: &mut AudioRackValidationState,
     ) -> Result<(), AudioRackError> {
-        if !(8_000..=192_000).contains(&self.sample_rate) || self.sample_rate != expected_rate {
+        if !(8_000..=192_000).contains(&self.sample_rate) || self.sample_rate != state.expected_rate
+        {
             return Err(AudioRackError::InvalidSampleRate);
         }
         if depth == 0 || depth > limits.max_depth {
             return Err(AudioRackError::RecursionProhibited);
         }
         let rack_raw = self.rack_id.get();
-        if seen_racks.contains(&rack_raw) {
+        if state.seen_racks.contains(&rack_raw) {
             return Err(AudioRackError::DuplicateRackId);
         }
-        seen_racks.push(rack_raw);
+        state.seen_racks.push(rack_raw);
 
         for branch in &self.branches {
             let branch_raw = branch.branch_id.get();
-            if seen_branches.contains(&branch_raw) {
+            if state.seen_branches.contains(&branch_raw) {
                 return Err(AudioRackError::DuplicateBranchId);
             }
-            seen_branches.push(branch_raw);
+            state.seen_branches.push(branch_raw);
 
             if !branch.gain.is_finite()
                 || !(0.0..=AUDIO_RACK_MAX_BRANCH_GAIN).contains(&branch.gain)
@@ -104,14 +103,15 @@ impl AudioRackSpec {
             let mut nested_count = 0_usize;
             for device in &branch.devices {
                 let raw_id = device.device_id.get();
-                if seen_devices.contains(&raw_id) {
+                if state.seen_devices.contains(&raw_id) {
                     return Err(AudioRackError::DuplicateDeviceId);
                 }
-                seen_devices.push(raw_id);
-                *total_devices = total_devices
+                state.seen_devices.push(raw_id);
+                state.total_devices = state
+                    .total_devices
                     .checked_add(1)
                     .ok_or(AudioRackError::BranchDeviceCapacityExceeded)?;
-                if *total_devices > AUDIO_RACK_MAX_TOTAL_DEVICES {
+                if state.total_devices > AUDIO_RACK_MAX_TOTAL_DEVICES {
                     return Err(AudioRackError::BranchDeviceCapacityExceeded);
                 }
                 if device.state.type_id() == AUDIO_RACK_TYPE_ID {
@@ -123,15 +123,7 @@ impl AudioRackSpec {
                         return Err(AudioRackError::NestedRackCapacityExceeded);
                     }
                     let nested = Self::decode_state_raw(&device.state, false)?;
-                    nested.validate_at_depth(
-                        limits,
-                        depth + 1,
-                        expected_rate,
-                        seen_racks,
-                        seen_branches,
-                        seen_devices,
-                        total_devices,
-                    )?;
+                    nested.validate_at_depth(limits, depth + 1, state)?;
                 }
             }
         }

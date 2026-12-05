@@ -97,10 +97,10 @@ impl<'a> MidiRackDefinition<'a> {
             [spec.branches[0].branch_id, spec.branches[1].branch_id],
             [spec.branches[0].bypassed, spec.branches[1].bypassed],
             prepared_branches,
-            MIDI_RACK_MAX_INPUT_EVENTS,
-            MIDI_RACK_MAX_OUTPUT_EVENTS,
-            max_active_occurrences,
-            MIDI_RACK_MAX_WORK_UNITS,
+            MidiRackCaps {
+                max_active_occurrences,
+                ..MidiRackCaps::default()
+            },
         )
     }
 }
@@ -191,6 +191,26 @@ impl NativeMidiProcessorDefinition for MidiRackDefinition<'_> {
     }
 }
 
+/// Per-block runtime capacity ceilings for [`PreparedMidiRack::with_caps`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MidiRackCaps {
+    pub max_input_events: usize,
+    pub max_output_events: usize,
+    pub max_active_occurrences: usize,
+    pub max_work_units: usize,
+}
+
+impl Default for MidiRackCaps {
+    fn default() -> Self {
+        Self {
+            max_input_events: MIDI_RACK_MAX_INPUT_EVENTS,
+            max_output_events: MIDI_RACK_MAX_OUTPUT_EVENTS,
+            max_active_occurrences: MIDI_RACK_MAX_ACTIVE_OCCURRENCES,
+            max_work_units: MIDI_RACK_MAX_WORK_UNITS,
+        }
+    }
+}
+
 /// Control-prepared immutable factory for a bounded two-branch MIDI Rack.
 pub struct PreparedMidiRack {
     rack_id: NonZeroU64,
@@ -216,32 +236,25 @@ impl PreparedMidiRack {
             branch_ids,
             branch_bypassed,
             branches,
-            MIDI_RACK_MAX_INPUT_EVENTS,
-            MIDI_RACK_MAX_OUTPUT_EVENTS,
-            MIDI_RACK_MAX_ACTIVE_OCCURRENCES,
-            MIDI_RACK_MAX_WORK_UNITS,
+            MidiRackCaps::default(),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn with_caps(
         rack_id: NonZeroU64,
         branch_ids: [NonZeroU64; MIDI_RACK_BRANCH_COUNT],
         branch_bypassed: [bool; MIDI_RACK_BRANCH_COUNT],
         branches: [Option<Box<dyn PreparedNativeMidiProcessor>>; MIDI_RACK_BRANCH_COUNT],
-        max_input_events: usize,
-        max_output_events: usize,
-        max_active_occurrences: usize,
-        max_work_units: usize,
+        caps: MidiRackCaps,
     ) -> Result<Self, DeviceContractError> {
         if branch_ids[0] == branch_ids[1] {
             return Err(DeviceContractError::InvalidId);
         }
-        if max_input_events == 0
-            || max_output_events == 0
+        if caps.max_input_events == 0
+            || caps.max_output_events == 0
             || !(MIDI_RACK_BRANCH_COUNT..=MIDI_RACK_MAX_ACTIVE_OCCURRENCES)
-                .contains(&max_active_occurrences)
-            || max_work_units == 0
+                .contains(&caps.max_active_occurrences)
+            || caps.max_work_units == 0
         {
             return Err(DeviceContractError::InvalidParameterValue);
         }
@@ -256,10 +269,10 @@ impl PreparedMidiRack {
             branch_ids,
             branch_bypassed,
             branches,
-            max_input_events,
-            max_output_events,
-            max_active_occurrences,
-            max_work_units,
+            max_input_events: caps.max_input_events,
+            max_output_events: caps.max_output_events,
+            max_active_occurrences: caps.max_active_occurrences,
+            max_work_units: caps.max_work_units,
             declared_twin_bytes,
         })
     }

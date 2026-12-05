@@ -391,9 +391,15 @@ pub(super) fn discover_inner(
         .executable
         .as_ref()
         .ok_or("scanner executable identity missing")?;
-    initial.unchanged()?;
-    initial.executable_unchanged(verified_executable)?;
-    crate::fingerprint::record_vst3_verified(&initial, verified_executable);
+    let pre_snapshot = crate::fingerprint::capture_vst3_snapshot(&initial, verified_executable);
+    if let Err(error) = initial
+        .unchanged()
+        .and_then(|()| initial.executable_unchanged(verified_executable))
+    {
+        crate::fingerprint::invalidate(&initial.supplied_path);
+        return Err(error.into());
+    }
+    crate::fingerprint::record_vst3_verified(&initial, verified_executable, pre_snapshot);
     // `Package::inspect` already verifies the sealed manifest, scanner binary,
     // native receipt, and helper build identity in one pass.
     let fresh = Package::inspect(app)?;

@@ -38,12 +38,14 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
         let projection = AudioViewProjection::from_parts_with_period(
             clip,
             editor.project().tempo_map(),
-            AudioDomainClock::Frames(10),
-            0..6,
-            100,
-            Some(placement),
-            0,
-            Some(10),
+            projection::ProjectionParts {
+                clock: AudioDomainClock::Frames(10),
+                view: 0..6,
+                start: 100,
+                placement: Some(placement),
+                displacement: 0,
+                repeat_period: Some(10),
+            },
         )
         .unwrap();
         let actual: Vec<_> = (0..projection.occurrence_count())
@@ -111,16 +113,18 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
     let silent = AudioViewProjection::from_parts_with_period(
         clip,
         editor.project().tempo_map(),
-        AudioDomainClock::Frames(10),
-        0..6,
-        100,
-        Some(AudioViewPlacement {
-            mode: AudioViewMode::Repeat,
-            outer_length: AudioDomainClock::Frames(1),
-            cycle_phase: 8,
-        }),
-        0,
-        Some(10),
+        projection::ProjectionParts {
+            clock: AudioDomainClock::Frames(10),
+            view: 0..6,
+            start: 100,
+            placement: Some(AudioViewPlacement {
+                mode: AudioViewMode::Repeat,
+                outer_length: AudioDomainClock::Frames(1),
+                cycle_phase: 8,
+            }),
+            displacement: 0,
+            repeat_period: Some(10),
+        },
     )
     .unwrap();
     assert_eq!(silent.occurrence_count(), 0);
@@ -128,32 +132,36 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
     let endpoint = AudioViewProjection::from_parts_with_period(
         clip,
         editor.project().tempo_map(),
-        AudioDomainClock::Frames(10),
-        0..6,
-        100,
-        Some(AudioViewPlacement {
-            mode: AudioViewMode::Repeat,
-            outer_length: AudioDomainClock::Frames(2),
-            cycle_phase: 8,
-        }),
-        0,
-        Some(10),
+        projection::ProjectionParts {
+            clock: AudioDomainClock::Frames(10),
+            view: 0..6,
+            start: 100,
+            placement: Some(AudioViewPlacement {
+                mode: AudioViewMode::Repeat,
+                outer_length: AudioDomainClock::Frames(2),
+                cycle_phase: 8,
+            }),
+            displacement: 0,
+            repeat_period: Some(10),
+        },
     )
     .unwrap();
     assert_eq!(endpoint.repeat_boundaries().unwrap(), None);
     let offset = AudioViewProjection::from_parts_with_period(
         clip,
         editor.project().tempo_map(),
-        AudioDomainClock::Frames(10),
-        2..8,
-        100,
-        Some(AudioViewPlacement {
-            mode: AudioViewMode::Repeat,
-            outer_length: AudioDomainClock::Frames(23),
-            cycle_phase: 8,
-        }),
-        0,
-        Some(10),
+        projection::ProjectionParts {
+            clock: AudioDomainClock::Frames(10),
+            view: 2..8,
+            start: 100,
+            placement: Some(AudioViewPlacement {
+                mode: AudioViewMode::Repeat,
+                outer_length: AudioDomainClock::Frames(23),
+                cycle_phase: 8,
+            }),
+            displacement: 0,
+            repeat_period: Some(10),
+        },
     )
     .unwrap();
     assert_eq!(offset.play_start_position().unwrap(), None);
@@ -178,16 +186,18 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
     let large = AudioViewProjection::from_parts_with_period(
         clip,
         editor.project().tempo_map(),
-        AudioDomainClock::Frames(10),
-        2..8,
-        100,
-        Some(AudioViewPlacement {
-            mode: AudioViewMode::Repeat,
-            outer_length: AudioDomainClock::Frames(1_000_000_000_000),
-            cycle_phase: 8,
-        }),
-        0,
-        Some(10),
+        projection::ProjectionParts {
+            clock: AudioDomainClock::Frames(10),
+            view: 2..8,
+            start: 100,
+            placement: Some(AudioViewPlacement {
+                mode: AudioViewMode::Repeat,
+                outer_length: AudioDomainClock::Frames(1_000_000_000_000),
+                cycle_phase: 8,
+            }),
+            displacement: 0,
+            repeat_period: Some(10),
+        },
     )
     .unwrap();
     assert_eq!(
@@ -204,16 +214,18 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
             AudioViewProjection::from_parts_with_period(
                 clip,
                 editor.project().tempo_map(),
-                AudioDomainClock::Frames(10),
-                0..6,
-                100,
-                Some(AudioViewPlacement {
-                    mode: AudioViewMode::Repeat,
-                    outer_length: AudioDomainClock::Frames(23),
-                    cycle_phase: 0
-                }),
-                0,
-                Some(period),
+                projection::ProjectionParts {
+                    clock: AudioDomainClock::Frames(10),
+                    view: 0..6,
+                    start: 100,
+                    placement: Some(AudioViewPlacement {
+                        mode: AudioViewMode::Repeat,
+                        outer_length: AudioDomainClock::Frames(23),
+                        cycle_phase: 0,
+                    }),
+                    displacement: 0,
+                    repeat_period: Some(period),
+                },
             )
             .is_err()
         );

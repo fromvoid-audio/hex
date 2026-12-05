@@ -279,7 +279,7 @@ fn full_taxonomy_accepts_only_merges_that_fit_after_replacing_the_source() {
 
 #[cfg(unix)]
 #[test]
-fn database_load_refuses_symlinks_and_save_does_not_follow_them() {
+fn database_load_and_save_refuse_symlinks_without_modifying_targets() {
     use std::os::unix::fs::symlink;
     let dir = temp_dir("db-symlink");
     let target = dir.join("real.db");
@@ -293,18 +293,18 @@ fn database_load_refuses_symlinks_and_save_does_not_follow_them() {
     // Opening a symlinked catalog DB must fail rather than following the symlink.
     assert!(SampleCatalog::load(&link).is_err());
 
-    // Saving over the symlink path replaces the link atomically without mutating the target.
+    // Saving to a symlinked destination must also fail without mutating the target or replacing the link.
     let mut updated = SampleCatalog::default();
     updated.define_tag("bass", None).unwrap();
-    assert!(updated.save(&link).unwrap());
+    assert!(updated.save(&link).is_err());
     assert!(
-        !fs::symlink_metadata(&link)
+        fs::symlink_metadata(&link)
             .unwrap()
             .file_type()
             .is_symlink()
     );
     assert_eq!(fs::read(&target).unwrap(), original_bytes);
-    assert_eq!(SampleCatalog::load(&link).unwrap(), updated);
+    assert_eq!(SampleCatalog::load(&target).unwrap(), catalog);
     let _ = fs::remove_dir_all(&dir);
 }
 

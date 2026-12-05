@@ -68,7 +68,7 @@ pub use parameter_automation::{
     ParameterAutomationTouchSpan, PreparedParameterAutomation, PreparedParameterAutomationLane,
     PreparedParameterAutomationPoint, curve_shape,
 };
-pub use tail_split::{TailSplit, TailSplitObserver};
+pub use tail_split::{TailSplit, TailSplitBuffers, TailSplitControls, TailSplitObserver};
 mod resources;
 mod runtime_ownership;
 pub use hex_dsp::LfoWaveform;

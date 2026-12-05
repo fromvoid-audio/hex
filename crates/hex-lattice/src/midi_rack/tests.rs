@@ -137,6 +137,10 @@ fn nested_two_level_midi_rack_preserves_ids_same_offset_order_bypass_saturation_
     //   Inner A: +4 st, +7 st
     //   Inner B: +7 st (duplicate pitch!), +12 st
     let build_two_level = |inner_a_b1_bypass: bool| {
+        let inner_caps = MidiRackCaps {
+            max_active_occurrences: MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES,
+            ..MidiRackCaps::default()
+        };
         let inner_a = PreparedMidiRack::with_caps(
             NonZeroU64::new(2).unwrap(),
             [NonZeroU64::new(21).unwrap(), NonZeroU64::new(22).unwrap()],
@@ -151,10 +155,7 @@ fn nested_two_level_midi_rack_preserves_ids_same_offset_order_bypass_saturation_
                         .unwrap(),
                 )),
             ],
-            MIDI_RACK_MAX_INPUT_EVENTS,
-            MIDI_RACK_MAX_OUTPUT_EVENTS,
-            MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES,
-            MIDI_RACK_MAX_WORK_UNITS,
+            inner_caps,
         )
         .unwrap();
         let inner_b = PreparedMidiRack::with_caps(
@@ -171,10 +172,7 @@ fn nested_two_level_midi_rack_preserves_ids_same_offset_order_bypass_saturation_
                         .unwrap(),
                 )),
             ],
-            MIDI_RACK_MAX_INPUT_EVENTS,
-            MIDI_RACK_MAX_OUTPUT_EVENTS,
-            MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES,
-            MIDI_RACK_MAX_WORK_UNITS,
+            inner_caps,
         )
         .unwrap();
         PreparedMidiRack::new(

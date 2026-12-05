@@ -444,12 +444,14 @@ pub fn preview_view_resize(
     let projected = AudioViewProjection::from_parts_with_period(
         clip,
         tempo,
-        clock,
-        view_start..view_end,
-        reference_start_raw.unwrap_or(i128::from(clip.start)),
-        Some(placement),
-        displacement,
-        repeat_period,
+        projection::ProjectionParts {
+            clock,
+            view: view_start..view_end,
+            start: reference_start_raw.unwrap_or(i128::from(clip.start)),
+            placement: Some(placement),
+            displacement,
+            repeat_period,
+        },
     )?;
     let (frame_start, frame_end) = projected.outer_frame_bounds();
     Ok(AudioViewResize {

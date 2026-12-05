@@ -249,19 +249,19 @@ impl InstrumentRackRuntime {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_branch(
         branch: &mut BranchRuntime,
         branch_events: &[NativeInstrumentEvent],
         supports_occurrence_gain: bool,
-        active_gains: &[NativeInstrumentOccurrenceGain],
-        chunk_len: usize,
-        chunk_clock_ref: Option<&dyn NativeInstrumentClock>,
-        resources: &dyn crate::DeviceResources,
-        branch_scratch: &mut [StereoFrame; INSTRUMENT_RACK_CHUNK_FRAMES],
-        scratch_dirty: &mut bool,
+        ctx: ChunkRenderContext<'_>,
+        scratch_buf: BranchScratch<'_>,
         out_slice: &mut [StereoFrame],
     ) {
+        let chunk_len = out_slice.len();
+        let BranchScratch {
+            buffer: branch_scratch,
+            dirty: scratch_dirty,
+        } = scratch_buf;
         let zero_event_quiescent = branch_events.is_empty() && branch.runtime.is_quiescent();
         let delay_quiet = branch
             .delay
@@ -277,9 +277,9 @@ impl InstrumentRackRuntime {
                 .process_block_with_clock_and_occurrence_gains(
                     &[],
                     &mut branch_scratch[..chunk_len],
-                    chunk_clock_ref,
+                    ctx.clock,
                     &[],
-                    resources,
+                    ctx.resources,
                 );
             Self::prune_finished_routed(branch);
             return;
@@ -291,14 +291,15 @@ impl InstrumentRackRuntime {
         }
         *scratch_dirty = true;
 
-        if supports_occurrence_gain && (!active_gains.is_empty() || branch.attenuated_count > 0) {
+        if supports_occurrence_gain && (!ctx.active_gains.is_empty() || branch.attenuated_count > 0)
+        {
             if let Ok(dummy_gain) = NativeInstrumentOccurrenceGain::new(1, 1.0, 1.0, 1, 0) {
                 let mut branch_gains_buf = [dummy_gain; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
                 let b_gains_len = Self::build_branch_gains(
                     &branch.routed_occurrences,
                     branch.routed_len,
                     branch.attenuated_count,
-                    active_gains,
+                    ctx.active_gains,
                     chunk_len,
                     &mut branch_gains_buf,
                 );
@@ -307,9 +308,9 @@ impl InstrumentRackRuntime {
                     .process_block_with_clock_and_occurrence_gains(
                         branch_events,
                         scratch,
-                        chunk_clock_ref,
+                        ctx.clock,
                         &branch_gains_buf[..b_gains_len],
-                        resources,
+                        ctx.resources,
                     );
             } else {
                 return;
@@ -320,9 +321,9 @@ impl InstrumentRackRuntime {
                 .process_block_with_clock_and_occurrence_gains(
                     branch_events,
                     scratch,
-                    chunk_clock_ref,
+                    ctx.clock,
                     &[],
-                    resources,
+                    ctx.resources,
                 );
         }
         Self::prune_finished_routed(branch);
@@ -338,15 +339,11 @@ impl InstrumentRackRuntime {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn dispatch_chunk_events<const EV_CAP: usize>(
         &mut self,
         active_events: &[NativeInstrumentEvent],
-        chunk_len: usize,
         out_slice: &mut [StereoFrame],
-        chunk_clock_ref: Option<&dyn NativeInstrumentClock>,
-        active_gains: &[NativeInstrumentOccurrenceGain],
-        resources: &dyn crate::DeviceResources,
+        ctx: ChunkRenderContext<'_>,
     ) {
         // Pre-evaluate branch routing before mutating each branch runtime so
         // ExclusiveFirstMatch inspects both branches deterministically.
@@ -391,31 +388,26 @@ impl InstrumentRackRuntime {
                 branch,
                 &branch_events_buf[index][..branch_event_lens[index]],
                 supports_occurrence_gain,
-                active_gains,
-                chunk_len,
-                chunk_clock_ref,
-                resources,
-                &mut self.branch_scratch,
-                &mut self.scratch_dirty,
+                ctx,
+                BranchScratch {
+                    buffer: &mut self.branch_scratch,
+                    dirty: &mut self.scratch_dirty,
+                },
                 out_slice,
             );
         }
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn process_chunk_with_events(
         &mut self,
         events: &[NativeInstrumentEvent],
         event_cursor: &mut usize,
         chunk_start: usize,
-        chunk_len: usize,
-        chunk_end: usize,
         out_slice: &mut [StereoFrame],
-        chunk_clock_ref: Option<&dyn NativeInstrumentClock>,
-        active_gains: &[NativeInstrumentOccurrenceGain],
-        resources: &dyn crate::DeviceResources,
+        ctx: ChunkRenderContext<'_>,
     ) {
+        let chunk_end = chunk_start + out_slice.len();
         // Common single-chunk case (`chunk_start == 0`): event frame offsets are
         // already chunk-local, so borrow `events` directly without copying.
         if chunk_start == 0 {
@@ -425,22 +417,12 @@ impl InstrumentRackRuntime {
             }
             let active_events = &events[start..*event_cursor];
             if active_events.len() <= 16 {
-                self.dispatch_chunk_events::<16>(
-                    active_events,
-                    chunk_len,
-                    out_slice,
-                    chunk_clock_ref,
-                    active_gains,
-                    resources,
-                );
+                self.dispatch_chunk_events::<16>(active_events, out_slice, ctx);
             } else {
                 self.dispatch_chunk_events::<INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK>(
                     active_events,
-                    chunk_len,
                     out_slice,
-                    chunk_clock_ref,
-                    active_gains,
-                    resources,
+                    ctx,
                 );
             }
             return;
@@ -463,25 +445,27 @@ impl InstrumentRackRuntime {
         }
         let active_events = &chunk_events[..chunk_event_len];
         if active_events.len() <= 16 {
-            self.dispatch_chunk_events::<16>(
-                active_events,
-                chunk_len,
-                out_slice,
-                chunk_clock_ref,
-                active_gains,
-                resources,
-            );
+            self.dispatch_chunk_events::<16>(active_events, out_slice, ctx);
         } else {
             self.dispatch_chunk_events::<INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK>(
                 active_events,
-                chunk_len,
                 out_slice,
-                chunk_clock_ref,
-                active_gains,
-                resources,
+                ctx,
             );
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct ChunkRenderContext<'a> {
+    clock: Option<&'a dyn NativeInstrumentClock>,
+    active_gains: &'a [NativeInstrumentOccurrenceGain],
+    resources: &'a dyn crate::DeviceResources,
+}
+
+struct BranchScratch<'a> {
+    buffer: &'a mut [StereoFrame; INSTRUMENT_RACK_CHUNK_FRAMES],
+    dirty: &'a mut bool,
 }
 
 pub(super) fn shift_event_offset(
@@ -819,17 +803,18 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                 .map(|c| c as &dyn NativeInstrumentClock);
             let out_slice = &mut frames[chunk_start..chunk_end];
 
+            let ctx = ChunkRenderContext {
+                clock: chunk_clock_ref,
+                active_gains,
+                resources,
+            };
             if event_cursor < events.len() && events[event_cursor].frame_offset() < chunk_end {
                 self.process_chunk_with_events(
                     events,
                     &mut event_cursor,
                     chunk_start,
-                    chunk_len,
-                    chunk_end,
                     out_slice,
-                    chunk_clock_ref,
-                    active_gains,
-                    resources,
+                    ctx,
                 );
             } else {
                 let supports_occurrence_gain = self.supports_occurrence_gain;
@@ -841,12 +826,11 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                         branch,
                         &[],
                         supports_occurrence_gain,
-                        active_gains,
-                        chunk_len,
-                        chunk_clock_ref,
-                        resources,
-                        &mut self.branch_scratch,
-                        &mut self.scratch_dirty,
+                        ctx,
+                        BranchScratch {
+                            buffer: &mut self.branch_scratch,
+                            dirty: &mut self.scratch_dirty,
+                        },
                         out_slice,
                     );
                 }
