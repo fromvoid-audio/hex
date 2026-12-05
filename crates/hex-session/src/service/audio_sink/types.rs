@@ -185,8 +185,7 @@ pub struct PluginParameterDelivery {
     pub delivery_performance_frame: u64,
 }
 /// A confirmed point or a conservative interruption with no invented clock.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(clippy::large_enum_variant)] // A whole physical group remains one control observation.
+#[derive(Clone, Debug, PartialEq)]
 pub enum PluginParameterObservation {
     Grouped(super::Vst3EditorGroupObservation),
     Ready {
@@ -944,6 +943,18 @@ pub struct ResidentPublicationInputs<'a> {
     pub tempo_edit: Option<ResidentTempoEdit<'a>>,
     /// Control-only built-in insertion intent, bound before callback admission.
     pub device_insert_control: Option<&'a super::PluginEffectControl>,
+}
+
+/// Complete borrowed input for [`super::WorkerAudioSink::publish_resident`] and
+/// [`super::WorkerAudioSink::publish_resident_transition`].
+pub struct ResidentPublicationRequest<'a> {
+    pub playback: Playback,
+    pub resources: Option<&'a hex_engine::native_device_resources::PreparedDeviceResources>,
+    pub observation: Arc<hex_engine::PreparedPlaybackObservation>,
+    pub metadata: ResidentPublicationMetadata,
+    pub policy: ResidentPublicationPolicy,
+    pub metadata_limit: usize,
+    pub inputs: ResidentPublicationInputs<'a>,
 }
 /// Reason category for a refused resident publication. The unavailable
 /// category describes source custody only; it does not imply a deadline fault.

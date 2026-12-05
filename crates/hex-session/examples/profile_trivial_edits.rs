@@ -18,10 +18,9 @@ use hex_session::{
     device_gesture::{GestureClient, GesturePhase, GestureTarget},
     service::{
         CanonicalAudioSourceSnapshot, Event, NativeSamplerReservationHold, Request,
-        ResidentPublicationAcceptance, ResidentPublicationMetadata, ResidentPublicationPolicy,
-        ResidentPublicationReadiness, ResidentPublicationRefusal, ResidentRuntimeLoop,
-        ResidentSourceOrigin, SamplerLoadSlot, SamplerLoadTarget, Service, SubmitError,
-        WorkerAudioSink,
+        ResidentPublicationAcceptance, ResidentPublicationReadiness, ResidentPublicationRefusal,
+        ResidentRuntimeLoop, ResidentSourceOrigin, SamplerLoadSlot, SamplerLoadTarget, Service,
+        SubmitError, WorkerAudioSink,
     },
 };
 use std::{
@@ -92,45 +91,47 @@ impl WorkerAudioSink for BenchmarkSink {
         }
     }
 
-    #[allow(clippy::result_large_err)]
     fn publish_resident(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        observation: Arc<PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        _policy: ResidentPublicationPolicy,
-        metadata_limit: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        let hex_session::service::ResidentPublicationRequest {
+            playback,
+            resources,
+            observation,
+            metadata,
+            metadata_limit,
+            ..
+        } = request;
         let resources = match resources {
             Some(resources) => match resources.capture_on_control(metadata_limit) {
                 Ok(captured) => captured,
                 Err(error) => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: format!("{error:?}"),
-                    });
+                    }));
                 }
             },
             None => {
-                return Err(ResidentPublicationRefusal {
+                return Err(Box::new(ResidentPublicationRefusal {
                     kind: hex_session::service::ResidentPublicationFailure::Other,
                     playback,
                     error: "missing resources".into(),
-                });
+                }));
             }
         };
         let candidate =
             DeviceResourceAdmission::unpublished_on_control(&playback, Some(&resources));
         let previous = self.resident_admission();
         if let Err(error) = admit(&[candidate, previous[0]]) {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         self.active = Some((playback, resources, observation));
         self.next_audio_revision += 1;

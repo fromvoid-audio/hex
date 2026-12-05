@@ -96,7 +96,10 @@ impl GestureClient {
         if let Some(active) = self.active.as_mut() {
             active.track_gains = Some(group);
         }
-        self.pending_begin = Some(GestureRequest::BeginTrackGains { key, group });
+        self.pending_begin = Some(GestureRequest::BeginTrackGains {
+            key,
+            group: Box::new(group),
+        });
         Ok(key)
     }
 
@@ -392,7 +395,7 @@ impl GestureClient {
         if self.submitted {
             return None;
         }
-        if let Some(in_flight) = self.in_flight {
+        if let Some(in_flight) = self.in_flight.clone() {
             return Some(in_flight);
         }
         let request = self
@@ -400,7 +403,7 @@ impl GestureClient {
             .take()
             .or_else(|| self.terminal.take())
             .or_else(|| self.latest_change.take())?;
-        self.in_flight = Some(request);
+        self.in_flight = Some(request.clone());
         Some(request)
     }
 
@@ -443,13 +446,14 @@ impl GestureClient {
         ack: &GestureAck,
         worker_active: Option<GestureSnapshot>,
     ) -> bool {
-        let Some(request) = self.in_flight else {
+        let Some(request) = self.in_flight.take() else {
             return false;
         };
         if request.key() != ack.key
             || request.phase() != ack.phase
             || request.sequence() != ack.sequence
         {
+            self.in_flight = Some(request);
             return false;
         }
         if ack.source_lost {
@@ -459,6 +463,7 @@ impl GestureClient {
                     matches!(active.target, GestureTarget::PluginParameter { .. })
                 })
             {
+                self.in_flight = Some(request);
                 return false;
             }
             self.reset();
@@ -466,6 +471,7 @@ impl GestureClient {
         }
         let retained = if ack.preview_retained {
             if ack.accepted || !matches!(ack.phase, GesturePhase::Commit | GesturePhase::Cancel) {
+                self.in_flight = Some(request);
                 return false;
             }
             let Some(snapshot) = worker_active.filter(|snapshot| {
@@ -474,13 +480,13 @@ impl GestureClient {
                         .active
                         .is_some_and(|active| active.target == snapshot.target)
             }) else {
+                self.in_flight = Some(request);
                 return false;
             };
             Some(snapshot)
         } else {
             None
         };
-        self.in_flight = None;
         self.submitted = false;
         if let GestureRequest::ChangePair { value, .. } = request {
             if ack.accepted && retained.is_none() {
@@ -545,11 +551,11 @@ impl GestureClient {
             return None;
         }
         let mut snapshot = self.active?;
-        let commit = self.stranded_commit?;
+        let commit = self.stranded_commit.as_ref()?;
         if commit.key() != snapshot.key {
             return None;
         }
-        match commit {
+        match *commit {
             GestureRequest::Commit {
                 sequence,
                 manual_edit,
@@ -638,7 +644,8 @@ impl GestureClient {
     /// Exact terminal owned by this coalescer, whether reserved or in flight.
     pub fn terminal(&self) -> Option<(GesturePhase, u64)> {
         self.terminal
-            .or(self.in_flight.filter(|request| {
+            .as_ref()
+            .or(self.in_flight.as_ref().filter(|request| {
                 matches!(request.phase(), GesturePhase::Commit | GesturePhase::Cancel)
             }))
             .map(|request| (request.phase(), request.sequence()))
@@ -646,7 +653,7 @@ impl GestureClient {
 
     pub fn has_pending_terminal(&self) -> bool {
         self.terminal.is_some()
-            || self.in_flight.is_some_and(|request| {
+            || self.in_flight.as_ref().is_some_and(|request| {
                 matches!(request.phase(), GesturePhase::Commit | GesturePhase::Cancel)
             })
     }

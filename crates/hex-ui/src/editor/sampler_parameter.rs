@@ -512,7 +512,7 @@ impl EditorView {
         };
         self.device_panel.sampler_parameter.serial = id;
         if self.enqueue(Request::SamplerEdit(
-            hex_session::service::SamplerEdit::Replacement(request),
+            hex_session::service::SamplerEdit::Replacement(Box::new(request)),
         )) {
             self.status = "loading sample into sampler".into();
             self.error = None;

@@ -162,24 +162,10 @@ impl WorkerAudioSink for StreamedOpenSink {
     }
     fn publish_resident_transition(
         &mut self,
-        playback: Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        limit: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-        _inputs: crate::service::audio_sink::ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        self.inner.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            admit,
-        )
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        self.inner.publish_resident(request, admit)
     }
 }
 

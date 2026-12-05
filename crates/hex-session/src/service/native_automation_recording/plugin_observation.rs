@@ -262,7 +262,7 @@ impl DeviceAutomationTakeScope {
         current: AudioSourceContext,
         observation: &Observation,
     ) -> Result<Self, &'static str> {
-        if let Observation::Grouped(group) = *observation {
+        if let Observation::Grouped(group) = observation {
             if group.context != current || group.receipt != Vst3EditorGroupReceipt::Ready {
                 return Err("grouped vst3 recording requires its original ready observation");
             }
@@ -332,14 +332,14 @@ impl Active {
                 if !group.matches(self.scope, self.source) {
                     return Err("grouped vst3 observation belongs to another delivery".into());
                 }
-                match group.receipt {
+                match &group.receipt {
                     Vst3EditorGroupReceipt::Ready => {
                         Err("grouped vst3 recording is already admitted".into())
                     }
                     Vst3EditorGroupReceipt::Applied(rows) => {
                         Ok(Action::AppendVst3Group(rows.rows().collect()))
                     }
-                    Vst3EditorGroupReceipt::Finished(clock) => Ok(Action::FinishVst3Group(clock)),
+                    Vst3EditorGroupReceipt::Finished(clock) => Ok(Action::FinishVst3Group(*clock)),
                     Vst3EditorGroupReceipt::Interrupted => Ok(Action::Interrupt),
                 }
             }

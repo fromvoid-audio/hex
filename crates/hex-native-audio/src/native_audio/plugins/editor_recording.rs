@@ -474,8 +474,8 @@ impl Active {
                 Ok(Match::Observed(observation)) => {
                     let observation = *observation;
                     self.pending = None;
-                    self.observation = Some(observation);
                     self.cancel |= matches!(observation, Observation::Restored(_));
+                    self.observation = Some(observation);
                     return;
                 }
                 Err(_) => {
@@ -532,7 +532,7 @@ impl Active {
 
     fn finish_completed_terminal(&mut self, reason: AbortReason) {
         if reason != AbortReason::Cancelled {
-            self.observation = match self.observation {
+            self.observation = match self.observation.take() {
                 Some(Observation::Restored(point)) => Some(Observation::Interrupted {
                     key: point.key,
                     context: point.context,
@@ -571,7 +571,7 @@ impl GroupControl {
     fn observation(&self, receipt: Vst3EditorGroupReceipt) -> Observation {
         Observation::Grouped(Vst3EditorGroupObservation {
             receipt,
-            ..self.identity
+            ..self.identity.clone()
         })
     }
 }
@@ -610,10 +610,10 @@ impl ActiveCorrelation {
                 Quantum::Unrelated => Ok(Match::Unrelated),
                 Quantum::WaitingForOrder => Ok(Match::WaitingForOrder),
                 Quantum::Applied(rows) => Ok(Match::Observed(Box::new(group.observation(
-                    Vst3EditorGroupReceipt::Applied(Vst3EditorGroupRows::new(
+                    Vst3EditorGroupReceipt::Applied(Box::new(Vst3EditorGroupRows::new(
                         *rows,
                         main.main_performance_frame,
-                    )?),
+                    )?)),
                 )))),
             },
         }

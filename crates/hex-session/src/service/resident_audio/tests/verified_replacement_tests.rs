@@ -668,17 +668,19 @@ impl WorkerAudioSink for DispatchSink {
     }
     fn publish_resident_transition(
         &mut self,
-        playback: hex_engine::playback::Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        _: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        _: usize,
+        request: crate::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(
             &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
         ) -> Result<(), String>,
-        inputs: crate::service::ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        let crate::service::ResidentPublicationRequest {
+            playback,
+            resources,
+            metadata,
+            policy,
+            inputs,
+            ..
+        } = request;
         self.calls.fetch_add(1, Ordering::Relaxed);
         assert_eq!(metadata.context, self.expected);
         if self.expect_inherit {
@@ -702,18 +704,18 @@ impl WorkerAudioSink for DispatchSink {
         assert_eq!(files.metadata().catalog_generation(), 7);
         assert_eq!(files.files().len(), 1);
         if self.refuse {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: super::super::ResidentPublicationFailure::Other,
                 playback,
                 error: "fixture publication refused".into(),
-            });
+            }));
         }
         if let Err(error) = admit(&[]) {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: super::super::ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         Ok(ResidentPublicationAcceptance::OfflineRetained)
     }

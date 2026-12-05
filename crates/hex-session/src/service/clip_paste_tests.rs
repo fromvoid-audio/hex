@@ -520,22 +520,15 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
         fn resident_publication_enabled(&self) -> bool {
             true
         }
-        #[allow(clippy::result_large_err)]
         fn publish_resident_transition(
             &mut self,
-            playback: hex_engine::playback::Playback,
-            _: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-            _: Arc<hex_engine::PreparedPlaybackObservation>,
-            _: ResidentPublicationMetadata,
-            _: ResidentPublicationPolicy,
-            _: usize,
+            request: crate::service::ResidentPublicationRequest<'_>,
             _: &mut dyn FnMut(
                 &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
             ) -> Result<(), String>,
-            _: ResidentPublicationInputs<'_>,
-        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
             self.revision += 1;
-            *self.latest.lock().unwrap() = Some(playback);
+            *self.latest.lock().unwrap() = Some(request.playback);
             Ok(ResidentPublicationAcceptance::Submitted {
                 output_identity: 7,
                 audio_revision: self.revision,

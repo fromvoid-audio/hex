@@ -27,8 +27,8 @@ pub use types::{
     ResidentPowerOn, ResidentPowerOnInterval, ResidentPublicationAcceptance,
     ResidentPublicationFailure, ResidentPublicationInputs, ResidentPublicationMetadata,
     ResidentPublicationPolicy, ResidentPublicationReadiness, ResidentPublicationRefusal,
-    ResidentRunningPowerOff, ResidentRuntimeLoop, ResidentSourceOrigin, ResidentTempoEdit,
-    ResidentTempoEditOutcome,
+    ResidentPublicationRequest, ResidentRunningPowerOff, ResidentRuntimeLoop, ResidentSourceOrigin,
+    ResidentTempoEdit, ResidentTempoEditOutcome,
 };
 pub(super) use types::{requires_plugin_profile, sole_hosted_return};
 #[cfg(test)]
@@ -668,65 +668,44 @@ pub trait WorkerAudioSink: Send {
     /// Final fallible prepared-transition operation. An active output must refuse queue/resource
     /// pressure unchanged; explicit unavailable/opening state may accept one admitted latest owner
     /// privately with no submitted/applied revision. Cancellation checks precede this call.
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)] // Exact graph/resources/observation custody and unchanged refusal remain explicit.
     fn publish_resident(
         &mut self,
-        playback: Playback,
-        _resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        _observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        _metadata: ResidentPublicationMetadata,
-        _policy: ResidentPublicationPolicy,
-        _metadata_limit: usize,
+        request: ResidentPublicationRequest<'_>,
         _admit: &mut dyn FnMut(
             &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
         ) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        Err(ResidentPublicationRefusal {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        Err(Box::new(ResidentPublicationRefusal {
             kind: crate::service::ResidentPublicationFailure::Other,
-            playback,
+            playback: request.playback,
             error: "ordinary worker publication is unavailable".into(),
-        })
+        }))
     }
     /// Same ordinary resource publisher with captured file facts and borrowed
     /// cancellation. Hosts without file consumers keep the resident-only path;
     /// metadata alone cannot authorize a streamed graph or offline recovery.
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
     fn publish_resident_transition(
         &mut self,
-        playback: Playback,
-        resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-        observation: Arc<hex_engine::PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        metadata_limit: usize,
+        request: ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(
             &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
         ) -> Result<(), String>,
-        inputs: ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        if inputs.device_insert_control.is_some() {
-            return Err(ResidentPublicationRefusal {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        if request.inputs.device_insert_control.is_some() {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: ResidentPublicationFailure::Other,
-                playback,
+                playback: request.playback,
                 error: "cancellable device insertion is unavailable for this output".into(),
-            });
+            }));
         }
-        if playback.contains_streamed_sources() {
-            return Err(ResidentPublicationRefusal {
+        if request.playback.contains_streamed_sources() {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: crate::service::ResidentPublicationFailure::Other,
-                playback,
+                playback: request.playback,
                 error: "ordinary file-backed publication is unavailable for this output".into(),
-            });
+            }));
         }
-        self.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            metadata_limit,
-            admit,
-        )
+        self.publish_resident(request, admit)
     }
     /// Finish an already submitted document replacement before the canonical swap.
     /// A host that opened a private candidate output must observe its exact

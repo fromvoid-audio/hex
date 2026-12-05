@@ -60,7 +60,10 @@ fn group_fixture(verified: bool) -> (Service, Vec<TrackId>, GestureKey, Event) {
     };
     let began = send(
         &service,
-        Request::device_gesture(GestureRequest::BeginTrackGains { key, group }),
+        Request::device_gesture(GestureRequest::BeginTrackGains {
+            key,
+            group: Box::new(group),
+        }),
     );
     assert!(began.gesture_ack.unwrap().accepted);
     let changed = send(

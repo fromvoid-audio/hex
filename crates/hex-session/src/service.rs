@@ -108,9 +108,9 @@ pub use audio_sink::{
     ResidentHostedTrackEffectMove, ResidentHostedTrackEffectReorder, ResidentPowerOn,
     ResidentPowerOnInterval, ResidentPublicationAcceptance, ResidentPublicationFailure,
     ResidentPublicationInputs, ResidentPublicationMetadata, ResidentPublicationPolicy,
-    ResidentPublicationReadiness, ResidentPublicationRefusal, ResidentRunningPowerOff,
-    ResidentRuntimeLoop, ResidentSourceOrigin, ResidentTempoEdit, ResidentTempoEditOutcome,
-    WorkerAudioSink,
+    ResidentPublicationReadiness, ResidentPublicationRefusal, ResidentPublicationRequest,
+    ResidentRunningPowerOff, ResidentRuntimeLoop, ResidentSourceOrigin, ResidentTempoEdit,
+    ResidentTempoEditOutcome, WorkerAudioSink,
 };
 pub use comparison_audio::ComparisonAudioBinding;
 use export_lane::ExportLane;

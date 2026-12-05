@@ -393,12 +393,26 @@ impl Inputs<'_> {
         };
         let mut plugin_admitted = false;
         sink.publish_resident_transition(
-            playback,
-            Some(&snapshot.resources),
-            observation,
-            metadata,
-            policy,
-            self.limits.storage.max_retained_bytes,
+            super::ResidentPublicationRequest {
+                playback,
+                resources: Some(&snapshot.resources),
+                observation,
+                metadata,
+                policy,
+                metadata_limit: self.limits.storage.max_retained_bytes,
+                inputs: super::ResidentPublicationInputs {
+                    files: snapshot
+                        .file_sources
+                        .as_ref()
+                        .map(|sources| ResidentFilePublication {
+                            sources,
+                            shutdown: self.shutdown,
+                            cancel: self.cancel,
+                        }),
+                    tempo_edit,
+                    device_insert_control: self.device_insert_control,
+                },
+            },
             &mut |native| {
                 self.admit_with_requirements(
                     &snapshot.resources,
@@ -427,18 +441,6 @@ impl Inputs<'_> {
                     plugin_admitted = true;
                 }
                 Ok(())
-            },
-            super::ResidentPublicationInputs {
-                files: snapshot
-                    .file_sources
-                    .as_ref()
-                    .map(|sources| ResidentFilePublication {
-                        sources,
-                        shutdown: self.shutdown,
-                        cancel: self.cancel,
-                    }),
-                tempo_edit,
-                device_insert_control: self.device_insert_control,
             },
         )
         .map_err(|refused| match refused.kind {

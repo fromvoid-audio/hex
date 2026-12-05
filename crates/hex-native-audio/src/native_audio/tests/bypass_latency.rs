@@ -1413,7 +1413,9 @@ fn gesture_publication_case(commit: bool) {
     } else {
         GestureRequest::Cancel { key }
     };
-    h.service.submit(Request::device_gesture(terminal)).unwrap();
+    h.service
+        .submit(Request::device_gesture(terminal.clone()))
+        .unwrap();
     let refused = h.next();
     assert!(
         refused.gesture_ack.as_ref().is_some_and(|ack| {

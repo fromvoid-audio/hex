@@ -430,7 +430,7 @@ fn snapshot_coalesces_and_retries_queue_refusal_without_losing_terminal() {
         .begin_snapshot(1, device, values(1000.0, 0.0))
         .unwrap();
     let begin = client.next_request().unwrap();
-    assert_eq!(client.next_request(), Some(begin));
+    assert_eq!(client.next_request(), Some(begin.clone()));
     client.mark_submitted();
     assert!(client.acknowledge(&ack(begin)));
     for index in 1..=100 {
@@ -443,7 +443,7 @@ fn snapshot_coalesces_and_retries_queue_refusal_without_losing_terminal() {
         matches!(change, GestureRequest::ChangeSnapshot { sequence: 100, snapshot, .. } if snapshot == values(1100.0, 1.0))
     );
     client.finish_snapshot(values(1200.0, 2.0)).unwrap();
-    assert_eq!(client.next_request(), Some(change));
+    assert_eq!(client.next_request(), Some(change.clone()));
     client.mark_submitted();
     assert!(client.acknowledge(&ack(change)));
     assert!(matches!(

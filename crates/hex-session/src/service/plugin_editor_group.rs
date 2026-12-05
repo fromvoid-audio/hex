@@ -81,16 +81,15 @@ impl Vst3EditorGroupRows {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(clippy::large_enum_variant)] // One bounded copy, in control custody.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Vst3EditorGroupReceipt {
     Ready,
-    Applied(Vst3EditorGroupRows),
+    Applied(Box<Vst3EditorGroupRows>),
     Finished(DraftClock),
     Interrupted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Vst3EditorGroupObservation {
     pub key: GestureKey,
     pub context: AudioSourceContext,
@@ -99,7 +98,7 @@ pub struct Vst3EditorGroupObservation {
 }
 
 impl Vst3EditorGroupObservation {
-    pub(crate) fn target(self) -> Result<Vst3GroupCaptureTarget, &'static str> {
+    pub(crate) fn target(&self) -> Result<Vst3GroupCaptureTarget, &'static str> {
         let DeviceCaptureTarget::Vst3Group(target) = self.source.target else {
             return Err("vst3 editor group observation has a single-target source");
         };
@@ -113,7 +112,7 @@ impl Vst3EditorGroupObservation {
         }
         Ok(target)
     }
-    pub(crate) fn scope(self) -> Result<DeviceAutomationTakeScope, &'static str> {
+    pub(crate) fn scope(&self) -> Result<DeviceAutomationTakeScope, &'static str> {
         self.target()?;
         Ok(DeviceAutomationTakeScope {
             target: self.source.target,
@@ -130,7 +129,7 @@ impl Vst3EditorGroupObservation {
     }
 
     pub(crate) fn matches(
-        self,
+        &self,
         scope: DeviceAutomationTakeScope,
         source: DeviceAutomationSource,
     ) -> bool {

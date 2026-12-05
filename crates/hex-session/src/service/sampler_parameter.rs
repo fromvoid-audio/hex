@@ -68,12 +68,11 @@ pub(super) fn validate(
 
 /// The sole pending native edit: one fence, serial and final completion.
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)] // Sole pending control-plane sampler edit.
 pub enum SamplerEdit {
     Parameter(SamplerParameterEdit),
     Midi(SamplerMidiEdit),
     History(SamplerHistoryEdit),
-    Replacement(SamplerReplacementEdit),
+    Replacement(Box<SamplerReplacementEdit>),
 }
 impl SamplerEdit {
     pub(super) fn request_id(&self) -> u64 {

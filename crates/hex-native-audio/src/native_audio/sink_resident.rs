@@ -392,29 +392,18 @@ impl NativeAudioSink {
     }
 }
 
-pub(super) struct ResidentTransitionPublication<'a> {
-    pub playback: hex_engine::playback::Playback,
-    pub resources: Option<&'a hex_engine::native_device_resources::PreparedDeviceResources>,
-    pub observation: Arc<hex_engine::PreparedPlaybackObservation>,
-    pub metadata: hex_session::service::ResidentPublicationMetadata,
-    pub policy: hex_session::service::ResidentPublicationPolicy,
-    pub metadata_limit: usize,
-    pub inputs: hex_session::service::ResidentPublicationInputs<'a>,
-}
-
 impl NativeAudioSink {
-    #[allow(clippy::result_large_err)] // Refusal returns the exact graph owner without boxing.
     pub(super) fn sink_publish_resident_transition(
         &mut self,
-        request: ResidentTransitionPublication<'_>,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(
             &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
         ) -> Result<(), String>,
     ) -> Result<
         hex_session::service::ResidentPublicationAcceptance,
-        hex_session::service::ResidentPublicationRefusal,
+        Box<hex_session::service::ResidentPublicationRefusal>,
     > {
-        let ResidentTransitionPublication {
+        let hex_session::service::ResidentPublicationRequest {
             playback,
             resources,
             observation,
@@ -430,11 +419,11 @@ impl NativeAudioSink {
             self.plugins
                 .mark_hosted_move_publication(metadata.context, policy, &mut playback)
         {
-            return Err(hex_session::service::ResidentPublicationRefusal {
+            return Err(Box::new(hex_session::service::ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         if let Err(error) = self.plugins.check_reopen_publication(
             metadata.context,
@@ -443,11 +432,11 @@ impl NativeAudioSink {
                 hex_session::service::ResidentPublicationPolicy::RestorePluginState
             ),
         ) {
-            return Err(hex_session::service::ResidentPublicationRefusal {
+            return Err(Box::new(hex_session::service::ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if let Some((source, epoch, playing)) =
@@ -459,11 +448,11 @@ impl NativeAudioSink {
                 .and_then(|control| control.status.native_parameter_source(playing))
                 != Some((source, epoch))
         {
-            return Err(hex_session::service::ResidentPublicationRefusal {
+            return Err(Box::new(hex_session::service::ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "vst3 override transport changed".into(),
-            });
+            }));
         }
         let preparing_output =
             if let hex_session::service::ResidentPublicationPolicy::ReplaceDocument {
@@ -476,11 +465,11 @@ impl NativeAudioSink {
                     playback.sample_rate(),
                     requires_plugin_profile,
                 ) {
-                    return Err(hex_session::service::ResidentPublicationRefusal {
+                    return Err(Box::new(hex_session::service::ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error,
-                    });
+                    }));
                 }
                 true
             } else {
@@ -492,25 +481,27 @@ impl NativeAudioSink {
             policy,
             inputs.files.as_ref(),
         ) {
-            Ok(()) => self.publish_resident_graph(
-                super::resident::ResidentGraphPublication {
-                    playback,
-                    resources,
-                    observation,
-                    metadata,
-                    policy,
-                    metadata_limit,
-                    file_sources: inputs.files.as_ref().map(|files| files.sources),
-                    tempo_edit: inputs.tempo_edit,
-                    device_insert_control: inputs.device_insert_control,
-                },
-                admit,
-            ),
-            Err(error) => Err(hex_session::service::ResidentPublicationRefusal {
+            Ok(()) => self
+                .publish_resident_graph(
+                    super::resident::ResidentGraphPublication {
+                        playback,
+                        resources,
+                        observation,
+                        metadata,
+                        policy,
+                        metadata_limit,
+                        file_sources: inputs.files.as_ref().map(|files| files.sources),
+                        tempo_edit: inputs.tempo_edit,
+                        device_insert_control: inputs.device_insert_control,
+                    },
+                    admit,
+                )
+                .map_err(Box::new),
+            Err(error) => Err(Box::new(hex_session::service::ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error,
-            }),
+            })),
         };
         if preparing_output && let Err(ref refusal) = result {
             self.refuse_replacement_output(&refusal.error);

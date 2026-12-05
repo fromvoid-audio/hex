@@ -2871,11 +2871,11 @@ impl WorkerAudioSink for ResidentSink {
                     || case == "session_recover"
                     || case.starts_with("session_writer_")
             }))
-            && let Some(observation) = observation
+            && let Some(observation) = observation.as_ref()
         {
             let mut originals = SESSION_RECORDING_OBSERVATIONS.lock().unwrap();
             assert!(originals.len() < 8, "one bounded recording oracle");
-            originals.push(observation);
+            originals.push(observation.clone());
         }
         observation
     }
@@ -3049,33 +3049,33 @@ impl WorkerAudioSink for ResidentSink {
     ) -> Result<Option<hex_session::service::ResidentFileMetadata>, String> {
         self.inner.prepare_resident_file_metadata(input)
     }
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)] // Exact production inputs and injected final admission refusal.
     fn publish_resident_transition(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        observation: Arc<PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        limit: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-        inputs: hex_session::service::ResidentPublicationInputs<'_>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
-        self.file_publication_waiting
-            .store(inputs.files.is_some(), std::sync::atomic::Ordering::Release);
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        self.file_publication_waiting.store(
+            request.inputs.files.is_some(),
+            std::sync::atomic::Ordering::Release,
+        );
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if matches!(policy, ResidentPublicationPolicy::DeviceInsert { .. })
-            && let Some(probe) = self
-                .device_insert_probe
-                .foreign_binding
-                .lock()
-                .unwrap()
-                .take()
+        if matches!(
+            request.policy,
+            ResidentPublicationPolicy::DeviceInsert { .. }
+        ) && let Some(probe) = self
+            .device_insert_probe
+            .foreign_binding
+            .lock()
+            .unwrap()
+            .take()
         {
             let binding = if let Some(track) = probe.instrument_track {
-                playback.foreign_instrument_binding_on_control(track, probe.device)
+                request
+                    .playback
+                    .foreign_instrument_binding_on_control(track, probe.device)
             } else {
-                let mut nodes = playback
+                let mut nodes = request
+                    .playback
                     .foreign_nodes_on_control()
                     .filter(|node| node.device_id == probe.device.value());
                 let observed = nodes
@@ -3091,23 +3091,18 @@ impl WorkerAudioSink for ResidentSink {
             self.inner.hooks.native_graph_gate = Some((probe.ready, probe.resume));
             self.inner.hooks.native_graph_busy_observer = Some(probe.busy);
         }
-        let result = self.inner.publish_resident_transition(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            &mut |actual| {
+        let policy = request.policy;
+        let context = request.metadata.context;
+        let result = self
+            .inner
+            .publish_resident_transition(request, &mut |actual| {
                 admit(actual)?;
                 if refuse {
                     Err("fixture final admission refusal".into())
                 } else {
                     Ok(())
                 }
-            },
-            inputs,
-        );
+            });
         self.inner.hooks.native_graph_gate = None;
         self.inner.hooks.native_graph_busy_observer = None;
         self.file_publication_waiting
@@ -3125,7 +3120,7 @@ impl WorkerAudioSink for ResidentSink {
                     .send(hex_session::service::ResidentGraphSubmission {
                         output_identity: *output_identity,
                         audio_revision: *audio_revision,
-                        context: metadata.context,
+                        context,
                     })
                     .is_ok()
             {
@@ -3312,34 +3307,20 @@ impl WorkerAudioSink for ResidentSink {
     ) -> bool {
         self.inner.poll_paused_note_monitor(graph, admit)
     }
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)] // Mirror the exact production ownership boundary.
     fn publish_resident(
         &mut self,
-        playback: Playback,
-        resources: Option<&PreparedDeviceResources>,
-        observation: Arc<PreparedPlaybackObservation>,
-        metadata: ResidentPublicationMetadata,
-        policy: ResidentPublicationPolicy,
-        limit: usize,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
         let refuse = self.refuse.load(Acquire);
-        self.inner.publish_resident(
-            playback,
-            resources,
-            observation,
-            metadata,
-            policy,
-            limit,
-            &mut |actual| {
-                admit(actual)?;
-                if refuse {
-                    Err("fixture final admission refusal".into())
-                } else {
-                    Ok(())
-                }
-            },
-        )
+        self.inner.publish_resident(request, &mut |actual| {
+            admit(actual)?;
+            if refuse {
+                Err("fixture final admission refusal".into())
+            } else {
+                Ok(())
+            }
+        })
     }
     fn poll_resident_pending(
         &mut self,

@@ -45,13 +45,13 @@ pub(super) fn copy_failed_group(
                 .map_err(|_| "grouped vst3 recovery continuation storage refused")?;
             let mut terminal = None;
             for observation in observations {
-                let Observation::Grouped(group) = *observation else {
+                let Observation::Grouped(group) = observation else {
                     return Err("grouped vst3 recovery received a single-target observation".into());
                 };
                 if terminal.is_some() || !group.matches(scope, source) {
                     return Err("grouped vst3 recovery observation belongs to another take or follows its terminal".into());
                 }
-                match group.receipt {
+                match &group.receipt {
                     Vst3EditorGroupReceipt::Ready => {
                         return Err("grouped vst3 recovery is already admitted".into());
                     }
@@ -68,14 +68,14 @@ pub(super) fn copy_failed_group(
                     }
                     Vst3EditorGroupReceipt::Finished(clock) => {
                         if previous.is_none_or(|row| {
-                            row.clock != clock || row.application != GroupApplication::Restored
+                            row.clock != *clock || row.application != GroupApplication::Restored
                         }) {
                             return Err(
                                 "grouped vst3 recovery terminal lacks its last real restoration"
                                     .into(),
                             );
                         }
-                        terminal = Some(DraftTerminal::Finished(clock));
+                        terminal = Some(DraftTerminal::Finished(*clock));
                     }
                     Vst3EditorGroupReceipt::Interrupted => {
                         terminal = Some(DraftTerminal::Interrupted)

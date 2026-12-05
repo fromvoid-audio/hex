@@ -455,7 +455,7 @@ fn track_gain_coalesces_backlog_and_reserves_final_absolute_value() {
     let begin = client.next_request().unwrap();
     assert_eq!(
         client.next_request(),
-        Some(begin),
+        Some(begin.clone()),
         "a full submit queue must retain the exact request"
     );
     let begun = request(&service, Request::device_gesture(begin));
@@ -493,7 +493,7 @@ fn track_gain_coalesces_backlog_and_reserves_final_absolute_value() {
             ..
         }
     ));
-    assert_eq!(client.next_request(), Some(terminal));
+    assert_eq!(client.next_request(), Some(terminal.clone()));
     let committed = request(&service, Request::device_gesture(terminal));
     client.mark_submitted();
     assert!(client.acknowledge(&committed.gesture_ack.unwrap()));

@@ -401,31 +401,26 @@ mod tests {
         }
         fn publish_resident(
             &mut self,
-            playback: Playback,
-            _resources: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
-            _observation: Arc<hex_engine::PreparedPlaybackObservation>,
-            metadata: ResidentPublicationMetadata,
-            _policy: ResidentPublicationPolicy,
-            _metadata_limit: usize,
+            request: crate::service::ResidentPublicationRequest<'_>,
             _admit: &mut dyn FnMut(
                 &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
             ) -> Result<(), String>,
-        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
             if self.allow_publish {
                 self.published_contexts
                     .lock()
                     .unwrap()
-                    .push(metadata.context);
+                    .push(request.metadata.context);
                 Ok(ResidentPublicationAcceptance::Submitted {
                     output_identity: 1,
                     audio_revision: 7,
                 })
             } else {
-                Err(ResidentPublicationRefusal {
+                Err(Box::new(ResidentPublicationRefusal {
                     kind: ResidentPublicationFailure::Other,
-                    playback,
+                    playback: request.playback,
                     error: "native audio sink refused resync".into(),
-                })
+                }))
             }
         }
     }

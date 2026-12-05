@@ -435,7 +435,10 @@ fn grouped_gain_samples_share_one_clock_per_step(cx: &mut TestAppContext) {
             generation: view.project_generation,
             token: 7,
         };
-        view.record_capture_automation_gesture(&GestureRequest::BeginTrackGains { key, group });
+        view.record_capture_automation_gesture(&GestureRequest::BeginTrackGains {
+            key,
+            group: Box::new(group),
+        });
         view.record_capture_automation_gesture(&GestureRequest::Change {
             key,
             sequence: 1,

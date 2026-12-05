@@ -225,7 +225,7 @@ impl WorkerEvents {
         self.audio
             .as_ref()
             .and_then(|audio| audio.default_project_sample_rate())
-            .filter(|rate| (8_000..=192_000).contains(rate))
+            .filter(|rate| hex_lattice_contract::is_supported_device_sample_rate(*rate))
     }
 
     pub(in crate::service) fn ordinary_source_reservation(
@@ -313,7 +313,7 @@ impl WorkerEvents {
             .as_mut()
             .ok_or("audio adapter unavailable")?
             .initialize(&self.shutdown)?;
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             if let Some(audio) = self.audio.as_mut() {
                 audio.close();
             }

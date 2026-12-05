@@ -165,7 +165,7 @@ fn completed_group_waits_for_audio_and_interrupts_on_source_change() {
                             single.audio,
                             group,
                         ),
-                        identity,
+                        identity: identity.clone(),
                         terminal_sent: true,
                     },
                 )),

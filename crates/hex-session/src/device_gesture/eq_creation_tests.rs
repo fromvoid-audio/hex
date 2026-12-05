@@ -239,7 +239,7 @@ fn creation_coalescer_keeps_reserved_terminal_and_worker_rejects_changed_origin(
     assert_eq!(begin.key(), key);
     assert_eq!(
         client.next_request(),
-        Some(begin),
+        Some(begin.clone()),
         "queue-full retains the exact Begin"
     );
     client.mark_submitted();
