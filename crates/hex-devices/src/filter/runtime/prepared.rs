@@ -37,7 +37,7 @@ impl PreparedFilter {
         rate: u32,
         admitted: [bool; COUNT],
     ) -> Result<Self, DeviceContractError> {
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let sample_rate = f64::from(rate);

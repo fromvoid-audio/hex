@@ -344,7 +344,7 @@ impl NativeMidiProcessorDefinition for PitchMidiProcessorDefinition {
         state: &NativeDeviceState,
         sample_rate: u32,
     ) -> Result<Box<dyn PreparedNativeMidiProcessor>, DeviceContractError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let settings = PitchSettings::decode(state)?;

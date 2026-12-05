@@ -10,6 +10,7 @@ publish.workspace = true
 test-support = []
 
 [dependencies]
+hex-devices = { path = "../hex-devices" }
 hex-project = { path = "../hex-project" }
 
 [lints]

@@ -84,7 +84,7 @@ impl PreparedAudition {
         attack_ms: f32,
         release_ms: f32,
     ) -> Result<Self, AuditionError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(AuditionError::InvalidSampleRate);
         }
         if !level.is_finite() || !(0.0..=1.0).contains(&level) {

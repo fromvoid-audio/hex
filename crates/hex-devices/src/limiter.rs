@@ -92,7 +92,7 @@ impl NativeDeviceDefinition for LimiterDefinition {
         state: &NativeDeviceState,
         context: &hex_lattice::DevicePreparationContext<'_>,
     ) -> Result<Option<PreparedProcessorFactory>, DeviceContractError> {
-        if !(8_000..=192_000).contains(&context.sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(context.sample_rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         Ok(Some(PreparedProcessorFactory::Owned(Arc::new(

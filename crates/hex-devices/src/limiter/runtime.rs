@@ -315,7 +315,7 @@ impl History {
         capacity: usize,
         reserve_final_stage: bool,
     ) -> Result<Self, DeviceContractError> {
-        if !(8000..=192000).contains(&config.rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(config.rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let maximum = usize::try_from((u64::from(config.rate) * 6).div_ceil(1000))

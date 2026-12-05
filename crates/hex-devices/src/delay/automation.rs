@@ -380,7 +380,7 @@ pub(super) fn prepare_factory(
     ids: &[ParameterId],
 ) -> Result<Factory, DeviceContractError> {
     state.require_asset_free_processing()?;
-    if !(8000..=192000).contains(&sample_rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
         return Err(DeviceContractError::InvalidParameterValue);
     }
     if ids.windows(2).any(|p| p[0] >= p[1]) {

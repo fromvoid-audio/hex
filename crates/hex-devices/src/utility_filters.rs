@@ -91,7 +91,7 @@ impl PreparedUtilityFilters {
         cutoff_hz: f64,
         audition: bool,
     ) -> Result<Self, UtilityError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(UtilityError(
                 "mix filter rate must be between 8000 and 192000 hz",
             ));

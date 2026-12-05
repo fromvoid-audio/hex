@@ -5,7 +5,7 @@ impl PreparedOperatorFeedbackRetarget {
     /// Original default: 5 ms, rounded to the nearest sample. At 48 kHz this
     /// is exactly 240 frames. The caller must pass this result to `prepare`.
     pub fn default_frames(sample_rate: u32) -> Result<u32, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(Invalid("invalid Operator retarget sample rate"));
         }
         Ok(((u64::from(sample_rate) * 5 + 500) / 1_000) as u32)

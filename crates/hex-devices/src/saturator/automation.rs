@@ -9,7 +9,7 @@ impl SaturatorDefinition {
         parameters: &[ParameterId],
     ) -> Result<PreparedSaturator, DeviceContractError> {
         state.require_asset_free_processing()?;
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || parameters.windows(2).any(|pair| pair[0] >= pair[1])
         {
             return Err(DeviceContractError::InvalidParameterValue);

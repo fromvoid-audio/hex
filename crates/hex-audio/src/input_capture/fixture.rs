@@ -101,7 +101,7 @@ fn fixture_worker(
                 worker_started.store(true, Release);
                 let nanos = u64::from(worker_capture_frame.load(Acquire)) * 1_000_000_000 / 48_000;
                 let stamp = cpal::StreamInstant::new(
-                    50 + (nanos / 1_000_000_000) as i64,
+                    50 + (nanos / 1_000_000_000),
                     (nanos % 1_000_000_000) as u32,
                 );
                 writer.submit(&[0.25; 1024], stamp);

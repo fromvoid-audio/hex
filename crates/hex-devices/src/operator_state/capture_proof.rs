@@ -2,7 +2,6 @@
 #[path = "capture_proof/adapter.rs"]
 mod adapter;
 #[path = "capture_proof/layout.rs"]
-#[allow(dead_code)] // Concrete layout-only fields are measured, not runtime hooks.
 mod layout;
 #[path = "capture_proof/leases.rs"]
 mod leases;

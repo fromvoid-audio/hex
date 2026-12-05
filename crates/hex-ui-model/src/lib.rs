@@ -4,13 +4,14 @@
 //! miniature map projection, Session navigation, Console paging, song-section
 //! reorder/resize/selection/appearance/geometry models, viewport coordinate
 //! transforms, waveform sampling grids, output meter peak conversion, clip
-//! fade/trim/drag handle math, and pure display-handoff state machines so pure
-//! UI logic verifies in under one second without compiling or linking GPUI or
-//! audio/storage crates.
+//! fade/trim/drag handle math, EQ panel math/selection/sampling models, and
+//! pure display-handoff state machines so pure UI logic verifies in under one
+//! second without compiling or linking GPUI or audio/storage crates.
 //!
 //! # Dependencies
-//! Uses `std` and `hex-project` for canonical project, clip, MIDI, section,
-//! tempo, fade, and trim domain types.
+//! Uses `std`, `hex-project` for canonical project, clip, MIDI, section,
+//! tempo, fade, and trim domain types, and `hex-devices` for pure EQ node and
+//! response types.
 //!
 //! # Does not own
 //! Does not own GPUI rendering, window input capture, themes, assets, audio

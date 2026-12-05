@@ -135,7 +135,7 @@ impl OperatorEnvelope {
 
     /// Convert times and curve rates on control, before querying sample levels.
     pub fn prepare(self, sample_rate: u32) -> Result<PreparedOperatorEnvelope, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(Invalid(
                 "operator envelope sample rate must be between 8000 and 192000 hz",
             ));

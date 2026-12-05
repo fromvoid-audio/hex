@@ -16,7 +16,10 @@ pub struct SampleShape {
 }
 impl SampleShape {
     pub fn new(frames: usize, sample_rate: u32, channels: SampleChannels) -> Result<Self, Invalid> {
-        if frames == 0 || frames > MAX_SAMPLE_FRAMES || !(8_000..=192_000).contains(&sample_rate) {
+        if frames == 0
+            || frames > MAX_SAMPLE_FRAMES
+            || !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+        {
             return Err(Invalid("sample shape exceeds bounded source domain"));
         }
         Ok(Self {
@@ -69,7 +72,7 @@ impl<'a> PreparedSamplerPlan<'a> {
         output_rate: u32,
         settings: Settings<'a>,
     ) -> Result<Self, Invalid> {
-        if !(8_000..=192_000).contains(&output_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(output_rate)
             || !settings.region.valid(sample.frames)
             || settings.root_note > 127
             || !finite_range(settings.transpose_semitones, -48.0, 48.0)

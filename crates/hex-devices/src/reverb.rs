@@ -270,7 +270,7 @@ pub fn preview(
     state: &NativeDeviceState,
     sample_rate: u32,
 ) -> Result<ReverbPreview, DeviceContractError> {
-    if !(8000..=192000).contains(&sample_rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
         return Err(DeviceContractError::InvalidParameterValue);
     }
     let settings = decode(&state::migrate(state)?)?;

@@ -286,7 +286,7 @@ impl NativeDeviceMetadata for OverdriveDefinition {
 }
 
 fn validate_rate(rate: u32) -> Result<(), DeviceContractError> {
-    if !(8_000..=192_000).contains(&rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
         return Err(DeviceContractError::InvalidParameterValue);
     }
     Ok(())

@@ -190,7 +190,7 @@ impl Factory {
         let settings = Fm4Settings::from_state(state)?;
         let (oscillators, routing, envelope) = settings.kernel_parts()?;
         let sample_rate = context.sample_rate;
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let mut steps = [None; 128];

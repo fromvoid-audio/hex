@@ -100,7 +100,7 @@ pub fn filter_preview(
     state: &NativeDeviceState,
     rate: u32,
 ) -> Result<DelayFilterPreview, DeviceContractError> {
-    if !(8000..=192000).contains(&rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
         return Err(DeviceContractError::InvalidParameterValue);
     }
     let s = decode(state)?;
@@ -128,7 +128,7 @@ pub fn filter_preview(
 }
 /// Inverse of the panel's exact logarithmic frequency/linear octave-width axes.
 pub fn filter_values(position: [f32; 2], rate: u32) -> Result<[f32; 2], DeviceContractError> {
-    if !(8000..=192000).contains(&rate)
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate)
         || position
             .iter()
             .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))

@@ -1,6 +1,6 @@
 //! Control-side authored response sampling; no live/audio ownership.
 use super::axes;
-use crate::eq::EqState;
+use hex_devices::eq::EqState;
 
 // Same 256-query limit as the registered response API and shared graph. All
 // 64 authored bands retain a center and two shoulder samples, even at capacity.

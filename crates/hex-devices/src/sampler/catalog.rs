@@ -419,7 +419,7 @@ fn prepare(
     max_events: usize,
 ) -> Result<Box<dyn PreparedNativeInstrument>, Error> {
     if !(1..=super::runtime::MAX_EVENTS).contains(&max_events)
-        || !(8_000..=192_000).contains(&context.sample_rate)
+        || !hex_lattice_contract::is_supported_device_sample_rate(context.sample_rate)
     {
         return Err(Error::InvalidParameterValue);
     }

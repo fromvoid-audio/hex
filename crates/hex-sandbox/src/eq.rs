@@ -1,11 +1,11 @@
 //! Audio-free EQ catalog using the production response graph, shared
-//! `hex-devices::eq_panel` math, and `hex-ui-kit::eq_panel` display adapters.
+//! `hex-ui-model::eq_panel` math, and `hex-ui-kit::eq_panel` display adapters.
 //! The fixture owns disposable EQ state only; it does not maintain a parallel
 //! undo stack, async action queue, or production worker choreography.
 use super::*;
 use hex_devices::eq::{self, EqState, Node, NodeId, NodeKind};
-use hex_devices::eq_panel::{group_move, node_geometry, sampling, selection};
 use hex_ui_kit::eq_panel::{axes, node_geometry as ui_node_geometry};
+use hex_ui_model::eq_panel::{group_move, node_geometry, sampling, selection};
 use hex_widgets::{
     NumericControlEvent, NumericEventPhase, ResponseGraphEvent, ResponseGraphMarqueeEvent,
     ResponseGraphMarqueePhase, ResponseGraphPhase, SelectorChanged, ToggleChanged,

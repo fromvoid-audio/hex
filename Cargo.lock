@@ -3011,6 +3011,7 @@ dependencies = [
 name = "hex-ui-model"
 version = "0.1.1"
 dependencies = [
+ "hex-devices",
  "hex-project",
 ]
 
