@@ -338,8 +338,7 @@ impl EditorView {
                 crate::editor::waveform::timeline_waveform_view_cached_transient(
                     waveform,
                     mapping,
-                    visible_start,
-                    visible_end,
+                    visible_start..visible_end,
                     std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
                     grid,
                     ink,

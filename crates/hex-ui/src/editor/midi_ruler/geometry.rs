@@ -239,8 +239,7 @@ impl Gesture {
     }
 }
 
-#[cfg(test)]
-#[allow(dead_code)] // Used by midi_loop lib tests and ui-unit-tier geometry tests.
+#[cfg(all(test, not(feature = "ui-test-support")))]
 pub(super) fn test_context() -> Context {
     use hex_project::{BeatTime, Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();

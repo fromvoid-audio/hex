@@ -253,7 +253,7 @@ fn context(view: &EditorView) -> Result<Option<(u64, u32)>, String> {
     if let Some(error) = &audio.spectrum_error {
         return Err(format!("spectrum unavailable: {error}"));
     }
-    if !(8_000..=192_000).contains(&audio.sample_rate) {
+    if !hex_lattice_contract::is_supported_device_sample_rate(audio.sample_rate) {
         return Err(
             target_error_message(TargetError::UnsupportedSampleRate(audio.sample_rate)).into(),
         );

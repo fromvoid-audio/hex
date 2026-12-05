@@ -316,11 +316,11 @@ pub(super) struct CurvedSegment {
 
 /// Viewport bounds and subdivision parameters for curved plot sampling.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct CurvePlotContext {
-    pub(super) vis_left: f32,
-    pub(super) vis_right: f32,
-    pub(super) scale: f32,
-    pub(super) split_canonical: Option<f32>,
+pub(in crate::editor) struct CurvePlotContext {
+    pub(in crate::editor) vis_left: f32,
+    pub(in crate::editor) vis_right: f32,
+    pub(in crate::editor) scale: f32,
+    pub(in crate::editor) split_canonical: Option<f32>,
 }
 
 /// Sample interior vertices strictly between `(x0, c0)` and `(x1, c1)` for a
@@ -332,33 +332,22 @@ pub(super) struct CurvePlotContext {
 /// Otherwise, the visible span `[vis_left, vis_right]` is adaptively subdivided
 /// to keep chord error within `0.25` logical pixels (stopping at one physical
 /// pixel width at `scale` or `MAX_CURVE_DEPTH`).
-#[allow(clippy::too_many_arguments)]
 pub(in crate::editor) fn sample_curved_segment(
-    x0: f32,
-    c0: f32,
-    x1: f32,
-    c1: f32,
-    vis_left: f32,
-    vis_right: f32,
-    scale: f32,
-    split_canonical: Option<f32>,
+    start: (f32, f32),
+    end: (f32, f32),
+    ctx: CurvePlotContext,
     y_for: impl Fn(f32) -> f32,
     emit: impl FnMut(f32, f32),
 ) {
     sample_curved_segment_with_tension(
         CurvedSegment {
-            x0,
-            c0,
-            x1,
-            c1,
+            x0: start.0,
+            c0: start.1,
+            x1: end.0,
+            c1: end.1,
             tension: hex_project::CurveTension::LINEAR,
         },
-        CurvePlotContext {
-            vis_left,
-            vis_right,
-            scale,
-            split_canonical,
-        },
+        ctx,
         y_for,
         emit,
     );

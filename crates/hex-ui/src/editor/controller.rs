@@ -51,7 +51,10 @@ use super::user_errors::clear_stale_playback_unavailable_error;
 pub(super) use audio_poll::publication_observation_for_view;
 #[cfg(all(test, not(feature = "ui-test-support")))]
 use audio_poll::relinquish_client_matches;
-use transport::{is_paused_republish_rejection, record_paused_republish_rejection};
+use transport::{
+    PausedRepublishContext, PausedRepublishTargets, is_paused_republish_rejection,
+    record_paused_republish_rejection,
+};
 
 mod publication;
 use publication::*;

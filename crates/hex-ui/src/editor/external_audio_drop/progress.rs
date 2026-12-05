@@ -505,16 +505,18 @@ impl EditorView {
                 let vis_frac_end = ((right - clip_start_x) / span).clamp(0.0, 1.0);
                 let preview = d.waveforms.get(i).and_then(Clone::clone);
                 clips.push(loading_waveform::loading_clip_element(
-                    left as f32,
-                    (right - left) as f32,
-                    &d.names[i],
-                    preview,
-                    vis_frac_start,
-                    vis_frac_end,
-                    amplitude_scale,
-                    vertical_zoom,
-                    i,
-                    active_theme,
+                    loading_waveform::LoadingClipElementSpec {
+                        left: left as f32,
+                        width: (right - left) as f32,
+                        name: &d.names[i],
+                        preview,
+                        vis_frac_start,
+                        vis_frac_end,
+                        amplitude_scale,
+                        vertical_zoom,
+                        member_index: i,
+                        active_theme,
+                    },
                 ));
             }
         }

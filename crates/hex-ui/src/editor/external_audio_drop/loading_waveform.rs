@@ -205,21 +205,34 @@ pub(super) fn build_loading_waveform_geometry(
     })
 }
 
+pub(super) struct LoadingClipElementSpec<'a> {
+    pub(super) left: f32,
+    pub(super) width: f32,
+    pub(super) name: &'a str,
+    pub(super) preview: Option<LoadingWaveformPreview>,
+    pub(super) vis_frac_start: f64,
+    pub(super) vis_frac_end: f64,
+    pub(super) amplitude_scale: WaveformAmplitudeScale,
+    pub(super) vertical_zoom: WaveformVerticalZoom,
+    pub(super) member_index: usize,
+    pub(super) active_theme: theme::ActiveTheme,
+}
+
 /// Build the visual element for one loading audio clip inside a placeholder row
 /// or target existing track, painting the real filling waveform as bins arrive.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn loading_clip_element(
-    left: f32,
-    width: f32,
-    name: &str,
-    preview: Option<LoadingWaveformPreview>,
-    vis_frac_start: f64,
-    vis_frac_end: f64,
-    amplitude_scale: WaveformAmplitudeScale,
-    vertical_zoom: WaveformVerticalZoom,
-    member_index: usize,
-    active_theme: theme::ActiveTheme,
-) -> Div {
+pub(super) fn loading_clip_element(spec: LoadingClipElementSpec<'_>) -> Div {
+    let LoadingClipElementSpec {
+        left,
+        width,
+        name,
+        preview,
+        vis_frac_start,
+        vis_frac_end,
+        amplitude_scale,
+        vertical_zoom,
+        member_index,
+        active_theme,
+    } = spec;
     let loaded_frac = preview.as_ref().map_or(0.0, |p| {
         visible_loaded_fraction(p, vis_frac_start, vis_frac_end)
     });

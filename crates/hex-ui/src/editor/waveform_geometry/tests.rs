@@ -176,7 +176,7 @@ fn full_queue_retry_wakes_once_without_spinning_offscreen() {
         slot: 0,
         waveform: Arc::clone(&source),
         mapping: waveform_overrange::Mapping::Clip {
-            clip,
+            clip: Box::new(clip),
             timeline_origin: 0,
             gain: None,
             fade: None,

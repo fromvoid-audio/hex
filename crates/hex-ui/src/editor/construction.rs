@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[cfg(test)]
+pub(super) struct ResolvedTestPaths {
+    environment: std::sync::Arc<test_environment::Environment>,
+    home: Option<std::path::PathBuf>,
+    directory: Option<std::path::PathBuf>,
+}
+
 impl EditorView {
     pub(super) fn new_with_backend(
         window: &mut Window,
@@ -279,6 +286,12 @@ impl EditorView {
         });
         #[cfg(test)]
         let paths = test_environment.resolve_paths(paths, test_paths.defaults);
+        #[cfg(test)]
+        let test_launch = ResolvedTestPaths {
+            environment: test_environment,
+            home: test_paths.home,
+            directory: test_paths.directory,
+        };
         Self::new_with_optional_browser_paths(
             window,
             cx,
@@ -288,15 +301,10 @@ impl EditorView {
             #[cfg(feature = "ui-test-support")]
             fixture_paths,
             #[cfg(test)]
-            test_environment,
-            #[cfg(test)]
-            test_paths.home,
-            #[cfg(test)]
-            test_paths.directory,
+            test_launch,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new_with_optional_browser_paths(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -309,10 +317,14 @@ impl EditorView {
             Option<std::path::PathBuf>,
         ),
         #[cfg(feature = "ui-test-support")] fixture_paths: Option<sampler_load::FixturePaths>,
-        #[cfg(test)] test_environment: std::sync::Arc<test_environment::Environment>,
-        #[cfg(test)] test_home: Option<std::path::PathBuf>,
-        #[cfg(test)] test_directory: Option<std::path::PathBuf>,
+        #[cfg(test)] test_launch: ResolvedTestPaths,
     ) -> Self {
+        #[cfg(test)]
+        let ResolvedTestPaths {
+            environment: test_environment,
+            home: test_home,
+            directory: test_directory,
+        } = test_launch;
         #[cfg(all(test, feature = "ui-test-support"))]
         cx.use_test_assets(crate::assets::HexAssets);
         crate::diagnostics::attach_service(cx, &service);

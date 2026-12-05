@@ -39,19 +39,16 @@ pub(super) struct Request {
     pub columns: Vec<Range<u64>>,
 }
 
-// The queue is capped at eight and already carried Clip inline. Boxing it
-// would add a heap allocation for every ordinary waveform query.
 #[derive(Clone)]
-#[allow(clippy::large_enum_variant)]
 pub(super) enum Mapping {
     Clip {
-        clip: Clip,
+        clip: Box<Clip>,
         timeline_origin: u64,
         gain: Option<f32>,
         fade: Option<ClipFade>,
     },
     ClipDetail {
-        clip: Clip,
+        clip: Box<Clip>,
         timeline_origin: u64,
         gain: Option<f32>,
         fade: Option<ClipFade>,
@@ -335,7 +332,7 @@ mod tests {
             slot: 1,
             waveform: Arc::new(hex_media::waveform::summarize(&audio, 1).unwrap()),
             mapping: Mapping::Clip {
-                clip: editor.project().clip(clip).unwrap().clone(),
+                clip: Box::new(editor.project().clip(clip).unwrap().clone()),
                 timeline_origin: 0,
                 gain: None,
                 fade: Some(ClipFade::new(8, 0, 8, 0).unwrap()),

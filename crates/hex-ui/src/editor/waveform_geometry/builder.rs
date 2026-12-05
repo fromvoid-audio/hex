@@ -167,20 +167,29 @@ pub(in crate::editor) fn prepare_waveform_geometry_with_scale(
 
 const WAVEFORM_AMPLITUDE_RATIO: f32 = 0.47;
 
+struct SampleTraceStyle {
+    single_lane: bool,
+    lane_count: usize,
+    gain: f32,
+    clip_fade: Option<(u64, u64, hex_project::ClipFade)>,
+}
+
 /// Try rendering deep close-zoom views (`>= 1.5` physical pixels per sample) as
 /// a continuous per-sample polyline using exact retained PCM, avoiding blocky
 /// sample-repeat stairsteps across multiple pixels.
-#[allow(clippy::too_many_arguments)]
 fn try_build_sample_trace_geometry(
     waveform: &CachedWaveform,
     request: &WaveformGeometryRequest<'_>,
     layout: WaveformLayout,
     overrange: &WaveformOverrange,
-    single_lane: bool,
-    lane_count: usize,
-    gain: f32,
-    clip_fade: Option<(u64, u64, hex_project::ClipFade)>,
+    style: SampleTraceStyle,
 ) -> Option<WaveformGeometry> {
+    let SampleTraceStyle {
+        single_lane,
+        lane_count,
+        gain,
+        clip_fade,
+    } = style;
     let WaveformLayout { grid, frames, .. } = layout;
     if grid.binned {
         return None;
@@ -964,10 +973,12 @@ pub(in crate::editor) fn build_waveform_geometry(
             request,
             layout,
             &overrange,
-            single_lane,
-            lane_count,
-            gain,
-            clip_fade,
+            SampleTraceStyle {
+                single_lane,
+                lane_count,
+                gain,
+                clip_fade,
+            },
         )
     {
         return Some(trace_geometry);

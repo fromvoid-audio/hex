@@ -1,5 +1,8 @@
 use super::super::audio_admission::{AudioAdmissionStatus, PausedRepublish, ProjectRevision};
-use super::{ViewState, is_paused_republish_rejection, record_paused_republish_rejection};
+use super::{
+    PausedRepublishContext, PausedRepublishTargets, ViewState, is_paused_republish_rejection,
+    record_paused_republish_rejection,
+};
 use hex_engine::{PlaybackAction, PlaybackCommand, PlaybackHandoffRejection};
 use std::sync::Arc;
 
@@ -58,17 +61,21 @@ fn foreign_tail_source_paused_exhausts_paused_republish_and_clears_deferred_play
         let mut error = None;
 
         assert!(record_paused_republish_rejection(
-            &mut paused_republish,
-            &mut deferred_play,
-            &mut status,
-            &mut error,
-            project.generation,
-            Some(&state),
-            &admission,
-            project,
-            Some(2),
-            2506,
-            PlaybackHandoffRejection::ForeignTailSourcePaused,
+            PausedRepublishTargets {
+                paused_republish: &mut paused_republish,
+                deferred_play: &mut deferred_play,
+                status: &mut status,
+                error: &mut error,
+            },
+            PausedRepublishContext {
+                project_generation: project.generation,
+                state: Some(&state),
+                audio_admission: &admission,
+                project,
+                output: Some(2),
+                audio_revision: 2506,
+                reason: PlaybackHandoffRejection::ForeignTailSourcePaused,
+            },
         ));
         assert_eq!(
             paused_republish,
