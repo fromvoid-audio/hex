@@ -147,6 +147,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) add_menu_open: bool,
     pub(super) add_menu_target: Option<device_add::Target>,
     pub(super) add_search: Option<device_picker::Search>,
+    pub(super) leading_add: device_add::LeadingAddSlide,
     pub(super) message: Option<String>,
     pub(in crate::editor) active: bool,
     pub(in crate::editor) gesture: hex_session::device_gesture::GestureClient,
@@ -819,6 +820,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.package_schemas.clear();
     view.device_panel.package_snapshots.clear();
     view.device_panel.owner = next_owner;
+    view.device_panel.leading_add.reset();
     view.device_panel.reconciled_track_chain = None;
     view.device_panel.drag_selection = None;
     view.device_panel.select_only(None);

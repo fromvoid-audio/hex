@@ -93,6 +93,7 @@ pub(super) fn open(view: &mut EditorView, window: &mut Window, cx: &mut Context<
     let input = search.input.clone();
     input.update(cx, |input, cx| input.set_text("", cx));
     input.read(cx).focus(window);
+    view.device_panel.leading_add.reset();
     view.device_panel.add_menu_open = true;
     cx.notify();
 }
