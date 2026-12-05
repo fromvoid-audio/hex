@@ -87,10 +87,16 @@ unsafe impl Sync for LibraryLease {}
 impl Drop for LibraryLease {
     fn drop(&mut self) {
         if !self.raw.is_null() {
-            // SAFETY: `self.raw` was opened by `dlopen` and all instances have dropped.
+            if crate::is_in_realtime_callback() {
+                crate::record_realtime_drop_violation();
+                self.raw = std::ptr::null_mut();
+                return;
+            }
+            // SAFETY: `self.raw` was opened by `dlopen` and all instances have dropped on control.
             unsafe {
                 libc::dlclose(self.raw);
             }
+            self.raw = std::ptr::null_mut();
         }
     }
 }
@@ -111,12 +117,17 @@ unsafe impl Send for RawPackageInstance {}
 
 impl Drop for RawPackageInstance {
     fn drop(&mut self) {
-        if !self.ptr.is_null()
-            && let Some(destroy) = self.lease.vtable.destroy
-        {
-            // SAFETY: `self.ptr` was created by `vtable.create` while `self.lease` keeps the module mapped.
-            unsafe {
-                destroy(self.ptr);
+        if !self.ptr.is_null() {
+            if crate::is_in_realtime_callback() {
+                crate::record_realtime_drop_violation();
+                self.ptr = std::ptr::null_mut();
+                return;
+            }
+            if let Some(destroy) = self.lease.vtable.destroy {
+                // SAFETY: `self.ptr` was created by `vtable.create` while `self.lease` keeps the module mapped.
+                unsafe {
+                    destroy(self.ptr);
+                }
             }
             self.ptr = std::ptr::null_mut();
         }
@@ -744,6 +755,88 @@ mod tests {
         assert_eq!(
             validate_process_inputs(8, &valid_pcm, &[], &[nan_vel_note]),
             Err(AbiStatus::InvalidArg)
+        );
+    }
+
+    #[test]
+    fn realtime_drop_guard_blocks_destroy_on_audio_thread_and_allows_control_drop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static DESTROY_CALLS: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "C" fn test_destroy(_ptr: *mut c_void) {
+            DESTROY_CALLS.fetch_add(1, Ordering::SeqCst);
+        }
+
+        let dummy_lease = Arc::new(LibraryLease {
+            raw: std::ptr::null_mut(),
+            vtable: AbiVtableV1 {
+                struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
+                abi_version: PACKAGE_ABI_VERSION_V1,
+                describe: None,
+                parameter_descriptor: None,
+                create: None,
+                destroy: Some(test_destroy),
+                set_state: None,
+                get_state: None,
+                process: None,
+            },
+            resource_vtable: None,
+            descriptor: AbiDescriptor {
+                struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
+                magic: 0,
+                abi_version: PACKAGE_ABI_VERSION_V1,
+                device_kind: 0,
+                state_version: 0,
+                ui_version: 0,
+                package_major: 0,
+                package_minor: 0,
+                package_patch: 0,
+                reserved0: 0,
+                capabilities: 0,
+                reported_latency_frames: 0,
+                tail_frames: 0,
+                parameter_count: 0,
+                max_state_bytes: 0,
+                type_id_len: 0,
+                reserved1: 0,
+                type_id: [0; 128],
+            },
+        });
+
+        let mut sentinel = 1u8;
+        let sentinel_ptr = std::ptr::addr_of_mut!(sentinel).cast::<c_void>();
+
+        let before_violations = crate::realtime_drop_violations();
+        let before_destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+        {
+            let _rt = crate::enter_realtime_callback();
+            assert!(crate::is_in_realtime_callback());
+            let rt_instance = RawPackageInstance {
+                lease: Arc::clone(&dummy_lease),
+                ptr: sentinel_ptr,
+                sample_rate: 48_000,
+            };
+            drop(rt_instance);
+        }
+        assert!(!crate::is_in_realtime_callback());
+        assert_eq!(crate::realtime_drop_violations(), before_violations + 1);
+        assert_eq!(
+            DESTROY_CALLS.load(Ordering::SeqCst),
+            before_destroys,
+            "RT drop must not invoke C destroy on the audio thread"
+        );
+
+        let control_instance = RawPackageInstance {
+            lease: dummy_lease,
+            ptr: sentinel_ptr,
+            sample_rate: 48_000,
+        };
+        drop(control_instance);
+        assert_eq!(crate::realtime_drop_violations(), before_violations + 1);
+        assert_eq!(
+            DESTROY_CALLS.load(Ordering::SeqCst),
+            before_destroys + 1,
+            "control-thread drop must invoke C destroy normally"
         );
     }
 }

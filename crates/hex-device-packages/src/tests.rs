@@ -647,3 +647,191 @@ fn expressive_channel_events_note_timbre_and_reset_pass_without_faulting() {
         "reset() must deliver all-notes-off and silence active voices"
     );
 }
+
+#[test]
+fn installed_instrument_callback_avoids_state_io_across_blocks_reset_and_copy_history() {
+    let tmp = TempDir::new("instrument_rt_state_probe");
+    // C instrument fixture with CAP_STATE_PERSISTENCE enabled whose get_state/set_state
+    // abort if invoked more than during control-side creation/load.
+    let c_src = r#"
+#include "hex_device_abi_v1.h"
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct InstProbe {
+    float gain;
+    uint32_t active;
+} InstProbe;
+
+static uint32_t g_get_state_calls = 0u;
+static uint32_t g_set_state_calls = 0u;
+
+static void write_str(uint8_t* dst, size_t cap, const char* src, uint32_t* out_len) {
+    size_t len = strlen(src);
+    if (len > cap) len = cap;
+    memset(dst, 0, cap);
+    memcpy(dst, src, len);
+    *out_len = (uint32_t)len;
+}
+
+static int32_t inst_describe(HexAbiDescriptor* out) {
+    if (!out) return HEX_ABI_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    out->struct_size = (uint32_t)sizeof(HexAbiDescriptor);
+    out->magic = HEX_PACKAGE_ABI_MAGIC;
+    out->abi_version = HEX_PACKAGE_ABI_VERSION_V1;
+    out->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
+    out->state_version = 1u;
+    out->ui_version = 1u;
+    out->package_major = 1u;
+    out->capabilities = HEX_CAP_INSTRUMENT
+        | HEX_CAP_NOTE_EVENTS
+        | HEX_CAP_PARAMETER_EVENTS
+        | HEX_CAP_CHANNEL_EXPRESSION
+        | HEX_CAP_STATE_PERSISTENCE
+        | HEX_CAP_ZERO_LATENCY;
+    out->parameter_count = 1u;
+    out->max_state_bytes = 4u;
+    write_str(out->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, "hex.pkg.instprobe", &out->type_id_len);
+    return HEX_ABI_OK;
+}
+
+static int32_t inst_param_desc(uint32_t index, HexAbiParameterDescriptor* out) {
+    if (!out || index != 0u) return HEX_ABI_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    out->struct_size = (uint32_t)sizeof(HexAbiParameterDescriptor);
+    out->id = 1u;
+    out->min = 0.0f;
+    out->max = 2.0f;
+    out->default_value = 0.5f;
+    write_str(out->name, HEX_PACKAGE_ABI_MAX_PARAM_NAME_BYTES, "level", &out->name_len);
+    return HEX_ABI_OK;
+}
+
+static int32_t inst_create(uint32_t sample_rate, void** out_instance) {
+    if (!out_instance || sample_rate < 8000u || sample_rate > 384000u) return HEX_ABI_INVALID_RATE;
+    InstProbe* st = (InstProbe*)calloc(1, sizeof(InstProbe));
+    if (!st) return HEX_ABI_ALLOCATION_FAILED;
+    st->gain = 0.5f;
+    *out_instance = st;
+    return HEX_ABI_OK;
+}
+
+static void inst_destroy(void* instance) { free(instance); }
+
+static int32_t inst_set_state(void* instance, const uint8_t* bytes, uint32_t len) {
+    (void)instance; (void)bytes; (void)len;
+    // Allow at most the 2 control-side twin creations inside NativeInstrumentRuntimePair::new.
+    if (++g_set_state_calls > 2u) {
+        abort();
+    }
+    return HEX_ABI_OK;
+}
+
+static int32_t inst_get_state(const void* instance, uint8_t* out_bytes, uint32_t capacity, uint32_t* out_len) {
+    (void)instance;
+    // Allow only the 1 control-side default_state() capture during load.
+    if (++g_get_state_calls > 1u) {
+        abort();
+    }
+    if (capacity < 4u) return HEX_ABI_INVALID_STATE;
+    out_bytes[0] = 1u; out_bytes[1] = 2u; out_bytes[2] = 3u; out_bytes[3] = 4u;
+    *out_len = 4u;
+    return HEX_ABI_OK;
+}
+
+static int32_t inst_process(
+    void* instance,
+    const HexAbiProcessContext* ctx,
+    const float* in_stereo,
+    float* out_stereo,
+    const HexAbiParamEvent* param_events,
+    const HexAbiNoteEvent* note_events
+) {
+    (void)in_stereo;
+    InstProbe* st = (InstProbe*)instance;
+    uint32_t p_idx = 0u;
+    uint32_t n_idx = 0u;
+    for (uint32_t i = 0u; i < ctx->frames; ++i) {
+        while (param_events && p_idx < ctx->param_event_count && param_events[p_idx].sample_offset <= i) {
+            if (param_events[p_idx].parameter_id == 1u) st->gain = param_events[p_idx].value;
+            ++p_idx;
+        }
+        while (note_events && n_idx < ctx->note_event_count && note_events[n_idx].sample_offset <= i) {
+            if (note_events[n_idx].kind == HEX_NOTE_EVENT_ON) st->active = 1u;
+            else if (note_events[n_idx].kind == HEX_NOTE_EVENT_OFF || note_events[n_idx].kind == HEX_NOTE_EVENT_ALL_NOTES_OFF) st->active = 0u;
+            ++n_idx;
+        }
+        float v = st->active ? st->gain : 0.0f;
+        out_stereo[2u * i] = v;
+        out_stereo[2u * i + 1u] = v;
+    }
+    return HEX_ABI_OK;
+}
+
+int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* out_vtable) {
+    if (!out_vtable || requested_abi_version != HEX_PACKAGE_ABI_VERSION_V1) return HEX_ABI_UNSUPPORTED_ABI;
+    if (out_vtable->struct_size != sizeof(HexAbiVtableV1)) return HEX_ABI_SIZE_MISMATCH;
+    out_vtable->abi_version = HEX_PACKAGE_ABI_VERSION_V1;
+    out_vtable->describe = inst_describe;
+    out_vtable->parameter_descriptor = inst_param_desc;
+    out_vtable->create = inst_create;
+    out_vtable->destroy = inst_destroy;
+    out_vtable->set_state = inst_set_state;
+    out_vtable->get_state = inst_get_state;
+    out_vtable->process = inst_process;
+    return HEX_ABI_OK;
+}
+"#;
+    let dylib = compile_inline_fixture(&tmp, "instprobe", c_src);
+    let def =
+        InstalledPackageInstrument::load_on_control(&dylib, "hex.factory", [0x55; 32]).unwrap();
+    let id = DeviceTypeId::new("hex.pkg.instprobe").unwrap();
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&def];
+    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let state = reg.default_state(id).unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let prepared = reg.prepare_instrument(&state, &ctx).unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let mut pair = NativeInstrumentRuntimePair::new(
+        factory.as_ref(),
+        NativeInstrumentRuntimeLimits {
+            max_pair_bytes: 512 * 1024,
+            max_events_per_block: 64,
+            max_active_occurrences: 16,
+            max_tail_frames: 48_000,
+        },
+    )
+    .unwrap();
+
+    // Multiple begin_block (copy_history_from), process_block, commit_block, rollback_block,
+    // and reset() cycles must NEVER invoke control-side get_state or set_state (which abort).
+    let mut buf = [[0.0f32; 2]; 16];
+    pair.begin_block();
+    pair.process_block(
+        &[NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }],
+        &mut buf,
+        &EMPTY_DEVICE_RESOURCES,
+    )
+    .unwrap();
+    pair.commit_block();
+    assert!((buf[0][0] - 0.5).abs() < 1e-6);
+
+    pair.begin_block();
+    pair.process_block(&[], &mut buf, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    pair.rollback_block();
+
+    pair.reset();
+    assert!(pair.committed_is_quiescent());
+}

@@ -1,0 +1,302 @@
+//! Event preflighting and C ABI v1 note/expressive event translation.
+
+use super::runtime::InstalledInstrumentRuntime;
+use crate::*;
+
+impl InstalledInstrumentRuntime {
+    pub(super) fn translate_event(
+        &mut self,
+        ev: NativeInstrumentEvent,
+        local_offset: u32,
+    ) -> Option<AbiNoteEvent> {
+        match ev {
+            NativeInstrumentEvent::NoteOn {
+                occurrence_id,
+                pitch,
+                velocity,
+                ..
+            } => {
+                if let Some(slot) = self.active_occurrences.iter_mut().find(|s| s.is_none()) {
+                    *slot = Some((occurrence_id, pitch));
+                }
+                let detune_cents = self.note_detune_cents[usize::from(pitch.min(127))];
+                Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_ON,
+                    note: pitch,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: f32::from(velocity) / 127.0,
+                    detune_cents,
+                    reserved1: 0,
+                })
+            }
+            NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
+                let slot = self
+                    .active_occurrences
+                    .iter_mut()
+                    .find(|s| matches!(s, Some((id, _)) if *id == occurrence_id))?;
+                let pitch = slot.map(|(_, p)| p).unwrap_or(0);
+                *slot = None;
+                if self.max_release_tail_frames > 0 {
+                    self.tail_frames_remaining = self.max_release_tail_frames;
+                }
+                Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_OFF,
+                    note: pitch,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: 0.0,
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                })
+            }
+            NativeInstrumentEvent::NotePressure {
+                occurrence_id,
+                value,
+                ..
+            } => {
+                let pitch = self.active_occurrences.iter().find_map(|s| {
+                    s.filter(|(id, _)| *id == occurrence_id.get())
+                        .map(|(_, p)| p)
+                })?;
+                Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_PRESSURE,
+                    note: pitch,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: f32::from(value) / 127.0,
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                })
+            }
+            NativeInstrumentEvent::NotePitchBend {
+                occurrence_id,
+                cents,
+                ..
+            } => {
+                let pitch = self.active_occurrences.iter().find_map(|s| {
+                    s.filter(|(id, _)| *id == occurrence_id.get())
+                        .map(|(_, p)| p)
+                })?;
+                Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_PITCH_BEND,
+                    note: pitch,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: 0.0,
+                    detune_cents: f32::from(cents),
+                    reserved1: 0,
+                })
+            }
+            NativeInstrumentEvent::NoteTimbre {
+                occurrence_id,
+                value,
+                ..
+            } => {
+                let pitch = self.active_occurrences.iter().find_map(|s| {
+                    s.filter(|(id, _)| *id == occurrence_id.get())
+                        .map(|(_, p)| p)
+                })?;
+                Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_CC,
+                    note: NOTE_EVENT_CC_TIMBRE,
+                    channel: pitch,
+                    reserved0: 0,
+                    velocity: f32::from(value) / 127.0,
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                })
+            }
+            NativeInstrumentEvent::PitchBend { value, .. } => {
+                let norm = NativeInstrumentExpression::PitchBend(value).normalized();
+                Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_PITCH_BEND,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: 0.0,
+                    detune_cents: norm * 200.0,
+                    reserved1: 0,
+                })
+            }
+            NativeInstrumentEvent::ControlChange { cc, value, .. } => Some(AbiNoteEvent {
+                sample_offset: local_offset,
+                kind: NOTE_EVENT_CC,
+                note: cc,
+                channel: 0,
+                reserved0: 0,
+                velocity: f32::from(value) / 127.0,
+                detune_cents: 0.0,
+                reserved1: 0,
+            }),
+            NativeInstrumentEvent::Expression { expression, .. } => match expression {
+                NativeInstrumentExpression::PitchBend(_) => Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_PITCH_BEND,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: 0.0,
+                    detune_cents: expression.normalized() * 200.0,
+                    reserved1: 0,
+                }),
+                NativeInstrumentExpression::ChannelPressure(_) => Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_PRESSURE,
+                    note: NOTE_EVENT_CHANNEL_WIDE,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: expression.normalized(),
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                }),
+                NativeInstrumentExpression::ModWheel(_) => Some(AbiNoteEvent {
+                    sample_offset: local_offset,
+                    kind: NOTE_EVENT_CC,
+                    note: 1,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: expression.normalized(),
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                }),
+            },
+        }
+    }
+
+    pub(super) fn preflight_event_slice(
+        &self,
+        events: &[NativeInstrumentEvent],
+        frame_count: usize,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        if self.required_resource_count > 0 && resources.len() < self.required_resource_count {
+            return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+        }
+        if events.len() > PACKAGE_ABI_MAX_NOTE_EVENTS as usize {
+            return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
+        }
+        let mut active = self.active_occurrences;
+        let mut last_offset = 0usize;
+        for &ev in events {
+            let offset = ev.frame_offset();
+            if offset >= frame_count || offset < last_offset {
+                return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+            }
+            last_offset = offset;
+            match ev {
+                NativeInstrumentEvent::NoteOn {
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                    ..
+                } => {
+                    if occurrence_id == 0 || pitch > 127 || velocity == 0 || velocity > 127 {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                    if active
+                        .iter()
+                        .any(|s| matches!(s, Some((id, _)) if *id == occurrence_id))
+                    {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                    let Some(slot) = active.iter_mut().find(|s| s.is_none()) else {
+                        return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
+                    };
+                    *slot = Some((occurrence_id, pitch));
+                }
+                NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
+                    if occurrence_id == 0 {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                    let Some(slot) = active
+                        .iter_mut()
+                        .find(|s| matches!(s, Some((id, _)) if *id == occurrence_id))
+                    else {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    };
+                    *slot = None;
+                }
+                NativeInstrumentEvent::NotePressure {
+                    occurrence_id,
+                    value,
+                    ..
+                } => {
+                    if !self.supports_note_expression() {
+                        return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
+                    }
+                    if value > 127
+                        || !active
+                            .iter()
+                            .any(|s| matches!(s, Some((id, _)) if *id == occurrence_id.get()))
+                    {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::NotePitchBend {
+                    occurrence_id,
+                    cents,
+                    ..
+                } => {
+                    if !self.supports_note_expression() {
+                        return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
+                    }
+                    if !(-4800..=4800).contains(&cents)
+                        || !active
+                            .iter()
+                            .any(|s| matches!(s, Some((id, _)) if *id == occurrence_id.get()))
+                    {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::NoteTimbre {
+                    occurrence_id,
+                    value,
+                    ..
+                } => {
+                    if !self.supports_note_expression() {
+                        return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
+                    }
+                    if value > 127
+                        || !active
+                            .iter()
+                            .any(|s| matches!(s, Some((id, _)) if *id == occurrence_id.get()))
+                    {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::Expression { expression, .. } => {
+                    if !self.supports_channel_expression() {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                    if !expression.is_valid() {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::ControlChange { cc, value, .. } => {
+                    if !self.supports_channel_expression() {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                    if cc > 127 || value > 127 {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+                NativeInstrumentEvent::PitchBend { value, .. } => {
+                    if !self.supports_channel_expression() {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                    if !(-8192..=8191).contains(&value) {
+                        return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
