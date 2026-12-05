@@ -97,16 +97,21 @@ impl NativeWorker {
     /// Inspect the retained original source's latest processor observations.
     /// Busy refuses this read only; it does not consume values or disturb capture.
     /// Source return, retirement and transport revocation invalidate the query.
-    pub fn parameter_values_on_control(&self) -> Result<NativeParameterValues, &'static str> {
+    pub fn parameter_values_on_control(
+        &self,
+    ) -> Result<NativeParameterValues, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if !self.transport_is_live_on_control() || !self.retains_original_source_on_control() {
-            return Err("native parameter source is not live");
+            return Err(NativeControlError::failed(
+                "native parameter source is not live",
+            ));
         }
         let slot = self
             .reaper
             .completed
             .capture
             .try_lock()
-            .map_err(|_| "native parameter observation is busy")?;
+            .map_err(|_| NativeControlError::ParameterObservationBusy)?;
         Ok(slot.parameters)
     }
 }

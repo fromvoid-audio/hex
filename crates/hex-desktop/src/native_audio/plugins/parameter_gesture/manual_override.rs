@@ -43,11 +43,12 @@ impl LiveOverride {
     fn poll_release(&mut self, control: &mut PublicationControl, binding: Binding) -> bool {
         if let Some(token) = self.release.as_ref() {
             match poll_input(control, binding, token) {
-                Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {
+                Ok(NativeWorkerParameterProgress::Pending)
+                | Err(NativeControlError::PreparationBusy) => {
                     return false;
                 }
                 Ok(_) => {}
-                Err(reason) if source_gone(reason) => {}
+                Err(reason) if source_gone(&reason) => {}
                 Err(_) => return false,
             }
             self.release = None;
@@ -62,7 +63,7 @@ impl LiveOverride {
             NativeParameterHold::Release { hold },
         ) {
             Ok(token) => self.release = Some(token),
-            Err(reason) if source_gone(reason) => {
+            Err(reason) if source_gone(&reason) => {
                 self.hold = None;
                 return true;
             }
@@ -294,7 +295,7 @@ impl Gesture {
                         hold_sdk_ack: false,
                     })
                 }
-                Err(reason) if source_gone(reason) => live.discard = true,
+                Err(reason) if source_gone(&reason) => live.discard = true,
                 Err(_) => {}
             }
             return false;
@@ -356,12 +357,8 @@ impl Gesture {
                         skipped_restore = scratch.skipped_restore();
                         live.scratch = Some(scratch);
                     }
-                    Err(reason)
-                        if matches!(
-                            reason.as_str(),
-                            "native preparation is busy" | "native source is busy"
-                        ) => {}
-                    Err(reason) => return Err(refused(reason)),
+                    Err(NativeControlError::PreparationBusy | NativeControlError::SourceBusy) => {}
+                    Err(reason) => return Err(refused(reason.to_string())),
                 }
             }
             if let Some(scratch) = live.scratch.as_mut()

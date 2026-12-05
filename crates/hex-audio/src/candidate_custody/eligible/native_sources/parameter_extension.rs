@@ -16,13 +16,15 @@ impl Custody {
         id: u32,
         steps: u32,
         query: hex_plugin_host::protocol::ParameterPageQuery,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
         self.admit_live_operation(
             binding,
             |owner| match owner {
                 Owner::Effect(owner) => owner.begin_parameter_extension(class, id, steps, query),
                 Owner::Loaned(owner) => owner.begin_parameter_extension(class, id, steps, query),
-                _ => Err("native extension owner differs"),
+                _ => Err(crate::prepared::NativeControlError::failed(
+                    "native extension owner differs",
+                )),
             },
             || {},
             "native extension was not admitted",
@@ -33,21 +35,25 @@ impl Custody {
         binding: Binding,
         token: &NativeWorkerControllerQuery,
         facts: Option<&CapturedCanonicalBases>,
-    ) -> Result<Progress, &'static str> {
+    ) -> Result<Progress, crate::prepared::NativeControlError> {
         self.with_live_capture(binding, |owner| match owner {
             Owner::Effect(owner) => owner.complete_parameter_extension(token, facts),
             Owner::Loaned(owner) => owner.complete_parameter_extension(token, facts),
-            _ => Err("native extension owner differs"),
+            _ => Err(crate::prepared::NativeControlError::failed(
+                "native extension owner differs",
+            )),
         })
     }
     pub(in crate::candidate_custody) fn matches_constructor_bases(
         &self,
         facts: &CapturedCanonicalBases,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, crate::prepared::NativeControlError> {
         self.with_live_capture(facts.binding(), |owner| match owner {
             Owner::Effect(owner) => Ok(owner.matches_constructor_bases(facts)),
             Owner::Loaned(owner) => Ok(owner.matches_constructor_bases(facts)),
-            _ => Err("native extension owner differs"),
+            _ => Err(crate::prepared::NativeControlError::failed(
+                "native extension owner differs",
+            )),
         })
     }
 }
@@ -55,7 +61,7 @@ impl CandidateRoot {
     pub(crate) fn matches_native_constructor_bases(
         &self,
         facts: &CapturedCanonicalBases,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         let matched = self.0.eligible.matches_constructor_bases(facts)?;
         self.require_native_source_control_open()?;
@@ -68,7 +74,7 @@ impl CandidateRoot {
         id: u32,
         steps: u32,
         query: hex_plugin_host::protocol::ParameterPageQuery,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         self.0
             .eligible
@@ -79,7 +85,7 @@ impl CandidateRoot {
         binding: Binding,
         token: &NativeWorkerControllerQuery,
         facts: Option<&CapturedCanonicalBases>,
-    ) -> Result<Progress, &'static str> {
+    ) -> Result<Progress, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         let result = self
             .0

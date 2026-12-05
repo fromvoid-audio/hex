@@ -399,42 +399,49 @@ impl Custody {
         &self,
         capacity: usize,
         limits: NativeSourceDataReservation,
-    ) -> Result<(), &'static str> {
-        limits.validate()?;
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        limits.validate().map_err(NativeControlError::failed)?;
         if capacity == 0 || capacity > MAX_SOURCES {
-            return Err("native preparation capacity is invalid");
+            return Err(NativeControlError::failed(
+                "native preparation capacity is invalid",
+            ));
         }
-        let resources = resources::PoolResources::new(capacity)
-            .ok_or("native source resource reservation overflow")?;
+        let resources = resources::PoolResources::new(capacity).ok_or_else(|| {
+            NativeControlError::failed("native source resource reservation overflow")
+        })?;
         let Ok(mut work) = self.work.try_lock() else {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         };
         let quote = capacity
             .checked_mul(std::mem::size_of::<Slot>() + std::mem::size_of::<Execution>())
-            .ok_or("native preparation metadata overflow")?;
+            .ok_or_else(|| NativeControlError::failed("native preparation metadata overflow"))?;
         let retained = capacity
             .checked_mul(limits.max_retained_data_bytes)
-            .ok_or("native source reservation overflow")?;
+            .ok_or_else(|| NativeControlError::failed("native source reservation overflow"))?;
         let peak = capacity
             .checked_mul(limits.max_construction_peak_data_bytes)
-            .ok_or("native source reservation overflow")?;
+            .ok_or_else(|| NativeControlError::failed("native source reservation overflow"))?;
         let (retained_quote, peak_quote) = limits
             .pool_data_bytes(capacity)
-            .ok_or("native source reservation overflow")?;
+            .ok_or_else(|| NativeControlError::failed("native source reservation overflow"))?;
         {
             let bank = lock(&self.bank);
-            native_pool_preflight(&bank, retained_quote, peak_quote, resources.shared_handles)?;
+            native_pool_preflight(&bank, retained_quote, peak_quote, resources.shared_handles)
+                .map_err(NativeControlError::failed)?;
         }
         let mut slots = Vec::new();
         let mut cells = Vec::new();
         slots
             .try_reserve_exact(capacity)
-            .map_err(|_| "native preparation allocation refused")?;
+            .map_err(|_| NativeControlError::failed("native preparation allocation refused"))?;
         cells
             .try_reserve_exact(capacity)
-            .map_err(|_| "native preparation allocation refused")?;
+            .map_err(|_| NativeControlError::failed("native preparation allocation refused"))?;
         if slots.capacity() != capacity || cells.capacity() != capacity {
-            return Err("native preparation allocator capacity differs");
+            return Err(NativeControlError::failed(
+                "native preparation allocator capacity differs",
+            ));
         }
         slots.resize_with(capacity, Slot::vacant);
         cells.resize_with(capacity, Execution::default);
@@ -443,7 +450,7 @@ impl Custody {
             native_pool_preflight(&bank, retained_quote, peak_quote, resources.shared_handles)
         {
             drop(bank); // Refused temporary allocation drops outside the ordinary lock.
-            return Err(error);
+            return Err(NativeControlError::failed(error));
         }
         bank.sources = Bank {
             slots,
@@ -461,7 +468,7 @@ impl Custody {
     pub(in crate::candidate_custody) fn begin_native_source(
         &self,
         request: NativeSourcePreparationRequest<'_>,
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
         self.begin_native_source_between(
             request,
             native::PreparationCancellation::new_on_control,
@@ -477,7 +484,8 @@ impl Custody {
             hex_plugin_host::Error,
         >,
         after_reservation: impl FnOnce(),
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let NativeSourcePreparationRequest {
             identity,
             graph,
@@ -489,78 +497,89 @@ impl Custody {
             timings,
         } = request;
         let Ok(mut work) = self.work.try_lock() else {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         };
         let storage_bound = source
             .preparation_storage_bound_on_control(build, restore.as_ref())
-            .ok_or("native source input storage is invalid or overflowing")?;
-        let (index, binding) = {
-            let mut bank = lock(&self.bank);
-            if !self.enabled() || bank.closing || graph == 0 {
-                return Err("native preparation is closing or invalid");
-            }
-            let limits = bank
-                .sources
-                .limits
-                .ok_or("native source data is not reserved")?;
-            if storage_bound.input_data_bytes > limits.max_retained_data_bytes {
-                return Err("native source input exceeds retained data reservation");
-            }
-            if storage_bound.max_retained_data_bytes() > limits.max_retained_data_bytes {
-                return Err("native preparation exceeds retained data reservation");
-            }
-            if storage_bound
-                .base_peak_data_bytes()
-                .ok_or("native preparation peak storage overflow")?
-                > limits.max_construction_peak_data_bytes
+            .ok_or_else(|| {
+                NativeControlError::failed("native source input storage is invalid or overflowing")
+            })?;
+        let (index, binding) =
             {
-                return Err("native preparation exceeds known peak data reservation");
-            }
-            let Some(index) = bank
-                .sources
-                .slots
-                .iter()
-                .position(|s| s.phase == Phase::Vacant)
-            else {
-                // Evict any idle parked warm scratch slot so normal source
-                // preparation never stalls behind a cached scratch helper.
-                let evicted = bank.sources.evict_idle_warm_scratch(|_| true);
-                drop(bank);
-                if let Some(cancel) = evicted {
-                    cancel.cancel_on_control();
+                let mut bank = lock(&self.bank);
+                if !self.enabled() || bank.closing || graph == 0 {
+                    return Err(NativeControlError::failed(
+                        "native preparation is closing or invalid",
+                    ));
                 }
-                return Err("native preparation cells are full");
+                let limits = bank.sources.limits.ok_or_else(|| {
+                    NativeControlError::failed("native source data is not reserved")
+                })?;
+                if storage_bound.input_data_bytes > limits.max_retained_data_bytes {
+                    return Err(NativeControlError::failed(
+                        "native source input exceeds retained data reservation",
+                    ));
+                }
+                if storage_bound.max_retained_data_bytes() > limits.max_retained_data_bytes {
+                    return Err(NativeControlError::failed(
+                        "native preparation exceeds retained data reservation",
+                    ));
+                }
+                if storage_bound.base_peak_data_bytes().ok_or_else(|| {
+                    NativeControlError::failed("native preparation peak storage overflow")
+                })? > limits.max_construction_peak_data_bytes
+                {
+                    return Err(NativeControlError::failed(
+                        "native preparation exceeds known peak data reservation",
+                    ));
+                }
+                let Some(index) = bank
+                    .sources
+                    .slots
+                    .iter()
+                    .position(|s| s.phase == Phase::Vacant)
+                else {
+                    // Evict any idle parked warm scratch slot so normal source
+                    // preparation never stalls behind a cached scratch helper.
+                    let evicted = bank.sources.evict_idle_warm_scratch(|_| true);
+                    drop(bank);
+                    if let Some(cancel) = evicted {
+                        cancel.cancel_on_control();
+                    }
+                    return Err(NativeControlError::failed(
+                        "native preparation cells are full",
+                    ));
+                };
+                let binding = Binding {
+                    root: bank.root,
+                    instance: identity.device_id(),
+                    graph,
+                    epoch: bank.sources.next_epoch,
+                };
+                let next = bank.sources.next_epoch.checked_add(1).ok_or_else(|| {
+                    NativeControlError::failed("native preparation epoch exhausted")
+                })?;
+                if work
+                    .sources
+                    .cells
+                    .get(index)
+                    .is_none_or(|c| c.owner.is_some() || c.pending)
+                {
+                    return Err(NativeControlError::failed(
+                        "native preparation destination is occupied",
+                    ));
+                }
+                let slot = &mut bank.sources.slots[index];
+                slot.binding = Some(binding);
+                slot.identity = Some(identity);
+                // Root creates and retains its own pair after reserving this cell.
+                slot.cancellation = None;
+                slot.starting = true;
+                slot.retiring = false;
+                slot.phase = Phase::Reserved;
+                bank.sources.next_epoch = next;
+                (index, binding)
             };
-            let binding = Binding {
-                root: bank.root,
-                instance: identity.device_id(),
-                graph,
-                epoch: bank.sources.next_epoch,
-            };
-            let next = bank
-                .sources
-                .next_epoch
-                .checked_add(1)
-                .ok_or("native preparation epoch exhausted")?;
-            if work
-                .sources
-                .cells
-                .get(index)
-                .is_none_or(|c| c.owner.is_some() || c.pending)
-            {
-                return Err("native preparation destination is occupied");
-            }
-            let slot = &mut bank.sources.slots[index];
-            slot.binding = Some(binding);
-            slot.identity = Some(identity);
-            // Root creates and retains its own pair after reserving this cell.
-            slot.cancellation = None;
-            slot.starting = true;
-            slot.retiring = false;
-            slot.phase = Phase::Reserved;
-            bank.sources.next_epoch = next;
-            (index, binding)
-        };
         // This is an initial request, never an existing endpoint/epoch retag.
         preparation.binding = binding;
         work.sources.cells[index].pending = true;
@@ -722,21 +741,25 @@ impl Custody {
     pub(in crate::candidate_custody) fn try_native_source_error(
         &self,
         binding: Binding,
-    ) -> Result<Option<String>, &'static str> {
+    ) -> Result<Option<String>, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
         let bank = self
             .bank
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
-        let index = bank.sources.index(binding).ok_or("native source differs")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let index = bank
+            .sources
+            .index(binding)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         let cell = work
             .sources
             .cells
             .get(index)
-            .ok_or("native source cell unavailable")?;
+            .ok_or_else(|| NativeControlError::failed("native source cell unavailable"))?;
         Ok(match (cell.cause(), &cell.cleanup_error) {
             (Some(error), Some(cleanup)) => Some(format!("{error} · cleanup: {cleanup}")),
             (Some(error), None) | (None, Some(error)) => Some(error.to_string()),
@@ -1002,10 +1025,14 @@ impl CandidateRoot {
         })
     }
 
-    fn require_native_source_control_open(&self) -> Result<(), &'static str> {
+    fn require_native_source_control_open(
+        &self,
+    ) -> Result<(), crate::prepared::NativeControlError> {
         let bank = lock(&self.0.bank);
         if bank.closing || bank.retiring {
-            return Err("native source control is closing");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native source control is closing",
+            ));
         }
         Ok(())
     }
@@ -1021,14 +1048,14 @@ impl CandidateRoot {
         &self,
         capacity: usize,
         limits: NativeSourceDataReservation,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         self.0.eligible.configure_native_sources(capacity, limits)
     }
     pub(crate) fn begin_native_source_preparation(
         &self,
         request: NativeSourcePreparationRequest<'_>,
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         let result = self.0.eligible.begin_native_source(request);
         // A failed or late-closing construction already belongs to Root. Its
@@ -1047,10 +1074,12 @@ impl CandidateRoot {
     pub(crate) fn try_native_source_endpoint_installed(
         &self,
         binding: Binding,
-    ) -> Result<Option<bool>, &'static str> {
+    ) -> Result<Option<bool>, crate::prepared::NativeControlError> {
         let bank = match self.0.eligible.bank.try_lock() {
             Ok(bank) => bank,
-            Err(TryLockError::WouldBlock) => return Err("native preparation is busy"),
+            Err(TryLockError::WouldBlock) => {
+                return Err(crate::prepared::NativeControlError::PreparationBusy);
+            }
             Err(TryLockError::Poisoned(_)) => return Ok(None),
         };
         let Some(slot) = bank
@@ -1141,7 +1170,7 @@ impl CandidateRoot {
     ) -> Option<T> {
         self.try_with_native_source_endpoint(binding, read).ok()
     }
-    fn try_with_native_source_endpoint_typed<T>(
+    fn try_with_native_source_endpoint<T>(
         &self,
         binding: Binding,
         read: impl FnOnce(bool, NativeEffectReference<'_>) -> T,
@@ -1191,49 +1220,6 @@ impl CandidateRoot {
         drop(bank);
         Ok(read(endpoint.0, endpoint.1))
     }
-    fn try_with_native_source_endpoint<T>(
-        &self,
-        binding: Binding,
-        read: impl FnOnce(bool, NativeEffectReference<'_>) -> T,
-    ) -> Result<T, &'static str> {
-        let work = self
-            .0
-            .eligible
-            .work
-            .try_lock()
-            .map_err(|_| "native preparation is busy")?;
-        let bank = self
-            .0
-            .eligible
-            .bank
-            .try_lock()
-            .map_err(|_| "native source is busy")?;
-        let index = bank.sources.index(binding).ok_or("native source differs")?;
-        let slot = bank
-            .sources
-            .slots
-            .get(index)
-            .ok_or("native source differs")?;
-        if bank.closing
-            || slot.phase != Phase::Accepted
-            || slot.retiring
-            || slot.starting
-            || slot.cancellation_requested
-        {
-            return Err("native source is not active");
-        }
-        let endpoint = match work
-            .sources
-            .cells
-            .get(index)
-            .and_then(|cell| cell.owner.as_ref())
-        {
-            Some(Owner::Effect(effect)) => NativeEffectReference::Unsplit(effect),
-            Some(Owner::Loaned(control)) => NativeEffectReference::Loaned(control),
-            _ => return Err("native effect source is unavailable"),
-        };
-        Ok(read(slot.endpoint_loaned, endpoint))
-    }
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn native_source_completed_blocks(&self, binding: Binding) -> Option<u64> {
         let work = self.0.eligible.work.try_lock().ok()?;
@@ -1271,7 +1257,7 @@ impl CandidateRoot {
     pub(crate) fn try_native_source_preparation_error(
         &self,
         binding: Binding,
-    ) -> Result<Option<String>, &'static str> {
+    ) -> Result<Option<String>, crate::prepared::NativeControlError> {
         self.0.eligible.try_native_source_error(binding)
     }
     pub(crate) fn recover_native_source_preparation(

@@ -45,23 +45,26 @@ impl Custody {
             &mut hex_engine::AudioCandidatePreparation,
             &hex_engine::AudioCandidateEffects<'_, '_>,
         ) -> Result<(), hex_engine::AudioStorageError>,
-    ) -> Result<AudioCandidatePreparationProgress, &'static str> {
+    ) -> Result<AudioCandidatePreparationProgress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let mut guard = self
             .work
             .try_lock()
-            .map_err(|_| "candidate preparation is busy")?;
+            .map_err(|_| NativeControlError::CandidatePreparationBusy)?;
         let work = &mut *guard;
         let bank = self
             .bank
             .try_lock()
-            .map_err(|_| "native effect selection is busy")?;
+            .map_err(|_| NativeControlError::SelectionBusy)?;
         if !self.enabled() || bank.closing || bank.root != token.root {
-            return Err("native effect selection is closing or differs");
+            return Err(NativeControlError::failed(
+                "native effect selection is closing or differs",
+            ));
         }
         let definition = bank
             .sources
             .definition(&work.sources, bindings)
-            .map_err(|_| "native effect source selection refused")?;
+            .map_err(|_| NativeControlError::failed("native effect source selection refused"))?;
         drop(bank);
         hex_engine::AudioCandidateEffects::with_host_definitions(&[&definition], |effects| {
             Ok(
@@ -70,7 +73,7 @@ impl Custody {
                 }),
             )
         })
-        .map_err(|_| "native effect registry refused")?
+        .map_err(|_| NativeControlError::failed("native effect registry refused"))?
     }
 }
 
@@ -398,11 +401,11 @@ impl Custody {
         prepare: impl FnOnce(
             &mut hex_engine::AudioCandidatePreparation,
         ) -> Result<(), hex_engine::AudioStorageError>,
-    ) -> Result<AudioCandidatePreparationProgress, &'static str> {
+    ) -> Result<AudioCandidatePreparationProgress, crate::prepared::NativeControlError> {
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "candidate preparation is busy")?;
+            .map_err(|_| crate::prepared::NativeControlError::CandidatePreparationBusy)?;
         self.with_runtime_preparation_locked(&mut work.publication, token, prepare)
     }
     pub(in crate::candidate_custody::eligible) fn with_runtime_preparation_locked(
@@ -412,20 +415,22 @@ impl Custody {
         prepare: impl FnOnce(
             &mut hex_engine::AudioCandidatePreparation,
         ) -> Result<(), hex_engine::AudioStorageError>,
-    ) -> Result<AudioCandidatePreparationProgress, &'static str> {
+    ) -> Result<AudioCandidatePreparationProgress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let retiring = {
             let bank = lock(&self.bank);
-            let slot = bank
-                .publication
-                .slots
-                .get(token.slot)
-                .ok_or("candidate preparation token differs")?;
+            let slot =
+                bank.publication.slots.get(token.slot).ok_or_else(|| {
+                    NativeControlError::failed("candidate preparation token differs")
+                })?;
             if bank.root != token.root
                 || slot.incarnation != token.incarnation
                 || slot.phase != Phase::Reserved
                 || slot.preparation_reservation.is_none()
             {
-                return Err("candidate preparation token differs");
+                return Err(NativeControlError::failed(
+                    "candidate preparation token differs",
+                ));
             }
             bank.closing || slot.preparation_retiring
         };
@@ -434,7 +439,7 @@ impl Custody {
             .get_mut(token.slot)
             .and_then(Option::as_mut)
             .filter(|p| p.token == token)
-            .ok_or("candidate preparation storage differs")?;
+            .ok_or_else(|| NativeControlError::failed("candidate preparation storage differs"))?;
         if let Some(reason) = execution.refusal {
             return Ok(AudioCandidatePreparationProgress::Refused(reason));
         }
@@ -508,17 +513,23 @@ impl Custody {
         token: AudioCandidatePreparationToken,
         observation: crate::prepared::TransportObservation,
         cut: u64,
-    ) -> Result<hex_engine::session_playback::PreparedTempoAnchor, &'static str> {
+    ) -> Result<
+        hex_engine::session_playback::PreparedTempoAnchor,
+        crate::prepared::NativeControlError,
+    > {
+        use crate::prepared::NativeControlError;
         let loop_state = observation
             .loop_state
-            .ok_or("tempo cut requires arrangement clock")?;
+            .ok_or_else(|| NativeControlError::failed("tempo cut requires arrangement clock"))?;
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "candidate preparation is busy")?;
+            .map_err(|_| NativeControlError::CandidatePreparationBusy)?;
         let bank = lock(&self.bank);
         if bank.closing || bank.root != token.root {
-            return Err("candidate tempo cut output differs");
+            return Err(NativeControlError::failed(
+                "candidate tempo cut output differs",
+            ));
         }
         bank.publication
             .slots
@@ -529,7 +540,7 @@ impl Custody {
                     && !slot.preparation_retiring
                     && slot.preparation_reservation.is_some()
             })
-            .ok_or("candidate preparation token differs")?;
+            .ok_or_else(|| NativeControlError::failed("candidate preparation token differs"))?;
         let work = &mut work.publication;
         let predecessor = bank
             .publication
@@ -548,7 +559,7 @@ impl Custody {
                     .or_else(|| work.anchors.get(slot.archive)?.as_ref())
                     .filter(|anchors| slot.identity == Some(anchors.identity()))
             })
-            .ok_or("installed candidate anchors unavailable")?;
+            .ok_or_else(|| NativeControlError::failed("installed candidate anchors unavailable"))?;
         let successor = work
             .preparations
             .get_mut(token.slot)
@@ -556,7 +567,7 @@ impl Custody {
             .filter(|e| e.token == token && !e.pending && !e.failed && e.refusal.is_none())
             .and_then(|e| e.cell.as_mut())
             .and_then(|cell| cell.owner_on_control())
-            .ok_or("candidate preparation is not ready")?;
+            .ok_or_else(|| NativeControlError::failed("candidate preparation is not ready"))?;
         predecessor
             .prepare_tempo_cut_for_preparation(
                 successor,
@@ -565,7 +576,9 @@ impl Custody {
                 loop_state,
                 cut,
             )
-            .map_err(|_| "candidate does not support an exact tempo cut")
+            .map_err(|_| {
+                NativeControlError::failed("candidate does not support an exact tempo cut")
+            })
     }
 
     pub(in crate::candidate_custody) fn stage_runtime_preparation(
@@ -576,11 +589,12 @@ impl Custody {
         rate: u32,
         expected_context: Option<hex_engine::AudioSourceContext>,
         enqueue: impl FnOnce(Queued),
-    ) -> Result<AudioCandidateTicket, &'static str> {
+    ) -> Result<AudioCandidateTicket, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "candidate preparation is busy")?;
+            .map_err(|_| NativeControlError::CandidatePreparationBusy)?;
         let work = &mut *work;
         let (ledger, external) = {
             let bank = lock(&self.bank);
@@ -595,9 +609,9 @@ impl Custody {
                         && !slot.preparation_retiring
                         && slot.preparation_reservation.is_some()
                 })
-                .ok_or("candidate preparation token differs")?;
+                .ok_or_else(|| NativeControlError::failed("candidate preparation token differs"))?;
             if bank.closing {
-                return Err("candidate Root is closing");
+                return Err(NativeControlError::failed("candidate Root is closing"));
             }
             let execution = work
                 .publication
@@ -605,7 +619,7 @@ impl Custody {
                 .get(token.slot)
                 .and_then(Option::as_ref)
                 .filter(|e| e.token == token && !e.pending && !e.failed && e.refusal.is_none())
-                .ok_or("candidate preparation is incomplete")?;
+                .ok_or_else(|| NativeControlError::failed("candidate preparation is incomplete"))?;
             let external = execution
                 .domains
                 .capacity()
@@ -618,18 +632,21 @@ impl Custody {
                             .map_or(Some(0), |w| w.backing_bytes())?,
                     )
                 })
-                .ok_or("candidate mutable runtime storage overflow")?;
-            let limits = bank
-                .publication
-                .reservation
-                .ok_or("candidate publication is not reserved")?;
-            let pending = slot
-                .preparation_reservation
-                .ok_or("candidate preparation reservation differs")?;
+                .ok_or_else(|| {
+                    NativeControlError::failed("candidate mutable runtime storage overflow")
+                })?;
+            let limits = bank.publication.reservation.ok_or_else(|| {
+                NativeControlError::failed("candidate publication is not reserved")
+            })?;
+            let pending = slot.preparation_reservation.ok_or_else(|| {
+                NativeControlError::failed("candidate preparation reservation differs")
+            })?;
             if pending.storage.allocation_items > limits.data_rows
                 || pending.handle_rows > limits.handle_rows
             {
-                return Err("candidate ledger reservation exceeded");
+                return Err(NativeControlError::failed(
+                    "candidate ledger reservation exceeded",
+                ));
             }
             let mut ledger = limits.ledger();
             if let Some(context) = execution
@@ -638,7 +655,9 @@ impl Custody {
                 .and_then(|c| c.current_sampler_context())
             {
                 if context.project_generation != header.context_generation {
-                    return Err("current sampler preparation context differs");
+                    return Err(NativeControlError::failed(
+                        "current sampler preparation context differs",
+                    ));
                 }
                 ledger.root_rows = 2;
             }
@@ -648,7 +667,7 @@ impl Custody {
         };
         let execution = work.publication.preparations[token.slot]
             .as_mut()
-            .ok_or("candidate preparation storage differs")?;
+            .ok_or_else(|| NativeControlError::failed("candidate preparation storage differs"))?;
         let summary = match catch_unwind(AssertUnwindSafe(|| {
             let owner = execution
                 .cell
@@ -668,35 +687,39 @@ impl Custody {
                 .seal_constructor_with_runtime_storage_on_control(ledger, external)
                 .map_err(|_| "candidate DATA or resource closure refused")
         })) {
-            Ok(result) => result?,
+            Ok(result) => result.map_err(NativeControlError::failed)?,
             Err(payload) => {
                 execution.failed = true;
                 work.publication.failed_payloads[token.slot] = Some(payload);
                 let mut bank = lock(&self.bank);
                 bank.publication.slots[token.slot].phase = Phase::Failed;
                 self.mark_closing(&mut bank);
-                return Err("candidate preparation is incomplete");
+                return Err(NativeControlError::failed(
+                    "candidate preparation is incomplete",
+                ));
             }
         };
         let barrier = lock(&root.0.bank);
         if barrier.closing || barrier.retiring {
-            return Err("candidate Root is closing");
+            return Err(NativeControlError::failed("candidate Root is closing"));
         }
         let owner = execution
             .cell
             .as_mut()
             .and_then(|c| c.owner_on_control())
-            .ok_or("candidate preparation is not ready")?;
-        let plan = self.preflight_stage(StagePreflight {
-            root,
-            owner,
-            domains: &execution.domains,
-            header,
-            summary,
-            preparation: Some(token),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            source_work: &work.sources,
-        })?;
+            .ok_or_else(|| NativeControlError::failed("candidate preparation is not ready"))?;
+        let plan = self
+            .preflight_stage(StagePreflight {
+                root,
+                owner,
+                domains: &execution.domains,
+                header,
+                summary,
+                preparation: Some(token),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                source_work: &work.sources,
+            })
+            .map_err(NativeControlError::failed)?;
         let state = Self::publication_state(plan.stamp, &execution.domains, header);
         execution.pending = true;
         // Split itself preflights while borrowed; only fixed moves follow its
@@ -712,7 +735,9 @@ impl Custody {
             Ok(Ok(parts)) => parts,
             Ok(Err(_)) => {
                 execution.pending = false;
-                return Err("candidate constructor split refused");
+                return Err(NativeControlError::failed(
+                    "candidate constructor split refused",
+                ));
             }
             Err(payload) => {
                 execution.failed = true;
@@ -720,7 +745,9 @@ impl Custody {
                 let mut bank = lock(&self.bank);
                 bank.publication.slots[token.slot].phase = Phase::Failed;
                 self.mark_closing(&mut bank);
-                return Err("candidate preparation is incomplete");
+                return Err(NativeControlError::failed(
+                    "candidate preparation is incomplete",
+                ));
             }
         };
         let domains = std::mem::take(&mut execution.domains);

@@ -268,12 +268,14 @@ impl Plugins {
                 if !self.matches_capture_source(prepared.applied.context, target) {
                     return Err("vst3 editor recording source changed".into());
                 }
-                let scope = control.arm_native_source_editor_touch_delivery_on_control(
-                    prepared.applied,
-                    epoch,
-                    target.binding,
-                    plan,
-                )?;
+                let scope = control
+                    .arm_native_source_editor_touch_delivery_on_control(
+                        prepared.applied,
+                        epoch,
+                        target.binding,
+                        plan,
+                    )
+                    .map_err(|error| error.to_string())?;
                 ActiveCorrelation::Single(
                     Correlation::new(scope, key, target, prepared.source).inspect_err(|_| {
                         control.cancel_native_source_editor_delivery_on_control(scope);
@@ -288,12 +290,14 @@ impl Plugins {
                 ) {
                     return Err("vst3 editor group source changed".into());
                 }
-                let scope = control.arm_native_source_editor_group_delivery_on_control(
-                    prepared.applied,
-                    epoch,
-                    target.binding,
-                    &plans[..len],
-                )?;
+                let scope = control
+                    .arm_native_source_editor_group_delivery_on_control(
+                        prepared.applied,
+                        epoch,
+                        target.binding,
+                        &plans[..len],
+                    )
+                    .map_err(|error| error.to_string())?;
                 ActiveCorrelation::Group(Box::new(GroupControl {
                     correlation: GroupCorrelation::new(scope, target.draft),
                     identity: Vst3EditorGroupObservation {

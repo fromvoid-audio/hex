@@ -497,23 +497,27 @@ impl NativeAudioSink {
                 Ok(p) => *p,
                 Err(_) => return,
             };
-            let result: Result<(), &'static str> = (|| {
+            let result: Result<(), String> = (|| {
                 let output = self.output.as_mut().ok_or("fresh output missing")?;
                 let state = self.sampler.as_mut().ok_or("sampler preflight missing")?;
                 if output.sample_rate != state.rate {
-                    return Err("fresh sampler output rate differs; rebuild required");
+                    return Err("fresh sampler output rate differs; rebuild required".into());
                 }
                 let control = output
                     .publication
                     .control()
                     .ok_or("fresh publication closed")?;
                 if state.token.is_none() {
-                    control.configure_audio_candidate_publication(policy.resident_publication)?;
+                    control
+                        .configure_audio_candidate_publication(policy.resident_publication)
+                        .map_err(|error| error.to_string())?;
                     if control
                         .audio_candidate_control_backing_bytes()
                         .is_none_or(|n| n > policy.control_backing_quote)
                     {
-                        return Err("actual native control backing exceeds its preflight quote");
+                        return Err(
+                            "actual native control backing exceeds its preflight quote".into()
+                        );
                     }
                     state.token = Some(
                         control
@@ -522,7 +526,9 @@ impl NativeAudioSink {
                     );
                 }
                 let token = state.token.ok_or("sampler destination missing")?;
-                control.adopt_audio_candidate_preparation(token, context, &mut state.cell)?;
+                control
+                    .adopt_audio_candidate_preparation(token, context, &mut state.cell)
+                    .map_err(|error| error.to_string())?;
                 state.phase = Phase::Adopted;
                 self.output_hold = state.hold;
                 state.hold = Hold::default();
@@ -533,7 +539,7 @@ impl NativeAudioSink {
                 Ok(())
             })();
             if let Err(error) = result {
-                self.sampler_refused(error.into());
+                self.sampler_refused(error);
                 return;
             }
         }
@@ -542,7 +548,7 @@ impl NativeAudioSink {
             .as_ref()
             .is_some_and(|s| s.phase == Phase::Adopted)
         {
-            let result: Result<(), &'static str> = (|| {
+            let result: Result<(), String> = (|| {
                 let state = self.sampler.as_mut().ok_or("sampler state missing")?;
                 let control = self
                     .output
@@ -550,13 +556,15 @@ impl NativeAudioSink {
                     .and_then(|o| o.publication.control())
                     .ok_or("sampler publication closed")?;
                 let token = state.token.ok_or("sampler destination missing")?;
-                let ticket = control.stage_current_sampler_preparation(token, context)?;
+                let ticket = control
+                    .stage_current_sampler_preparation(token, context)
+                    .map_err(|error| error.to_string())?;
                 state.ticket = Some(ticket);
                 state.phase = Phase::Submitted;
                 Ok(())
             })();
             if let Err(error) = result {
-                self.sampler_refused(error.into());
+                self.sampler_refused(error);
             }
         }
     }

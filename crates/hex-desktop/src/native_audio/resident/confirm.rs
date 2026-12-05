@@ -603,9 +603,24 @@ mod tests {
             PublishErrorKind::GraphPreparationBusy,
             PublishErrorKind::Other
         );
-        assert!(NativeControlError::PreparationBusy.is_busy());
-        assert!(NativeControlError::SelectionBusy.is_busy());
-        assert!(NativeControlError::SourceBusy.is_busy());
+        for busy in [
+            NativeControlError::PreparationBusy,
+            NativeControlError::SelectionBusy,
+            NativeControlError::SourceBusy,
+            NativeControlError::CandidatePreparationBusy,
+            NativeControlError::ControllerMailboxBusy,
+            NativeControlError::ParameterMailboxBusy,
+            NativeControlError::CaptureMailboxBusy,
+            NativeControlError::EndpointPublicationBusy,
+            NativeControlError::EpochPublicationBusy,
+            NativeControlError::EditObservationBusy,
+            NativeControlError::ParameterObservationBusy,
+            NativeControlError::StoppedControlBusy,
+            NativeControlError::GuardedEditorWriteBusy,
+        ] {
+            assert!(busy.is_busy(), "expected busy for {busy:?}");
+        }
         assert!(!NativeControlError::failed("native source differs").is_busy());
+        assert!(!NativeControlError::failed("terminal error mentioning busy").is_busy());
     }
 }

@@ -295,15 +295,19 @@ impl NativeEffect {
     pub(crate) fn approve_sequenced_capture_on_control(
         &self,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<NativeDeviceState, &'static str> {
+    ) -> Result<NativeDeviceState, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if !self.sequenced_capture_is_current(fact)? {
-            return Err("native sequenced capture is not current");
+            return Err(NativeControlError::failed(
+                "native sequenced capture is not current",
+            ));
         }
         approve(
             &self.inner.state_authority,
             &self.callback.inner.configuration,
             fact.state(),
         )
+        .map_err(NativeControlError::failed)
     }
     pub(crate) fn approve_canonical_processing_on_control(
         &mut self,
@@ -383,15 +387,19 @@ impl NativeEffectControl {
     pub(crate) fn approve_sequenced_capture_on_control(
         &self,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<NativeDeviceState, &'static str> {
+    ) -> Result<NativeDeviceState, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if !self.sequenced_capture_is_current(fact)? {
-            return Err("native sequenced capture is not current");
+            return Err(NativeControlError::failed(
+                "native sequenced capture is not current",
+            ));
         }
         approve(
             &self.inner.state_authority,
             &self.inner.configuration,
             fact.state(),
         )
+        .map_err(NativeControlError::failed)
     }
     pub(crate) fn approve_canonical_processing_on_control(
         &mut self,

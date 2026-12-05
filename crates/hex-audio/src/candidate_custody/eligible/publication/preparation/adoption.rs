@@ -5,25 +5,28 @@ impl Custody {
         &self,
         token: AudioCandidatePreparationToken,
         expected: hex_engine::AudioSourceContext,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let work = self
             .work
             .try_lock()
-            .map_err(|_| "candidate preparation is busy")?;
+            .map_err(|_| NativeControlError::CandidatePreparationBusy)?;
         let execution = work
             .publication
             .preparations
             .get(token.slot)
             .and_then(Option::as_ref)
             .filter(|e| e.token == token && !e.pending && !e.failed && e.refusal.is_none())
-            .ok_or("candidate preparation token differs")?;
+            .ok_or_else(|| NativeControlError::failed("candidate preparation token differs"))?;
         if execution
             .cell
             .as_ref()
             .and_then(|c| c.current_sampler_context())
             != Some(expected)
         {
-            return Err("current sampler preparation context differs");
+            return Err(NativeControlError::failed(
+                "current sampler preparation context differs",
+            ));
         }
         Ok(())
     }
@@ -35,15 +38,16 @@ impl Custody {
         context: hex_engine::AudioSourceContext,
         rate: u32,
         source: &mut Option<hex_engine::AudioCandidatePreparation>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "candidate preparation is busy")?;
+            .map_err(|_| NativeControlError::CandidatePreparationBusy)?;
         let work = &mut *work;
         let barrier = lock(&root.0.bank);
         if barrier.closing || barrier.retiring {
-            return Err("candidate Root is closing");
+            return Err(NativeControlError::failed("candidate Root is closing"));
         }
         let (ledger, pending) = {
             let bank = lock(&self.bank);
@@ -59,7 +63,9 @@ impl Custody {
                     .any(|(i, s)| i != token.slot && s.phase != Phase::Vacant)
                 || bank.domains.iter().any(|d| d.phase != Phase::Vacant)
             {
-                return Err("current sampler adoption requires a fresh resident Root");
+                return Err(NativeControlError::failed(
+                    "current sampler adoption requires a fresh resident Root",
+                ));
             }
             let slot = bank
                 .publication
@@ -70,14 +76,13 @@ impl Custody {
                         && s.phase == Phase::Reserved
                         && !s.preparation_retiring
                 })
-                .ok_or("candidate preparation token differs")?;
-            let pending = slot
-                .preparation_reservation
-                .ok_or("candidate preparation reservation differs")?;
-            let limits = bank
-                .publication
-                .reservation
-                .ok_or("candidate publication is not reserved")?;
+                .ok_or_else(|| NativeControlError::failed("candidate preparation token differs"))?;
+            let pending = slot.preparation_reservation.ok_or_else(|| {
+                NativeControlError::failed("candidate preparation reservation differs")
+            })?;
+            let limits = bank.publication.reservation.ok_or_else(|| {
+                NativeControlError::failed("candidate publication is not reserved")
+            })?;
             let mut ledger = limits.ledger();
             ledger.root_rows = 2;
             ledger.data_rows = pending.storage.allocation_items;
@@ -97,10 +102,12 @@ impl Custody {
                     && e.refusal.is_none()
                     && e.domains.capacity() == 0
             })
-            .ok_or("candidate adoption destination is occupied")?;
+            .ok_or_else(|| {
+                NativeControlError::failed("candidate adoption destination is occupied")
+            })?;
         let cell = source
             .as_mut()
-            .ok_or("current sampler preparation is missing")?;
+            .ok_or_else(|| NativeControlError::failed("current sampler preparation is missing"))?;
         let summary = cell
             .preflight_current_sampler_adoption_on_control(
                 context,
@@ -109,17 +116,21 @@ impl Custody {
                 ledger,
                 std::mem::size_of::<State>(),
             )
-            .map_err(|_| "current sampler constructor context or DATA refused")?;
+            .map_err(|_| {
+                NativeControlError::failed("current sampler constructor context or DATA refused")
+            })?;
         if summary.member_rows > pending.member_rows
             || summary.transfer_rows > pending.transfer_rows
             || summary.data.retained_bytes > pending.storage.max_prepared_data_bytes
             || summary.data.construction_peak_bytes > pending.storage.max_construction_data_bytes
         {
-            return Err("current sampler destination reservation exceeded");
+            return Err(NativeControlError::failed(
+                "current sampler destination reservation exceeded",
+            ));
         }
         let owner = cell
             .owner_on_control()
-            .ok_or("candidate preparation is not ready")?;
+            .ok_or_else(|| NativeControlError::failed("candidate preparation is not ready"))?;
         self.preflight_stage(StagePreflight {
             root,
             owner,
@@ -133,7 +144,8 @@ impl Custody {
             preparation: Some(token),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             source_work: &work.sources,
-        })?;
+        })
+        .map_err(NativeControlError::failed)?;
         // All refusal paths precede this fixed Option move. No engine identity,
         // bank/scope binding or runtime address is relabeled to the new Root.
         execution.cell = source.take();

@@ -98,7 +98,7 @@ impl NativeWorker {
         &mut self,
         expected_editor_admission: u64,
         points: &[(u32, f64)],
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
         self.begin_guarded_editor_write_after(expected_editor_admission, points, None)
     }
 
@@ -109,30 +109,35 @@ impl NativeWorker {
         expected_editor_admission: u64,
         points: &[(u32, f64)],
         after: Option<&NativeWorkerControllerQuery>,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let previous = after
             .map(|token| self.guarded_write_ordinal(token))
-            .transpose()?;
-        self.begin_query(Operation::guarded(GuardedWrite::new(
-            expected_editor_admission,
-            points,
-            previous,
-        )?))
+            .transpose()
+            .map_err(NativeControlError::failed)?;
+        let write = GuardedWrite::new(expected_editor_admission, points, previous)
+            .map_err(NativeControlError::failed)?;
+        self.begin_query(Operation::guarded(write))
     }
 
     /// Only the exact guarded write token consumes its terminal.
     pub fn poll_guarded_editor_write_on_control(
         &mut self,
         request: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerGuardedEditorWriteProgress, &'static str> {
+    ) -> Result<NativeWorkerGuardedEditorWriteProgress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         use NativeWorkerGuardedEditorWriteProgress as Progress;
         if request.kind != Kind::GuardedWrite {
-            return Err("native controller operation kind differs");
+            return Err(NativeControlError::failed(
+                "native controller operation kind differs",
+            ));
         }
         match self.poll_reply(request, |reply| reply.guarded_write)? {
             Poll::Pending => Ok(Progress::Pending),
             Poll::Failed => Ok(Progress::Failed),
-            Poll::Ready(reply) => reply.ok_or("native guarded editor write terminal differs"),
+            Poll::Ready(reply) => reply.ok_or_else(|| {
+                NativeControlError::failed("native guarded editor write terminal differs")
+            }),
         }
     }
 

@@ -81,7 +81,8 @@ impl CandidateRoot {
         if playback.foreign_nodes_on_control().next().is_none() {
             return Ok(None);
         }
-        self.require_native_source_control_open()?;
+        self.require_native_source_control_open()
+            .map_err(|_| NativeReferenceFailure::Other("native source control is closing"))?;
         let work = self
             .0
             .eligible

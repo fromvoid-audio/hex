@@ -233,32 +233,41 @@ impl Control {
         binding: Binding,
         expected_epoch: Option<u64>,
         exclusive: Option<Arc<Status>>,
-        arm: impl FnOnce(NonZeroU64) -> Result<(EditorScope, u16), &'static str>,
-    ) -> Result<Target, &'static str> {
+        arm: impl FnOnce(NonZeroU64) -> Result<(EditorScope, u16), crate::prepared::NativeControlError>,
+    ) -> Result<Target, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if self.target.is_some() || !self.receipts.is_empty() || self.commands.slots() == 0 {
-            return Err("drain the previous vst3 editor delivery first");
+            return Err(NativeControlError::failed(
+                "drain the previous vst3 editor delivery first",
+            ));
         }
         let (_, transport_epoch) = status
             .live_native_parameter_source()
             .filter(|(current, epoch)| {
                 *current == source && expected_epoch.is_none_or(|expected| expected == *epoch)
             })
-            .ok_or("vst3 editor delivery source is not playing")?;
+            .ok_or_else(|| {
+                NativeControlError::failed("vst3 editor delivery source is not playing")
+            })?;
         if !binding.is_valid() || binding.root != source.output_identity {
-            return Err("vst3 editor delivery source differs");
+            return Err(NativeControlError::failed(
+                "vst3 editor delivery source differs",
+            ));
         }
         let scope = self
             .serial
             .checked_add(1)
             .and_then(NonZeroU64::new)
-            .ok_or("vst3 editor delivery scope exhausted")?;
+            .ok_or_else(|| NativeControlError::failed("vst3 editor delivery scope exhausted"))?;
         // Consume this serial even if the exact owner is already closing.
         // The original worker will never accept a reused serial.
         self.serial = scope.get();
         let reservation = exclusive
             .map(|status| {
-                status.reserve_native_parameter_input()?;
-                Ok::<_, &'static str>(Reservation(status))
+                status
+                    .reserve_native_parameter_input()
+                    .map_err(NativeControlError::failed)?;
+                Ok::<_, NativeControlError>(Reservation(status))
             })
             .transpose()?;
         let (armed, quantum_frames) = arm(scope)?;
@@ -271,7 +280,7 @@ impl Control {
         };
         self.commands
             .push(target)
-            .map_err(|_| "vst3 editor delivery is busy")?;
+            .map_err(|_| NativeControlError::failed("vst3 editor delivery is busy"))?;
         self.target = Some(Armed {
             target,
             _scope: armed,

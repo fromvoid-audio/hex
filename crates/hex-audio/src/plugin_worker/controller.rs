@@ -173,15 +173,20 @@ enum Poll<T> {
 }
 
 impl NativeWorker {
-    pub(super) fn editor_seal_query_pending_on_control(&self) -> Result<bool, &'static str> {
+    pub(super) fn editor_seal_query_pending_on_control(
+        &self,
+    ) -> Result<bool, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let slot = self
             .reaper
             .completed
             .capture
             .try_lock()
             .map_err(|error| match error {
-                TryLockError::WouldBlock => "native controller mailbox is busy",
-                TryLockError::Poisoned(_) => "native controller mailbox failed",
+                TryLockError::WouldBlock => NativeControlError::ControllerMailboxBusy,
+                TryLockError::Poisoned(_) => {
+                    NativeControlError::failed("native controller mailbox failed")
+                }
             })?;
         Ok(slot.controller.requested
             && matches!(
@@ -196,17 +201,20 @@ impl NativeWorker {
     pub fn begin_controller_query_on_control(
         &mut self,
         query: impl Into<ControllerRequest>,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
         self.begin_query(Operation::observe(query.into()))
     }
 
     fn begin_query(
         &mut self,
         query: Operation,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
-        query.validate()?;
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        query.validate().map_err(NativeControlError::failed)?;
         if self.retirement_requested || !self.retains_original_source_on_control() {
-            return Err("native controller source is not live");
+            return Err(NativeControlError::failed(
+                "native controller source is not live",
+            ));
         }
         let stopped = !self.transport_is_live_on_control();
         if matches!(
@@ -214,11 +222,15 @@ impl NativeWorker {
             Some(ControllerRequest::SealEditorEdits)
         ) && !stopped
         {
-            return Err("native editor seal requires a stopped source");
+            return Err(NativeControlError::failed(
+                "native editor seal requires a stopped source",
+            ));
         }
         if stopped {
             if query.kind() == Kind::GuardedWrite {
-                return Err("native guarded editor write requires a live worker");
+                return Err(NativeControlError::failed(
+                    "native guarded editor write requires a live worker",
+                ));
             }
             self.service_stopped_controller()?;
         }
@@ -227,11 +239,11 @@ impl NativeWorker {
             .completed
             .capture
             .try_lock()
-            .map_err(|_| "native controller mailbox is busy")?;
+            .map_err(|_| NativeControlError::ControllerMailboxBusy)?;
         if query.kind() == Kind::GuardedWrite
             && (mailbox.capture_pending() || mailbox.parameter_change.pending())
         {
-            return Err("native guarded editor write is busy");
+            return Err(NativeControlError::GuardedEditorWriteBusy);
         }
         // Revoked live observations can be superseded after their SDK query
         // completes. An admission terminal can change the same helper's
@@ -245,13 +257,15 @@ impl NativeWorker {
             mailbox.controller.requested = false;
         }
         if mailbox.controller.requested {
-            return Err("native controller query is already pending");
+            return Err(NativeControlError::failed(
+                "native controller query is already pending",
+            ));
         }
         let ordinal = mailbox
             .controller
             .ordinal
             .checked_add(1)
-            .ok_or("native controller ordinal exhausted")?;
+            .ok_or_else(|| NativeControlError::failed("native controller ordinal exhausted"))?;
         let guarded = if let Some(previous_opt) = query.guarded_previous() {
             if let Some(previous) = previous_opt
                 && mailbox
@@ -259,20 +273,29 @@ impl NativeWorker {
                     .guarded_write_readback(previous)
                     .is_none()
             {
-                return Err("native guarded editor write was superseded");
+                return Err(NativeControlError::failed(
+                    "native guarded editor write was superseded",
+                ));
             }
             // Supersede both control-side sequenced facts and any callback
             // permit from earlier non-guarded writes before accepting input.
-            let next = mailbox.parameter_change.next_ordinal()?;
+            let next = mailbox
+                .parameter_change
+                .next_ordinal()
+                .map_err(NativeControlError::failed)?;
             let admission = self
                 .reaper
                 .control
                 .reserve_parameter_input_on_control(next)
                 .map_err(|fault| match fault {
-                    Fault::Saturated => "native parameter mailbox is busy",
-                    Fault::Revoked => "native parameter source is not live",
-                    Fault::Exhausted => "native parameter input ordinal exhausted",
-                    _ => "native parameter input generation differs",
+                    Fault::Saturated => NativeControlError::ParameterMailboxBusy,
+                    Fault::Revoked => {
+                        NativeControlError::failed("native parameter source is not live")
+                    }
+                    Fault::Exhausted => {
+                        NativeControlError::failed("native parameter input ordinal exhausted")
+                    }
+                    _ => NativeControlError::failed("native parameter input generation differs"),
                 })?;
             mailbox.parameter_change.supersede_with_guarded_write(next);
             Some((next, admission))
@@ -331,9 +354,11 @@ impl NativeWorker {
     pub fn poll_controller_query_on_control(
         &mut self,
         request: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerControllerProgress, &'static str> {
+    ) -> Result<NativeWorkerControllerProgress, crate::prepared::NativeControlError> {
         if request.kind != Kind::Observe {
-            return Err("native controller operation kind differs");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native controller operation kind differs",
+            ));
         }
         let progress = match self.poll_reply(request, Reply::observation)? {
             Poll::Pending => NativeWorkerControllerProgress::Pending,
@@ -355,11 +380,14 @@ impl NativeWorker {
         &mut self,
         request: &NativeWorkerControllerQuery,
         ready: impl FnOnce(&Reply) -> T,
-    ) -> Result<Poll<T>, &'static str> {
+    ) -> Result<Poll<T>, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if request.binding != self.binding
             || request.source.as_ptr() != Arc::as_ptr(&self.reaper.completed)
         {
-            return Err("native controller source differs");
+            return Err(NativeControlError::failed(
+                "native controller source differs",
+            ));
         }
         let (changes_editor_admission, via_control_channel) = {
             let slot = match self.reaper.completed.capture.try_lock() {
@@ -367,10 +395,16 @@ impl NativeWorker {
                 Err(TryLockError::WouldBlock) => {
                     return Ok(Poll::Pending);
                 }
-                Err(TryLockError::Poisoned(_)) => return Err("native controller mailbox failed"),
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err(NativeControlError::failed(
+                        "native controller mailbox failed",
+                    ));
+                }
             };
             if !slot.controller.matches(request) {
-                return Err("native controller operation differs");
+                return Err(NativeControlError::failed(
+                    "native controller operation differs",
+                ));
             }
             (
                 slot.controller.changes_editor_admission(),
@@ -403,7 +437,7 @@ impl NativeWorker {
                 .completed
                 .capture
                 .lock()
-                .map_err(|_| "native controller mailbox failed")?;
+                .map_err(|_| NativeControlError::failed("native controller mailbox failed"))?;
             mailbox.controller.requested = false;
             mailbox.controller.via_control_channel = false;
             drop(mailbox);
@@ -412,7 +446,7 @@ impl NativeWorker {
         if request.stopped || (!live && changes_editor_admission) {
             match self.service_stopped_controller() {
                 Ok(()) => {}
-                Err("native preparation is busy") => {
+                Err(NativeControlError::PreparationBusy) => {
                     return Ok(Poll::Pending);
                 }
                 Err(_) => return Ok(Poll::Failed),
@@ -423,11 +457,17 @@ impl NativeWorker {
         let mut mailbox = match self.reaper.completed.capture.try_lock() {
             Ok(slot) => slot,
             Err(TryLockError::WouldBlock) => return Ok(Poll::Pending),
-            Err(TryLockError::Poisoned(_)) => return Err("native controller mailbox failed"),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(NativeControlError::failed(
+                    "native controller mailbox failed",
+                ));
+            }
         };
         let slot = &mut mailbox.controller;
         if !slot.matches(request) {
-            return Err("native controller operation differs");
+            return Err(NativeControlError::failed(
+                "native controller operation differs",
+            ));
         }
         if !slot.complete {
             return Ok(Poll::Pending);
@@ -447,12 +487,15 @@ impl NativeWorker {
         Ok(Poll::Ready(ready(&reply)))
     }
 
-    fn service_stopped_controller(&mut self) -> Result<(), &'static str> {
+    fn service_stopped_controller(&mut self) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if self.retirement_requested
             || self.transport_is_live_on_control()
             || !self.retains_original_source_on_control()
         {
-            return Err("native stopped controller source differs");
+            return Err(NativeControlError::failed(
+                "native stopped controller source differs",
+            ));
         }
         if self
             .reaper
@@ -460,19 +503,20 @@ impl NativeWorker {
             .as_ref()
             .is_some_and(|join| !join.is_finished())
         {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         }
         self.reaper
             .join_on_control()
-            .map_err(|_| "native stopped controller worker failed")?;
+            .map_err(|_| NativeControlError::failed("native stopped controller worker failed"))?;
         self.restore_control_client_into_joined_state();
-        let state = self
-            .reaper
-            .worker
-            .as_mut()
-            .ok_or("native stopped controller owner missing")?;
+        let state =
+            self.reaper.worker.as_mut().ok_or_else(|| {
+                NativeControlError::failed("native stopped controller owner missing")
+            })?;
         if state.native_error.is_some() || !matches!(state.processor, Some(Processor::Native(_))) {
-            return Err("native stopped controller source failed");
+            return Err(NativeControlError::failed(
+                "native stopped controller source failed",
+            ));
         }
         let preserve_admission_on_control =
             self.reaper.completed.capture.try_lock().is_ok_and(|slot| {
@@ -486,7 +530,9 @@ impl NativeWorker {
             && instance.has_pending_control_controller_on_control()
         {
             match instance.poll_parameter_page_on_worker() {
-                Ok(ParameterPageProgress::Pending) => return Err("native preparation is busy"),
+                Ok(ParameterPageProgress::Pending) => {
+                    return Err(NativeControlError::PreparationBusy);
+                }
                 Ok(_) => {
                     if let Ok(mut mailbox) = self.reaper.completed.capture.try_lock()
                         && mailbox.controller.via_control_channel
@@ -499,13 +545,17 @@ impl NativeWorker {
                 }
                 Err(error) => {
                     state.native_error = Some(error);
-                    return Err("native stopped controller query failed");
+                    return Err(NativeControlError::failed(
+                        "native stopped controller query failed",
+                    ));
                 }
             }
         }
         if let Err(error) = state.advance_controller(&self.reaper.completed) {
             state.native_error = Some(error);
-            return Err("native stopped controller query failed");
+            return Err(NativeControlError::failed(
+                "native stopped controller query failed",
+            ));
         }
         Ok(())
     }

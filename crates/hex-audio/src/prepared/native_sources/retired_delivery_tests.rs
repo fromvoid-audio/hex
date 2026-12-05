@@ -56,7 +56,9 @@ fn detached_original_receipt_survives_publication_drop_before_or_after_final_del
                         0.5
                     )
                     .err(),
-                Some("vst3 delivery reader is retired")
+                Some(crate::prepared::NativeControlError::failed(
+                    "vst3 delivery reader is retired"
+                ))
             );
             drop(prepared);
             drop(prepared_callback);

@@ -71,7 +71,10 @@ fn scheduled_manual_input_survives_a_later_unobserved_sdk_change_before_main_del
                 },
             ) {
             Ok(pair) => break pair,
-            Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
             Err(reason) => panic!("observed hold: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -90,7 +93,10 @@ fn scheduled_manual_input_survives_a_later_unobserved_sdk_change_before_main_del
             },
         ) {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
             Err(reason) => panic!("later SDK input: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -138,7 +144,8 @@ fn processed(f: &mut OrdinaryFixture, request: &NativeWorkerParameterChange) {
             .poll_native_source_parameter_change_on_control(f.binding, request)
         {
             Ok(NativeWorkerParameterProgress::Processed(_)) => return,
-            Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {}
+            Ok(NativeWorkerParameterProgress::Pending)
+            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
             result => panic!("actual SDK input terminal: {result:?}"),
         }
         assert!(Instant::now() < until);

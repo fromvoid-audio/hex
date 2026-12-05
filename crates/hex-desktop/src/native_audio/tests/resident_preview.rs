@@ -3452,8 +3452,10 @@ impl WorkerAudioSink for ResidentSink {
                                         return Some(frontier);
                                     }
                                     Ok(Progress::Pending)
-                                    | Err("native preparation is busy" | "native source is busy") =>
-                                    {
+                                    | Err(
+                                        hex_audio::prepared::NativeControlError::PreparationBusy
+                                        | hex_audio::prepared::NativeControlError::SourceBusy,
+                                    ) => {
                                         control.reclaim();
                                         control.poll_resident_publication();
                                         assert!(

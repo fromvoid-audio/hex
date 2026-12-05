@@ -54,22 +54,22 @@ impl Inventory {
 
     // Metadata is observed inside the existing asynchronous query deadline.
     // A busy Root neither blocks request intake nor creates unsupported rows.
-    fn observe_class(&mut self, result: Result<[u8; 16], String>, now: Instant) -> bool {
+    fn observe_class(
+        &mut self,
+        result: Result<[u8; 16], hex_audio::prepared::NativeControlError>,
+        now: Instant,
+    ) -> bool {
         match result {
             Ok(class) => {
                 self.class = Some(class);
                 true
             }
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native preparation is busy" | "native source is busy"
-                ) && now < self.deadline =>
-            {
-                false
-            }
+            Err(
+                hex_audio::prepared::NativeControlError::PreparationBusy
+                | hex_audio::prepared::NativeControlError::SourceBusy,
+            ) if now < self.deadline => false,
             Err(reason) => {
-                self.terminal = Some(Err(reason));
+                self.terminal = Some(Err(reason.to_string()));
                 false
             }
         }
@@ -290,7 +290,9 @@ impl Plugins {
         let result = if let Some(token) = inventory.token.as_ref() {
             control.poll_native_source_controller_query_on_control(inventory.binding, token)
         } else if !current {
-            Err("vst3 parameter target changed")
+            Err(hex_audio::prepared::NativeControlError::failed(
+                "vst3 parameter target changed",
+            ))
         } else {
             let Ok(first) = inventory
                 .query
@@ -309,15 +311,21 @@ impl Plugins {
                     return;
                 }
                 Err(
-                    "native preparation is busy"
-                    | "native controller mailbox is busy"
-                    | "native controller query is already pending",
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
                 ) if Instant::now() < inventory.deadline => return,
+                Err(hex_audio::prepared::NativeControlError::Failed(ref message))
+                    if message == "native controller query is already pending"
+                        && Instant::now() < inventory.deadline =>
+                {
+                    return;
+                }
                 Err(error) => Err(error),
             }
         };
         match result {
-            Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy")
+            Ok(NativeWorkerControllerProgress::Pending)
+            | Err(hex_audio::prepared::NativeControlError::PreparationBusy)
                 if inventory.token.is_some() => {}
             Ok(NativeWorkerControllerProgress::Page(page)) if current => {
                 inventory.token = None;
@@ -385,7 +393,7 @@ impl Plugins {
                 inventory.terminal =
                     Some(Err("vst3 parameters changed · reopen to refresh".into()));
             }
-            Err(error) => inventory.terminal = Some(Err(error.into())),
+            Err(error) => inventory.terminal = Some(Err(error.to_string())),
             _ => inventory.terminal = Some(Err("vst3 parameter source unavailable".into())),
         }
     }
@@ -443,10 +451,14 @@ mod tests {
 
     #[test]
     fn busy_metadata_retains_query_until_exact_class_is_available() {
+        use hex_audio::prepared::NativeControlError;
         let now = Instant::now();
         let mut query = inventory(now);
-        for reason in ["native preparation is busy", "native source is busy"] {
-            assert!(!query.observe_class(Err(reason.into()), now));
+        for error in [
+            NativeControlError::PreparationBusy,
+            NativeControlError::SourceBusy,
+        ] {
+            assert!(!query.observe_class(Err(error), now));
             assert!(query.terminal.is_none());
             assert!(query.class.is_none());
             assert!(query.rows.is_empty());
@@ -458,14 +470,23 @@ mod tests {
 
     #[test]
     fn metadata_timeout_and_definite_source_loss_finish_without_partial_rows() {
+        use hex_audio::prepared::NativeControlError;
         let now = Instant::now();
-        for (reason, at) in [
-            ("native source is busy", now + Duration::from_millis(250)),
-            ("native source differs", now),
+        for (error, expected, at) in [
+            (
+                NativeControlError::SourceBusy,
+                "native source is busy",
+                now + Duration::from_millis(250),
+            ),
+            (
+                NativeControlError::failed("native source differs"),
+                "native source differs",
+                now,
+            ),
         ] {
             let mut query = inventory(now);
-            assert!(!query.observe_class(Err(reason.into()), at));
-            assert_eq!(query.terminal, Some(Err(reason.into())));
+            assert!(!query.observe_class(Err(error), at));
+            assert_eq!(query.terminal, Some(Err(expected.into())));
             assert!(query.class.is_none());
             assert!(query.rows.is_empty());
         }

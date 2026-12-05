@@ -525,7 +525,9 @@ fn rooted_preparation_retries_actual_publication_pressure_then_installs_and_reco
         control
             .stage_audio_candidate_preparation(preparation, 2)
             .err(),
-        Some("playback publication already pending")
+        Some(crate::prepared::NativeControlError::failed(
+            "playback publication already pending"
+        ))
     );
     assert_eq!(control.status.submitted_revision.load(Acquire), 1);
     assert_eq!(control.status.applied_revision.load(Acquire), 0);

@@ -7,7 +7,7 @@ impl Custody {
         &self,
         previous: Binding,
         graph: u64,
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
         self.quiesce_native_source_between(previous, graph, None, || {})
     }
 
@@ -17,20 +17,23 @@ impl Custody {
         graph: u64,
         editor_reservation: Option<usize>,
         after_reservation: impl FnOnce(),
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
         let (index, binding) = {
             let mut bank = lock(&self.bank);
             if !self.enabled() || bank.closing || graph == 0 || graph < previous.graph {
-                return Err("native epoch is closing or invalid");
+                return Err(NativeControlError::failed(
+                    "native epoch is closing or invalid",
+                ));
             }
             let index = bank
                 .sources
                 .index(previous)
-                .ok_or("native source differs")?;
+                .ok_or_else(|| NativeControlError::failed("native source differs"))?;
             let slot = &bank.sources.slots[index];
             let cell = &work.sources.cells[index];
             if slot.phase != Phase::Accepted
@@ -47,20 +50,28 @@ impl Custody {
                 || cell.cleanup_error.is_some()
                 || cell.disposal.is_some()
             {
-                return Err("native epoch requires original graph and endpoint return");
+                return Err(NativeControlError::failed(
+                    "native epoch requires original graph and endpoint return",
+                ));
             }
             let Some(Owner::Effect(effect)) = cell.owner.as_ref() else {
-                return Err("native epoch requires original effect custody");
+                return Err(NativeControlError::failed(
+                    "native epoch requires original effect custody",
+                ));
             };
             if effect.binding() != previous
                 || slot.identity != Some(effect.identity())
                 || slot.processor != Some(effect.prepared())
                 || effect.constructor_storage_on_control().is_none()
             {
-                return Err("native epoch effect custody differs");
+                return Err(NativeControlError::failed(
+                    "native epoch effect custody differs",
+                ));
             }
             if effect.parameter_change_pending()? {
-                return Err("native epoch requires parameter input terminal");
+                return Err(NativeControlError::failed(
+                    "native epoch requires parameter input terminal",
+                ));
             }
             match editor_reservation {
                 None if !slot.retiring_edit_reserved => {}
@@ -70,20 +81,23 @@ impl Custody {
                         && slot.retiring_edit_shutdown.is_none()
                         && self.retiring_edit_alive[index].load(Ordering::Acquire)
                         && cell.retiring_edits.is_none() => {}
-                _ => return Err("native epoch requires its original editor receipt reservation"),
+                _ => {
+                    return Err(NativeControlError::failed(
+                        "native epoch requires its original editor receipt reservation",
+                    ));
+                }
             }
             let binding = Binding {
                 graph,
                 epoch: bank.sources.next_epoch,
                 ..previous
             };
-            let next = bank
-                .sources
-                .next_epoch
-                .checked_add(1)
-                .ok_or("native preparation epoch exhausted")?;
+            let next =
+                bank.sources.next_epoch.checked_add(1).ok_or_else(|| {
+                    NativeControlError::failed("native preparation epoch exhausted")
+                })?;
             if binding.epoch <= previous.epoch {
-                return Err("native epoch must advance");
+                return Err(NativeControlError::failed("native epoch must advance"));
             }
             let slot = &mut bank.sources.slots[index];
             slot.binding = Some(binding);
@@ -146,10 +160,12 @@ impl CandidateRoot {
         previous: Binding,
         graph: u64,
         editor_reservation: Option<&mut RetiringEditLease>,
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         let result = if let Some(lease) = editor_reservation {
-            let index = lease.renewal_index(self, previous)?;
+            let index = lease
+                .renewal_index(self, previous)
+                .map_err(crate::prepared::NativeControlError::failed)?;
             let next =
                 self.0
                     .eligible

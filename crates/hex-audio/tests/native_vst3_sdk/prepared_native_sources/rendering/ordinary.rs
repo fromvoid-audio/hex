@@ -328,12 +328,10 @@ fn compile_with_bindings(f: &OrdinaryFixture, bindings: &[Binding]) -> Playback 
         });
         match result {
             Ok(playback) => return playback,
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native effect preparation is busy" | "native effect selection is busy"
-                ) =>
-            {
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SelectionBusy,
+            ) => {
                 assert!(Instant::now() < deadline, "original source compiler borrow");
                 std::thread::yield_now();
             }

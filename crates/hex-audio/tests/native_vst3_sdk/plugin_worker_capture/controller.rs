@@ -1,6 +1,7 @@
 //! Paired original callback/worker/controller observations, not a mock mailbox.
 use super::*;
 use crate::plugin_worker::{NativeWorkerControllerProgress, NativeWorkerControllerQuery};
+use crate::prepared::NativeControlError;
 use hex_plugin_host::protocol::{
     ParameterConversion, ParameterPageQuery, ParameterPlainValue, ParameterText,
 };
@@ -13,10 +14,10 @@ fn query(owner: &mut NativeWorker) -> NativeWorkerControllerQuery {
         match owner.begin_controller_query_on_control(ParameterPageQuery::default()) {
             Ok(query) => return query,
             Err(
-                "native controller mailbox is busy"
-                | "native preparation is busy"
-                | "native controller query is already pending",
+                NativeControlError::ControllerMailboxBusy | NativeControlError::PreparationBusy,
             ) => {}
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native controller query is already pending" => {}
             Err(error) => panic!("controller admission: {error}"),
         }
         assert!(Instant::now() < until, "controller admission deadline");
@@ -97,7 +98,7 @@ fn actual_worker_controller_pages_share_capture_reader_and_preserve_stopped_sour
             ..ParameterPageQuery::default()
         }) {
             Ok(request) => break request,
-            Err("native controller mailbox is busy") => {}
+            Err(NativeControlError::ControllerMailboxBusy) => {}
             Err(error) => panic!("SDK parse admission: {error}"),
         }
         assert!(Instant::now() < until);
@@ -286,15 +287,15 @@ fn guarded_capture_follows_only_the_latest_applied_write_on_the_original_worker(
         return;
     }
 
-    fn retry<T>(mut operation: impl FnMut() -> Result<T, &'static str>) -> T {
+    fn retry<T>(mut operation: impl FnMut() -> Result<T, NativeControlError>) -> T {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match operation() {
                 Ok(value) => return value,
                 Err(
-                    "native controller mailbox is busy"
-                    | "native capture mailbox is busy"
-                    | "native parameter mailbox is busy",
+                    NativeControlError::ControllerMailboxBusy
+                    | NativeControlError::CaptureMailboxBusy
+                    | NativeControlError::ParameterMailboxBusy,
                 ) => {}
                 Err(reason) => panic!("{reason}"),
             }
@@ -375,13 +376,15 @@ fn guarded_capture_follows_only_the_latest_applied_write_on_the_original_worker(
     let restore_refusal =
         retry(
             || match owner.begin_guarded_editor_write_after(0, &[(7, 0.25)], Some(&applied)) {
-                Err(reason @ "native controller mailbox is busy") => Err(reason),
+                Err(reason @ NativeControlError::ControllerMailboxBusy) => Err(reason),
                 result => Ok(result.err()),
             },
         );
     assert_eq!(
         restore_refusal,
-        Some("native guarded editor write was superseded")
+        Some(NativeControlError::failed(
+            "native guarded editor write was superseded"
+        ))
     );
     let read = query(&mut owner);
     assert_eq!(page(&mut owner, &read).as_slice()[0].normalized, 0.75);
@@ -437,7 +440,7 @@ fn original_worker_holds_editor_admission_without_parking_the_callback() {
         let query = loop {
             match owner.begin_controller_query_on_control(request) {
                 Ok(query) => break query,
-                Err("native controller mailbox is busy") => {}
+                Err(NativeControlError::ControllerMailboxBusy) => {}
                 Err(reason) => panic!("editor admission request refused: {reason}"),
             }
             assert!(Instant::now() < deadline);
@@ -488,7 +491,7 @@ fn stopped_worker_preserves_unread_editor_hold_terminal_until_exact_release() {
         match owner.begin_controller_query_on_control(ControllerRequest::HoldEditorAdmission(token))
         {
             Ok(query) => break query,
-            Err("native controller mailbox is busy") => {}
+            Err(NativeControlError::ControllerMailboxBusy) => {}
             Err(reason) => panic!("editor hold admission: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -502,8 +505,14 @@ fn stopped_worker_preserves_unread_editor_hold_terminal_until_exact_release() {
     owner.revoke_on_control();
     loop {
         match owner.begin_controller_query_on_control(ControllerRequest::ReadEditorFrontier) {
-            Err("native preparation is busy" | "native controller mailbox is busy") => {}
-            Err("native controller query is already pending") => break,
+            Err(
+                NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
+            ) => {}
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native controller query is already pending" =>
+            {
+                break;
+            }
             Err(reason) => panic!("stopped controller admission: {reason}"),
             Ok(_) => panic!("a new query replaced the unread editor hold"),
         }
@@ -555,13 +564,14 @@ fn editor_seal_requires_stopped_original_worker_and_exact_completion() {
     let (mut other, _other_callback) = NativeWorker::start_on_control(original_instance()).unwrap();
     assert!(matches!(
         owner.begin_controller_query_on_control(ControllerRequest::SealEditorEdits),
-        Err("native editor seal requires a stopped source")
+        Err(NativeControlError::Failed(ref reason))
+            if reason == "native editor seal requires a stopped source"
     ));
     let until = Instant::now() + Duration::from_millis(750);
     let observation = loop {
         match owner.begin_controller_query_on_control(ControllerRequest::ReadEditorFrontier) {
             Ok(observation) => break observation,
-            Err("native controller mailbox is busy") => {}
+            Err(NativeControlError::ControllerMailboxBusy) => {}
             Err(reason) => panic!("editor admission observation: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -594,7 +604,9 @@ fn editor_seal_requires_stopped_original_worker_and_exact_completion() {
     let request = loop {
         match owner.begin_controller_query_on_control(ControllerRequest::SealEditorEdits) {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native controller mailbox is busy") => {}
+            Err(
+                NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
+            ) => {}
             Err(reason) => panic!("stopped seal admission: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -631,7 +643,9 @@ fn sealed_worker_cannot_return_a_reusable_epoch() {
     let request = loop {
         match owner.begin_controller_query_on_control(ControllerRequest::SealEditorEdits) {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native controller mailbox is busy") => {}
+            Err(
+                NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
+            ) => {}
             Err(reason) => panic!("stopped seal admission: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -641,9 +655,8 @@ fn sealed_worker_cannot_return_a_reusable_epoch() {
     let held = completion.capture.lock().unwrap();
     assert!(matches!(
         owner.quiesce_on_control(),
-        Err(hex_plugin_host::Error::Protocol(
-            "native controller mailbox is busy"
-        ))
+        Err(hex_plugin_host::Error::Source(ref reason))
+            if reason == "native controller mailbox is busy"
     ));
     drop(held);
     assert!(matches!(
@@ -719,7 +732,9 @@ fn refused_seal_does_not_make_worker_permanently_sealed() {
     let request = loop {
         match owner.begin_controller_query_on_control(ControllerRequest::SealEditorEdits) {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native controller mailbox is busy") => {}
+            Err(
+                NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
+            ) => {}
             Err(reason) => panic!("seal admission: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -771,7 +786,9 @@ fn sealed_stopped_worker_drains_original_editor_burst_in_order() {
     let request = loop {
         match owner.begin_controller_query_on_control(ControllerRequest::SealEditorEdits) {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native controller mailbox is busy") => {}
+            Err(
+                NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
+            ) => {}
             Err(reason) => panic!("seal admission: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -789,7 +806,7 @@ fn sealed_stopped_worker_drains_original_editor_burst_in_order() {
     let controller = query(&mut owner);
     assert!(matches!(
         owner.poll_sealed_edits_on_control(),
-        Err("native stopped control operation is busy")
+        Err(NativeControlError::StoppedControlBusy)
     ));
     let _ = page(&mut owner, &controller);
     let mut edits = Vec::new();
@@ -853,7 +870,9 @@ fn sealed_worker_delivers_admitted_read_before_fresh_batches() {
     let request = loop {
         match owner.begin_controller_query_on_control(ControllerRequest::SealEditorEdits) {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native controller mailbox is busy") => {}
+            Err(
+                NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
+            ) => {}
             Err(reason) => panic!("seal admission: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -870,12 +889,12 @@ fn sealed_worker_delivers_admitted_read_before_fresh_batches() {
     }
     assert!(matches!(
         owner.poll_sealed_edits_on_control(),
-        Err("native prior edit read remains")
+        Err(NativeControlError::Failed(ref reason)) if reason == "native prior edit read remains"
     ));
     let first = loop {
         match owner.poll_stopped_edits_on_control(true) {
             Ok(StoppedEditProgress::Completed(batch)) => break batch,
-            Ok(StoppedEditProgress::Pending) | Err("native edit observation is busy") => {}
+            Ok(StoppedEditProgress::Pending) | Err(NativeControlError::EditObservationBusy) => {}
             Err(reason) => panic!("prior read: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -904,7 +923,7 @@ fn sealed_worker_delivers_admitted_read_before_fresh_batches() {
     ));
     assert!(matches!(
         owner.poll_sealed_edits_on_control(),
-        Err("native stopped edit source failed")
+        Err(NativeControlError::Failed(ref reason)) if reason == "native stopped edit source failed"
     ));
     assert!(owner.retire_on_control().unwrap().failure.is_some());
 }

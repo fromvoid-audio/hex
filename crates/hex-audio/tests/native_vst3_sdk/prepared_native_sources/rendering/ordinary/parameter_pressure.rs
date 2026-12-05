@@ -143,7 +143,7 @@ fn pressure_case(queued_play: bool) {
                     )
                     .unwrap();
                 }
-                Err(reason) if reason.contains("busy") => {
+                Err(reason) if reason.is_busy() => {
                     assert!(Instant::now() < deadline);
                     std::thread::yield_now();
                 }

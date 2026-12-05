@@ -8,17 +8,21 @@ use crate::plugin_worker::{
     NativeWorkerParameterChange, NativeWorkerStateAfterGuardedWrite,
 };
 
+use crate::prepared::NativeControlError;
+
 fn arm_editor(
     worker: &mut NativeWorker,
     configuration: &Configuration,
     scope: std::num::NonZeroU64,
     touch: Option<crate::foreign_parameter_delivery::editor::TouchAdmission<'_>>,
-) -> Result<(hex_plugin_host::transport::EditorScope, u16), &'static str> {
+) -> Result<(hex_plugin_host::transport::EditorScope, u16), NativeControlError> {
     use crate::foreign_parameter_delivery::editor::TouchAdmission;
     use hex_plugin_host::protocol::{EditorTouchPlan, EditorTouchPlanSet};
 
     if touch.is_some() && configuration.dense_raw_id.is_some() {
-        return Err("vst3 editor touch needs a source without dense modulation");
+        return Err(NativeControlError::failed(
+            "vst3 editor touch needs a source without dense modulation",
+        ));
     }
     let armed = match touch {
         None => worker.arm_editor_pcm_on_control(scope),
@@ -44,27 +48,35 @@ fn arm_editor(
                                 && capability.normalized_base_bits == target.base.to_bits()
                         })
             }) {
-                return Err("vst3 editor group has no prepared restoration for every target");
+                return Err(NativeControlError::failed(
+                    "vst3 editor group has no prepared restoration for every target",
+                ));
             }
-            let plan = EditorTouchPlanSet::new(scope, targets)
-                .map_err(|_| "vst3 editor group targets differ or exceed their bound")?;
+            let plan = EditorTouchPlanSet::new(scope, targets).map_err(|_| {
+                NativeControlError::failed("vst3 editor group targets differ or exceed their bound")
+            })?;
             worker.arm_editor_group_touch_on_control(plan)
         }
     };
     armed
         .map(|armed| (armed, worker.quantum_frames()))
-        .map_err(|error| error.message())
+        .map_err(|error| NativeControlError::failed(error.message()))
 }
 
 impl Configuration {
-    fn admit_parameter_input(&self, id: u32) -> Result<(), &'static str> {
+    fn admit_parameter_input(&self, id: u32) -> Result<(), NativeControlError> {
         if self.dense_raw_id == Some(id) {
-            return Err("vst3 parameter is owned by its dense modulation lane");
+            return Err(NativeControlError::failed(
+                "vst3 parameter is owned by its dense modulation lane",
+            ));
         }
         Ok(())
     }
 
-    fn admit_parameter_hold(&self, command: &NativeParameterHold<'_>) -> Result<(), &'static str> {
+    fn admit_parameter_hold(
+        &self,
+        command: &NativeParameterHold<'_>,
+    ) -> Result<(), NativeControlError> {
         if let NativeParameterHold::Begin { id, .. } = command {
             self.admit_parameter_input(*id)?;
         }
@@ -87,7 +99,7 @@ impl NativeEffect {
     pub(crate) fn parameter_hold(
         &mut self,
         command: NativeParameterHold<'_>,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, NativeControlError> {
         self.callback
             .inner
             .configuration
@@ -97,8 +109,8 @@ impl NativeEffect {
     pub(crate) fn parameter_hold_with_before<T>(
         &mut self,
         command: NativeParameterHold<'_>,
-        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, &'static str>,
-    ) -> Result<(NativeWorkerParameterChange, T), &'static str> {
+        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, NativeControlError>,
+    ) -> Result<(NativeWorkerParameterChange, T), NativeControlError> {
         self.callback
             .inner
             .configuration
@@ -111,8 +123,8 @@ impl NativeEffect {
         &mut self,
         id: u32,
         normalized: f64,
-        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, &'static str>,
-    ) -> Result<(NativeWorkerParameterChange, T), &'static str> {
+        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, NativeControlError>,
+    ) -> Result<(NativeWorkerParameterChange, T), NativeControlError> {
         self.callback
             .inner
             .configuration
@@ -126,7 +138,7 @@ impl NativeEffect {
         id: u32,
         normalized: f64,
         idle: bool,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, NativeControlError> {
         self.callback
             .inner
             .configuration
@@ -138,7 +150,7 @@ impl NativeEffect {
     pub(crate) fn withdraw_parameter_change(
         &mut self,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, NativeControlError> {
         self.inner
             .worker
             .withdraw_parameter_change_on_control(request)
@@ -146,18 +158,18 @@ impl NativeEffect {
     pub(crate) fn poll_parameter_change(
         &mut self,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, NativeControlError> {
         self.inner.worker.poll_parameter_change_on_control(request)
     }
     pub(crate) fn drain_stopped_parameter_change(
         &mut self,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, NativeControlError> {
         self.inner
             .worker
             .drain_stopped_parameter_change_on_control(request)
     }
-    pub(crate) fn parameter_change_pending(&self) -> Result<bool, &'static str> {
+    pub(crate) fn parameter_change_pending(&self) -> Result<bool, NativeControlError> {
         self.inner.worker.parameter_change_pending_on_control()
     }
     pub(crate) fn begin_guarded_editor_write(
@@ -165,7 +177,7 @@ impl NativeEffect {
         expected_editor_admission: u64,
         points: &[(u32, f64)],
         after: Option<&NativeWorkerControllerQuery>,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, NativeControlError> {
         for &(id, _) in points {
             self.callback
                 .inner
@@ -179,7 +191,7 @@ impl NativeEffect {
     pub(crate) fn poll_guarded_editor_write(
         &mut self,
         token: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerGuardedEditorWriteProgress, &'static str> {
+    ) -> Result<NativeWorkerGuardedEditorWriteProgress, NativeControlError> {
         self.inner
             .worker
             .poll_guarded_editor_write_on_control(token)
@@ -187,7 +199,7 @@ impl NativeEffect {
     pub(crate) fn begin_capture_after_guarded_write(
         &mut self,
         input: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner
             .worker
             .begin_state_capture_after_guarded_write_on_control(input)
@@ -195,7 +207,7 @@ impl NativeEffect {
     pub(crate) fn poll_capture_after_guarded_write(
         &mut self,
         input: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerGuardedCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerGuardedCaptureProgress, NativeControlError> {
         self.inner
             .worker
             .poll_state_capture_after_guarded_write_on_control(input)
@@ -211,25 +223,25 @@ impl NativeEffect {
     pub(crate) fn begin_controller_query(
         &mut self,
         query: hex_plugin_host::protocol::ControllerRequest,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, NativeControlError> {
         self.inner.worker.begin_controller_query_on_control(query)
     }
     pub(crate) fn poll_controller_query(
         &mut self,
         request: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerControllerProgress, &'static str> {
+    ) -> Result<NativeWorkerControllerProgress, NativeControlError> {
         self.inner.worker.poll_controller_query_on_control(request)
     }
     pub(crate) fn parameter_values(
         &self,
-    ) -> Result<crate::plugin_worker::NativeParameterValues, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeParameterValues, NativeControlError> {
         self.inner.worker.parameter_values_on_control()
     }
     pub(crate) fn arm_editor_pcm(
         &mut self,
         scope: std::num::NonZeroU64,
         touch: Option<crate::foreign_parameter_delivery::editor::TouchAdmission<'_>>,
-    ) -> Result<(hex_plugin_host::transport::EditorScope, u16), &'static str> {
+    ) -> Result<(hex_plugin_host::transport::EditorScope, u16), NativeControlError> {
         arm_editor(
             &mut self.inner.worker,
             &self.callback.inner.configuration,
@@ -240,27 +252,27 @@ impl NativeEffect {
 
     pub(crate) fn poll_parameter_edits(
         &mut self,
-    ) -> Result<Option<hex_plugin_host::protocol::ParameterEdits>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::ParameterEdits>, NativeControlError> {
         self.inner.worker.poll_parameter_edits_on_control()
     }
     pub(crate) fn poll_recovery_edits(
         &mut self,
         flush_idle: bool,
-    ) -> Result<Option<hex_plugin_host::protocol::RecoveryEdits>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::RecoveryEdits>, NativeControlError> {
         self.inner.worker.poll_recovery_edits_on_control(flush_idle)
     }
     pub(crate) fn poll_stopped_edits(
         &mut self,
         recovery: bool,
-    ) -> Result<crate::plugin_worker::StoppedEditProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::StoppedEditProgress, NativeControlError> {
         self.inner.worker.poll_stopped_edits_on_control(recovery)
     }
     pub(crate) fn poll_joined_idle_edits(
         &mut self,
-    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, &'static str> {
+    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, NativeControlError> {
         self.inner.worker.poll_joined_idle_edits_on_control()
     }
-    pub(crate) fn edit_read_mode(&self) -> Result<Option<bool>, &'static str> {
+    pub(crate) fn edit_read_mode(&self) -> Result<Option<bool>, NativeControlError> {
         self.inner.worker.edit_read_mode_on_control()
     }
     pub(crate) fn transport_is_live_on_control(&self) -> bool {
@@ -271,22 +283,24 @@ impl NativeEffect {
     }
     pub(crate) fn poll_sealed_edits(
         &mut self,
-    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, &'static str> {
+    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, NativeControlError> {
         self.inner.worker.poll_sealed_edits_on_control()
     }
-    pub(crate) fn begin_state_capture(&mut self) -> Result<NativeWorkerCapture, &'static str> {
+    pub(crate) fn begin_state_capture(
+        &mut self,
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner.worker.begin_state_capture_on_control()
     }
     pub(crate) fn poll_state_capture(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerCaptureProgress, NativeControlError> {
         self.inner.worker.poll_state_capture_on_control(request)
     }
     pub(crate) fn begin_capture_after_parameter(
         &mut self,
         input: &NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner
             .worker
             .begin_state_capture_after_parameter_on_control(input)
@@ -294,7 +308,7 @@ impl NativeEffect {
     pub(crate) fn begin_capture_after_idle_parameter(
         &mut self,
         input: &NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner
             .worker
             .begin_state_capture_after_idle_parameter_on_control(input)
@@ -302,7 +316,8 @@ impl NativeEffect {
     pub(crate) fn poll_capture_after_parameter(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<crate::plugin_worker::NativeWorkerSequencedCaptureProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerSequencedCaptureProgress, NativeControlError>
+    {
         self.inner
             .worker
             .poll_state_capture_after_parameter_on_control(request)
@@ -310,7 +325,7 @@ impl NativeEffect {
     pub(crate) fn sequenced_capture_is_current(
         &self,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, NativeControlError> {
         self.inner
             .worker
             .sequenced_capture_is_current_on_control(fact)
@@ -318,7 +333,7 @@ impl NativeEffect {
     pub(crate) fn observe_sequenced_capture_input(
         &self,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<Option<hex_plugin_host::transport::ParameterInputSource>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::transport::ParameterInputSource>, NativeControlError> {
         self.inner
             .worker
             .observe_sequenced_capture_input_on_control(fact)
@@ -364,15 +379,15 @@ impl NativeEffectControl {
     pub(crate) fn parameter_hold(
         &mut self,
         command: NativeParameterHold<'_>,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, NativeControlError> {
         self.inner.configuration.admit_parameter_hold(&command)?;
         self.inner.worker.parameter_hold_on_control(command)
     }
     pub(crate) fn parameter_hold_with_before<T>(
         &mut self,
         command: NativeParameterHold<'_>,
-        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, &'static str>,
-    ) -> Result<(NativeWorkerParameterChange, T), &'static str> {
+        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, NativeControlError>,
+    ) -> Result<(NativeWorkerParameterChange, T), NativeControlError> {
         self.inner.configuration.admit_parameter_hold(&command)?;
         self.inner
             .worker
@@ -382,8 +397,8 @@ impl NativeEffectControl {
         &mut self,
         id: u32,
         normalized: f64,
-        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, &'static str>,
-    ) -> Result<(NativeWorkerParameterChange, T), &'static str> {
+        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, NativeControlError>,
+    ) -> Result<(NativeWorkerParameterChange, T), NativeControlError> {
         self.inner.configuration.admit_parameter_input(id)?;
         self.inner
             .worker
@@ -394,7 +409,7 @@ impl NativeEffectControl {
         id: u32,
         normalized: f64,
         idle: bool,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, NativeControlError> {
         self.inner.configuration.admit_parameter_input(id)?;
         self.inner
             .worker
@@ -403,7 +418,7 @@ impl NativeEffectControl {
     pub(crate) fn withdraw_parameter_change(
         &mut self,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, NativeControlError> {
         self.inner
             .worker
             .withdraw_parameter_change_on_control(request)
@@ -411,13 +426,13 @@ impl NativeEffectControl {
     pub(crate) fn poll_parameter_change(
         &mut self,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, NativeControlError> {
         self.inner.worker.poll_parameter_change_on_control(request)
     }
     pub(crate) fn drain_stopped_parameter_change(
         &mut self,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, NativeControlError> {
         self.inner
             .worker
             .drain_stopped_parameter_change_on_control(request)
@@ -427,7 +442,7 @@ impl NativeEffectControl {
         expected_editor_admission: u64,
         points: &[(u32, f64)],
         after: Option<&NativeWorkerControllerQuery>,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, NativeControlError> {
         for &(id, _) in points {
             self.inner.configuration.admit_parameter_input(id)?;
         }
@@ -438,7 +453,7 @@ impl NativeEffectControl {
     pub(crate) fn poll_guarded_editor_write(
         &mut self,
         token: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerGuardedEditorWriteProgress, &'static str> {
+    ) -> Result<NativeWorkerGuardedEditorWriteProgress, NativeControlError> {
         self.inner
             .worker
             .poll_guarded_editor_write_on_control(token)
@@ -446,7 +461,7 @@ impl NativeEffectControl {
     pub(crate) fn begin_capture_after_guarded_write(
         &mut self,
         input: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner
             .worker
             .begin_state_capture_after_guarded_write_on_control(input)
@@ -454,7 +469,7 @@ impl NativeEffectControl {
     pub(crate) fn poll_capture_after_guarded_write(
         &mut self,
         input: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerGuardedCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerGuardedCaptureProgress, NativeControlError> {
         self.inner
             .worker
             .poll_state_capture_after_guarded_write_on_control(input)
@@ -470,25 +485,25 @@ impl NativeEffectControl {
     pub(crate) fn begin_controller_query(
         &mut self,
         query: hex_plugin_host::protocol::ControllerRequest,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, NativeControlError> {
         self.inner.worker.begin_controller_query_on_control(query)
     }
     pub(crate) fn poll_controller_query(
         &mut self,
         request: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerControllerProgress, &'static str> {
+    ) -> Result<NativeWorkerControllerProgress, NativeControlError> {
         self.inner.worker.poll_controller_query_on_control(request)
     }
     pub(crate) fn parameter_values(
         &self,
-    ) -> Result<crate::plugin_worker::NativeParameterValues, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeParameterValues, NativeControlError> {
         self.inner.worker.parameter_values_on_control()
     }
     pub(crate) fn arm_editor_pcm(
         &mut self,
         scope: std::num::NonZeroU64,
         touch: Option<crate::foreign_parameter_delivery::editor::TouchAdmission<'_>>,
-    ) -> Result<(hex_plugin_host::transport::EditorScope, u16), &'static str> {
+    ) -> Result<(hex_plugin_host::transport::EditorScope, u16), NativeControlError> {
         arm_editor(
             &mut self.inner.worker,
             &self.inner.configuration,
@@ -499,42 +514,44 @@ impl NativeEffectControl {
 
     pub(crate) fn poll_parameter_edits(
         &mut self,
-    ) -> Result<Option<hex_plugin_host::protocol::ParameterEdits>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::ParameterEdits>, NativeControlError> {
         self.inner.worker.poll_parameter_edits_on_control()
     }
     pub(crate) fn poll_recovery_edits(
         &mut self,
         flush_idle: bool,
-    ) -> Result<Option<hex_plugin_host::protocol::RecoveryEdits>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::RecoveryEdits>, NativeControlError> {
         self.inner.worker.poll_recovery_edits_on_control(flush_idle)
     }
     pub(crate) fn poll_stopped_edits(
         &mut self,
         recovery: bool,
-    ) -> Result<crate::plugin_worker::StoppedEditProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::StoppedEditProgress, NativeControlError> {
         self.inner.worker.poll_stopped_edits_on_control(recovery)
     }
     pub(crate) fn poll_joined_idle_edits(
         &mut self,
-    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, &'static str> {
+    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, NativeControlError> {
         self.inner.worker.poll_joined_idle_edits_on_control()
     }
-    pub(crate) fn edit_read_mode(&self) -> Result<Option<bool>, &'static str> {
+    pub(crate) fn edit_read_mode(&self) -> Result<Option<bool>, NativeControlError> {
         self.inner.worker.edit_read_mode_on_control()
     }
-    pub(crate) fn begin_state_capture(&mut self) -> Result<NativeWorkerCapture, &'static str> {
+    pub(crate) fn begin_state_capture(
+        &mut self,
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner.worker.begin_state_capture_on_control()
     }
     pub(crate) fn poll_state_capture(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerCaptureProgress, NativeControlError> {
         self.inner.worker.poll_state_capture_on_control(request)
     }
     pub(crate) fn begin_capture_after_parameter(
         &mut self,
         input: &NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner
             .worker
             .begin_state_capture_after_parameter_on_control(input)
@@ -542,7 +559,7 @@ impl NativeEffectControl {
     pub(crate) fn begin_capture_after_idle_parameter(
         &mut self,
         input: &NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         self.inner
             .worker
             .begin_state_capture_after_idle_parameter_on_control(input)
@@ -550,7 +567,8 @@ impl NativeEffectControl {
     pub(crate) fn poll_capture_after_parameter(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<crate::plugin_worker::NativeWorkerSequencedCaptureProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerSequencedCaptureProgress, NativeControlError>
+    {
         self.inner
             .worker
             .poll_state_capture_after_parameter_on_control(request)
@@ -558,7 +576,7 @@ impl NativeEffectControl {
     pub(crate) fn sequenced_capture_is_current(
         &self,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, NativeControlError> {
         self.inner
             .worker
             .sequenced_capture_is_current_on_control(fact)
@@ -566,7 +584,7 @@ impl NativeEffectControl {
     pub(crate) fn observe_sequenced_capture_input(
         &self,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<Option<hex_plugin_host::transport::ParameterInputSource>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::transport::ParameterInputSource>, NativeControlError> {
         self.inner
             .worker
             .observe_sequenced_capture_input_on_control(fact)
@@ -791,7 +809,7 @@ impl NativeEffectControl {
         id: u32,
         steps: u32,
         query: hex_plugin_host::protocol::ParameterPageQuery,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, NativeControlError> {
         self.inner
             .worker
             .begin_authored_parameter_extension_on_control(class, id, steps, query)
@@ -800,7 +818,8 @@ impl NativeEffectControl {
         &mut self,
         token: &NativeWorkerControllerQuery,
         facts: Option<&CapturedCanonicalBases>,
-    ) -> Result<crate::plugin_worker::NativeWorkerAuthoredParameterProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerAuthoredParameterProgress, NativeControlError>
+    {
         let progress = self
             .inner
             .worker
@@ -813,10 +832,12 @@ impl NativeEffectControl {
         ) = (progress, facts)
         {
             let next =
-                super::parameter_extension::extended(&self.inner.configuration, facts, id, steps)?;
+                super::parameter_extension::extended(&self.inner.configuration, facts, id, steps)
+                    .map_err(NativeControlError::failed)?;
             self.inner
                 .configuration
-                .reserve_program_revision_on_control()?;
+                .reserve_program_revision_on_control()
+                .map_err(NativeControlError::failed)?;
             self.inner.source_metadata.authored_bases = super::parameter_extension::bases(&next);
             self.inner.configuration.authored = next;
         }

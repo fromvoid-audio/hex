@@ -131,7 +131,10 @@ fn verify_location(location: usize, held: bool, restore_base: bool) {
         };
         match result {
             Ok(pair) => break pair,
-            Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
             Err(error) => panic!("observed manual input: {error}"),
         }
         assert!(Instant::now() < until);
@@ -160,8 +163,15 @@ fn verify_location(location: usize, held: bool, restore_base: bool) {
                 )
         };
         match refused {
-            Err("drain the previous vst3 delivery witness first") => break,
-            Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+            Err(crate::prepared::NativeControlError::Failed(ref reason))
+                if reason == "drain the previous vst3 delivery witness first" =>
+            {
+                break;
+            }
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
             _ => panic!("busy witness must refuse before another input is admitted"),
         }
         assert!(Instant::now() < until);
@@ -233,7 +243,10 @@ fn verify_location(location: usize, held: bool, restore_base: bool) {
         };
         match result {
             Ok(pair) => break pair,
-            Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
             Err(error) => panic!("observed update: {error}"),
         }
         assert!(Instant::now() < until);
@@ -293,7 +306,10 @@ fn verify_location(location: usize, held: bool, restore_base: bool) {
                     },
                 ) {
                 Ok(pair) => break pair,
-                Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+                Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
                 Err(error) => panic!("observed release: {error}"),
             }
             assert!(Instant::now() < until);
@@ -345,7 +361,7 @@ fn verify_location(location: usize, held: bool, restore_base: bool) {
                             break;
                         }
                         Ok(crate::plugin_worker::NativeWorkerParameterProgress::Pending)
-                        | Err("native preparation is busy") => {}
+                        | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                         result => panic!("actual SDK release terminal: {result:?}"),
                     }
                     assert!(Instant::now() < until);
@@ -376,7 +392,7 @@ fn processed(f: &mut OrdinaryFixture, request: &crate::plugin_worker::NativeWork
         {
             Ok(crate::plugin_worker::NativeWorkerParameterProgress::Processed(_)) => return,
             Ok(crate::plugin_worker::NativeWorkerParameterProgress::Pending)
-            | Err("native preparation is busy") => {}
+            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
             result => panic!("actual SDK point terminal: {result:?}"),
         }
         assert!(Instant::now() < until);

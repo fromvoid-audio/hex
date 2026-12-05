@@ -16,7 +16,7 @@ pub(super) fn assert_guarded_continuation(
             .approve_native_guarded_capture_on_control(f.binding, fact)
         {
             Ok(state) => break state,
-            Err("native preparation is busy") => {}
+            Err(crate::prepared::NativeControlError::PreparationBusy) => {}
             Err(reason) => panic!("guarded capture provenance: {reason}"),
         }
         assert!(Instant::now() < deadline);
@@ -64,11 +64,10 @@ pub(super) fn assert_guarded_continuation(
             true,
         ) {
             Ok(query) => break query,
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native preparation is busy" | "native source is busy"
-                ) => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SourceBusy,
+            ) => {}
             Err(reason) => panic!("guarded continuation preparation: {reason}"),
         }
         assert!(Instant::now() < deadline);
@@ -116,11 +115,10 @@ pub(super) fn assert_guarded_continuation(
             },
         ) {
             Ok(revision) => break revision,
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native effect preparation is busy" | "native effect selection is busy"
-                ) => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SelectionBusy,
+            ) => {}
             Err(reason) => panic!("guarded continuation compiler: {reason}"),
         }
         assert!(Instant::now() < deadline);

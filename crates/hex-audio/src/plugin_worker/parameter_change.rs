@@ -154,22 +154,32 @@ impl NativeWorker {
     pub fn drain_stopped_parameter_change_on_control(
         &mut self,
         request: &NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerParameterProgress, &'static str> {
-        self.require_parameter_change_source(request)?;
+    ) -> Result<NativeWorkerParameterProgress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        self.require_parameter_change_source(request)
+            .map_err(NativeControlError::failed)?;
         if self.retirement_requested
             || self.transport_is_live_on_control()
             || !self.retains_original_source_on_control()
         {
-            return Err("native stopped parameter source differs");
+            return Err(NativeControlError::failed(
+                "native stopped parameter source differs",
+            ));
         }
         {
             let mailbox = match self.reaper.completed.capture.try_lock() {
                 Ok(mailbox) => mailbox,
                 Err(TryLockError::WouldBlock) => return Ok(NativeWorkerParameterProgress::Pending),
-                Err(TryLockError::Poisoned(_)) => return Err("native parameter mailbox failed"),
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err(NativeControlError::failed(
+                        "native parameter mailbox failed",
+                    ));
+                }
             };
             if !mailbox.parameter_change.matches(request) {
-                return Err("native parameter input operation differs");
+                return Err(NativeControlError::failed(
+                    "native parameter input operation differs",
+                ));
             }
         }
         if self
@@ -185,7 +195,7 @@ impl NativeWorker {
             .reaper
             .worker
             .as_mut()
-            .ok_or("native parameter owner missing")?;
+            .ok_or_else(|| NativeControlError::failed("native parameter owner missing"))?;
         if joined.is_ok()
             && state.native_error.is_none()
             && let Err(error) = state.advance_idle_parameter_change(&self.reaper.completed)
@@ -198,11 +208,17 @@ impl NativeWorker {
         let mut mailbox = match self.reaper.completed.capture.try_lock() {
             Ok(mailbox) => mailbox,
             Err(TryLockError::WouldBlock) => return Ok(NativeWorkerParameterProgress::Pending),
-            Err(TryLockError::Poisoned(_)) => return Err("native parameter mailbox failed"),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(NativeControlError::failed(
+                    "native parameter mailbox failed",
+                ));
+            }
         };
         let slot = &mut mailbox.parameter_change;
         if !slot.matches(request) {
-            return Err("native parameter input operation differs");
+            return Err(NativeControlError::failed(
+                "native parameter input operation differs",
+            ));
         }
         let terminal = if !healthy {
             None
@@ -222,7 +238,9 @@ impl NativeWorker {
         if healthy && terminal.is_none() {
             // An unexplained missing receipt is not a terminal. Keep the
             // original owner and fence intact for explicit fault recovery.
-            return Err("native parameter input terminal missing");
+            return Err(NativeControlError::failed(
+                "native parameter input terminal missing",
+            ));
         }
         slot.last_processed = None;
         slot.last_idle_flush = None;
@@ -255,11 +273,18 @@ impl NativeWorker {
         })
     }
 
-    pub(crate) fn parameter_change_pending_on_control(&self) -> Result<bool, &'static str> {
+    pub(crate) fn parameter_change_pending_on_control(
+        &self,
+    ) -> Result<bool, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let mailbox = match self.reaper.completed.capture.try_lock() {
             Ok(mailbox) => mailbox,
-            Err(TryLockError::WouldBlock) => return Err("native parameter mailbox is busy"),
-            Err(TryLockError::Poisoned(_)) => return Err("native parameter mailbox failed"),
+            Err(TryLockError::WouldBlock) => return Err(NativeControlError::ParameterMailboxBusy),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(NativeControlError::failed(
+                    "native parameter mailbox failed",
+                ));
+            }
         };
         Ok(mailbox.parameter_change.phase != Phase::Idle)
     }
@@ -273,7 +298,7 @@ impl NativeWorker {
         &mut self,
         id: u32,
         normalized: f64,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, crate::prepared::NativeControlError> {
         self.begin_parameter_change(id, normalized, false)
     }
 
@@ -282,7 +307,7 @@ impl NativeWorker {
         id: u32,
         normalized: f64,
         idle: bool,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, crate::prepared::NativeControlError> {
         if idle && !self.transport_is_live_on_control() {
             self.prepare_stopped_capture()?;
         }
@@ -301,7 +326,7 @@ impl NativeWorker {
         &mut self,
         id: u32,
         normalized: f64,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, crate::prepared::NativeControlError> {
         self.parameter_hold_on_control(NativeParameterHold::Begin { id, normalized })
     }
 
@@ -309,21 +334,21 @@ impl NativeWorker {
         &mut self,
         hold: &NativeWorkerParameterChange,
         normalized: f64,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, crate::prepared::NativeControlError> {
         self.parameter_hold_on_control(NativeParameterHold::Change { hold, normalized })
     }
 
     pub fn release_held_parameter_on_control(
         &mut self,
         hold: &NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, crate::prepared::NativeControlError> {
         self.parameter_hold_on_control(NativeParameterHold::Release { hold })
     }
 
     pub(crate) fn parameter_hold_on_control(
         &mut self,
         command: NativeParameterHold<'_>,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, crate::prepared::NativeControlError> {
         self.parameter_hold_with_before(command, false, |_| Ok(()))
             .map(|(request, ())| request)
     }
@@ -332,29 +357,35 @@ impl NativeWorker {
         &mut self,
         command: NativeParameterHold<'_>,
         require_arrangement_origin: bool,
-        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, &'static str>,
-    ) -> Result<(NativeWorkerParameterChange, T), &'static str> {
+        before_publish: impl FnOnce(
+            &NativeWorkerParameterChange,
+        ) -> Result<T, crate::prepared::NativeControlError>,
+    ) -> Result<(NativeWorkerParameterChange, T), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let (id, normalized, intent) = match command {
             NativeParameterHold::Begin { id, normalized } => (id, normalized, Intent::Hold),
             NativeParameterHold::Change { hold, normalized } => {
-                self.require_parameter_change_source(hold)?;
-                let id = hold
-                    .hold_id
-                    .ok_or("native parameter token does not own a hold")?;
+                self.require_parameter_change_source(hold)
+                    .map_err(NativeControlError::failed)?;
+                let id = hold.hold_id.ok_or_else(|| {
+                    NativeControlError::failed("native parameter token does not own a hold")
+                })?;
                 (id, normalized, Intent::Update(hold.ordinal))
             }
             NativeParameterHold::Release { hold } => {
-                self.require_parameter_change_source(hold)?;
-                let id = hold
-                    .hold_id
-                    .ok_or("native parameter token does not own a hold")?;
+                self.require_parameter_change_source(hold)
+                    .map_err(NativeControlError::failed)?;
+                let id = hold.hold_id.ok_or_else(|| {
+                    NativeControlError::failed("native parameter token does not own a hold")
+                })?;
                 (id, 0.0, Intent::Release(hold.ordinal))
             }
             NativeParameterHold::RestoreAndRelease { hold, normalized } => {
-                self.require_parameter_change_source(hold)?;
-                let id = hold
-                    .hold_id
-                    .ok_or("native parameter token does not own a hold")?;
+                self.require_parameter_change_source(hold)
+                    .map_err(NativeControlError::failed)?;
+                let id = hold.hold_id.ok_or_else(|| {
+                    NativeControlError::failed("native parameter token does not own a hold")
+                })?;
                 (id, normalized, Intent::RestoreAndRelease(hold.ordinal))
             }
         };
@@ -372,8 +403,10 @@ impl NativeWorker {
         id: u32,
         normalized: f64,
         require_arrangement_origin: bool,
-        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, &'static str>,
-    ) -> Result<(NativeWorkerParameterChange, T), &'static str> {
+        before_publish: impl FnOnce(
+            &NativeWorkerParameterChange,
+        ) -> Result<T, crate::prepared::NativeControlError>,
+    ) -> Result<(NativeWorkerParameterChange, T), crate::prepared::NativeControlError> {
         self.queue_parameter_change_with_before(
             id,
             normalized,
@@ -388,7 +421,7 @@ impl NativeWorker {
         id: u32,
         normalized: f64,
         intent: Intent,
-    ) -> Result<NativeWorkerParameterChange, &'static str> {
+    ) -> Result<NativeWorkerParameterChange, crate::prepared::NativeControlError> {
         self.queue_parameter_change_with_before(id, normalized, intent, false, |_| Ok(()))
             .map(|(request, ())| request)
     }
@@ -404,8 +437,11 @@ impl NativeWorker {
         normalized: f64,
         intent: Intent,
         require_arrangement_origin: bool,
-        before_publish: impl FnOnce(&NativeWorkerParameterChange) -> Result<T, &'static str>,
-    ) -> Result<(NativeWorkerParameterChange, T), &'static str> {
+        before_publish: impl FnOnce(
+            &NativeWorkerParameterChange,
+        ) -> Result<T, crate::prepared::NativeControlError>,
+    ) -> Result<(NativeWorkerParameterChange, T), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let point = ParameterPoint {
             frame: 0,
             id,
@@ -413,7 +449,7 @@ impl NativeWorker {
         };
         Parameters::default()
             .push(point)
-            .map_err(|_| "invalid native parameter input")?;
+            .map_err(|_| NativeControlError::failed("invalid native parameter input"))?;
         if self.retirement_requested
             || !self.retains_original_source_on_control()
             || (!self.transport_is_live_on_control()
@@ -421,22 +457,28 @@ impl NativeWorker {
                     || self.reaper.join.is_some()
                     || self.reaper.worker.is_none()))
         {
-            return Err("native parameter source is not live");
+            return Err(NativeControlError::failed(
+                "native parameter source is not live",
+            ));
         }
         let mut mailbox = self
             .reaper
             .completed
             .capture
             .try_lock()
-            .map_err(|_| "native parameter mailbox is busy")?;
+            .map_err(|_| NativeControlError::ParameterMailboxBusy)?;
         if mailbox.controller.guarded_write_pending() {
-            return Err("native guarded editor write is pending");
+            return Err(NativeControlError::failed(
+                "native guarded editor write is pending",
+            ));
         }
         let slot = &mut mailbox.parameter_change;
         if slot.pending() {
-            return Err("native parameter input is already pending");
+            return Err(NativeControlError::failed(
+                "native parameter input is already pending",
+            ));
         }
-        let ordinal_key = slot.next_ordinal()?;
+        let ordinal_key = slot.next_ordinal().map_err(NativeControlError::failed)?;
         let ordinal = ordinal_key.get();
         // A stopped idle flush retains the quiescent source after revocation;
         // its revoked endpoint cannot take part in a callback handoff.
@@ -448,10 +490,16 @@ impl NativeWorker {
                     .control
                     .reserve_parameter_input_on_control(ordinal_key)
                     .map_err(|fault| match fault {
-                        Fault::Saturated => "native parameter mailbox is busy",
-                        Fault::Revoked => "native parameter source is not live",
-                        Fault::Exhausted => "native parameter input ordinal exhausted",
-                        _ => "native parameter input generation differs",
+                        Fault::Saturated => NativeControlError::ParameterMailboxBusy,
+                        Fault::Revoked => {
+                            NativeControlError::failed("native parameter source is not live")
+                        }
+                        Fault::Exhausted => {
+                            NativeControlError::failed("native parameter input ordinal exhausted")
+                        }
+                        _ => {
+                            NativeControlError::failed("native parameter input generation differs")
+                        }
                     })?,
             )
         };
@@ -500,17 +548,21 @@ impl NativeWorker {
     pub fn withdraw_parameter_change_on_control(
         &mut self,
         request: &NativeWorkerParameterChange,
-    ) -> Result<bool, &'static str> {
-        self.require_parameter_change_source(request)?;
+    ) -> Result<bool, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        self.require_parameter_change_source(request)
+            .map_err(NativeControlError::failed)?;
         let mut mailbox = self
             .reaper
             .completed
             .capture
             .try_lock()
-            .map_err(|_| "native parameter mailbox is busy")?;
+            .map_err(|_| NativeControlError::ParameterMailboxBusy)?;
         let slot = &mut mailbox.parameter_change;
         if !slot.matches(request) {
-            return Err("native parameter input operation differs");
+            return Err(NativeControlError::failed(
+                "native parameter input operation differs",
+            ));
         }
         if !self.transport_is_live_on_control() && slot.intent != Intent::Idle {
             return Ok(false);
@@ -536,16 +588,24 @@ impl NativeWorker {
     pub fn poll_parameter_change_on_control(
         &mut self,
         request: &NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerParameterProgress, &'static str> {
-        self.require_parameter_change_source(request)?;
+    ) -> Result<NativeWorkerParameterProgress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        self.require_parameter_change_source(request)
+            .map_err(NativeControlError::failed)?;
         let mut mailbox = match self.reaper.completed.capture.try_lock() {
             Ok(slot) => slot,
             Err(TryLockError::WouldBlock) => return Ok(NativeWorkerParameterProgress::Pending),
-            Err(TryLockError::Poisoned(_)) => return Err("native parameter mailbox failed"),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(NativeControlError::failed(
+                    "native parameter mailbox failed",
+                ));
+            }
         };
         let slot = &mut mailbox.parameter_change;
         if !slot.matches(request) {
-            return Err("native parameter input operation differs");
+            return Err(NativeControlError::failed(
+                "native parameter input operation differs",
+            ));
         }
         if !self.transport_is_live_on_control() {
             return Ok(NativeWorkerParameterProgress::Failed);
@@ -555,7 +615,7 @@ impl NativeWorker {
         }
         let result = slot
             .result
-            .ok_or("native parameter input terminal missing")?;
+            .ok_or_else(|| NativeControlError::failed("native parameter input terminal missing"))?;
         slot.last_processed = matches!(result, Terminal::Processed(_)).then_some(request.ordinal);
         slot.last_idle_flush = matches!(result, Terminal::Flushed).then_some(request.ordinal);
         slot.phase = Phase::Idle;

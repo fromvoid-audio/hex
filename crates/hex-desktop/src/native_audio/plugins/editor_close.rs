@@ -88,7 +88,7 @@ impl Worker {
                     ControllerRequest::HoldEditorAdmission(ordinal),
                 ) {
                     Ok(query) => Stage::Holding(query),
-                    Err(reason) if busy(reason) => return true,
+                    Err(reason) if busy(&reason) => return true,
                     Err(_) => {
                         self.stage = Stage::Finished;
                         return false;
@@ -98,7 +98,7 @@ impl Worker {
             Stage::Holding(query) => {
                 match control.poll_native_source_controller_query_on_control(self.binding, query) {
                     Ok(Progress::Pending) => return true,
-                    Err(reason) if busy(reason) => return true,
+                    Err(reason) if busy(&reason) => return true,
                     Ok(Progress::EditorAdmission(EditorAdmissionState::Held {
                         admitted_through,
                     })) => {
@@ -128,13 +128,13 @@ impl Worker {
                 ControllerRequest::ReleaseEditorAdmission(ordinal),
             ) {
                 Ok(query) => Stage::Releasing(query),
-                Err(reason) if busy(reason) => return true,
+                Err(ref reason) if busy(reason) => return true,
                 Err(_) => Stage::Finished,
             },
             Stage::Releasing(query) => {
                 match control.poll_native_source_controller_query_on_control(self.binding, query) {
                     Ok(Progress::Pending) => return true,
-                    Err(reason) if busy(reason) => return true,
+                    Err(ref reason) if busy(reason) => return true,
                     Ok(Progress::EditorAdmission(
                         EditorAdmissionState::Released | EditorAdmissionState::Refused,
                     ))
@@ -149,16 +149,20 @@ impl Worker {
     }
 }
 
-fn busy(reason: &str) -> bool {
-    matches!(
-        reason,
-        "native preparation is busy"
-            | "native source is busy"
-            | "native controller mailbox is busy"
-            | "native controller query is already pending"
-            | "native capture source is not active"
-            | "native capture requires original active effect custody"
-    )
+fn busy(reason: &hex_audio::prepared::NativeControlError) -> bool {
+    use hex_audio::prepared::NativeControlError;
+    match reason {
+        NativeControlError::PreparationBusy
+        | NativeControlError::SourceBusy
+        | NativeControlError::ControllerMailboxBusy => true,
+        NativeControlError::Failed(message) => matches!(
+            message.as_ref(),
+            "native controller query is already pending"
+                | "native capture source is not active"
+                | "native capture requires original active effect custody"
+        ),
+        _ => false,
+    }
 }
 
 fn current_source(source: &Source, output: u64, generation: u64) -> bool {

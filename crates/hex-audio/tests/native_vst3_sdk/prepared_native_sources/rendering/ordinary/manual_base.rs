@@ -70,12 +70,10 @@ fn ordered_manual_base_capture_flushes_each_cohort_without_changing_the_live_lan
             match host.begin_ordered_manual_base_capture_on_control(
                 output, source, binding, &initial, cohorts, true,
             ) {
-                Err(error)
-                    if matches!(
-                        error.as_str(),
-                        "native preparation is busy" | "native source is busy"
-                    ) && Instant::now() < until =>
-                {
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::SourceBusy,
+                ) if Instant::now() < until => {
                     std::thread::yield_now();
                 }
                 terminal => break terminal,
@@ -245,11 +243,10 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
                 point.normalized,
             ) {
                 Ok(capture) => break capture,
-                Err(error)
-                    if matches!(
-                        error.as_str(),
-                        "native preparation is busy" | "native source is busy"
-                    ) => {}
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::SourceBusy,
+                ) => {}
                 Err(error) => panic!("scratch refused: {error}"),
             }
             assert!(Instant::now() < until);
@@ -361,12 +358,10 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
                 selection,
                 true,
             ) {
-                Err(error)
-                    if matches!(
-                        error.as_str(),
-                        "native preparation is busy" | "native source is busy"
-                    ) && Instant::now() < until =>
-                {
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::SourceBusy,
+                ) if Instant::now() < until => {
                     std::thread::yield_now()
                 }
                 terminal => break terminal,
@@ -397,7 +392,7 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
         assert_eq!(
             f.control
                 .try_native_source_approves_captured_state_on_control(binding, &captured_state),
-            Err("native preparation is busy")
+            Err(crate::prepared::NativeControlError::PreparationBusy)
         );
         assert!(
             bases
@@ -617,9 +612,18 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
             .is_err()
         );
     }
-    assert!(matches!(host.begin_saved_base_capture_on_control(
-        &mut f.control, binding, &captured_state, &initial, &original_selection, None,
-    ), Err(error) if error == "native saved current canonical bases are required"));
+    assert!(matches!(
+        host.begin_saved_base_capture_on_control(
+            &mut f.control,
+            binding,
+            &captured_state,
+            &initial,
+            &original_selection,
+            None,
+        ),
+        Err(crate::prepared::NativeControlError::Failed(ref error))
+            if error == "native saved current canonical bases are required"
+    ));
     let save_deadline = Instant::now() + Duration::from_secs(3);
     let mut current_save = loop {
         match host.begin_saved_base_capture_on_control(
@@ -630,9 +634,10 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
             &original_selection,
             Some(&exact),
         ) {
-            Err(error)
-                if error == "native preparation is busy" || error == "native source is busy" =>
-            {
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SourceBusy,
+            ) => {
                 assert!(Instant::now() < save_deadline);
                 std::thread::yield_now()
             }
@@ -661,21 +666,21 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
                 selection,
                 None,
             ) {
-                Err(error)
-                    if matches!(
-                        error.as_str(),
-                        "native preparation is busy" | "native source is busy"
-                    ) && Instant::now() < until =>
-                {
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::SourceBusy,
+                ) if Instant::now() < until => {
                     std::thread::yield_now()
                 }
                 terminal => break terminal,
             }
         }
     };
-    assert!(
-        matches!(start_saved(&mut f, &wrong), Err(error) if error == "native saved base parameter differs")
-    );
+    assert!(matches!(
+        start_saved(&mut f, &wrong),
+        Err(crate::prepared::NativeControlError::Failed(ref error))
+            if error == "native saved base parameter differs"
+    ));
     let mut abandoned = start_saved(&mut f, &selection).unwrap();
     assert!(poll(&mut f.control, &mut abandoned, true).is_err());
     let mut normalized = start_saved(&mut f, &selection).unwrap();

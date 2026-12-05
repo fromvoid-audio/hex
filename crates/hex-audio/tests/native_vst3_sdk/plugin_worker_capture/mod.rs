@@ -60,8 +60,15 @@ fn stopped_worker_returns_its_admitted_editor_batch_once() {
     let other_until = Instant::now() + Duration::from_secs(2);
     loop {
         match other.poll_stopped_edits_on_control(true) {
-            Err("native stopped edit read was not admitted") => break,
-            Err("native preparation is busy" | "native edit observation is busy") => {}
+            Err(crate::prepared::NativeControlError::Failed(ref reason))
+                if reason == "native stopped edit read was not admitted" =>
+            {
+                break;
+            }
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::EditObservationBusy,
+            ) => {}
             _ => panic!("another worker must not provide the source's receipt"),
         }
         assert!(Instant::now() < other_until);
@@ -88,7 +95,7 @@ fn stopped_worker_returns_its_admitted_editor_batch_once() {
     loop {
         match owner.poll_recovery_edits_on_control(true) {
             Ok(Some(batch)) => prior.extend_from_slice(batch.edits.as_slice()),
-            Ok(None) | Err("native edit observation is busy") => {}
+            Ok(None) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             Err(reason) => panic!("editor read admission failed: {reason}"),
         }
         loop {
@@ -134,12 +141,13 @@ fn stopped_worker_returns_its_admitted_editor_batch_once() {
     let mailbox = completed.capture.lock().unwrap();
     assert!(matches!(
         owner.poll_stopped_edits_on_control(true),
-        Err("native edit observation is busy")
+        Err(crate::prepared::NativeControlError::EditObservationBusy)
     ));
     drop(mailbox);
     assert!(matches!(
         owner.poll_stopped_edits_on_control(false),
-        Err("native edit observation mode differs")
+        Err(crate::prepared::NativeControlError::Failed(ref reason))
+            if reason == "native edit observation mode differs"
     ));
     while !owner.reaper.is_finished() {
         assert!(Instant::now() < until, "original worker did not stop");
@@ -153,7 +161,10 @@ fn stopped_worker_returns_its_admitted_editor_batch_once() {
         match owner.poll_stopped_edits_on_control(true) {
             Ok(crate::plugin_worker::StoppedEditProgress::Completed(batch)) => break batch,
             Ok(crate::plugin_worker::StoppedEditProgress::Pending)
-            | Err("native preparation is busy" | "native edit observation is busy") => {}
+            | Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::EditObservationBusy,
+            ) => {}
             Err(reason) => panic!("admitted editor read was not recovered: {reason}"),
         }
         assert!(
@@ -186,11 +197,13 @@ fn stopped_worker_reports_failed_admitted_edit_read() {
     ));
     assert!(matches!(
         owner.poll_stopped_edits_on_control(true),
-        Err("native stopped edit worker failed")
+        Err(crate::prepared::NativeControlError::Failed(ref reason))
+            if reason == "native stopped edit worker failed"
     ));
     assert!(matches!(
         owner.poll_stopped_edits_on_control(true),
-        Err("native stopped edit read was not admitted")
+        Err(crate::prepared::NativeControlError::Failed(ref reason))
+            if reason == "native stopped edit read was not admitted"
     ));
     assert!(owner.retire_on_control().unwrap().failure.is_some());
 }
@@ -289,7 +302,7 @@ fn actual_worker_edit_receipts_preserve_gestures_and_revoke_with_source() {
     loop {
         let batch = match owner.poll_parameter_edits_on_control() {
             Ok(batch) => batch,
-            Err("native edit observation is busy") => None,
+            Err(crate::prepared::NativeControlError::EditObservationBusy) => None,
             Err(error) => panic!("gesture observation failed: {error}"),
         };
         if let Some(batch) = batch {
@@ -312,7 +325,7 @@ fn actual_worker_edit_receipts_preserve_gestures_and_revoke_with_source() {
     while edits.len() < 3 {
         let batch = match owner.poll_parameter_edits_on_control() {
             Ok(batch) => batch,
-            Err("native edit observation is busy") => None,
+            Err(crate::prepared::NativeControlError::EditObservationBusy) => None,
             Err(error) => panic!("gesture observation failed: {error}"),
         };
         if let Some(batch) = batch {
@@ -390,7 +403,7 @@ fn actual_idle_editor_poll_applies_a_burst_without_advancing_audio() {
     while edits.len() < 14 {
         match owner.poll_recovery_edits_on_control(true) {
             Ok(Some(batch)) => edits.extend_from_slice(batch.edits.as_slice()),
-            Ok(None) | Err("native edit observation is busy") => {}
+            Ok(None) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             Err(error) => panic!("idle editor poll failed: {error}"),
         }
         assert!(Instant::now() < until, "idle editor burst must drain");
@@ -486,7 +499,10 @@ fn begin(owner: &mut NativeWorker) -> NativeWorkerCapture {
     loop {
         match owner.begin_state_capture_on_control() {
             Ok(request) => return request,
-            Err("native capture mailbox is busy" | "native preparation is busy") => {
+            Err(
+                crate::prepared::NativeControlError::CaptureMailboxBusy
+                | crate::prepared::NativeControlError::PreparationBusy,
+            ) => {
                 assert!(Instant::now() < until);
                 thread::yield_now();
             }

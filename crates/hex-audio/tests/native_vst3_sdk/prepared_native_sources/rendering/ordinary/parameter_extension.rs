@@ -10,17 +10,19 @@ use crate::{
 };
 use hex_plugin_host::protocol::ParameterPageQuery;
 
-fn wait<T>(mut run: impl FnMut() -> Result<T, &'static str>) -> T {
+fn wait<T>(mut run: impl FnMut() -> Result<T, crate::prepared::NativeControlError>) -> T {
+    use crate::prepared::NativeControlError;
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match run() {
             Ok(value) => return value,
             Err(
-                "native preparation is busy"
-                | "native controller mailbox is busy"
-                | "native controller query is already pending"
-                | "native source is busy",
+                NativeControlError::PreparationBusy
+                | NativeControlError::ControllerMailboxBusy
+                | NativeControlError::SourceBusy,
             ) => {}
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native controller query is already pending" => {}
             Err(error) => panic!("native extension: {error}"),
         }
         assert!(Instant::now() < until);
@@ -50,11 +52,10 @@ fn facts(
             true,
         ) {
             Ok(capture) => break capture,
-            Err(error)
-                if matches!(
-                    error.as_str(),
-                    "native preparation is busy" | "native source is busy"
-                ) => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SourceBusy,
+            ) => {}
             Err(error) => panic!("isolated constructor: {error}"),
         }
         assert!(Instant::now() < until);
@@ -85,7 +86,8 @@ fn observed(f: &mut OrdinaryFixture) -> ParameterPageQuery {
             .control
             .poll_native_source_controller_query_on_control(f.binding, &token)
         {
-            Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {}
+            Ok(NativeWorkerControllerProgress::Pending)
+            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
             Ok(NativeWorkerControllerProgress::Page(page)) => {
                 return ParameterPageQuery {
                     first: page.first,
@@ -117,11 +119,10 @@ fn changed_canonical(
             0.75,
         ) {
             Ok(capture) => break capture,
-            Err(error)
-                if matches!(
-                    error.as_str(),
-                    "native preparation is busy" | "native source is busy"
-                ) => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SourceBusy,
+            ) => {}
             Err(error) => panic!("isolated changed canonical: {error}"),
         }
         assert!(Instant::now() < until);
@@ -140,14 +141,14 @@ fn complete(
     f: &mut OrdinaryFixture,
     token: &NativeWorkerControllerQuery,
     facts: &CapturedCanonicalBases,
-) -> Result<Progress, &'static str> {
+) -> Result<Progress, crate::prepared::NativeControlError> {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match f
             .control
             .complete_native_source_parameter_extension_on_control(f.binding, token, facts)
         {
-            Ok(Progress::Pending) | Err("native preparation is busy") => {}
+            Ok(Progress::Pending) | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
             other => return other,
         }
         assert!(Instant::now() < until);
@@ -184,7 +185,7 @@ fn capabilities(f: &OrdinaryFixture, initial: &NativeDeviceState) -> (u64, Vec<(
                         .collect(),
                 ))
             })
-            .map_err(|_| "native preparation is busy")
+            .map_err(|_| crate::prepared::NativeControlError::PreparationBusy)
     })
 }
 
@@ -331,7 +332,8 @@ fn original_root_extends_only_acknowledged_targets_with_isolated_constructor_bas
                 .control
                 .drain_native_source_parameter_extension_on_control(f.binding, &token)
             {
-                Ok(Progress::Pending) | Err("native preparation is busy") => {}
+                Ok(Progress::Pending)
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 Ok(Progress::Armed { .. }) => break,
                 other => panic!("drain: {other:?}"),
             }

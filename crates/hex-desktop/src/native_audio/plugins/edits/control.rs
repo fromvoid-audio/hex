@@ -209,8 +209,8 @@ pub(in crate::native_audio::plugins) fn canonical_bases(
             ),
         };
         match result {
-            Err(error) if error == "native preparation is busy" => poll_control(control),
-            result => break result?,
+            Err(hex_audio::prepared::NativeControlError::PreparationBusy) => poll_control(control),
+            result => break result.map_err(|error| error.to_string())?,
         }
     };
     let warm_reused = query.warm_reused();

@@ -179,19 +179,21 @@ impl Plugins {
                 // Root's contended Work mutex refuses before reserving a slot
                 // or native owner. Retain the existing ordered request and retry
                 // through its normal continuation, as project reopen does.
-                Err(reason) if reason == "native preparation is busy" => {
+                Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
                     edits::poll_control_nonblocking(control);
                     return Ok(PluginEffectPreparationState::Preparing);
                 }
-                Err(reason) if reason == "native preparation cells are full" => {
+                Err(hex_audio::prepared::NativeControlError::Failed(reason))
+                    if reason == "native preparation cells are full" =>
+                {
                     let reclaimed = self.reclaim_retired_sources(control, desired, true);
                     if reclaimed > 0 || self.has_reclaimable_retiring_source() {
                         edits::poll_control_nonblocking(control);
                         return Ok(PluginEffectPreparationState::Preparing);
                     }
-                    return Err(reason);
+                    return Err(reason.into_owned());
                 }
-                Err(reason) => return Err(reason),
+                Err(reason) => return Err(reason.to_string()),
             };
             if let Some((started, timing)) = timing {
                 record_insertion_stage(
@@ -898,13 +900,12 @@ impl Plugins {
                 let revision = loop {
                     check_wait()?;
                     match control.reserve_native_source_program_revision_on_control(binding) {
-                        Err(reason)
-                            if reason == "native preparation is busy"
-                                || reason == "native source is busy" =>
-                        {
-                            edits::poll_control(control)
-                        }
-                        result => break result?,
+                        Err(
+                            hex_audio::prepared::NativeControlError::PreparationBusy
+                            | hex_audio::prepared::NativeControlError::SourceBusy,
+                        ) => edits::poll_control(control),
+                        Ok(revision) => break revision,
+                        Err(error) => return Err(error.to_string()),
                     }
                 };
                 if let Some(gesture) = self
@@ -940,12 +941,10 @@ impl Plugins {
                     None,
                     prepare,
                 ) {
-                    Err(error)
-                        if matches!(
-                            error.as_str(),
-                            "native effect preparation is busy" | "native effect selection is busy"
-                        ) =>
-                    {
+                    Err(
+                        error @ (hex_audio::prepared::NativeControlError::PreparationBusy
+                        | hex_audio::prepared::NativeControlError::SelectionBusy),
+                    ) => {
                         #[cfg(all(test, feature = "allocation-probe"))]
                         if let Some(observer) = &busy_observer {
                             let _ = observer.try_send(());
@@ -954,7 +953,7 @@ impl Plugins {
                             && !input.preparing_edit()
                             && self.edit != Some(context)
                         {
-                            return Err(error);
+                            return Err(error.to_string());
                         }
                         // Root has not called the compiler while its Work or bank is busy.
                         check_wait()?;
@@ -966,7 +965,7 @@ impl Plugins {
                         }
                         return Ok(prepared);
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => return Err(error.to_string()),
                 }
             }
         })();
@@ -1052,23 +1051,25 @@ pub(super) fn advance_source_at_progress(
                 // Root has not taken or changed this source when Work is busy.
                 // Retain its exact operation and re-poll through the existing
                 // worker loop; contention is neither native ACK nor refusal.
-                Err(reason) if reason == "native preparation is busy" => return Ok(None),
-                Err(reason) => return Err(reason),
+                Err(hex_audio::prepared::NativeControlError::PreparationBusy) => return Ok(None),
+                Err(reason) => return Err(reason.to_string()),
             }
         }
         Some(Progress::Prepared { .. }) => match control
             .start_native_effect_with_authored_selection(source.binding, source.authored.as_ref())
         {
             Ok(()) => {}
-            Err("native preparation is busy") => return Ok(None),
-            Err(reason) => return Err(reason.to_owned()),
+            Err(hex_audio::prepared::NativeControlError::PreparationBusy) => return Ok(None),
+            Err(reason) => return Err(reason.to_string()),
         },
         Some(Progress::Effect { .. }) => {
             if source.editor_retirement.lease.is_none() {
                 match control.reserve_native_retiring_edits_on_control(source.binding) {
                     Ok(lease) => source.editor_retirement.lease = Some(lease),
-                    Err("native preparation is busy") => return Ok(None),
-                    Err(reason) => return Err(reason.to_owned()),
+                    Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
+                        return Ok(None);
+                    }
+                    Err(reason) => return Err(reason.to_string()),
                 }
             }
             if let Some((loaned, live)) = control.native_source_endpoint_status(source.binding)
@@ -1079,10 +1080,13 @@ pub(super) fn advance_source_at_progress(
             if !source.queued {
                 match control.publish_native_source_endpoint(source.binding) {
                     Ok(()) => source.queued = true,
-                    Err("native endpoint publication is busy" | "native preparation is busy") => {
+                    Err(
+                        hex_audio::prepared::NativeControlError::EndpointPublicationBusy
+                        | hex_audio::prepared::NativeControlError::PreparationBusy,
+                    ) => {
                         return Ok(None);
                     }
-                    Err(reason) => return Err(reason.to_owned()),
+                    Err(reason) => return Err(reason.to_string()),
                 }
             }
             if control.native_source_endpoint_installed(source.binding) == Some(true) {
@@ -1097,8 +1101,8 @@ pub(super) fn advance_source_at_progress(
             return match control.try_native_source_preparation_error(source.binding) {
                 Ok(Some(reason)) => Err(reason),
                 Ok(None) => Err("vst3 preparation refused".into()),
-                Err("native preparation is busy") => Ok(None),
-                Err(reason) => Err(reason.to_owned()),
+                Err(hex_audio::prepared::NativeControlError::PreparationBusy) => Ok(None),
+                Err(reason) => Err(reason.to_string()),
             };
         }
         Some(Progress::Preparing) | None => {}

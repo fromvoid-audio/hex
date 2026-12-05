@@ -703,7 +703,9 @@ fn check_insert(insert: Insert) {
         );
         assert_eq!(
             late.err(),
-            Some("verified graph edit preparation timed out")
+            Some(crate::prepared::NativeControlError::failed(
+                "verified graph edit preparation timed out"
+            ))
         );
         assert_eq!(control.submitted_revision(), predecessor.audio_revision);
     }

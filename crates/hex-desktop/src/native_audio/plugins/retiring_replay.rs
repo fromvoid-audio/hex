@@ -8,8 +8,8 @@ use hex_audio::{
         NativeWorkerGuardedEditorWriteProgress, NativeWorkerStateAfterGuardedWrite,
     },
     prepared::{
-        AppliedAudioSource, NativeParameterContinuationCapture, NativeParameterContinuationRequest,
-        NativeProcessorIdentity, PublicationControl,
+        AppliedAudioSource, NativeControlError, NativeParameterContinuationCapture,
+        NativeParameterContinuationRequest, NativeProcessorIdentity, PublicationControl,
     },
 };
 use hex_engine::playback::Playback;
@@ -616,7 +616,7 @@ impl Plugins {
         let fact = loop {
             use NativeWorkerGuardedCaptureProgress as Progress;
             match control.poll_native_capture_after_guarded_write_on_control(binding, &capture) {
-                Ok(Progress::Pending) | Err("native preparation is busy") => {
+                Ok(Progress::Pending) | Err(NativeControlError::PreparationBusy) => {
                     edits::poll_control(control)
                 }
                 Ok(Progress::Captured(fact)) => break fact,
@@ -624,7 +624,7 @@ impl Plugins {
                 Ok(Progress::Failed) => {
                     return Err("vst3 retiring editor capture lost its successor".into());
                 }
-                Err(reason) => return Err(reason.into()),
+                Err(reason) => return Err(reason.to_string()),
             }
         };
         confirm_unedited_successor(control, binding, cancellation)?;
@@ -687,15 +687,14 @@ fn capture_isolated_replay(
         match host.begin_ordered_manual_base_capture_on_control(
             control, source, binding, canonical, cohorts, playing,
         ) {
-            Err(error)
-                if matches!(
-                    error.as_str(),
-                    "native preparation is busy" | "native source is busy"
-                ) && Instant::now() < deadline =>
+            Err(NativeControlError::PreparationBusy | NativeControlError::SourceBusy)
+                if Instant::now() < deadline =>
             {
                 edits::poll_control(control)
             }
-            result => break result.map_err(ManualBaseCaptureError::Failed)?,
+            result => {
+                break result.map_err(|error| ManualBaseCaptureError::Failed(error.to_string()))?;
+            }
         }
     };
     #[cfg(all(test, feature = "allocation-probe"))]
@@ -728,9 +727,8 @@ fn confirm_unedited_successor(
     })?;
     loop {
         match control.poll_native_source_controller_query_on_control(binding, &token) {
-            Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                edits::poll_control(control)
-            }
+            Ok(NativeWorkerControllerProgress::Pending)
+            | Err(NativeControlError::PreparationBusy) => edits::poll_control(control),
             Ok(NativeWorkerControllerProgress::EditorFrontier(0)) => {
                 return edits::check_cancel(cancellation);
             }
@@ -747,8 +745,8 @@ fn guarded_terminal(
     loop {
         match control.poll_native_source_guarded_editor_write_on_control(binding, token) {
             Ok(NativeWorkerGuardedEditorWriteProgress::Pending)
-            | Err("native preparation is busy") => edits::poll_control(control),
-            result => return result.map_err(str::to_owned),
+            | Err(NativeControlError::PreparationBusy) => edits::poll_control(control),
+            result => return result.map_err(|error| error.to_string()),
         }
     }
 }
@@ -820,9 +818,8 @@ fn recovery_values(
         })?;
         let page = loop {
             match control.poll_native_source_controller_query_on_control(binding, &request) {
-                Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                    edits::poll_control(control)
-                }
+                Ok(NativeWorkerControllerProgress::Pending)
+                | Err(NativeControlError::PreparationBusy) => edits::poll_control(control),
                 Ok(NativeWorkerControllerProgress::Page(page)) => break page,
                 _ => return Err("vst3 replay could not read the original controller values".into()),
             }
@@ -853,7 +850,7 @@ fn capture(
     })?;
     loop {
         match control.poll_native_source_state_capture_on_control(binding, &token) {
-            Ok(NativeWorkerCaptureProgress::Pending) | Err("native preparation is busy") => {
+            Ok(NativeWorkerCaptureProgress::Pending) | Err(NativeControlError::PreparationBusy) => {
                 edits::poll_control(control)
             }
             Ok(NativeWorkerCaptureProgress::Captured(state)) => {
@@ -864,7 +861,7 @@ fn capture(
             Ok(NativeWorkerCaptureProgress::Failed) => {
                 return Err("vst3 retiring editor capture lost its successor".into());
             }
-            Err(reason) => return Err(reason.into()),
+            Err(reason) => return Err(reason.to_string()),
         }
     }
 }
@@ -872,19 +869,19 @@ fn capture(
 fn admit<T>(
     control: &mut PublicationControl,
     cancellation: Option<&RequestCancellation>,
-    mut begin: impl FnMut(&mut PublicationControl) -> Result<T, &'static str>,
+    mut begin: impl FnMut(&mut PublicationControl) -> Result<T, NativeControlError>,
 ) -> Result<T, String> {
     let until = Instant::now() + Duration::from_millis(150);
     loop {
         edits::check_cancel(cancellation)?;
         match begin(control) {
             Err(
-                "native preparation is busy"
-                | "native capture mailbox is busy"
-                | "native controller mailbox is busy"
-                | "native parameter mailbox is busy",
+                NativeControlError::PreparationBusy
+                | NativeControlError::CaptureMailboxBusy
+                | NativeControlError::ControllerMailboxBusy
+                | NativeControlError::ParameterMailboxBusy,
             ) if Instant::now() < until => edits::poll_control(control),
-            result => return result.map_err(str::to_owned),
+            result => return result.map_err(|error| error.to_string()),
         }
     }
 }

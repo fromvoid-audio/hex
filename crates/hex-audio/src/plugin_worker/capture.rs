@@ -262,7 +262,9 @@ impl NativeWorker {
     /// transport revocation, joining control first observes the original thread's
     /// terminal and services that same retained State/channel. This does not
     /// revive transport, return a callback or grant graph publication.
-    pub fn begin_state_capture_on_control(&mut self) -> Result<NativeWorkerCapture, &'static str> {
+    pub fn begin_state_capture_on_control(
+        &mut self,
+    ) -> Result<NativeWorkerCapture, crate::prepared::NativeControlError> {
         self.begin_state_capture(None)
     }
 
@@ -271,8 +273,9 @@ impl NativeWorker {
     pub fn begin_state_capture_after_parameter_on_control(
         &mut self,
         input: &super::NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerCapture, &'static str> {
-        self.require_parameter_change_source(input)?;
+    ) -> Result<NativeWorkerCapture, crate::prepared::NativeControlError> {
+        self.require_parameter_change_source(input)
+            .map_err(crate::prepared::NativeControlError::failed)?;
         self.begin_state_capture(Some(CaptureAfter::Parameter(
             input,
             NativeWorkerParameterApplication::ProcessedPcm,
@@ -283,8 +286,9 @@ impl NativeWorker {
     pub fn begin_state_capture_after_idle_parameter_on_control(
         &mut self,
         input: &super::NativeWorkerParameterChange,
-    ) -> Result<NativeWorkerCapture, &'static str> {
-        self.require_parameter_change_source(input)?;
+    ) -> Result<NativeWorkerCapture, crate::prepared::NativeControlError> {
+        self.require_parameter_change_source(input)
+            .map_err(crate::prepared::NativeControlError::failed)?;
         self.begin_state_capture(Some(CaptureAfter::Parameter(
             input,
             NativeWorkerParameterApplication::IdleFlushed,
@@ -294,15 +298,20 @@ impl NativeWorker {
     fn begin_state_capture(
         &mut self,
         input: Option<CaptureAfter<'_>>,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if self.retirement_requested || !self.retains_original_source_on_control() {
-            return Err("native capture source is not live");
+            return Err(NativeControlError::failed(
+                "native capture source is not live",
+            ));
         }
         let mode = if self.transport_is_live_on_control() {
             Mode::Live
         } else {
             if input.is_some() {
-                return Err("native sequenced capture requires a live source");
+                return Err(NativeControlError::failed(
+                    "native sequenced capture requires a live source",
+                ));
             }
             self.prepare_stopped_capture()?;
             Mode::Stopped
@@ -312,12 +321,16 @@ impl NativeWorker {
             .completed
             .capture
             .try_lock()
-            .map_err(|_| "native capture mailbox is busy")?;
+            .map_err(|_| NativeControlError::CaptureMailboxBusy)?;
         if slot.controller.guarded_write_pending() {
-            return Err("native guarded editor write is pending");
+            return Err(NativeControlError::failed(
+                "native guarded editor write is pending",
+            ));
         }
         if slot.capture_pending() {
-            return Err("native capture is already pending");
+            return Err(NativeControlError::failed(
+                "native capture is already pending",
+            ));
         }
         let after = match input {
             Some(CaptureAfter::Parameter(input, application)) => {
@@ -334,8 +347,11 @@ impl NativeWorker {
                     }
                     _ => None,
                 };
-                let (ordinal, parameter, normalized_bits) = current
-                    .ok_or("native parameter input was not the latest matching operation")?;
+                let (ordinal, parameter, normalized_bits) = current.ok_or_else(|| {
+                    NativeControlError::failed(
+                        "native parameter input was not the latest matching operation",
+                    )
+                })?;
                 Some(CapturedInput::Parameter(AppliedParameter {
                     ordinal,
                     parameter,
@@ -345,7 +361,9 @@ impl NativeWorker {
             }
             Some(CaptureAfter::GuardedWrite(ordinal)) => {
                 if !slot.parameter_change.guarded_write_is_current(ordinal) {
-                    return Err("native guarded editor write was not the latest applied input");
+                    return Err(NativeControlError::failed(
+                        "native guarded editor write was not the latest applied input",
+                    ));
                 }
                 Some(CapturedInput::GuardedWrite(ordinal))
             }
@@ -354,7 +372,7 @@ impl NativeWorker {
         let ordinal = slot
             .ordinal
             .checked_add(1)
-            .ok_or("native capture ordinal exhausted")?;
+            .ok_or_else(|| NativeControlError::failed("native capture ordinal exhausted"))?;
         let direct_control = mode == Mode::Live && self.control_client.is_some();
         slot.ordinal = ordinal;
         slot.phase = Phase::Requested;
@@ -401,9 +419,11 @@ impl NativeWorker {
     pub fn poll_state_capture_on_control(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerCaptureProgress, crate::prepared::NativeControlError> {
         if request.after.is_some() {
-            return Err("native sequenced capture requires its exact terminal");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native sequenced capture requires its exact terminal",
+            ));
         }
         self.poll_state_capture(request)
     }
@@ -414,9 +434,11 @@ impl NativeWorker {
     pub fn poll_state_capture_after_parameter_on_control(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerSequencedCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerSequencedCaptureProgress, crate::prepared::NativeControlError> {
         let Some(CapturedInput::Parameter(applied)) = request.after else {
-            return Err("native sequenced capture differs");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native sequenced capture differs",
+            ));
         };
         match self.poll_state_capture(request)? {
             NativeWorkerCaptureProgress::Pending => {
@@ -448,7 +470,8 @@ impl NativeWorker {
     pub fn sequenced_capture_is_current_on_control(
         &self,
         fact: &NativeWorkerStateAfterParameter,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if fact.inner.binding != self.binding
             || fact.inner.source.as_ptr() != Arc::as_ptr(&self.reaper.completed)
         {
@@ -462,8 +485,10 @@ impl NativeWorker {
         }
         let slot = match self.reaper.completed.capture.try_lock() {
             Ok(slot) => slot,
-            Err(TryLockError::WouldBlock) => return Err("native capture mailbox is busy"),
-            Err(TryLockError::Poisoned(_)) => return Err("native capture mailbox failed"),
+            Err(TryLockError::WouldBlock) => return Err(NativeControlError::CaptureMailboxBusy),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(NativeControlError::failed("native capture mailbox failed"));
+            }
         };
         Ok(AppliedParameter {
             ordinal: fact.inner.parameter_ordinal,
@@ -481,7 +506,10 @@ impl NativeWorker {
     pub fn observe_sequenced_capture_input_on_control(
         &self,
         fact: &NativeWorkerStateAfterParameter,
-    ) -> Result<Option<hex_plugin_host::transport::ParameterInputSource>, &'static str> {
+    ) -> Result<
+        Option<hex_plugin_host::transport::ParameterInputSource>,
+        crate::prepared::NativeControlError,
+    > {
         if !self.sequenced_capture_is_current_on_control(fact)? {
             return Ok(None);
         }
@@ -497,11 +525,12 @@ impl NativeWorker {
     fn poll_state_capture(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerCaptureProgress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if request.binding != self.binding
             || request.source.as_ptr() != Arc::as_ptr(&self.reaper.completed)
         {
-            return Err("native capture source differs");
+            return Err(NativeControlError::failed("native capture source differs"));
         }
         if request.mode == Mode::Stopped {
             // Validate before servicing: an old/foreign token must not advance
@@ -511,13 +540,19 @@ impl NativeWorker {
                     if slot.ordinal == request.ordinal
                         && slot.phase != Phase::Idle
                         && slot.mode == request.mode => {}
-                Ok(_) => return Err("native capture operation differs"),
+                Ok(_) => {
+                    return Err(NativeControlError::failed(
+                        "native capture operation differs",
+                    ));
+                }
                 Err(TryLockError::WouldBlock) => return Ok(NativeWorkerCaptureProgress::Pending),
-                Err(TryLockError::Poisoned(_)) => return Err("native capture mailbox failed"),
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err(NativeControlError::failed("native capture mailbox failed"));
+                }
             }
             match self.service_stopped_capture() {
                 Ok(()) => {}
-                Err("native preparation is busy") => {
+                Err(NativeControlError::PreparationBusy) => {
                     return Ok(NativeWorkerCaptureProgress::Pending);
                 }
                 Err(_) => return Ok(NativeWorkerCaptureProgress::Failed),
@@ -526,11 +561,15 @@ impl NativeWorker {
         let mut slot = match self.reaper.completed.capture.try_lock() {
             Ok(slot) => slot,
             Err(TryLockError::WouldBlock) => return Ok(NativeWorkerCaptureProgress::Pending),
-            Err(TryLockError::Poisoned(_)) => return Err("native capture mailbox failed"),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(NativeControlError::failed("native capture mailbox failed"));
+            }
         };
         if slot.ordinal != request.ordinal || slot.phase == Phase::Idle || slot.mode != request.mode
         {
-            return Err("native capture operation differs");
+            return Err(NativeControlError::failed(
+                "native capture operation differs",
+            ));
         }
         if request.mode == Mode::Live && !self.transport_is_live_on_control() {
             return Ok(NativeWorkerCaptureProgress::Failed);
@@ -570,9 +609,11 @@ impl NativeWorker {
                 .completed
                 .capture
                 .lock()
-                .map_err(|_| "native capture mailbox failed")?;
+                .map_err(|_| NativeControlError::failed("native capture mailbox failed"))?;
             if slot.ordinal != request.ordinal || slot.phase == Phase::Idle {
-                return Err("native capture operation differs");
+                return Err(NativeControlError::failed(
+                    "native capture operation differs",
+                ));
             }
             slot.phase = Phase::Idle;
             slot.via_control_channel = false;
@@ -582,7 +623,9 @@ impl NativeWorker {
                 .is_some_and(|input| !input.current(&slot.parameter_change));
             drop(slot);
             if superseded {
-                return Err("native sequenced capture was superseded");
+                return Err(NativeControlError::failed(
+                    "native sequenced capture was superseded",
+                ));
             }
             return match outcome {
                 Ok(captured) => Ok(NativeWorkerCaptureProgress::Captured(captured)),
@@ -600,7 +643,9 @@ impl NativeWorker {
             .is_some_and(|input| !input.current(&slot.parameter_change));
         drop(slot);
         if superseded {
-            return Err("native sequenced capture was superseded");
+            return Err(NativeControlError::failed(
+                "native sequenced capture was superseded",
+            ));
         }
         match terminal {
             Ok(captured) => Ok(NativeWorkerCaptureProgress::Captured(captured)),

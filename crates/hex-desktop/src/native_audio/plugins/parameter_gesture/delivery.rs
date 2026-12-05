@@ -234,7 +234,8 @@ impl Gesture {
                     pending.processed = true;
                     pending.sdk_finished = true;
                 }
-                Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {}
+                Ok(NativeWorkerParameterProgress::Pending)
+                | Err(NativeControlError::PreparationBusy) => {}
                 _ => {
                     pending.sdk_finished = true;
                     control.cancel_native_source_parameter_delivery_on_control(expected);

@@ -145,7 +145,9 @@ impl NativeAudioSink {
                 self.resident.pending_paused_notes = Some(pending);
                 return true;
             }
-            Err(error) => self.plugins.report_paused_note_refusal(scope, error),
+            Err(error) => self
+                .plugins
+                .report_paused_note_refusal(scope, error.to_string()),
         }
         self.resident.last_paused_notes = Some(scope);
         false
@@ -157,30 +159,34 @@ impl NativeAudioSink {
         pending: &mut PendingPausedNotes,
         graph: hex_session::service::PausedNoteGraph<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<Option<hex_engine::PausedMonitorStorageHold>, String> {
+    ) -> Result<Option<hex_engine::PausedMonitorStorageHold>, hex_audio::prepared::NativeControlError>
+    {
+        use hex_audio::prepared::NativeControlError;
         if Instant::now() >= pending.deadline {
-            return Err("paused vst3 monitor preparation timed out".into());
+            return Err(NativeControlError::failed(
+                "paused vst3 monitor preparation timed out",
+            ));
         }
         let output_unavailable = "paused note monitor output is unavailable";
         let control = self
             .output
             .as_mut()
             .and_then(|output| output.publication.control())
-            .ok_or(output_unavailable)?;
+            .ok_or_else(|| NativeControlError::failed(output_unavailable))?;
         if pending.effects.is_none() {
             pending.effects = Some(self.plugins.begin_paused_effects(control, graph.revision)?);
         }
         let effects = pending
             .effects
             .as_mut()
-            .ok_or("paused note effects unavailable")?;
+            .ok_or_else(|| NativeControlError::failed("paused note effects unavailable"))?;
         if !effects.poll(&mut self.plugins, control, graph.revision, pending.scope)? {
             return Ok(None);
         }
         let metadata = self
             .policy
             .as_ref()
-            .map_err(Clone::clone)?
+            .map_err(|error| NativeControlError::failed(error.clone()))?
             .ordinary_graph_metadata_bytes;
         let (monitor, hold) = hex_engine::PausedSourceMonitor::prepare_admitted_on_control(
             Arc::clone(graph.revision),
@@ -193,21 +199,27 @@ impl NativeAudioSink {
             },
         )
         .map_err(|error| match error {
-            hex_engine::PausedMonitorAdmissionError::Admission(reason) => reason,
-            hex_engine::PausedMonitorAdmissionError::Preparation(reason) => reason.to_string(),
+            hex_engine::PausedMonitorAdmissionError::Admission(reason) => {
+                NativeControlError::failed(reason)
+            }
+            hex_engine::PausedMonitorAdmissionError::Preparation(reason) => {
+                NativeControlError::failed(reason.to_string())
+            }
         })?;
         if graph.cancellation.is_cancelled() {
-            return Err("paused note graph changed".into());
+            return Err(NativeControlError::failed("paused note graph changed"));
         }
         let control = self
             .output
             .as_mut()
             .and_then(|output| output.publication.control())
-            .ok_or(output_unavailable)?;
+            .ok_or_else(|| NativeControlError::failed(output_unavailable))?;
         let (source, epoch) = pending.scope;
         control
             .publish_paused_note_monitor(monitor, source, epoch)
-            .map_err(|_| "paused vst3 note monitor publication refused".to_owned())?;
+            .map_err(|_| {
+                NativeControlError::failed("paused vst3 note monitor publication refused")
+            })?;
         Ok(Some(hold))
     }
 

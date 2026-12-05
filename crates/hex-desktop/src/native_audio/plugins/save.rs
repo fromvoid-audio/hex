@@ -235,11 +235,14 @@ impl Plugins {
                     }
                     match control.begin_native_source_state_capture_on_control(entry.binding) {
                         Ok(request) => entry.request = Some(request),
-                        Err("native preparation is busy" | "native capture mailbox is busy") => {
+                        Err(
+                            hex_audio::prepared::NativeControlError::PreparationBusy
+                            | hex_audio::prepared::NativeControlError::CaptureMailboxBusy,
+                        ) => {
                             continue;
                         }
                         Err(reason) => {
-                            failure.get_or_insert_with(|| reason.to_owned());
+                            failure.get_or_insert_with(|| reason.to_string());
                             entry.done = true;
                             continue;
                         }
@@ -250,7 +253,7 @@ impl Plugins {
                 };
                 match control.poll_native_source_state_capture_on_control(entry.binding, request) {
                     Ok(NativeWorkerCaptureProgress::Pending)
-                    | Err("native preparation is busy") => {}
+                    | Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {}
                     Ok(NativeWorkerCaptureProgress::Captured(state)) => {
                         if failure.is_none() {
                             entry.captured = Some(state);
@@ -272,7 +275,7 @@ impl Plugins {
                         }
                     }
                     Err(reason) => {
-                        failure.get_or_insert_with(|| reason.to_owned());
+                        failure.get_or_insert_with(|| reason.to_string());
                         entry.done = true;
                         entry.request = None;
                     }
@@ -340,15 +343,11 @@ impl Plugins {
                         canonical_bases.as_ref(),
                     ) {
                         Ok(scratch) => break scratch,
-                        Err(error)
-                            if matches!(
-                                error.as_str(),
-                                "native preparation is busy" | "native source is busy"
-                            ) && std::time::Instant::now() < deadline =>
-                        {
-                            edits::poll_control(control)
-                        }
-                        Err(error) => return Err(error),
+                        Err(
+                            hex_audio::prepared::NativeControlError::PreparationBusy
+                            | hex_audio::prepared::NativeControlError::SourceBusy,
+                        ) if std::time::Instant::now() < deadline => edits::poll_control(control),
+                        Err(error) => return Err(error.to_string()),
                     }
                 };
                 // Cancellation stops work, then keeps polling until the private
@@ -405,11 +404,16 @@ impl Plugins {
             ) {
                 Ok(request) => break request,
                 Err(
-                    "native preparation is busy"
-                    | "native source is busy"
-                    | "native controller mailbox is busy"
-                    | "native controller query is already pending",
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::SourceBusy
+                    | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
                 ) if Instant::now() < deadline => {
+                    edits::poll_control(control);
+                }
+                Err(hex_audio::prepared::NativeControlError::Failed(ref message))
+                    if message == "native controller query is already pending"
+                        && Instant::now() < deadline =>
+                {
                     edits::poll_control(control);
                 }
                 Err(_) => return Ok(None),
@@ -421,7 +425,10 @@ impl Plugins {
                     return Ok(Some(frontier));
                 }
                 Ok(NativeWorkerControllerProgress::Pending)
-                | Err("native preparation is busy" | "native source is busy") => {
+                | Err(
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::SourceBusy,
+                ) => {
                     edits::poll_control(control);
                 }
                 _ => return Ok(None),

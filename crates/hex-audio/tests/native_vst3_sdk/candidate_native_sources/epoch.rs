@@ -202,7 +202,7 @@ fn actual_root_epoch_requires_original_endpoint_return_and_matching_resume_ack()
             let _work = lock(&root.work);
             assert_eq!(
                 root.capture_native_source(next, &mut || false),
-                Err("native preparation is busy")
+                Err(crate::prepared::NativeControlError::PreparationBusy)
             );
         }
         let captured = root
@@ -479,7 +479,7 @@ fn actual_root_stopped_parameters_require_original_return_and_keep_failure_or_re
         let _work = lock(&root.work);
         assert!(matches!(
             root.flush_native_parameters(next, &points, &mut || false),
-            Err("native preparation is busy")
+            Err(crate::prepared::NativeControlError::PreparationBusy)
         ));
     }
     let result = root

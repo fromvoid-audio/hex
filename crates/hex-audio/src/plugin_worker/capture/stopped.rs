@@ -50,17 +50,23 @@ impl State {
     }
 }
 
+use crate::prepared::NativeControlError;
+
 impl NativeWorker {
-    pub(in crate::plugin_worker) fn prepare_stopped_capture(&mut self) -> Result<(), &'static str> {
+    pub(in crate::plugin_worker) fn prepare_stopped_capture(
+        &mut self,
+    ) -> Result<(), NativeControlError> {
         {
             let slot = self
                 .reaper
                 .completed
                 .capture
                 .try_lock()
-                .map_err(|_| "native capture mailbox is busy")?;
+                .map_err(|_| NativeControlError::CaptureMailboxBusy)?;
             if slot.phase != Phase::Idle && slot.mode == Mode::Stopped {
-                return Err("native capture is already pending");
+                return Err(NativeControlError::failed(
+                    "native capture is already pending",
+                ));
             }
         }
         self.service_stopped_capture()?;
@@ -69,9 +75,9 @@ impl NativeWorker {
             .completed
             .capture
             .try_lock()
-            .map_err(|_| "native capture mailbox is busy")?;
+            .map_err(|_| NativeControlError::CaptureMailboxBusy)?;
         if slot.phase == Phase::Requested {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         }
         // A live token already reached Failed when its transport was revoked.
         // Drain its original native operation before discarding late data. Do
@@ -84,12 +90,14 @@ impl NativeWorker {
         Ok(())
     }
 
-    pub(super) fn service_stopped_capture(&mut self) -> Result<(), &'static str> {
+    pub(super) fn service_stopped_capture(&mut self) -> Result<(), NativeControlError> {
         if self.retirement_requested
             || self.transport_is_live_on_control()
             || !self.retains_original_source_on_control()
         {
-            return Err("native stopped capture source differs");
+            return Err(NativeControlError::failed(
+                "native stopped capture source differs",
+            ));
         }
         if self
             .reaper
@@ -97,28 +105,29 @@ impl NativeWorker {
             .as_ref()
             .is_some_and(|join| !join.is_finished())
         {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         }
         // is_finished is only an observation. Join and take the original
         // terminal before borrowing State; a failed completion never qualifies.
         self.reaper
             .join_on_control()
-            .map_err(|_| "native stopped capture worker failed")?;
+            .map_err(|_| NativeControlError::failed("native stopped capture worker failed"))?;
         self.restore_control_client_into_joined_state();
-        let state = self
-            .reaper
-            .worker
-            .as_mut()
-            .ok_or("native stopped capture owner is missing")?;
+        let state =
+            self.reaper.worker.as_mut().ok_or_else(|| {
+                NativeControlError::failed("native stopped capture owner is missing")
+            })?;
         if state.native_error.is_some() || !matches!(state.processor, Some(Processor::Native(_))) {
-            return Err("native stopped capture source failed");
+            return Err(NativeControlError::failed(
+                "native stopped capture source failed",
+            ));
         }
         if !state.capture.is_in_flight()
             && let Some(Processor::Native(instance)) = state.processor.as_mut()
             && instance.has_pending_control_capture_on_control()
         {
             match instance.poll_state_capture_on_worker() {
-                Ok(None) => return Err("native preparation is busy"),
+                Ok(None) => return Err(NativeControlError::PreparationBusy),
                 Ok(Some(_)) | Err(Error::CaptureRefused(_)) => {
                     if let Ok(mut slot) = self.reaper.completed.capture.try_lock()
                         && slot.mode == Mode::Live
@@ -130,7 +139,7 @@ impl NativeWorker {
                 }
                 Err(error) => {
                     state.native_error = Some(error);
-                    return Err("native stopped capture failed");
+                    return Err(NativeControlError::failed("native stopped capture failed"));
                 }
             }
         }
@@ -146,7 +155,7 @@ impl NativeWorker {
         };
         if let Err(error) = progress {
             state.native_error = Some(error);
-            return Err("native stopped capture failed");
+            return Err(NativeControlError::failed("native stopped capture failed"));
         }
         Ok(())
     }

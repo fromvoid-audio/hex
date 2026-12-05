@@ -343,15 +343,13 @@ fn matches_direct_effect_profile(
                 sample_rate,
             ))
         }) {
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native effect preparation is busy" | "native effect selection is busy"
-                ) && std::time::Instant::now() < deadline =>
-            {
+            Err(
+                hex_audio::prepared::NativeControlError::PreparationBusy
+                | hex_audio::prepared::NativeControlError::SelectionBusy,
+            ) if std::time::Instant::now() < deadline => {
                 poll_control(control);
             }
-            result => return result,
+            result => return result.map_err(|error| error.to_string()),
         }
     }
 }

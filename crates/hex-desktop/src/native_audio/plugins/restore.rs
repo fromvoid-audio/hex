@@ -375,8 +375,10 @@ impl Plugins {
                         .return_stopped_ordinary_native_epoch_runtime(restore.source, restore.fence)
                     {
                         Ok(()) => restore.stage = Stage::Renew(0),
-                        Err("native epoch publication is busy") => return Ok(false),
-                        Err(reason) => return Err(reason.into()),
+                        Err(hex_audio::prepared::NativeControlError::EpochPublicationBusy) => {
+                            return Ok(false);
+                        }
+                        Err(reason) => return Err(reason.to_string()),
                     },
                     Stage::Renew(index) => {
                         if let Some(source) = self.sources.get_mut(index) {
@@ -415,12 +417,22 @@ impl Plugins {
                                         continue;
                                     }
                                     Err(
-                                        "native preparation is busy"
-                                        | "native parameter mailbox is busy"
-                                        | "native epoch requires parameter input terminal"
-                                        | "native epoch requires original graph and endpoint return",
+                                        hex_audio::prepared::NativeControlError::PreparationBusy
+                                        | hex_audio::prepared::NativeControlError::ParameterMailboxBusy,
                                     ) => return Ok(false),
-                                    Err("native epoch output is closing") => {
+                                    Err(hex_audio::prepared::NativeControlError::Failed(
+                                        ref message,
+                                    )) if matches!(
+                                        message.as_ref(),
+                                        "native epoch requires parameter input terminal"
+                                            | "native epoch requires original graph and endpoint return"
+                                    ) =>
+                                    {
+                                        return Ok(false);
+                                    }
+                                    Err(hex_audio::prepared::NativeControlError::Failed(
+                                        ref message,
+                                    )) if message == "native epoch output is closing" => {
                                         return Err("native epoch output is closing".into());
                                     }
                                     Err(reason) => {
@@ -428,7 +440,7 @@ impl Plugins {
                                         // plugins continue their stopped epoch renewal cleanly.
                                         let diagnostic = control
                                             .take_native_source_failure_diagnostic(source.binding)
-                                            .unwrap_or_else(|| reason.to_owned());
+                                            .unwrap_or_else(|| reason.to_string());
                                         degrade_restore_source(
                                             source,
                                             &mut self.degraded,
@@ -461,8 +473,12 @@ impl Plugins {
                                     self.sources[index].observes_latency,
                                 );
                             }
-                            Err("native preparation is busy") => return Ok(false),
-                            Err("native reactivation output is closing") => {
+                            Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
+                                return Ok(false);
+                            }
+                            Err(hex_audio::prepared::NativeControlError::Failed(ref message))
+                                if message == "native reactivation output is closing" =>
+                            {
                                 return Err("native reactivation output is closing".into());
                             }
                             Ok(None) | Err(_) => {
@@ -489,8 +505,12 @@ impl Plugins {
                             .ok_or("vst3 latency source changed")?;
                         match control.settle_native_latency_on_control(binding) {
                             Ok(Some(_)) => restore.stage = Stage::Renew(index + 1),
-                            Err("native preparation is busy") => return Ok(false),
-                            Err("native reactivation output is closing") => {
+                            Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
+                                return Ok(false);
+                            }
+                            Err(hex_audio::prepared::NativeControlError::Failed(ref message))
+                                if message == "native reactivation output is closing" =>
+                            {
                                 return Err("native reactivation output is closing".into());
                             }
                             Ok(None) | Err(_) => {

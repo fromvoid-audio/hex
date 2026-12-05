@@ -10,13 +10,15 @@ impl PublicationControl {
         &mut self,
         capacity: usize,
         limits: NativeSourceDataReservation,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         if !self.native_custody
             || self.revision != 0
             || self.status.client_exposed.load(Acquire)
             || self.status.closing.load(Acquire)
         {
-            return Err("native preparation requires a vacant native output");
+            return Err(NativeControlError::failed(
+                "native preparation requires a vacant native output",
+            ));
         }
         if self.device_resources.is_some() {
             let graphs = self
@@ -25,9 +27,12 @@ impl PublicationControl {
                 .capacity()
                 .checked_add(RETIRED)
                 .and_then(|n| n.checked_add(5))
-                .ok_or("ordinary native graph capacity overflow")?;
+                .ok_or_else(|| {
+                    NativeControlError::failed("ordinary native graph capacity overflow")
+                })?;
             self.candidate_root
-                .configure_ordinary_native_references(graphs)?;
+                .configure_ordinary_native_references(graphs)
+                .map_err(NativeControlError::failed)?;
         }
         self.candidate_root
             .configure_native_source_preparation(capacity, limits)
@@ -47,13 +52,15 @@ impl PublicationControl {
     pub fn begin_native_source_preparation(
         &mut self,
         request: crate::candidate_custody::NativeSourcePreparationRequest<'_>,
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, NativeControlError> {
         if !self.native_custody
             || self.status.closing.load(Acquire)
             || request.preparation.sample_rate != f64::from(self.rate)
             || self.plugin_callback_quantum != Some(request.preparation.quantum)
         {
-            return Err("native preparation output profile differs or is closing");
+            return Err(NativeControlError::failed(
+                "native preparation output profile differs or is closing",
+            ));
         }
         let source = request.source.with_live_audio_deadline(
             self.plugin_output_fence_on_control().is_some()
@@ -70,9 +77,11 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         presentation: impl Into<hex_plugin_host::protocol::PresentationPlan>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native preparation output is closing");
+            return Err(NativeControlError::failed(
+                "native preparation output is closing",
+            ));
         }
         self.candidate_root
             .complete_native_source_preparation(binding, presentation)
@@ -80,7 +89,7 @@ impl PublicationControl {
     /// Construct the actual copied-transport worker/callback pair inside Root.
     /// Ok acknowledges retained custody, including constructor refusal. Neither
     /// the pair nor its facts grant graph/publication admission yet.
-    pub fn start_native_effect(&mut self, binding: Binding) -> Result<(), &'static str> {
+    pub fn start_native_effect(&mut self, binding: Binding) -> Result<(), NativeControlError> {
         self.start_native_effect_with_authored_selection(binding, None)
     }
 
@@ -91,9 +100,11 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         authored: Option<&crate::plugin_effects::AuthoredSelection>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native preparation output is closing");
+            return Err(NativeControlError::failed(
+                "native preparation output is closing",
+            ));
         }
         self.candidate_root
             .start_native_effect_with_authored_selection(binding, authored)
@@ -112,7 +123,7 @@ impl PublicationControl {
             ));
         }
         self.candidate_root
-            .with_native_effect_definition_typed(bindings, prepare)
+            .with_native_effect_definition(bindings, prepare)
     }
 
     /// Run pure graph compilation with definitions borrowed from these exact
@@ -122,12 +133,8 @@ impl PublicationControl {
         &self,
         bindings: &[Binding],
         prepare: impl FnOnce(&crate::plugin_effects::NativeEffectDefinition<'_>) -> Result<R, String>,
-    ) -> Result<R, String> {
-        if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native effect output is closing".into());
-        }
-        self.candidate_root
-            .with_native_effect_definition(bindings, prepare)
+    ) -> Result<R, NativeControlError> {
+        self.with_native_effect_definition_typed(bindings, prepare)
     }
 
     /// Lend a single physical effect to one logical receiver for compilation.
@@ -139,7 +146,7 @@ impl PublicationControl {
         original: &hex_lattice::PreparedRuntimeInstance,
         receiver: ProcessorInstanceIdentity,
         prepare: impl FnOnce(&crate::plugin_effects::NativeEffectDefinition<'_>) -> Result<R, String>,
-    ) -> Result<R, String> {
+    ) -> Result<R, NativeControlError> {
         let check_predecessor = || {
             if predecessor.audio_revision == 0
                 || self.status.recording_source() != Some(predecessor)
@@ -149,12 +156,12 @@ impl PublicationControl {
                 Ok(())
             }
         };
-        check_predecessor()?;
+        check_predecessor().map_err(NativeControlError::failed)?;
         let binding = original
             .foreign_processor()
             .and_then(|facts| facts.binding())
             .filter(|binding| binding.root == predecessor.output_identity)
-            .ok_or("original vst3 effect binding differs")?;
+            .ok_or_else(|| NativeControlError::failed("original vst3 effect binding differs"))?;
         self.with_native_effect_definition(&[binding], |definition| {
             check_predecessor()?;
             let retained = definition
@@ -177,9 +184,11 @@ impl PublicationControl {
             &mut hex_engine::AudioCandidatePreparation,
             &hex_engine::AudioCandidateEffects<'_, '_>,
         ) -> Result<(), hex_engine::AudioStorageError>,
-    ) -> Result<crate::AudioCandidatePreparationProgress, &'static str> {
+    ) -> Result<crate::AudioCandidatePreparationProgress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native effect output is closing");
+            return Err(NativeControlError::failed(
+                "native effect output is closing",
+            ));
         }
         self.candidate_root
             .with_native_runtime_preparation(token, bindings, prepare)
@@ -201,7 +210,7 @@ impl PublicationControl {
                 "native source control is closing",
             ));
         }
-        self.candidate_root.native_source_metadata_typed(binding)
+        self.candidate_root.native_source_metadata(binding)
     }
     /// Copy bounded original source metadata on control. This borrows the exact
     /// constructed worker owner even while its endpoint is loaned; no native
@@ -210,11 +219,8 @@ impl PublicationControl {
     pub fn native_source_metadata(
         &self,
         binding: Binding,
-    ) -> Result<crate::plugin_effects::EffectSourceMetadata, String> {
-        if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native source control is closing".into());
-        }
-        self.candidate_root.native_source_metadata(binding)
+    ) -> Result<crate::plugin_effects::EffectSourceMetadata, NativeControlError> {
+        self.native_source_metadata_typed(binding)
     }
     /// Reserve a fresh graph-program key on the actual original source. This
     /// does not alter DSP, grant a new endpoint or authorize canonical state.
@@ -222,13 +228,13 @@ impl PublicationControl {
     pub fn reserve_native_source_program_revision_on_control(
         &self,
         binding: Binding,
-    ) -> Result<std::num::NonZeroU64, String> {
+    ) -> Result<std::num::NonZeroU64, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native source control is closing".into());
+            return Err(NativeControlError::failed(
+                "native source control is closing",
+            ));
         }
-        self.candidate_root
-            .reserve_native_program_revision(binding)
-            .map_err(str::to_owned)
+        self.candidate_root.reserve_native_program_revision(binding)
     }
     /// Exact original worker pickup, not successful SDK processing or final
     /// Main delivery. A busy, revoked or replaced source has no observation.
@@ -247,9 +253,11 @@ impl PublicationControl {
     pub fn try_native_source_program_frontier_on_control(
         &self,
         binding: Binding,
-    ) -> Result<hex_engine::ForeignProgramFrontier, &'static str> {
+    ) -> Result<hex_engine::ForeignProgramFrontier, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native automation output is closing");
+            return Err(NativeControlError::failed(
+                "native automation output is closing",
+            ));
         }
         self.candidate_root
             .try_native_source_program_frontier(binding)
@@ -260,9 +268,11 @@ impl PublicationControl {
     pub fn try_native_source_committed_quantum_on_control(
         &self,
         binding: Binding,
-    ) -> Result<Option<crate::plugin_worker::CommittedQuantum>, &'static str> {
+    ) -> Result<Option<crate::plugin_worker::CommittedQuantum>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native automation output is closing");
+            return Err(NativeControlError::failed(
+                "native automation output is closing",
+            ));
         }
         self.candidate_root
             .try_native_source_committed_quantum(binding)
@@ -303,7 +313,7 @@ impl PublicationControl {
     pub fn try_native_source_preparation_error(
         &self,
         binding: Binding,
-    ) -> Result<Option<String>, &'static str> {
+    ) -> Result<Option<String>, NativeControlError> {
         self.candidate_root
             .try_native_source_preparation_error(binding)
     }
@@ -320,7 +330,10 @@ impl PublicationControl {
     /// Queue the unique actual endpoint; the existing Root keeps its worker.
     /// Queue acceptance grants no graph, canonical edit or disposal authority.
     /// A full queue refuses before extracting the original constructor pair.
-    pub fn publish_native_source_endpoint(&mut self, binding: Binding) -> Result<(), &'static str> {
+    pub fn publish_native_source_endpoint(
+        &mut self,
+        binding: Binding,
+    ) -> Result<(), NativeControlError> {
         self.publish_native_source_endpoint_with_paused_source(binding, None)
     }
 
@@ -332,10 +345,12 @@ impl PublicationControl {
         binding: Binding,
         source: AppliedAudioSource,
         transport_epoch: u64,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         let scope = (source, transport_epoch);
         if self.status.paused_input_source() != Some(scope) {
-            return Err("paused native monitor source changed");
+            return Err(NativeControlError::failed(
+                "paused native monitor source changed",
+            ));
         }
         self.publish_native_source_endpoint_with_paused_source(binding, Some(scope))
     }
@@ -344,14 +359,16 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         paused_source: Option<(AppliedAudioSource, u64)>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native preparation output is closing");
+            return Err(NativeControlError::failed(
+                "native preparation output is closing",
+            ));
         }
         let chunk = self
             .native_endpoint_loans
             .write_chunk_uninit(1)
-            .map_err(|_| "native endpoint publication is busy")?;
+            .map_err(|_| NativeControlError::EndpointPublicationBusy)?;
         let mut endpoint = self.candidate_root.loan_native_endpoint(binding)?;
         if let Some(source) = paused_source {
             endpoint.bind_paused_monitor(source);

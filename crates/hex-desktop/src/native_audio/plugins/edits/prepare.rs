@@ -256,15 +256,13 @@ impl Plugins {
                 check_cancel(cancellation)?;
                 match control.native_source_metadata(original) {
                     Ok(metadata) => break metadata,
-                    Err(error)
-                        if matches!(
-                            error.as_str(),
-                            "native preparation is busy" | "native source is busy"
-                        ) =>
-                    {
+                    Err(
+                        hex_audio::prepared::NativeControlError::PreparationBusy
+                        | hex_audio::prepared::NativeControlError::SourceBusy,
+                    ) => {
                         poll_control(control);
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => return Err(error.to_string()),
                 }
             };
             metadata.selection()
@@ -373,18 +371,22 @@ impl Plugins {
                 );
             match result {
                 Ok(binding) => break binding,
-                Err(error) if error == "native preparation is busy" => poll_control(control),
-                Err(error) if error == "native preparation cells are full" => {
+                Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
+                    poll_control(control)
+                }
+                Err(hex_audio::prepared::NativeControlError::Failed(error))
+                    if error == "native preparation cells are full" =>
+                {
                     let reclaimed = self.reclaim_retired_sources(control, desired, true);
                     if (reclaimed > 0 || self.has_reclaimable_retiring_source())
                         && std::time::Instant::now() < begin_deadline
                     {
                         poll_control(control);
                     } else {
-                        return Err(error);
+                        return Err(error.into_owned());
                     }
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.to_string()),
             }
         };
         self.sources.push(Source {
@@ -470,11 +472,16 @@ impl Plugins {
             ) {
                 Ok(request) => break request,
                 Err(
-                    "native preparation is busy"
-                    | "native source is busy"
-                    | "native controller mailbox is busy"
-                    | "native controller query is already pending",
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::SourceBusy
+                    | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
                 ) if std::time::Instant::now() < deadline => {
+                    poll_control(control);
+                }
+                Err(hex_audio::prepared::NativeControlError::Failed(reason))
+                    if reason == "native controller query is already pending"
+                        && std::time::Instant::now() < deadline =>
+                {
                     poll_control(control);
                 }
                 Err(_) => return Ok(None),
@@ -490,7 +497,10 @@ impl Plugins {
                     });
                 }
                 Ok(NativeWorkerControllerProgress::Pending)
-                | Err("native preparation is busy" | "native source is busy") => {
+                | Err(
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::SourceBusy,
+                ) => {
                     poll_control(control);
                 }
                 _ => break None,

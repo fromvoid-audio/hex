@@ -4,7 +4,7 @@ use super::*;
 use hex_plugin_host::protocol::PresentationPlan;
 
 impl Custody {
-    pub(in crate::candidate_custody) fn native_source_metadata_typed(
+    pub(in crate::candidate_custody) fn native_source_metadata(
         &self,
         binding: Binding,
     ) -> Result<crate::plugin_effects::EffectSourceMetadata, crate::prepared::NativeControlError>
@@ -48,25 +48,36 @@ impl Custody {
         source
             .source_metadata()
             .try_copy_on_control()
-            .map_err(|error| NativeControlError::Failed(error.to_string()))
+            .map_err(|error| NativeControlError::failed(error.to_string()))
     }
     pub(in crate::candidate_custody) fn native_source_for_base_capture(
         &self,
         binding: Binding,
         canonical: &NativeDeviceState,
         require_installed: bool,
-    ) -> Result<crate::plugin_effects::BaseCaptureSource, String> {
+    ) -> Result<crate::plugin_effects::BaseCaptureSource, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
-        let bank = self.bank.try_lock().map_err(|_| "native source is busy")?;
-        let index = bank.sources.index(binding).ok_or("native source differs")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let bank = self
+            .bank
+            .try_lock()
+            .map_err(|_| NativeControlError::SourceBusy)?;
+        let index = bank
+            .sources
+            .index(binding)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         let slot = &bank.sources.slots[index];
         let source = match work.sources.cells[index].owner.as_ref() {
             Some(Owner::Effect(owner)) => NativeEffectReference::Unsplit(owner),
             Some(Owner::Loaned(owner)) => NativeEffectReference::Loaned(owner),
-            _ => return Err("native base capture requires the original processor".into()),
+            _ => {
+                return Err(NativeControlError::failed(
+                    "native base capture requires the original processor",
+                ));
+            }
         };
         if bank.closing
             || slot.phase != Phase::Accepted
@@ -83,17 +94,19 @@ impl Custody {
             || !(source.matches_canonical_state(canonical)
                 || source.approves_captured_state_on_control(canonical))
         {
-            return Err("native base capture source differs from the canonical processor".into());
+            return Err(NativeControlError::failed(
+                "native base capture source differs from the canonical processor",
+            ));
         }
         let (_, presentation) = slot
             .presentation
-            .ok_or("native presentation is unavailable")?;
+            .ok_or_else(|| NativeControlError::failed("native presentation is unavailable"))?;
         drop(bank);
         Ok(crate::plugin_effects::BaseCaptureSource {
             metadata: source
                 .source_metadata()
                 .try_copy_on_control()
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| NativeControlError::failed(error.to_string()))?,
             identity: source.identity(),
             profile: source.profile(),
             presentation,
@@ -106,7 +119,7 @@ impl Custody {
         &self,
         binding: Binding,
         presentation: impl Into<PresentationPlan>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         self.complete_native_source_between(binding, presentation, || {}, || {})
     }
 
@@ -116,27 +129,35 @@ impl Custody {
         presentation: impl Into<PresentationPlan>,
         after_reservation: impl FnOnce(),
         after_completion: impl FnOnce(),
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let presentation = presentation.into();
         let Ok(mut work) = self.work.try_lock() else {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         };
         let index = {
             let mut bank = lock(&self.bank);
-            let index = bank.sources.index(binding).ok_or("native source differs")?;
+            let index = bank
+                .sources
+                .index(binding)
+                .ok_or_else(|| NativeControlError::failed("native source differs"))?;
             let slot = &mut bank.sources.slots[index];
             if slot.phase != Phase::Accepted
                 || slot.retiring
                 || slot.starting
                 || slot.presentation.is_some()
             {
-                return Err("native source is not awaiting completion");
+                return Err(NativeControlError::failed(
+                    "native source is not awaiting completion",
+                ));
             }
             if !matches!(
                 work.sources.cells[index].owner,
                 Some(Owner::Pending(_) | Owner::Quiescent(_))
             ) {
-                return Err("native preparation owner differs");
+                return Err(NativeControlError::failed(
+                    "native preparation owner differs",
+                ));
             }
             slot.starting = true;
             index
@@ -223,30 +244,21 @@ impl Custody {
 }
 
 impl CandidateRoot {
-    pub(crate) fn native_source_metadata_typed(
+    pub(crate) fn native_source_metadata(
         &self,
         binding: Binding,
     ) -> Result<crate::plugin_effects::EffectSourceMetadata, crate::prepared::NativeControlError>
     {
-        self.require_native_source_control_open()
-            .map_err(crate::prepared::NativeControlError::failed)?;
-        self.0.eligible.native_source_metadata_typed(binding)
-    }
-    pub(crate) fn native_source_metadata(
-        &self,
-        binding: Binding,
-    ) -> Result<crate::plugin_effects::EffectSourceMetadata, String> {
-        self.native_source_metadata_typed(binding)
-            .map_err(|error| error.to_string())
+        self.require_native_source_control_open()?;
+        self.0.eligible.native_source_metadata(binding)
     }
     pub(crate) fn native_source_for_base_capture(
         &self,
         binding: Binding,
         canonical: &NativeDeviceState,
         require_installed: bool,
-    ) -> Result<crate::plugin_effects::BaseCaptureSource, String> {
-        self.require_native_source_control_open()
-            .map_err(str::to_owned)?;
+    ) -> Result<crate::plugin_effects::BaseCaptureSource, crate::prepared::NativeControlError> {
+        self.require_native_source_control_open()?;
         self.0
             .eligible
             .native_source_for_base_capture(binding, canonical, require_installed)
@@ -256,7 +268,7 @@ impl CandidateRoot {
         &self,
         binding: Binding,
         presentation: impl Into<PresentationPlan>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         let result = self
             .0

@@ -196,13 +196,14 @@ impl Hosting {
         canonical: &NativeDeviceState,
         id: u32,
         normalized: f64,
-    ) -> Result<ManualBaseCapture, String> {
+    ) -> Result<ManualBaseCapture, crate::prepared::NativeControlError> {
         self.begin_parameter_base_capture(
             output,
             source,
             binding,
             canonical,
-            FlushPlan::manual_point(id, normalized)?,
+            FlushPlan::manual_point(id, normalized)
+                .map_err(crate::prepared::NativeControlError::failed)?,
             true,
         )
     }
@@ -217,13 +218,14 @@ impl Hosting {
         canonical: &NativeDeviceState,
         id: u32,
         normalized: f64,
-    ) -> Result<ManualBaseCapture, String> {
+    ) -> Result<ManualBaseCapture, crate::prepared::NativeControlError> {
         self.begin_parameter_base_capture(
             output,
             source,
             binding,
             canonical,
-            FlushPlan::manual_point(id, normalized)?,
+            FlushPlan::manual_point(id, normalized)
+                .map_err(crate::prepared::NativeControlError::failed)?,
             false,
         )
     }
@@ -241,13 +243,13 @@ impl Hosting {
         canonical: &NativeDeviceState,
         cohorts: &[Vec<(u32, f64)>],
         playing: bool,
-    ) -> Result<ManualBaseCapture, String> {
+    ) -> Result<ManualBaseCapture, crate::prepared::NativeControlError> {
         self.begin_parameter_base_capture(
             output,
             source,
             binding,
             canonical,
-            FlushPlan::ordered(cohorts)?,
+            FlushPlan::ordered(cohorts).map_err(crate::prepared::NativeControlError::failed)?,
             playing,
         )
     }
@@ -260,8 +262,9 @@ impl Hosting {
         canonical: &NativeDeviceState,
         flushes: FlushPlan,
         playing: bool,
-    ) -> Result<ManualBaseCapture, String> {
-        let identity = Self::saved_identity_on_control(canonical)?;
+    ) -> Result<ManualBaseCapture, crate::prepared::NativeControlError> {
+        let identity = Self::saved_identity_on_control(canonical)
+            .map_err(crate::prepared::NativeControlError::failed)?;
         let (rate, transport_epoch, original) =
             output.native_base_capture_source(source, binding, canonical, playing)?;
         let warm_key = crate::candidate_custody::WarmScratchKey {
@@ -353,19 +356,29 @@ impl Hosting {
         captured: &NativeDeviceState,
         selection: &super::AuthoredSelection,
         canonical_bases: Option<&super::CapturedCanonicalBases>,
-    ) -> Result<ManualBaseCapture, String> {
-        let identity = Self::saved_identity_on_control(canonical)?;
-        if Self::saved_identity_on_control(captured)? != identity {
-            return Err("native saved capture identity differs".into());
+    ) -> Result<ManualBaseCapture, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let identity =
+            Self::saved_identity_on_control(canonical).map_err(NativeControlError::failed)?;
+        if Self::saved_identity_on_control(captured).map_err(NativeControlError::failed)?
+            != identity
+        {
+            return Err(NativeControlError::failed(
+                "native saved capture identity differs",
+            ));
         }
         let (rate, original) = output.native_saved_base_capture_source(binding, canonical)?;
         if canonical_bases.is_none() && !original.canonical_is_constructor_state {
-            return Err("native saved current canonical bases are required".into());
+            return Err(NativeControlError::failed(
+                "native saved current canonical bases are required",
+            ));
         }
         let (class, ids) = selection.parameters();
         if class != identity.class || original.metadata.authored_base_values().count() != ids.len()
         {
-            return Err("native saved base selection differs".into());
+            return Err(NativeControlError::failed(
+                "native saved base selection differs",
+            ));
         }
         if let Some(facts) = canonical_bases {
             if facts.binding() != binding
@@ -374,15 +387,21 @@ impl Hosting {
                 || !facts.canonical_state().processing_eq(canonical)
                 || facts.values().count() != ids.len()
             {
-                return Err("native saved canonical base facts differ".into());
+                return Err(NativeControlError::failed(
+                    "native saved canonical base facts differ",
+                ));
             }
             match output.native_source_approves_processing_state_on_control(
                 binding,
                 facts.canonical_state(),
             ) {
                 Some(true) => {}
-                Some(false) => return Err("native saved canonical base facts differ".into()),
-                None => return Err("native preparation is busy".into()),
+                Some(false) => {
+                    return Err(NativeControlError::failed(
+                        "native saved canonical base facts differ",
+                    ));
+                }
+                None => return Err(NativeControlError::PreparationBusy),
             }
         }
         let mut parameters = Parameters::default();
@@ -391,15 +410,19 @@ impl Hosting {
             ids.iter().zip(original.metadata.authored_base_values())
         {
             if expected != id {
-                return Err("native saved base parameter differs".into());
+                return Err(NativeControlError::failed(
+                    "native saved base parameter differs",
+                ));
             }
             let normalized = match restored.as_mut() {
                 Some(values) => {
-                    let (restored_id, value) = values
-                        .next()
-                        .ok_or("native saved canonical base is missing")?;
+                    let (restored_id, value) = values.next().ok_or_else(|| {
+                        NativeControlError::failed("native saved canonical base is missing")
+                    })?;
                     if restored_id != id {
-                        return Err("native saved canonical parameter differs".into());
+                        return Err(NativeControlError::failed(
+                            "native saved canonical parameter differs",
+                        ));
                     }
                     value
                 }
@@ -411,7 +434,7 @@ impl Hosting {
                     frame: 0,
                     normalized,
                 })
-                .map_err(|_| "native saved base value is invalid")?;
+                .map_err(|_| NativeControlError::failed("native saved base value is invalid"))?;
         }
         let flushes = FlushPlan {
             cohorts: VecDeque::from([parameters]),
@@ -548,12 +571,15 @@ impl ManualBaseCapture {
                 return Some(Err(error));
             }
             let result = output.approve_native_manual_base_on_control(captured);
-            if matches!(result, Err("native preparation is busy")) {
+            if matches!(
+                result,
+                Err(crate::prepared::NativeControlError::PreparationBusy)
+            ) {
                 self.last_busy = true;
                 return None;
             }
             let result = Self::interruption(self.source, &output.status, is_cancelled)
-                .map_or_else(|| result.map_err(|error| Failed(error.into())), Err);
+                .map_or_else(|| result.map_err(|error| Failed(error.to_string())), Err);
             self.phase = Phase::Finished;
             return Some(result);
         }
@@ -618,7 +644,7 @@ impl ManualBaseCapture {
                         }
                         Err(error) => {
                             self.phase = Phase::Finished;
-                            return Some(Err(Failed(error)));
+                            return Some(Err(Failed(error.to_string())));
                         }
                     }
                 }
@@ -672,7 +698,11 @@ impl ManualBaseCapture {
                     .restore_native_source_state_on_control(self.binding, state, &mut cancelled)
                     .and_then(|restored| {
                         restored
-                            .ok_or("native manual base warm restore refused")
+                            .ok_or_else(|| {
+                                crate::prepared::NativeControlError::failed(
+                                    "native manual base warm restore refused",
+                                )
+                            })
                             .map(|_| {
                                 self.restore_state = None;
                                 Phase::Flush
@@ -693,8 +723,11 @@ impl ManualBaseCapture {
                                     })
                                 })
                         });
-                        let reply =
-                            verified.ok_or("native manual base input was not acknowledged")?;
+                        let reply = verified.ok_or_else(|| {
+                            crate::prepared::NativeControlError::failed(
+                                "native manual base input was not acknowledged",
+                            )
+                        })?;
                         if let Some((id, _)) = self.manual_point {
                             self.flushed_normalized = reply
                                 .as_slice()
@@ -712,19 +745,26 @@ impl ManualBaseCapture {
                             Phase::Flush
                         }
                     }),
-                None => Err("native manual base input is unavailable"),
+                None => Err(crate::prepared::NativeControlError::failed(
+                    "native manual base input is unavailable",
+                )),
             },
             (Phase::Capture, Some(Progress::Facts(_))) => output
                 .capture_native_source_state_on_control(self.binding, &mut cancelled)
                 .and_then(|state| {
+                    use crate::prepared::NativeControlError;
                     let Some(state) = state else {
-                        return Err("native manual base capture refused");
+                        return Err(NativeControlError::failed(
+                            "native manual base capture refused",
+                        ));
                     };
-                    if Hosting::saved_identity_on_control(&state)
-                        .map_err(|_| "native manual base capture identity differs")?
-                        != self.identity
+                    if Hosting::saved_identity_on_control(&state).map_err(|_| {
+                        NativeControlError::failed("native manual base capture identity differs")
+                    })? != self.identity
                     {
-                        return Err("native manual base capture identity differs");
+                        return Err(NativeControlError::failed(
+                            "native manual base capture identity differs",
+                        ));
                     }
                     if interruption.is_none()
                         && !is_cancelled()
@@ -754,7 +794,13 @@ impl ManualBaseCapture {
                 self.phase = Phase::Retire(Some(Err(error)));
             }
             (None, Ok(phase)) => self.phase = phase,
-            (None, Err("native preparation is busy" | "native source is busy")) => {
+            (
+                None,
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::SourceBusy,
+                ),
+            ) => {
                 self.last_busy = true;
             }
             (None, Err(error)) => {
@@ -764,7 +810,7 @@ impl ManualBaseCapture {
                     );
                     self.fallback_to_cold = true;
                 }
-                self.phase = Phase::Retire(Some(Err(Failed(error.into()))));
+                self.phase = Phase::Retire(Some(Err(Failed(error.to_string()))));
             }
         }
         None

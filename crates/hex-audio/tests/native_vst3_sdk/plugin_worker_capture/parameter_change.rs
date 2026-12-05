@@ -44,7 +44,8 @@ fn captured_state_follows_only_latest_live_idle_flush_without_pcm() {
     let until = Instant::now() + Duration::from_secs(3);
     let fact = loop {
         match owner.poll_state_capture_after_parameter_on_control(&capture) {
-            Ok(Progress::Pending) | Err("native capture mailbox is busy") => {}
+            Ok(Progress::Pending)
+            | Err(crate::prepared::NativeControlError::CaptureMailboxBusy) => {}
             Ok(Progress::Captured(fact)) => break fact,
             _ => panic!("idle sequenced capture must complete"),
         }
@@ -94,8 +95,13 @@ fn captured_state_follows_only_latest_live_idle_flush_without_pcm() {
     );
     loop {
         match owner.poll_state_capture_after_parameter_on_control(&stale_capture) {
-            Ok(Progress::Pending) | Err("native capture mailbox is busy") => {}
-            Err("native sequenced capture was superseded") => break,
+            Ok(Progress::Pending)
+            | Err(crate::prepared::NativeControlError::CaptureMailboxBusy) => {}
+            Err(crate::prepared::NativeControlError::Failed(ref reason))
+                if reason == "native sequenced capture was superseded" =>
+            {
+                break;
+            }
             _ => panic!("superseded idle capture must drain and refuse"),
         }
         assert!(Instant::now() < until);
@@ -166,7 +172,8 @@ fn captured_state_follows_only_the_latest_processed_input_on_the_original_worker
     let until = Instant::now() + Duration::from_secs(3);
     let fact = loop {
         match owner.poll_state_capture_after_parameter_on_control(&capture) {
-            Ok(Progress::Pending) | Err("native capture mailbox is busy") => {}
+            Ok(Progress::Pending)
+            | Err(crate::prepared::NativeControlError::CaptureMailboxBusy) => {}
             Ok(Progress::Captured(fact)) => break fact,
             _ => panic!("the sequenced capture must complete"),
         }
@@ -241,8 +248,13 @@ fn captured_state_follows_only_the_latest_processed_input_on_the_original_worker
     );
     loop {
         match owner.poll_state_capture_after_parameter_on_control(&stale_capture) {
-            Ok(Progress::Pending) | Err("native capture mailbox is busy") => {}
-            Err("native sequenced capture was superseded") => break,
+            Ok(Progress::Pending)
+            | Err(crate::prepared::NativeControlError::CaptureMailboxBusy) => {}
+            Err(crate::prepared::NativeControlError::Failed(ref reason))
+                if reason == "native sequenced capture was superseded" =>
+            {
+                break;
+            }
             _ => panic!("superseded capture must drain and refuse"),
         }
         assert!(Instant::now() < until);
@@ -292,7 +304,7 @@ fn editor_can_change_worker_after_live_capture() {
     loop {
         match owner.poll_parameter_edits_on_control() {
             Ok(Some(batch)) if batch.ready > 0 => break,
-            Ok(_) | Err("native edit observation is busy") => {}
+            Ok(_) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             other => panic!("editor observation: {other:?}"),
         }
         assert!(Instant::now() < until);
@@ -311,7 +323,7 @@ fn editor_can_change_worker_after_live_capture() {
             {
                 break;
             }
-            Ok(_) | Err("native edit observation is busy") => {}
+            Ok(_) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             other => panic!("editor receipt: {other:?}"),
         }
         assert!(Instant::now() < until);
@@ -369,7 +381,7 @@ fn editor_can_change_worker_during_manual_hold() {
     loop {
         match owner.poll_parameter_edits_on_control() {
             Ok(Some(batch)) if batch.ready > 0 => break,
-            Ok(_) | Err("native edit observation is busy") => {}
+            Ok(_) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             other => panic!("editor observation: {other:?}"),
         }
         assert!(Instant::now() < until);
@@ -394,7 +406,7 @@ fn editor_can_change_worker_during_manual_hold() {
             {
                 break;
             }
-            Ok(_) | Err("native edit observation is busy") => {}
+            Ok(_) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             other => panic!("editor receipt: {other:?}"),
         }
         assert!(Instant::now() < until);
@@ -428,7 +440,7 @@ fn begin_change(owner: &mut NativeWorker, id: u32, value: f64) -> NativeWorkerPa
     loop {
         match owner.begin_parameter_change_on_control(id, value) {
             Ok(request) => return request,
-            Err("native parameter mailbox is busy") => {}
+            Err(crate::prepared::NativeControlError::ParameterMailboxBusy) => {}
             Err(error) => panic!("parameter admission: {error}"),
         }
         assert!(Instant::now() < until);
@@ -520,9 +532,15 @@ fn actual_parameter_reservation_precedes_publication_and_refusal_keeps_the_ordin
         owner.parameter_change_with_before(0, 0.75, false, |request| {
             assert!(!signal.parameter_change_requested.load(Acquire));
             refused = request.delivery_identity();
-            Err("witness reservation refused")
+            Err(crate::prepared::NativeControlError::failed(
+                "witness reservation refused",
+            ))
         });
-    assert!(matches!(result, Err("witness reservation refused")));
+    assert!(matches!(
+        result,
+        Err(crate::prepared::NativeControlError::Failed(ref reason))
+            if reason == "witness reservation refused"
+    ));
     assert!(!signal.parameter_change_requested.load(Acquire));
     let ordinal = std::num::NonZeroU64::new(refused.unwrap().1).unwrap();
     assert!(
@@ -1320,7 +1338,9 @@ fn actual_parameter_hold_replaces_one_lane_until_matching_release() {
         loop {
             match owner.parameter_hold_on_control(command) {
                 Ok(token) => break token,
-                Err("native parameter mailbox is busy") => thread::yield_now(),
+                Err(crate::prepared::NativeControlError::ParameterMailboxBusy) => {
+                    thread::yield_now()
+                }
                 Err(error) => panic!("hold admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -1919,9 +1939,9 @@ fn stopped_idle_parameter_uses_original_raw_zero_source_without_pcm_or_revival()
         loop {
             match owner.begin_parameter_change(0, value, true) {
                 Err(
-                    "native preparation is busy"
-                    | "native capture mailbox is busy"
-                    | "native parameter mailbox is busy",
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::CaptureMailboxBusy
+                    | crate::prepared::NativeControlError::ParameterMailboxBusy,
                 ) if Instant::now() < until => thread::yield_now(),
                 terminal => break terminal,
             }
@@ -2017,9 +2037,9 @@ fn stopped_idle_parameter_refusal_cannot_be_flushed_or_reused_as_success() {
     let request = loop {
         match owner.begin_parameter_change(0x1234, 0.5, true) {
             Err(
-                "native preparation is busy"
-                | "native capture mailbox is busy"
-                | "native parameter mailbox is busy",
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::CaptureMailboxBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
             ) if Instant::now() < until => thread::yield_now(),
             terminal => break terminal.unwrap(),
         }

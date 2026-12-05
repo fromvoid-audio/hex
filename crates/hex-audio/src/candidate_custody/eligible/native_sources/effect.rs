@@ -8,7 +8,7 @@ impl Custody {
         &self,
         binding: Binding,
         authored: Option<&AuthoredSelection>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         self.start_native_effect_between(binding, authored, || {})
     }
     pub(super) fn start_native_effect_between(
@@ -16,17 +16,21 @@ impl Custody {
         binding: Binding,
         authored: Option<&AuthoredSelection>,
         after_construction: impl FnOnce(),
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let Ok(mut work) = self.work.try_lock() else {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         };
         let (index, identity, max_data_bytes) = {
             let mut bank = lock(&self.bank);
-            let index = bank.sources.index(binding).ok_or("native source differs")?;
+            let index = bank
+                .sources
+                .index(binding)
+                .ok_or_else(|| NativeControlError::failed("native source differs"))?;
             let max_data_bytes = bank
                 .sources
                 .limits
-                .ok_or("native source data is not reserved")?
+                .ok_or_else(|| NativeControlError::failed("native source data is not reserved"))?
                 .max_retained_data_bytes;
             let slot = &mut bank.sources.slots[index];
             if slot.phase != Phase::Accepted
@@ -35,9 +39,13 @@ impl Custody {
                 || slot.processor.is_some()
                 || !matches!(work.sources.cells[index].owner, Some(Owner::Prepared(_)))
             {
-                return Err("native source is not awaiting effect construction");
+                return Err(NativeControlError::failed(
+                    "native source is not awaiting effect construction",
+                ));
             }
-            let identity = slot.identity.ok_or("native source identity missing")?;
+            let identity = slot
+                .identity
+                .ok_or_else(|| NativeControlError::failed("native source identity missing"))?;
             slot.starting = true;
             (index, identity, max_data_bytes)
         };
@@ -91,7 +99,7 @@ impl CandidateRoot {
         &self,
         binding: Binding,
         authored: Option<&AuthoredSelection>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         let result = self
             .0
@@ -108,14 +116,17 @@ crate::include_vst3_sdk_tests! {
         pub(in crate::candidate_custody) fn start_native_effect(
             &self,
             binding: Binding,
-        ) -> Result<(), &'static str> {
+        ) -> Result<(), crate::prepared::NativeControlError> {
             self.start_native_effect_with_selection(binding, None)
         }
     }
 
     impl CandidateRoot {
         #[cfg(test)]
-        pub(crate) fn start_native_effect(&self, binding: Binding) -> Result<(), &'static str> {
+        pub(crate) fn start_native_effect(
+            &self,
+            binding: Binding,
+        ) -> Result<(), crate::prepared::NativeControlError> {
             self.start_native_effect_with_authored_selection(binding, None)
         }
     }
