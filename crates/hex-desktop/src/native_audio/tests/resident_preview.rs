@@ -6626,7 +6626,7 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
     let Some(Created::Track(track)) = added.created else {
         panic!("empty track not created");
     };
-    let apply = |h: &mut ResidentHarness, previous: &ViewState, command| {
+    let apply = |h: &mut ResidentHarness, previous: &ViewState, command: Command| {
         let moving = matches!(
             (command).as_device(),
             Some(hex_project::DeviceCommand::MoveDevice { .. })

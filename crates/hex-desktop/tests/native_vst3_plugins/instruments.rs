@@ -2036,9 +2036,11 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
     let console = if shared_authoring || matches!(workflow, InstrumentWorkflow::ArrangementTempo) {
         None
     } else {
-        let scene = harness.run(Request::Edit(Command::AddScene {
-            name: "console".into(),
-        }));
+        let scene = harness.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "console".into(),
+            },
+        )));
         let Some(Created::Scene(scene)) = scene.created else {
             panic!("scene")
         };
@@ -2060,14 +2062,16 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
         };
         (applied, _) = harness.applied(applied);
         if matches!(workflow, InstrumentWorkflow::SessionLoop) {
-            harness.run(Request::Edit(Command::SetSessionMidiClipSource {
-                clip: console,
-                source_length: BeatTime::from_ratio(1, 32).unwrap(),
-                source_start: BeatTime::ZERO,
-                loop_start: BeatTime::ZERO,
-                loop_end: BeatTime::from_ratio(1, 32).unwrap(),
-                looping: true,
-            }));
+            harness.run(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip: console,
+                    source_length: BeatTime::from_ratio(1, 32).unwrap(),
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::from_ratio(1, 32).unwrap(),
+                    looping: true,
+                },
+            )));
             (applied, _) = harness.applied(applied);
         }
         note = harness.run(Request::Edit(Command::from(
