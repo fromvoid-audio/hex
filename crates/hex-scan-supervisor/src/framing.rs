@@ -56,8 +56,11 @@ impl PacketWriter {
         self.bytes.is_empty()
     }
 
-    pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
+    pub fn into_bytes(self) -> Result<Vec<u8>, String> {
+        if self.overflowed {
+            return Err("offline field capacity refused".into());
+        }
+        Ok(self.bytes)
     }
 
     pub fn into_packet(self, magic: &[u8; 8], max_packet: usize) -> Result<Vec<u8>, String> {
@@ -194,6 +197,14 @@ mod tests {
         writer.blob(b"one");
         writer.blob(b"two");
         let framed = writer.into_packet(b"TESTPK01", 1024).unwrap();
+
+        let mut overflowed = PacketWriter::default();
+        overflowed.u32(42);
+        overflowed.overflowed = true;
+        assert_eq!(
+            overflowed.into_bytes(),
+            Err("offline field capacity refused".into())
+        );
 
         let mut reader = PacketReader::packet(&framed, b"TESTPK01", 1024)
             .unwrap()

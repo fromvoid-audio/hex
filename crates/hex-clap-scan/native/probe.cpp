@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -76,6 +77,7 @@ static void write_all(const std::vector<uint8_t>& bytes) {
   size_t at=0;
   while(at<bytes.size()) {
     auto n=write(STDIN_FILENO,bytes.data()+at,bytes.size()-at);
+    if(n<0 && errno==EINTR)continue;
     check(n>0,"protocol write failed");
     at+=size_t(n);
   }

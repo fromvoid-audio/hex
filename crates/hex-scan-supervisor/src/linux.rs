@@ -1,5 +1,8 @@
 //! Linux-only standalone executable ownership; never imported by a scan library.
-use crate::unix::{GroupCleanupState, SupervisionStrategy, run_supervised};
+use crate::unix::{
+    GroupCleanupState, SupervisionOptions, SupervisionStrategy, run_supervised,
+    wait_for_exit_or_grace,
+};
 use rustix::process::{self, Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 use serde::Serialize;
 use std::{path::Path, process::Child, time::Duration};
@@ -172,18 +175,19 @@ impl SupervisionStrategy for LinuxSubreaperStrategy {
         if process::getpgid(Some(pid)) == Ok(pid) {
             group_scoped = true;
             let term = process::kill_process_group(pid, Signal::TERM);
-            std::thread::sleep(Duration::from_millis(5));
-            if process::getpgid(Some(pid)) == Ok(pid) {
-                let kill = process::kill_process_group(pid, Signal::KILL);
-                if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
-                    *cause = Some("scoped kill failed".into());
-                }
-            } else {
-                group_scoped = false;
-                if let Err(error) = child.kill()
-                    && error.raw_os_error() != Some(rustix::io::Errno::SRCH.raw_os_error())
-                {
-                    *cause = Some("direct child kill failed".into());
+            if !wait_for_exit_or_grace(pid, Duration::from_millis(5)) {
+                if process::getpgid(Some(pid)) == Ok(pid) {
+                    let kill = process::kill_process_group(pid, Signal::KILL);
+                    if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
+                        *cause = Some("scoped kill failed".into());
+                    }
+                } else {
+                    group_scoped = false;
+                    if let Err(error) = child.kill()
+                        && error.raw_os_error() != Some(rustix::io::Errno::SRCH.raw_os_error())
+                    {
+                        *cause = Some("direct child kill failed".into());
+                    }
                 }
             }
             if term.is_err() && term != Err(rustix::io::Errno::SRCH) {
@@ -221,6 +225,27 @@ pub fn run(
     input: &[u8],
     max_packet: usize,
 ) -> Result<(Output, Option<Pending>), String> {
+    run_with_options(
+        helper,
+        module,
+        request,
+        deadline,
+        input,
+        max_packet,
+        SupervisionOptions::default(),
+    )
+}
+
+/// Run one controlled helper request with explicit [`SupervisionOptions`].
+pub fn run_with_options(
+    helper: &Path,
+    module: &Path,
+    request: u64,
+    deadline: Duration,
+    input: &[u8],
+    max_packet: usize,
+    options: SupervisionOptions,
+) -> Result<(Output, Option<Pending>), String> {
     let (raw, pending) = run_supervised(
         &LinuxSubreaperStrategy,
         helper,
@@ -229,6 +254,7 @@ pub fn run(
         deadline,
         input,
         max_packet,
+        options,
     )?;
     let output = Output {
         packet: raw.packet,

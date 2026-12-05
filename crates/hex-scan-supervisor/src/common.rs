@@ -74,7 +74,22 @@ pub fn hex_digest(value: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-pub fn file_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn open_regular_nofollow(path: &Path) -> Result<fs::File, String> {
+    use rustix::fs::{Mode, OFlags, open};
+    match open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    ) {
+        Ok(fd) => Ok(fs::File::from(fd)),
+        Err(rustix::io::Errno::LOOP) => Err("non-regular or symlink file refused".into()),
+        Err(_) => Err("file unavailable".into()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn open_regular_nofollow(path: &Path) -> Result<fs::File, String> {
     if !fs::symlink_metadata(path)
         .map_err(|_| "file metadata unavailable")?
         .file_type()
@@ -82,7 +97,11 @@ pub fn file_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     {
         return Err("non-regular or symlink file refused".into());
     }
-    let mut file = fs::File::open(path).map_err(|_| "file unavailable".to_owned())?;
+    fs::File::open(path).map_err(|_| "file unavailable".to_owned())
+}
+
+pub fn file_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let mut file = open_regular_nofollow(path)?;
     if !file
         .metadata()
         .map_err(|_| "file metadata unavailable")?
@@ -101,6 +120,41 @@ pub fn file_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn verify_controlled_components_nofollow(root: &Path, relative: &Path) -> Result<(), String> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    let mut dir_fd = match open(
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::LOOP) => return Err("symlink fixture root refused".into()),
+        Err(_) => return Err("fixture root unavailable".into()),
+    };
+    let components: Vec<_> = relative.components().collect();
+    for (index, component) in components.iter().enumerate() {
+        let is_last = index + 1 == components.len();
+        let flags = if is_last {
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK
+        } else {
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+        };
+        match openat(&dir_fd, component.as_os_str(), flags, Mode::empty()) {
+            Ok(fd) => {
+                if !is_last {
+                    dir_fd = fd;
+                }
+            }
+            Err(rustix::io::Errno::LOOP) => {
+                return Err("symlink controlled input refused".into());
+            }
+            Err(_) => return Err("controlled input missing".into()),
+        }
+    }
+    Ok(())
+}
+
 pub fn controlled_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let relative = Path::new(relative);
     if relative
@@ -109,23 +163,32 @@ pub fn controlled_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     {
         return Err("path containment refused".into());
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    verify_controlled_components_nofollow(root, relative)?;
     let mut path = root.to_path_buf();
-    if fs::symlink_metadata(root)
-        .map_err(|_| "fixture root unavailable")?
-        .file_type()
-        .is_symlink()
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        return Err("symlink fixture root refused".into());
-    }
-    for component in relative.components() {
-        path.push(component.as_os_str());
-        if fs::symlink_metadata(&path)
-            .map_err(|_| "controlled input missing")?
+        if fs::symlink_metadata(root)
+            .map_err(|_| "fixture root unavailable")?
             .file_type()
             .is_symlink()
         {
-            return Err("symlink controlled input refused".into());
+            return Err("symlink fixture root refused".into());
         }
+        for component in relative.components() {
+            path.push(component.as_os_str());
+            if fs::symlink_metadata(&path)
+                .map_err(|_| "controlled input missing")?
+                .file_type()
+                .is_symlink()
+            {
+                return Err("symlink controlled input refused".into());
+            }
+        }
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    for component in relative.components() {
+        path.push(component.as_os_str());
     }
     if !path
         .canonicalize()
