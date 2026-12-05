@@ -62,35 +62,43 @@ fn fixture_with_environment(cx: &mut TestAppContext, environment: Arc<Environmen
     let track = source.id();
     let audio = source.clips()[0].id();
     service
-        .submit(Request::Edit(Command::SetTrackColor {
-            track,
-            color: ElementColor::Cyan,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTrackColor {
+                track,
+                color: ElementColor::Cyan,
+            },
+        )))
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::from_quarters(6).unwrap(),
-            length: BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(6).unwrap(),
+                length: BeatTime::ONE,
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let Created::Clip(midi) = event.created.unwrap() else {
         panic!("MIDI clip")
     };
     service
-        .submit(Request::Edit(Command::SetClipFlavor {
-            clip: audio,
-            flavor: ClipFlavor::Muted,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFlavor {
+                clip: audio,
+                flavor: ClipFlavor::Muted,
+            },
+        )))
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::SetClipFlavor {
-            clip: midi,
-            flavor: ClipFlavor::Accent,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFlavor {
+                clip: midi,
+                flavor: ClipFlavor::Accent,
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let window = *cx.add_window(|_, _| gpui::Empty);
@@ -208,10 +216,12 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
     for color in [ElementColor::Cyan, ElementColor::Rose] {
         if color == ElementColor::Rose {
             f.editor.update(&mut visual, |v, _| {
-                v.enqueue(Request::Edit(Command::SetTrackColor {
-                    track: f.track,
-                    color,
-                }));
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetTrackColor {
+                        track: f.track,
+                        color,
+                    },
+                )));
             });
             pump(&f.editor, &mut visual);
         }
@@ -385,9 +395,11 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
     let mut cells = Vec::new();
     for (source, audio) in [(f.audio, true), (f.midi, false)] {
         f.editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddScene {
-                name: "colors".into()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "colors".into()
+                }
+            ))));
         });
         pump(&f.editor, &mut visual);
         let scene = f.editor.read_with(&visual, |v, _| {
@@ -402,9 +414,14 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
         });
         f.editor.update(&mut visual, |v, _| {
             let command = if audio {
-                Command::CopyArrangementAudioClipToSession { source, scene }
+                Command::from(
+                    hex_project::ClipCommand::CopyArrangementAudioClipToSession { source, scene },
+                )
             } else {
-                Command::CopyArrangementMidiToSession { source, scene }
+                Command::from(hex_project::ClipCommand::CopyArrangementMidiToSession {
+                    source,
+                    scene,
+                })
             };
             assert!(v.enqueue(Request::Edit(command)));
         });
@@ -466,15 +483,19 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
         assert!((f32::from(label.center().y - bounds.center().y)).abs() <= 0.5);
         for hue in [ElementColor::Cyan, ElementColor::Rose] {
             f.editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetTrackColor {
-                    track: f.track,
-                    color: hue
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetTrackColor {
+                        track: f.track,
+                        color: hue
+                    }
+                ))));
             });
             pump(&f.editor, &mut visual);
             for flavor in [ClipFlavor::Muted, ClipFlavor::Accent] {
                 f.editor.update(&mut visual, |v, _| {
-                    assert!(v.enqueue(Request::Edit(Command::SetClipFlavor { clip, flavor })));
+                    assert!(v.enqueue(Request::Edit(Command::from(
+                        hex_project::ClipCommand::SetClipFlavor { clip, flavor }
+                    ))));
                 });
                 pump(&f.editor, &mut visual);
                 let before = f
@@ -493,10 +514,12 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
                     assert_eq!(visual.debug_bounds(cell).unwrap(), bounds);
                 }
                 f.editor.update(&mut visual, |v, _| {
-                    assert!(v.enqueue(Request::Edit(Command::SetClipFlavor {
-                        clip,
-                        flavor: flavor.toggled()
-                    })))
+                    assert!(v.enqueue(Request::Edit(Command::from(
+                        hex_project::ClipCommand::SetClipFlavor {
+                            clip,
+                            flavor: flavor.toggled()
+                        }
+                    ))))
                 });
                 pump(&f.editor, &mut visual);
                 f.editor
@@ -528,10 +551,12 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
             }
         }
         f.editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetClipActive {
-                clip,
-                active: false
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipActive {
+                    clip,
+                    active: false
+                }
+            ))));
         });
         pump(&f.editor, &mut visual);
         let inactive_fill = f.editor.read_with(&visual, |v, _| {
@@ -548,14 +573,14 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
             Some(gpui::rgb(inactive_fill).into())
         );
         for command in [
-            Command::ClearSessionCell {
+            Command::from(hex_project::ClipCommand::ClearSessionCell {
                 track: f.track,
                 scene,
-            },
-            Command::SetSessionStopCell {
+            }),
+            Command::from(hex_project::ClipCommand::SetSessionStopCell {
                 track: f.track,
                 scene,
-            },
+            }),
         ] {
             f.editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(command)))
@@ -594,14 +619,16 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
     });
     visual.run_until_parked();
     f.editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-            clip: f.midi,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: f.midi,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&f.editor, &mut visual);
     for active in [false, true] {
@@ -613,7 +640,9 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
         });
         for clip in [f.audio, f.midi] {
             f.editor.update(&mut visual, |view, _| {
-                assert!(view.enqueue(Request::Edit(Command::SetClipActive { clip, active })));
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetClipActive { clip, active }
+                ))));
             });
             pump(&f.editor, &mut visual);
         }

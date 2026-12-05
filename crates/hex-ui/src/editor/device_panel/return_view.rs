@@ -291,7 +291,9 @@ pub(super) fn render_return_effect(
         )
         .on_click(cx.listener(move |view, _, window, cx| {
             if finalize_controls(view, cx)
-                && view.enqueue_device_barrier(Request::Edit(Command::RemoveDevice(id)))
+                && view.enqueue_device_barrier(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::RemoveDevice(id),
+                )))
             {
                 keyboard::after_pointer_removal(view, id, window, cx);
             }

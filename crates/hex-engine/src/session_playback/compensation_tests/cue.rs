@@ -6,39 +6,45 @@ fn stopped_zero_compensation_handoff_keeps_transient_cue_origin_instead_of_relau
     let mut f = fixture(&[&[7]], 32);
     let track = f.tracks[0];
     f.editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene { name: "cue".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "cue".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = f
         .editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "cue".into(),
-            source_length: BeatTime::from_quarters(2).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "cue".into(),
+                source_length: BeatTime::from_quarters(2).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
     };
     f.editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ONE,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 93,
-        })
+        }))
         .unwrap();
     let revision = prepare(&f).unwrap();
     let mut old = SessionPlayback::new(Arc::clone(&revision)).unwrap();

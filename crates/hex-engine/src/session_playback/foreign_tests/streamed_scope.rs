@@ -61,10 +61,12 @@ fn paused_streamed_scope_refusal_preserves_playback_and_allows_the_next_resize()
     let mut f = fixture(&[&[]], 128);
     let Created::Device(device) = f
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("native effect");
@@ -132,11 +134,11 @@ fn paused_streamed_scope_refusal_preserves_playback_and_allows_the_next_resize()
     };
     let mut previous = prepare(f.editor.project());
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 8,
             end: 112,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut first_resize = prepare(f.editor.project());
     // Model a successor whose prepared configuration cannot inherit from the
@@ -193,11 +195,11 @@ fn paused_streamed_scope_refusal_preserves_playback_and_allows_the_next_resize()
     assert_eq!(previous.arrangement_loop_state().active_region, None);
 
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 16,
             end: 72,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut next_resize = prepare(f.editor.project());
     previous.apply(SessionPlaybackCommand::Play).unwrap();

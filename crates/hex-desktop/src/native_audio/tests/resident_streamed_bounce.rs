@@ -234,11 +234,13 @@ fn long_warp_bounce(mode: hex_project::WarpMode) {
         assert_eq!(has_stream, streamed);
         let track = imported.state.project.tracks()[0].id();
         let clip = imported.state.project.tracks()[0].clips()[0].id();
-        let neutral = h.run(Request::Edit(hex_project::Command::SetClipFades {
-            clip,
-            fade_in: 0,
-            fade_out: 0,
-        }));
+        let neutral = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        )));
         (applied, _) = h.applied(applied);
         let warp = hex_project::default_audio_warp(
             neutral.state.project.clip(clip).unwrap(),
@@ -246,14 +248,18 @@ fn long_warp_bounce(mode: hex_project::WarpMode) {
             mode,
         )
         .unwrap();
-        h.run(Request::Edit(hex_project::Command::SetAudioClipWarp {
-            clip,
-            settings: Some(warp),
-        }));
+        h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(warp),
+            },
+        )));
         (applied, _) = h.applied(applied);
-        let current = h.run(Request::Edit(hex_project::Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(240_000_000).unwrap(),
-        }));
+        let current = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(240_000_000).unwrap(),
+            },
+        )));
         (applied, _) = h.applied(applied);
         let result = bounce(
             &mut h,
@@ -332,16 +338,17 @@ fn long_streamed_pitch_fade_bounce_matches_resident_prefix() {
         assert_eq!(has_stream, streamed);
         let track = imported.state.project.tracks()[0].id();
         let clip = imported.state.project.tracks()[0].clips()[0].id();
-        h.run(Request::Edit(hex_project::Command::SetClipFades {
-            clip,
-            fade_in: 2048,
-            fade_out: 0,
-        }));
+        h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 2048,
+                fade_out: 0,
+            },
+        )));
         (applied, _) = h.applied(applied);
-        let current = h.run(Request::Edit(hex_project::Command::SetAudioClipPitch {
-            clip,
-            cents: 700,
-        }));
+        let current = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 },
+        )));
         (applied, _) = h.applied(applied);
         let result = bounce(
             &mut h,

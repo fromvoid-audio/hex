@@ -6,11 +6,13 @@ use hex_project::{Command, Created, Editor};
 fn unassigned_source_panel_does_not_create_track_automation_lanes() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "unassigned".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -35,22 +37,22 @@ fn unassigned_source_panel_does_not_create_track_automation_lanes() {
 pub(super) fn project() -> (Project, hex_project::TrackId, DeviceId, ParameterId) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "automation".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -77,9 +79,9 @@ mod native {
         let (project, track, device, parameter) = project();
         let mut model = Editor::new(project, 16).unwrap();
         let Created::Track(next) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "next".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -113,11 +115,11 @@ mod native {
             .center();
         entity.update(&mut visual, |view, _| {
             model
-                .execute(Command::MoveDevice {
+                .execute(Command::from(hex_project::DeviceCommand::MoveDevice {
                     device,
                     track: next,
                     before: None,
-                })
+                }))
                 .unwrap();
             let mut event = super::super::super::arrangement_main_track_ui_test::completed_event(
                 view.state.as_ref().unwrap(),
@@ -156,9 +158,9 @@ mod native {
         let (project, track, device, parameter) = project();
         let mut model = Editor::new(project, 16).unwrap();
         let Created::Track(next) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "next".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -243,9 +245,9 @@ mod native {
         let (project, track, device, parameter) = project();
         let mut model = Editor::new(project, 16).unwrap();
         let Created::ReturnTrack(return_id) = model
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -255,20 +257,24 @@ mod native {
                 .unwrap()
         };
         let Created::Device(return_device) = model
-            .execute(Command::InsertReturnDevice {
-                return_track: return_id,
-                before: None,
-                state: state(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: return_id,
+                    before: None,
+                    state: state(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device")
         };
         let Created::Device(main_device) = model
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: state(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: state(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device")
@@ -443,7 +449,11 @@ mod native {
             );
             let mut model =
                 Editor::new(view.state.as_ref().unwrap().project.as_ref().clone(), 16).unwrap();
-            model.execute(Command::RemoveDevice(device)).unwrap();
+            model
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    device,
+                )))
+                .unwrap();
             let mut event = super::super::super::arrangement_main_track_ui_test::completed_event(
                 view.state.as_ref().unwrap(),
             );
@@ -476,10 +486,12 @@ mod native {
         if provider != DeviceTypeId::from_static("hex.utility") {
             let mut model = Editor::new(project, 16).unwrap();
             model
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: hex_engine::default_native_device_state(provider).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: hex_engine::default_native_device_state(provider).unwrap(),
+                    },
+                ))
                 .unwrap();
             project = model.project().clone();
             parameter = ParameterId::new(3).unwrap();
@@ -633,11 +645,13 @@ mod native {
             let mut model =
                 Editor::new(view.state.as_ref().unwrap().project.as_ref().clone(), 16).unwrap();
             model
-                .execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter,
-                    points: points.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter,
+                        points: points.clone(),
+                    },
+                ))
                 .unwrap();
             let mut unrelated =
                 super::super::super::arrangement_main_track_ui_test::completed_event(
@@ -696,11 +710,13 @@ mod native {
         };
         let mut model = Editor::new(base_project, 16).unwrap();
         model
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: vec![p0, p1, p2],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: vec![p0, p1, p2],
+                },
+            ))
             .unwrap();
         let (handle, entity) = super::super::super::clip_drag_ui_test::editor_window(
             cx,

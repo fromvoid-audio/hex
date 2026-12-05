@@ -14,14 +14,16 @@ fn resident_manual_host_output_gain_gesture_is_continuous_and_reaches_its_target
     let imported = h.run(Request::Import(super::utility_width::stereo_source(&files)));
     (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
-    let inserted = h.run(Request::Edit(hex_project::Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-            "hex.utility",
-        ))
-        .unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                "hex.utility",
+            ))
+            .unwrap(),
+        },
+    )));
     let Some(hex_project::Created::Device(device)) = inserted.created else {
         panic!("utility")
     };

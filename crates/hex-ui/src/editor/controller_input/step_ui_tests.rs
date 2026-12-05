@@ -296,10 +296,10 @@ fn hardware_step_refuses_old_instrument_before_port_reconciliation(cx: &mut gpui
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::InsertInstrument {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
                 state: hex_project::default_instrument_state().unwrap(),
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);
@@ -314,10 +314,10 @@ fn hardware_step_refuses_old_instrument_before_port_reconciliation(cx: &mut gpui
         assert!(view.hardware_step_notes().is_ok());
         let device = view.controller_input.target.unwrap().2;
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::SetDeviceBypass {
+            hex_project::Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);

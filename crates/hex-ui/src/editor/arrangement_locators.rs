@@ -62,9 +62,15 @@ struct PendingAdd {
 
 impl PendingAdd {
     fn matches(&self, request: &Request) -> bool {
+        let Request::Edit(command) = request else {
+            return false;
+        };
         self.receipt.is_queued()
-            && matches!(request, Request::Edit(Command::AddArrangementLocator { frame })
-                if *frame == self.frame)
+            && matches!(
+                command.as_section(),
+                Some(hex_project::SectionCommand::AddArrangementLocator { frame })
+                    if *frame == self.frame
+            )
     }
 }
 
@@ -144,11 +150,16 @@ impl Locators {
     }
 
     pub(super) fn matches(&self, request: &Request) -> bool {
+        let Request::Edit(command) = request else {
+            return false;
+        };
         self.pending.as_ref().is_some_and(|pending| {
             pending.receipt.is_queued()
-                && matches!(request,
-                Request::Edit(Command::MoveArrangementLocator { locator, frame })
-                if *locator == pending.id && *frame == pending.frame)
+                && matches!(
+                    command.as_section(),
+                    Some(hex_project::SectionCommand::MoveArrangementLocator { locator, frame })
+                        if *locator == pending.id && *frame == pending.frame
+                )
         })
     }
 

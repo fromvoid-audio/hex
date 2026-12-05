@@ -66,7 +66,9 @@ mod tests {
     };
     fn add(model: &mut Editor, name: &str) -> TrackId {
         let Created::Track(id) = model
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -75,10 +77,10 @@ mod tests {
     }
     fn group(model: &mut Editor, tracks: &[TrackId], name: &str) -> TrackId {
         let Created::Track(id) = model
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(tracks).unwrap(),
                 name: name.into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -87,11 +89,11 @@ mod tests {
     }
     fn midi(model: &mut Editor, track: TrackId, start: u64, length: u64) {
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(start).unwrap(),
                 length: BeatTime::from_quarters(length).unwrap(),
-            })
+            }))
             .unwrap();
     }
     fn mixed() -> (Editor, TrackId, TrackId, TrackId) {
@@ -101,21 +103,23 @@ mod tests {
         let c = add(&mut model, "c");
         let other = add(&mut model, "unrelated");
         model
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_quarters(4).unwrap(),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         model
-            .execute(Command::ImportPreparedAudioClip {
-                track: a,
-                start: 0,
-                path: "/tmp/group-overview.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 96_000,
-                playback_frames: 96_000,
-                conversion_version: IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioClip {
+                    track: a,
+                    start: 0,
+                    path: "/tmp/group-overview.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 96_000,
+                    playback_frames: 96_000,
+                    conversion_version: IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap();
         midi(&mut model, b, 2, 4);
         midi(&mut model, c, 8, 2);
@@ -192,7 +196,9 @@ mod tests {
         let original = cache.read(1, 1, model.project());
         assert!(Rc::ptr_eq(&original, &cache.read(1, 1, model.project())));
         let clip = model.project().track(a).unwrap().clips()[0].id();
-        model.execute(Command::RemoveClip(clip)).unwrap();
+        model
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         let changed = cache.read(1, 2, model.project());
         assert!(!Rc::ptr_eq(&original, &changed));
         assert_eq!(changed[&outer].blocks[0].start, 48_000);

@@ -28,12 +28,12 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
     let Created::Imported {
         track, clip: audio, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "hybrid".into(),
             path: "Media/Original.WAV".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
@@ -41,11 +41,11 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
     let mut clips = Vec::new();
     for start in [4, 20] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(start),
                 length: beat(8),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi fixture")
@@ -54,17 +54,17 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
     }
     let arrangement = clips[0];
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement,
             start: beat(1),
             duration: beat(2),
             pitch: 60,
             channel: 2,
             velocity: 93,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: arrangement,
             source_length: beat(8),
             source_start: beat(1),
@@ -72,21 +72,23 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
             loop_end: beat(7),
             looping: true,
             length: beat(8),
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene fixture")
     };
     let Created::SessionClip(console) = editor
-        .execute(Command::CopyArrangementMidiToSession {
-            source: arrangement,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: arrangement,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("console fixture")
@@ -97,7 +99,9 @@ fn document() -> (Value, ClipId, ClipId) {
     let (mut editor, arrangement, console, _, audio) = fixture();
     for (clip, volume) in [(arrangement, curve(0.0, 2.0)), (console, curve(2.0, 0.0))] {
         editor
-            .execute(Command::ReplaceMidiClipVolume { clip, volume })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume { clip, volume },
+            ))
             .unwrap();
     }
     (
@@ -118,10 +122,12 @@ fn current_volume_roundtrips_both_owners_unity_discontinuities_history_and_file_
     for clip in [arrangement, console] {
         let mut single_owner = Editor::new(baseline.clone(), 1).unwrap();
         single_owner
-            .execute(Command::ReplaceMidiClipVolume {
-                clip,
-                volume: curve(0.0, 2.0),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume {
+                    clip,
+                    volume: curve(0.0, 2.0),
+                },
+            ))
             .unwrap();
         for encoded in [
             hex_storage::encode_schema20(single_owner.project()),
@@ -138,7 +144,9 @@ fn current_volume_roundtrips_both_owners_unity_discontinuities_history_and_file_
     for (clip, volume) in [(arrangement, curve(0.0, 2.0)), (console, curve(2.0, 0.0))] {
         let before = editor.project().clone();
         editor
-            .execute(Command::ReplaceMidiClipVolume { clip, volume })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume { clip, volume },
+            ))
             .unwrap();
         let changed = editor.project().clone();
         assert!(editor.undo());
@@ -361,13 +369,15 @@ fn consolidated_legacy_gains_and_curves_roundtrip_with_boundary_jumps() {
         (second, 6000, curve(2.0, 0.0)),
     ] {
         editor
-            .execute(Command::ReplaceMidiClipVolume { clip, volume })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume { clip, volume },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetMidiClipGain {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
                 clip,
                 gain: hex_project::ClipGain::new(db).unwrap(),
-            })
+            }))
             .unwrap();
     }
     assert_eq!(
@@ -375,7 +385,9 @@ fn consolidated_legacy_gains_and_curves_roundtrip_with_boundary_jumps() {
         *editor.project()
     );
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(vec![first, second]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            first, second,
+        ])))
         .unwrap()
     else {
         panic!("group")

@@ -8,24 +8,24 @@ fn beat(n: u64) -> BeatTime {
 fn fixture(looping: bool, start: u64, length: u64) -> (Editor, TrackId, ClipId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "loop".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(10),
             length: beat(length),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: beat(10),
         source_start: beat(start),
@@ -33,34 +33,36 @@ fn fixture(looping: bool, start: u64, length: u64) -> (Editor, TrackId, ClipId) 
         loop_end: beat(6),
         looping,
         length: beat(length),
-    })
+    }))
     .unwrap();
     for (start, duration, pitch) in [(2, 2, 60), (3, 1, 64), (7, 1, 67)] {
-        e.execute(Command::AddMidiNote {
+        e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(start),
             duration: beat(duration),
             pitch,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     }
     (e, track, clip)
 }
 fn resize(e: &mut Editor, clip: ClipId, operation: Resize) {
-    e.execute(Command::ResizeMidiClipView { clip, operation })
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::MidiCommand::ResizeMidiClipView { clip, operation },
+    ))
+    .unwrap();
 }
 
 #[test]
 fn first_loop_captures_the_current_window_and_retains_trimmed_and_hidden_notes() {
     let (mut e, _, clip) = fixture(false, 2, 3);
-    e.execute(Command::TrimMidiClipEdge {
+    e.execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
         clip,
         edge: hex_project::TrimEdge::Left,
         beat: beat(11),
-    })
+    }))
     .unwrap();
     let original = e.project().midi_clip(clip).unwrap().clone();
     let identity = original.source_identity();
@@ -130,11 +132,11 @@ fn first_loop_captures_the_current_window_and_retains_trimmed_and_hidden_notes()
 #[test]
 fn cycle_resize_keeps_outer_occupancy_and_rebases_a_wrapped_window_at_the_same_phase() {
     let (mut e, _, clip) = fixture(true, 2, 20);
-    e.execute(Command::TrimMidiClipEdge {
+    e.execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
         clip,
         edge: hex_project::TrimEdge::Left,
         beat: beat(18),
-    })
+    }))
     .unwrap();
     let original = e.project().midi_clip(clip).unwrap().clone();
     assert_eq!(original.first_repeat_boundary(), Some(beat(19)));
@@ -231,7 +233,7 @@ fn cycle_extension_past_source_adds_empty_time_before_each_repeat() {
 fn captured_once_keeps_its_cycle_when_reactivated_from_a_silent_elapsed_window() {
     let (mut e, _, clip) = fixture(false, 1, 3);
     resize(&mut e, clip, Resize::RepeatOuterEnd { beat: beat(18) });
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: beat(10),
         source_start: beat(1),
@@ -239,13 +241,13 @@ fn captured_once_keeps_its_cycle_when_reactivated_from_a_silent_elapsed_window()
         loop_end: beat(4),
         looping: false,
         length: beat(8),
-    })
+    }))
     .unwrap();
-    e.execute(Command::TrimMidiClipEdge {
+    e.execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
         clip,
         edge: hex_project::TrimEdge::Left,
         beat: beat(16),
-    })
+    }))
     .unwrap();
     let original = e.project().midi_clip(clip).unwrap().clone();
     assert_eq!(
@@ -297,16 +299,16 @@ fn one_shot_silent_tail_is_part_of_the_captured_cycle_without_deleting_source_no
 fn outer_growth_uses_shared_hybrid_occupancy_and_one_history_edge() {
     let (mut e, track, clip) = fixture(false, 2, 3);
     let Created::Asset(asset) = e
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "fixture.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
-    e.execute(Command::PlaceClip {
+    e.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: 14 * 24_000,
@@ -314,26 +316,26 @@ fn outer_growth_uses_shared_hybrid_occupancy_and_one_history_edge() {
         source_offset: 0,
         source_length: 48_000,
         looping: false,
-    })
+    }))
     .unwrap();
     let Created::Clip(victim) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(16),
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("victim")
     };
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip: victim,
         start: BeatTime::ZERO,
         duration: beat(4),
         pitch: 71,
         channel: 0,
         velocity: 90,
-    })
+    }))
     .unwrap();
     let before = e.project().track(track).unwrap().clone();
     resize(&mut e, clip, Resize::RepeatOuterEnd { beat: beat(18) });
@@ -364,11 +366,11 @@ fn outer_growth_uses_shared_hybrid_occupancy_and_one_history_edge() {
 #[test]
 fn invalid_cycle_and_overflow_refuse_without_musical_or_history_changes() {
     let (mut e, track, clip) = fixture(true, 5, 20);
-    e.execute(Command::TrimMidiClipEdge {
+    e.execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
         clip,
         edge: hex_project::TrimEdge::Left,
         beat: beat(12),
-    })
+    }))
     .unwrap();
     // First pass was only one beat; this window is already inside a repeat.
     assert_eq!(
@@ -386,25 +388,29 @@ fn invalid_cycle_and_overflow_refuse_without_musical_or_history_changes() {
         Resize::RepeatOuterEnd { beat: beat(12) },
     ] {
         assert!(
-            e.execute(Command::ResizeMidiClipView { clip, operation })
-                .is_err()
+            e.execute(Command::from(
+                hex_project::MidiCommand::ResizeMidiClipView { clip, operation }
+            ))
+            .is_err()
         );
         assert_eq!(e.project().snapshot(), before);
     }
-    e.execute(Command::MoveMidiClip {
+    e.execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
         clip,
         track,
         start: BeatTime::ZERO,
-    })
+    }))
     .unwrap();
     let before = e.project().snapshot();
     assert!(
-        e.execute(Command::ResizeMidiClipView {
-            clip,
-            operation: Resize::RepeatOuterEnd {
-                beat: BeatTime::from_raw(u64::MAX)
+        e.execute(Command::from(
+            hex_project::MidiCommand::ResizeMidiClipView {
+                clip,
+                operation: Resize::RepeatOuterEnd {
+                    beat: BeatTime::from_raw(u64::MAX)
+                }
             }
-        })
+        ))
         .is_err()
     );
     assert_eq!(e.project().snapshot(), before);
@@ -413,13 +419,17 @@ fn invalid_cycle_and_overflow_refuse_without_musical_or_history_changes() {
 #[test]
 fn directed_loop_edits_match_forward_authoring_then_reverse_and_preview_commit() {
     let (mut original, _, clip) = fixture(true, 0, 13);
-    original.execute(Command::ReverseClips(vec![clip])).unwrap();
     original
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
+    original
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             beat: beat(20),
-        })
+        }))
         .unwrap();
     let before = original.project().clone();
     let selected = before.midi_clip(clip).unwrap();
@@ -442,7 +452,11 @@ fn directed_loop_edits_match_forward_authoring_then_reverse_and_preview_commit()
         clips[0].playback_offset_raw = window.start;
         let mut forward = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
         resize(&mut forward, clip, operation);
-        forward.execute(Command::ReverseClips(vec![clip])).unwrap();
+        forward
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let expected = forward.project().snapshot();
         let mut e = Editor::new(before.clone(), 32).unwrap();
         let preview = e
@@ -467,7 +481,10 @@ fn directed_loop_edits_match_forward_authoring_then_reverse_and_preview_commit()
 #[test]
 fn directed_repeat_boundaries_follow_reflected_seams_before_the_introduction_tail() {
     let (mut e, _, clip) = fixture(true, 0, 13);
-    e.execute(Command::ReverseClips(vec![clip])).unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+        clip,
+    ])))
+    .unwrap();
     // Forward seams are6,11; reversal places them at2,7. The six-beat
     // introduction becomes a tail and must not acquire another repeat marker.
     assert_eq!(
@@ -505,11 +522,11 @@ fn one_shot_play_start_moves_the_region_and_keeps_notes_at_their_song_beats() {
         // Plays source beats 2..10 from song beat 10, or 3..10 from 11 after a left trim.
         let (mut e, _, clip) = fixture(false, 2, 8);
         if trimmed {
-            e.execute(Command::TrimMidiClipEdge {
+            e.execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 beat: beat(11),
-            })
+            }))
             .unwrap();
         }
         for (target, start, length) in [(4, 12, 6), (1, 9, 9)] {
@@ -555,11 +572,11 @@ fn play_start_refuses_loops_the_clip_end_and_song_start_without_changes() {
     let (at_end, _, end_clip) = fixture(false, 2, 8);
     let (mut at_zero, track, zero_clip) = fixture(false, 2, 8);
     at_zero
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip: zero_clip,
             track,
             start: BeatTime::ZERO,
-        })
+        }))
         .unwrap();
     for (mut e, clip, target) in [
         (looped, looped_clip, 3),
@@ -568,12 +585,14 @@ fn play_start_refuses_loops_the_clip_end_and_song_start_without_changes() {
     ] {
         let before = e.project().snapshot();
         assert!(
-            e.execute(Command::ResizeMidiClipView {
-                clip,
-                operation: Resize::PlayStart {
-                    source_start: beat(target),
-                },
-            })
+            e.execute(Command::from(
+                hex_project::MidiCommand::ResizeMidiClipView {
+                    clip,
+                    operation: Resize::PlayStart {
+                        source_start: beat(target),
+                    },
+                }
+            ))
             .is_err(),
             "{target}"
         );

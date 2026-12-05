@@ -119,9 +119,9 @@ pub(super) fn isolated_root(
     let mut editor =
         Editor::new(Project::new(project.sample_rate()).map_err(invalid)?, 1).map_err(invalid)?;
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "retained audio".into(),
-        })
+        }))
         .map_err(invalid)?;
     let mut snapshot = editor.project().snapshot();
     let source = project

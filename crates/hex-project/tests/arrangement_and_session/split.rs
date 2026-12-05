@@ -13,27 +13,27 @@ fn editor_with_clip(
 ) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("Samples/One.WAV"),
             sample_rate: 48_000,
             frames: 64,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start,
@@ -41,7 +41,7 @@ fn editor_with_clip(
             source_offset,
             source_length,
             looping,
-        })
+        }))
         .expect("clip")
     {
         Created::Clip(id) => id,
@@ -59,10 +59,10 @@ fn split_partitions_trimmed_one_shot_and_preserves_history_and_identity() {
         .expect("original")
         .clone();
     let right_id = match editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: original_id,
             frame: 115,
-        })
+        }))
         .expect("split")
     {
         Created::Clip(id) => id,
@@ -99,9 +99,9 @@ fn split_partitions_trimmed_one_shot_and_preserves_history_and_identity() {
     assert!(editor.redo());
     assert_eq!(editor.project(), &restored);
     let next = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "after split".into(),
-        })
+        }))
         .expect("track after split")
     {
         Created::Track(id) => id.value(),
@@ -114,31 +114,41 @@ fn split_partitions_trimmed_one_shot_and_preserves_history_and_identity() {
 fn invalid_split_positions_and_limits_leave_state_and_redo_untouched() {
     let (mut editor, clip) = editor_with_clip(10, 12, 4, 5, false);
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: editor.project().tracks()[0].id(),
             gain: 0.5,
-        })
+        }))
         .expect("gain edit");
     assert!(editor.undo());
     let before = editor.project().clone();
     // Frame 15 lies in the silent tail and is a valid cut; edges and outside refuse.
     for frame in [9, 10, 22, 23] {
-        assert!(editor.execute(Command::SplitClip { clip, frame }).is_err());
+        assert!(
+            editor
+                .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                    clip,
+                    frame
+                }))
+                .is_err()
+        );
         assert_eq!(editor.project(), &before);
         assert!(editor.can_redo());
     }
     assert!(
         editor
-            .execute(Command::SplitClip { clip, frame: 14 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 14
+            }))
             .is_ok()
     );
 
     let (mut looping, looping_clip) = editor_with_clip(0, 20, 0, 8, true);
     looping
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: looping_clip,
             frame: 4,
-        })
+        }))
         .expect("looping split");
     let right = looping.project().tracks()[0].clips()[1].id();
     assert_eq!(looping.project().clip(right).unwrap().source_offset(), 0);
@@ -239,10 +249,10 @@ fn invalid_split_positions_and_limits_leave_state_and_redo_untouched() {
     let before = full_editor.project().clone();
     assert!(
         full_editor
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip: full_clip,
                 frame: 1,
-            })
+            }))
             .is_err()
     );
     assert_eq!(full_editor.project(), &before);
@@ -255,7 +265,10 @@ fn missing_clip_split_is_transactional() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SplitClip { clip, frame: 4 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 4
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -354,7 +367,10 @@ fn exhausted_id_space_refuses_split_without_state_or_history_changes() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SplitClip { clip, frame: 4 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 4
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);

@@ -6,12 +6,12 @@ fn frozen_tempo_map_roundtrips_and_rejects_malformed_current_timing() {
     use hex_project::{AudioClipTiming, AudioEventEdit};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "frozen".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -23,43 +23,43 @@ fn frozen_tempo_map_roundtrips_and_rejects_malformed_current_timing() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split {
                 at: BeatTime::ONE.raw() / 2,
             },
-        })
+        }))
         .unwrap();
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(3).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(240_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap().duration(), 36_000);
     let AudioClipTiming::Frozen { tempo, .. } = &editor

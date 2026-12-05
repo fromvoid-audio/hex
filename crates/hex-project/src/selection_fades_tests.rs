@@ -5,34 +5,34 @@ fn adjacent_looping_clips() -> (Editor, TrackId, [ClipId; 2]) {
     let Created::Imported {
         track, clip: left, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "model-only.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture import")
     };
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(crate::ClipCommand::SetClipLooping {
             clip: left,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase {
+        .execute(Command::from(crate::ClipCommand::SetClipSourcePhase {
             clip: left,
             phase: 16,
-        })
+        }))
         .unwrap();
     let Created::Clip(right) = editor
-        .execute(Command::CopyClipTo {
+        .execute(Command::from(crate::ClipCommand::CopyClipTo {
             clip: left,
             track,
             start: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture copy")
@@ -75,7 +75,7 @@ fn selection_crossfade_keeps_source_alignment_other_ramps_ids_and_one_history_ac
     let (mut editor, track, [left, right]) = adjacent_looping_clips();
     for clip in [left, right] {
         editor
-            .execute(Command::SetClipFadeEnvelope {
+            .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
                 clip,
                 fade: ClipFade::new(96_000, 0, 128, 256)
                     .unwrap()
@@ -83,13 +83,13 @@ fn selection_crossfade_keeps_source_alignment_other_ramps_ids_and_one_history_ac
                     .unwrap()
                     .with_curve_positions(300, 700)
                     .unwrap(),
-            })
+            }))
             .unwrap();
     }
     let before = editor.project().snapshot();
-    let command = Command::CreateArrangementFades {
+    let command = Command::from(crate::ClipCommand::CreateArrangementFades {
         range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-    };
+    });
     editor.execute(command.clone()).unwrap();
     let a = editor.project().clip(left).unwrap();
     let b = editor.project().clip(right).unwrap();
@@ -145,9 +145,9 @@ fn selection_crossfade_keeps_source_alignment_other_ramps_ids_and_one_history_ac
 fn unary_selection_and_refusals_are_atomic_across_tracks() {
     let (mut editor, track, [left, _]) = adjacent_looping_clips();
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 0, 8_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(left).unwrap().fade().fade_in(), 8_000);
     assert_eq!(
@@ -158,34 +158,34 @@ fn unary_selection_and_refusals_are_atomic_across_tracks() {
     for (start, end) in [(1, 100), (0, 96_000)] {
         assert!(
             editor
-                .execute(Command::CreateArrangementFades {
+                .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
                     range: TimeRange::new(vec![track], start, end).unwrap()
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
     }
     let Created::Track(midi) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture track")
     };
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: midi,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::CreateArrangementFades {
+            .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
                 range: TimeRange::new(vec![track, midi], 0, 4_000).unwrap()
-            })
+            }))
             .is_err()
     );
     assert_eq!(
@@ -199,15 +199,15 @@ fn unary_selection_and_refusals_are_atomic_across_tracks() {
 fn split_and_group_copy_retain_crossfade_fragments_without_third_voice() {
     let (mut editor, track, [left, _right]) = adjacent_looping_clips();
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Clip(_fragment) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(crate::ClipCommand::SplitClip {
             clip: left,
             frame: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture split")
@@ -215,9 +215,9 @@ fn split_and_group_copy_retain_crossfade_fragments_without_third_voice() {
     assert_eq!(editor.project().tracks()[0].clips().len(), 3);
     Project::from_snapshot(editor.project().snapshot()).unwrap();
     editor
-        .execute(Command::SplitTimeRange {
+        .execute(Command::from(crate::ClipCommand::SplitTimeRange {
             range: TimeRange::new(vec![track], 94_000, 98_000).unwrap(),
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let ids = editor.project().tracks()[0]
@@ -225,7 +225,9 @@ fn split_and_group_copy_retain_crossfade_fragments_without_third_voice() {
         .iter()
         .map(|clip| clip.id())
         .collect();
-    editor.execute(Command::DuplicateClips(ids)).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::DuplicateClips(ids)))
+        .unwrap();
     assert_eq!(editor.project().tracks()[0].clips().len(), 14);
     Project::from_snapshot(editor.project().snapshot()).unwrap();
     assert!(editor.undo());
@@ -241,32 +243,32 @@ fn gaps_insufficient_handles_and_three_clip_selections_refuse_without_mutation()
         let (start, end) = match case {
             0 => {
                 editor
-                    .execute(Command::MoveClip {
+                    .execute(Command::from(crate::ClipCommand::MoveClip {
                         clip: right,
                         track,
                         start: 100_000,
-                    })
+                    }))
                     .unwrap();
                 (92_000, 108_000)
             }
             1 => {
                 for clip in [left, right] {
                     editor
-                        .execute(Command::SetClipLooping {
+                        .execute(Command::from(crate::ClipCommand::SetClipLooping {
                             clip,
                             looping: false,
-                        })
+                        }))
                         .unwrap();
                 }
                 (92_000, 100_000)
             }
             _ => {
                 editor
-                    .execute(Command::CopyClipTo {
+                    .execute(Command::from(crate::ClipCommand::CopyClipTo {
                         clip: left,
                         track,
                         start: 192_000,
-                    })
+                    }))
                     .unwrap();
                 (92_000, 200_000)
             }
@@ -274,9 +276,9 @@ fn gaps_insufficient_handles_and_three_clip_selections_refuse_without_mutation()
         let before = editor.project().snapshot();
         assert!(
             editor
-                .execute(Command::CreateArrangementFades {
+                .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
                     range: TimeRange::new(vec![track], start, end).unwrap()
-                })
+                }))
                 .is_err(),
             "case {case}"
         );
@@ -287,26 +289,28 @@ fn gaps_insufficient_handles_and_three_clip_selections_refuse_without_mutation()
 #[test]
 fn nonlooping_offset_source_handles_extend_without_translating_audio() {
     let (mut editor, track, [left, right]) = adjacent_looping_clips();
-    editor.execute(Command::RemoveClip(right)).unwrap();
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(crate::ClipCommand::RemoveClip(right)))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::SetClipLooping {
             clip: left,
             looping: false,
-        })
+        }))
         .unwrap();
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(crate::ClipCommand::SplitClip {
             clip: left,
             frame: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture split")
     };
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 44_000, 52_000).unwrap(),
-        })
+        }))
         .unwrap();
     let a = editor.project().clip(left).unwrap();
     let b = editor.project().clip(right).unwrap();
@@ -323,7 +327,7 @@ fn nonlooping_offset_source_handles_extend_without_translating_audio() {
 fn warped_edge_fade_uses_current_time_without_requantizing_the_other_ramp() {
     let (mut editor, track, [left, _]) = adjacent_looping_clips();
     editor
-        .execute(Command::SetClipFadeEnvelope {
+        .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
             clip: left,
             fade: ClipFade::new(96_000, 0, 128, 257)
                 .unwrap()
@@ -331,7 +335,7 @@ fn warped_edge_fade_uses_current_time_without_requantizing_the_other_ramp() {
                 .unwrap()
                 .with_curve_positions(300, 700)
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let warp = default_audio_warp(
         editor.project().clip(left).unwrap(),
@@ -340,15 +344,15 @@ fn warped_edge_fade_uses_current_time_without_requantizing_the_other_ramp() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip: left,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(crate::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(180_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let original = editor.project().clip(left).unwrap().clone();
     let tempo = editor.project().tempo_map().clone();
@@ -364,9 +368,9 @@ fn warped_edge_fade_uses_current_time_without_requantizing_the_other_ramp() {
         })
         .collect();
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 0, 8_000).unwrap(),
-        })
+        }))
         .unwrap();
     let changed = editor.project().clip(left).unwrap().audio_edit().unwrap();
     assert_eq!(
@@ -408,31 +412,31 @@ fn event_selection_fade_retains_source_domain_and_other_authored_knots() {
         .with_shape(0, 0, 200, -200)
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetFade {
                 event: 1,
                 fade: Some(AudioEventFade::new(0, shape).unwrap()),
             },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
+        .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
             clip,
             operation: AudioViewResizeOperation::CycleRange {
                 start: 24_000,
                 end: 72_000,
                 looping: true,
             },
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     editor
-        .execute(Command::CreateAudioEventFades {
+        .execute(Command::from(crate::ClipCommand::CreateAudioEventFades {
             clip,
             start: 24_000,
             end: 32_000,
-        })
+        }))
         .unwrap();
     let event = editor
         .project()
@@ -469,9 +473,9 @@ fn event_selection_fade_retains_source_domain_and_other_authored_knots() {
 fn current_model_still_refuses_unfaded_and_third_voice_overlaps() {
     let (mut editor, track, [left, _]) = adjacent_looping_clips();
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-        })
+        }))
         .unwrap();
     let accepted = editor.project().snapshot();
     let clips = editor.project().tracks()[0]
@@ -479,7 +483,9 @@ fn current_model_still_refuses_unfaded_and_third_voice_overlaps() {
         .iter()
         .map(|clip| clip.id())
         .collect();
-    let error = editor.execute(Command::GroupClips(clips)).unwrap_err();
+    let error = editor
+        .execute(Command::from(crate::ClipCommand::GroupClips(clips)))
+        .unwrap_err();
     assert!(
         error
             .0
@@ -492,11 +498,11 @@ fn current_model_still_refuses_unfaded_and_third_voice_overlaps() {
     assert!(Project::from_snapshot(unfaded.snapshot()).is_err());
     assert!(
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip: left,
                 fade_in: 0,
                 fade_out: 0
-            })
+            }))
             .is_err()
     );
     assert_eq!(
@@ -528,17 +534,17 @@ fn current_model_still_refuses_unfaded_and_third_voice_overlaps() {
 fn crossfade_preparation_refusal_preserves_both_clips_history_and_redo() {
     let (mut editor, track, [left, right]) = adjacent_looping_clips();
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 0, 8_000).unwrap(),
-        })
+        }))
         .unwrap();
     let admitted = editor.project().snapshot();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     let result: Result<(Created, ()), Invalid> = editor.execute_prepared(
-        Command::CreateArrangementFades {
+        Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-        },
+        }),
         |candidate| {
             assert_eq!(candidate.clip(left).unwrap().fade().fade_out(), 8_000);
             assert_eq!(candidate.clip(right).unwrap().fade().fade_in(), 8_000);
@@ -555,12 +561,15 @@ fn crossfade_preparation_refusal_preserves_both_clips_history_and_redo() {
 fn explicit_fade_keeps_the_ramp_proof_on_a_retained_legacy_crossfade() {
     let (mut editor, track, [clip, _]) = adjacent_looping_clips();
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+        .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 300,
+        }))
         .unwrap();
     let before = editor.project().clone();
     let target = before.clip(clip).unwrap();
@@ -570,7 +579,10 @@ fn explicit_fade_keeps_the_ramp_proof_on_a_retained_legacy_crossfade() {
         .with_curve_positions(460, 510)
         .unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
+            clip,
+            fade,
+        }))
         .unwrap();
     let actual = editor.project().clip(clip).unwrap();
     assert_eq!(actual.retained_fade(), fade);
@@ -590,11 +602,11 @@ fn later_tempo_edit_preserves_crossfade_and_crops_new_collisions_on_the_same_tra
     let mut later = Vec::new();
     for start in [384_000, 480_000] {
         let Created::Clip(id) = editor
-            .execute(Command::CopyClipTo {
+            .execute(Command::from(crate::ClipCommand::CopyClipTo {
                 clip: left,
                 track,
                 start,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio copy")
@@ -602,16 +614,16 @@ fn later_tempo_edit_preserves_crossfade_and_crops_new_collisions_on_the_same_tra
         later.push(id);
     }
     editor
-        .execute(Command::CreateArrangementFades {
+        .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
             range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(crate::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(12).unwrap(),
             tempo: Tempo::new(240_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     for id in [left, right] {
@@ -629,9 +641,9 @@ fn later_tempo_edit_preserves_crossfade_and_crops_new_collisions_on_the_same_tra
     assert_eq!(editor.project().clip(left), before.clip(left));
     assert!(editor.undo());
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(crate::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(118_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     assert_eq!(project.clip(left).unwrap().duration(), 100_000);
@@ -643,22 +655,25 @@ fn processed_crossfade_ramps_keep_their_shared_edges_at_a_new_sample_rate() {
     for (origin, end) in [(0, 100_101), (7, 100_093)] {
         let (mut editor, track, ids) = adjacent_looping_clips();
         editor
-            .execute(Command::MoveClipsWithOverwrite {
+            .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
                 clips: ids.to_vec(),
                 anchor: ids[0],
                 track,
                 position: ClipGroupPosition::Audio(origin),
                 copy: false,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::CreateArrangementFades {
+            .execute(Command::from(crate::ClipCommand::CreateArrangementFades {
                 range: TimeRange::new(vec![track], origin + 92_103, origin + end).unwrap(),
-            })
+            }))
             .unwrap();
         for clip in ids {
             editor
-                .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+                .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+                    clip,
+                    cents: 100,
+                }))
                 .unwrap();
         }
         for rate in [24_000, 44_100, 88_200] {

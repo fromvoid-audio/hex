@@ -16,20 +16,22 @@ fn keyboard_single_and_group_move_grow_extent_once_and_reverse_without_shrinking
         let (mut visual, editor, _environment, clip) = fixture(cx);
         editor.update(&mut visual, |v, _| {
             assert!(
-                v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [(3.5, 0.5, 60), (3.75, 0.25, 64)]
-                        .into_iter()
-                        .map(|(start, duration, pitch)| MidiNoteInsert {
-                            active: true,
-                            start: beat(start),
-                            duration: beat(duration),
-                            pitch,
-                            channel: 2,
-                            velocity: 93,
-                        })
-                        .collect(),
-                }))
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [(3.5, 0.5, 60), (3.75, 0.25, 64)]
+                            .into_iter()
+                            .map(|(start, duration, pitch)| MidiNoteInsert {
+                                active: true,
+                                start: beat(start),
+                                duration: beat(duration),
+                                pitch,
+                                channel: 2,
+                                velocity: 93,
+                            })
+                            .collect(),
+                    }
+                )))
             );
         });
         pump(&editor, &mut visual);
@@ -118,20 +120,22 @@ fn lengthen_single_and_group_notes_past_source_end_grows_source_and_undoes_atomi
         let (mut visual, editor, _environment, clip) = fixture(cx);
         editor.update(&mut visual, |v, _| {
             assert!(
-                v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [(3.5, 0.5, 60), (3.75, 0.25, 64)]
-                        .into_iter()
-                        .map(|(start, duration, pitch)| MidiNoteInsert {
-                            active: true,
-                            start: beat(start),
-                            duration: beat(duration),
-                            pitch,
-                            channel: 2,
-                            velocity: 93,
-                        })
-                        .collect(),
-                }))
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [(3.5, 0.5, 60), (3.75, 0.25, 64)]
+                            .into_iter()
+                            .map(|(start, duration, pitch)| MidiNoteInsert {
+                                active: true,
+                                start: beat(start),
+                                duration: beat(duration),
+                                pitch,
+                                channel: 2,
+                                velocity: 93,
+                            })
+                            .collect(),
+                    }
+                )))
             );
         });
         pump(&editor, &mut visual);

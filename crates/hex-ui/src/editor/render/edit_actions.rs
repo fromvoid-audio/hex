@@ -123,10 +123,12 @@ impl EditorView {
         };
         if grid.is_off() {
             let step = self.step_frames() as i64;
-            self.enqueue(SessionRequest::Edit(Command::NudgeClip {
-                clip,
-                frames: if right { step } else { -step },
-            }));
+            self.enqueue(SessionRequest::Edit(Command::from(
+                hex_project::ClipCommand::NudgeClip {
+                    clip,
+                    frames: if right { step } else { -step },
+                },
+            )));
             return;
         }
         let Some(state) = self.state.as_ref() else {
@@ -152,10 +154,8 @@ impl EditorView {
         else {
             return;
         };
-        self.enqueue(SessionRequest::Edit(Command::MoveClip {
-            clip,
-            track,
-            start,
-        }));
+        self.enqueue(SessionRequest::Edit(Command::from(
+            hex_project::ClipCommand::MoveClip { clip, track, start },
+        )));
     }
 }

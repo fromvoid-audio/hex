@@ -22,23 +22,23 @@ fn sparse_eq_output_gain_modulation_follows_the_exact_callback_samples_without_a
     const FRAMES: usize = 269;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "eq fixture".into(),
             path: "eq-fixture.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture track");
     };
     let state = EQ_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture eq");
@@ -84,7 +84,9 @@ fn sparse_eq_output_gain_modulation_follows_the_exact_callback_samples_without_a
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let dry = [0.25, -0.125];
     let audio = Audio::new(RATE, vec![dry; FRAMES]).unwrap();

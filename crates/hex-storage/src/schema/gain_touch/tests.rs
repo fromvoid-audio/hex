@@ -3,30 +3,32 @@ use hex_project::{Command, Created, Editor, GainLane};
 fn fixture() -> Project {
     let mut e = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "touch".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track,
-        points: vec![
-            GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::ZERO,
-                gain: 0.2,
-                outgoing: GainInterpolation::Linear,
-            },
-            GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::from_raw(100),
-                gain: 0.8,
-                outgoing: GainInterpolation::Step,
-            },
-        ],
-    })
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+            track,
+            points: vec![
+                GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::ZERO,
+                    gain: 0.2,
+                    outgoing: GainInterpolation::Linear,
+                },
+                GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::from_raw(100),
+                    gain: 0.8,
+                    outgoing: GainInterpolation::Step,
+                },
+            ],
+        },
+    ))
     .unwrap();
     e.project().clone()
 }
@@ -173,10 +175,10 @@ fn empty_spans_preserve_existing_base_and_high_water_old_writers_refuse_loss() {
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::SetTrackColor {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: hex_project::ElementColor::Gray,
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
     let restored = crate::decode(&crate::encode(&project).unwrap()).unwrap();

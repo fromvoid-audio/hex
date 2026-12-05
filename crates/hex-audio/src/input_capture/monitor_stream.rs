@@ -348,9 +348,9 @@ mod tests {
         use std::{collections::BTreeMap, sync::Arc};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "input".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")

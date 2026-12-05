@@ -45,18 +45,18 @@ fn double_stop_starts_at_zero_and_preserves_each_arrangement_selection(cx: &mut 
     let (project, source, target, clip) = audio_project();
     let mut project = Editor::new(project, 8).unwrap();
     project
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track: source,
             start: 60_000,
-        })
+        }))
         .unwrap();
     project
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 96_000,
             end: 144_000,
             enabled: true,
-        })
+        }))
         .unwrap();
 
     for start_source in ["cursor", "range", "clip"] {
@@ -188,9 +188,9 @@ fn two_effective_escape_stops_reset_the_start_until_the_next_placement(cx: &mut 
     cx.update(super::bind_editor_keys);
     let mut fixture = worker_ui_fixture::open_with_section_support(
         cx,
-        vec![Command::AddMidiTrack {
+        vec![Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        }],
+        })],
         false,
         true,
     );
@@ -680,24 +680,24 @@ fn main_cursor_keeps_track_overlays_but_section_lane_gap_refuses_e(cx: &mut Test
     let (base, audio_track, midi_track, _) = audio_project();
     let mut project_editor = Editor::new(base, 8).expect("project editor");
     let Created::Clip(midi_clip) = project_editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi_track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).expect("midi length"),
-        })
+        }))
         .expect("midi clip")
     else {
         panic!("midi clip result")
     };
     project_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("midi note");
     let (handle, editor) = editor_window(cx, project_editor.project().clone(), Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -816,9 +816,9 @@ fn empty_lane_drag_selects_time_and_contiguous_tracks_in_either_direction(cx: &m
     let mut ids = Vec::new();
     for index in 0..4 {
         let hex_project::Created::Track(id) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("add track")
         else {
             panic!("track result");
@@ -1008,9 +1008,9 @@ fn selected_time_range_drag_shows_and_dispatches_a_contiguous_move(cx: &mut Test
     let mut ids = Vec::new();
     for index in 0..3 {
         let hex_project::Created::Track(id) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("add track")
         else {
             panic!("track result");
@@ -1775,12 +1775,12 @@ fn multi_row_move_preview_maps_each_source_row_to_its_destination_offset(cx: &mu
         clip: second_clip,
         ..
     } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "second source".into(),
             path: "second-missing.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .expect("second source import")
     else {
         panic!("expected imported second source");
@@ -2121,11 +2121,11 @@ fn assert_space_restart_policy(cx: &mut TestAppContext, enabled: bool) {
     let (project, source, target, _) = audio_project();
     let mut model = Editor::new(project, 8).unwrap();
     model
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 32_000,
             end: 64_000,
             enabled,
-        })
+        }))
         .unwrap();
     let project = model.project().clone();
     let (handle, editor) = editor_window(cx, project, Arc::default());
@@ -2334,9 +2334,9 @@ fn sampler_space_preserves_edit_cursor_time_selection_and_pause(cx: &mut TestApp
     cx.update(super::bind_editor_keys);
     let mut model = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track")
@@ -2344,17 +2344,19 @@ fn sampler_space_preserves_edit_cursor_time_selection_and_pause(cx: &mut TestApp
     let (state, source_slot) =
         hex_engine::native_device_resources::sampler_import_template_on_control(4).unwrap();
     model
-        .execute(Command::ImportDeviceAssetIntoNewInstrument {
-            destination: hex_project::InstrumentLoadDestination::Track {
-                track,
-                placement: hex_project::InstrumentLoadPlacement::First,
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAssetIntoNewInstrument {
+                destination: hex_project::InstrumentLoadDestination::Track {
+                    track,
+                    placement: hex_project::InstrumentLoadPlacement::First,
+                },
+                path: "original.wav".into(),
+                sample_rate: 48_000,
+                frames: 4,
+                state,
+                source_slot,
             },
-            path: "original.wav".into(),
-            sample_rate: 48_000,
-            frames: 4,
-            state,
-            source_slot,
-        })
+        ))
         .unwrap();
     let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -2417,9 +2419,9 @@ fn time_selection_binary_dot_follows_drag_corner_and_true_visible_endpoint(
             let mut ids = Vec::new();
             for index in 0..3 {
                 let Created::Track(id) = model
-                    .execute(Command::AddTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddTrack {
                         name: format!("track {index}"),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("track")
@@ -2427,9 +2429,9 @@ fn time_selection_binary_dot_follows_drag_corner_and_true_visible_endpoint(
                 ids.push(id);
             }
             model
-                .execute(Command::SetProjectTempo {
+                .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: hex_project::Tempo::new(tempo).unwrap(),
-                })
+                }))
                 .unwrap();
             let before = model.project().clone();
             let frame = |beat| {
@@ -2710,14 +2712,14 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
             (p.tracks()[0].id(), p.tracks()[1].id())
         });
         for command in [
-            Command::MoveMidiClip {
+            Command::from(hex_project::MidiCommand::MoveMidiClip {
                 clip: midi,
                 track: midi_track,
                 start: BeatTime::ZERO,
-            },
-            Command::AddMidiTrack {
+            }),
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "outside split scope".into(),
-            },
+            }),
         ] {
             editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(command)))
@@ -2726,11 +2728,13 @@ fn e_splits_both_time_selection_edges_in_scope_with_one_undo(cx: &mut TestAppCon
         }
         editor.update(&mut visual, |v, _| {
             let track = v.state.as_ref().unwrap().project.tracks()[2].id();
-            assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_raw(2 << 32),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_raw(2 << 32),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let (before, outside) = editor.read_with(&visual, |v, _| {
@@ -2992,25 +2996,25 @@ fn selected_clips_move_both_triangles_to_the_earliest_play_start(cx: &mut TestAp
     let (project, source, target, audio) = audio_project();
     let mut model = Editor::new(project, 8).unwrap();
     model
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     // Place the clip after the tempo edit, which preserves musical onsets.
     model
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: audio,
             track: source,
             start: 60_000,
-        })
+        }))
         .unwrap();
     let Created::Clip(midi) = model
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: target,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
@@ -3163,11 +3167,11 @@ fn selected_clips_move_both_triangles_to_the_earliest_play_start(cx: &mut TestAp
     super::loop_selection_ui_test::click(&mut visual, audio, false);
     markers(&mut visual, 60_000, false);
     model
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: audio,
             track: source,
             start: 84_000,
-        })
+        }))
         .unwrap();
     editor.update(&mut visual, |view, cx| {
         let before = view.state.as_ref().unwrap();
@@ -3391,11 +3395,13 @@ fn locked_play_start_stays_pinned_across_cursor_click_range_and_loop(cx: &mut Te
         assert_eq!(v.playback_start_frame(), original);
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: 12_000,
-            end: 24_000,
-            enabled: true
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 12_000,
+                end: 24_000,
+                enabled: true
+            }
+        ))));
     });
     super::loop_selection_ui_test::pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -3455,9 +3461,9 @@ fn locked_play_start_drags_from_either_triangle_with_snap_free_and_escape_cancel
     cx.update(super::bind_editor_keys);
     let mut fixture = worker_ui_fixture::open_with_section_support(
         cx,
-        vec![Command::AddMidiTrack {
+        vec![Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        }],
+        })],
         false,
         true,
     );
@@ -3695,9 +3701,9 @@ fn locked_play_start_bottom_drag_beats_filled_tracks_and_clamps_to_viewport(
     let mut first_track = None;
     for index in 0..16 {
         let Created::Track(track) = editor_project
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("track")
         else {
             panic!("track");
@@ -3812,9 +3818,9 @@ fn ruler_option_click_and_drag_places_locked_play_start_with_cmd_snap_and_escape
     cx.update(super::bind_editor_keys);
     let mut fixture = worker_ui_fixture::open_with_section_support(
         cx,
-        vec![Command::AddMidiTrack {
+        vec![Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        }],
+        })],
         false,
         true,
     );
@@ -4102,10 +4108,10 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     let mut fixture = worker_ui_fixture::open_with_section_support(
         cx,
         vec![
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            },
-            Command::AddArrangementLocator { frame: 48_000 },
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 }),
         ],
         false,
         true,
@@ -4136,13 +4142,15 @@ fn ruler_option_lock_edge_cases_focus_blur_deactivation_zoom_and_modals(cx: &mut
     };
 
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(hex_session::service::Request::Edit(
-            Command::PlaceMidiClip {
-                track,
-                start: BeatTime::from_quarters(1).unwrap(),
-                length: BeatTime::from_quarters(2).unwrap(),
-            },
-        )));
+        assert!(
+            view.enqueue(hex_session::service::Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::from_quarters(1).unwrap(),
+                    length: BeatTime::from_quarters(2).unwrap(),
+                }
+            ),))
+        );
     });
     let deadline = Instant::now() + Duration::from_secs(2);
     let clip = loop {

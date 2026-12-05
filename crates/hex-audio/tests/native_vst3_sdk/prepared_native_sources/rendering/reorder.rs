@@ -33,12 +33,12 @@ fn actual_native_main_reorder_cannot_process_one_endpoint_as_current_and_tail() 
     for (block, chunk) in output.chunks_mut(8).enumerate() {
         if block == 1 {
             let Created::Device(device) = editor
-                .execute(Command::InsertMainDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state: hex_devices::utility::UTILITY_DEFINITION
                         .default_state()
                         .unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("utility")
@@ -52,10 +52,10 @@ fn actual_native_main_reorder_cannot_process_one_endpoint_as_current_and_tail() 
             ));
         } else if block == 2 {
             editor
-                .execute(Command::MoveMainDevice {
+                .execute(Command::from(hex_project::DeviceCommand::MoveMainDevice {
                     device: utility.unwrap(),
                     before: Some(native),
-                })
+                }))
                 .unwrap();
             assert_eq!(editor.project().main_devices()[0].id(), utility.unwrap());
             assert_eq!(editor.project().main_devices()[1].id(), native);

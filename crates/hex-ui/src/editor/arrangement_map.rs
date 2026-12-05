@@ -232,7 +232,9 @@ mod tests {
         let mut tracks = Vec::new();
         for name in ["audio", "midi"] {
             let Created::Track(id) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
@@ -240,34 +242,36 @@ mod tests {
             tracks.push(id);
         }
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(120_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_quarters(2).unwrap(),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ImportPreparedAudioClip {
-                track: tracks[0],
-                start: 48_000,
-                path: "/tmp/main-map.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 48_000,
-                playback_frames: 48_000,
-                conversion_version: IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioClip {
+                    track: tracks[0],
+                    start: 48_000,
+                    path: "/tmp/main-map.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 48_000,
+                    playback_frames: 48_000,
+                    conversion_version: IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[1],
                 start: BeatTime::ONE,
                 length: BeatTime::from_quarters(3).unwrap(),
-            })
+            }))
             .unwrap();
         editor.project().clone()
     }
@@ -486,12 +490,14 @@ mod tests {
         let mut model = Editor::new(project(), 8).unwrap();
         for (name, start, end) in [("populated", 0, 4), ("empty", 4, 8)] {
             model
-                .execute(Command::AddArrangementSection {
-                    name: name.into(),
-                    color: hex_project::ElementColor::Orange,
-                    start: BeatTime::from_quarters(start).unwrap(),
-                    end: BeatTime::from_quarters(end).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: name.into(),
+                        color: hex_project::ElementColor::Orange,
+                        start: BeatTime::from_quarters(start).unwrap(),
+                        end: BeatTime::from_quarters(end).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         let before = model.project().snapshot();
@@ -560,12 +566,14 @@ mod tests {
             let mut model = Editor::new(project(), 8).unwrap();
             if has_section {
                 model
-                    .execute(Command::AddArrangementSection {
-                        name: "section".into(),
-                        color: hex_project::ElementColor::Orange,
-                        start: BeatTime::ZERO,
-                        end: BeatTime::from_quarters(4).unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::SectionCommand::AddArrangementSection {
+                            name: "section".into(),
+                            color: hex_project::ElementColor::Orange,
+                            start: BeatTime::ZERO,
+                            end: BeatTime::from_quarters(4).unwrap(),
+                        },
+                    ))
                     .unwrap();
             }
             let original = model.project().snapshot();
@@ -716,7 +724,9 @@ mod tests {
         let mut tracks = Vec::new();
         for name in ["a-only", "b-only", "muted-a", "empty"] {
             let Created::Track(id) = model
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
@@ -726,85 +736,89 @@ mod tests {
         // Extra off-screen tracks so vertical scroll hides tracks in the arranger.
         for index in 0..10 {
             model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("spacer {index}"),
-                })
+                }))
                 .unwrap();
         }
         let Created::Track(bottom_a) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "bottom-a".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Track(group) = model
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[tracks[0], tracks[1]]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group");
         };
         let bass = TrackTag::new("bass").unwrap();
         model
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track: tracks[2],
                 tags: vec![bass.clone()],
-            })
+            }))
             .unwrap();
         // Section 0 [0, 4) has three tracks (tracks[0], muted tracks[2], bottom_a).
         // Section 1 [4, 8) has one track (tracks[1]).
         // Section 2 [8, 12) is empty.
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[0],
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap();
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[1],
                 start: BeatTime::from_quarters(4).unwrap(),
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap();
         model
-            .execute(Command::ImportPreparedAudioClip {
-                track: tracks[2],
-                start: 0,
-                path: "/tmp/section-muted.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 48_000,
-                playback_frames: 48_000,
-                conversion_version: IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioClip {
+                    track: tracks[2],
+                    start: 0,
+                    path: "/tmp/section-muted.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 48_000,
+                    playback_frames: 48_000,
+                    conversion_version: IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap();
         let muted_clip = model.project().track(tracks[2]).unwrap().clips()[0].id();
         model
-            .execute(Command::SetClipActive {
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip: muted_clip,
                 active: false,
-            })
+            }))
             .unwrap();
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: bottom_a,
                 start: BeatTime::from_quarters(2).unwrap(),
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap();
         for (name, start, end) in [("first", 0, 4), ("second", 4, 8), ("empty", 8, 12)] {
             model
-                .execute(Command::AddArrangementSection {
-                    name: name.into(),
-                    color: hex_project::ElementColor::Orange,
-                    start: BeatTime::from_quarters(start).unwrap(),
-                    end: BeatTime::from_quarters(end).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: name.into(),
+                        color: hex_project::ElementColor::Orange,
+                        start: BeatTime::from_quarters(start).unwrap(),
+                        end: BeatTime::from_quarters(end).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         let before = model.project().snapshot();
@@ -939,7 +953,9 @@ mod tests {
         let mut tracks = Vec::new();
         for name in ["first", "second"] {
             let Created::Track(id) = model
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
@@ -948,27 +964,29 @@ mod tests {
         }
         // Section 0 [0, 4) has a half-width clip [0, 2); section 1 [4, 8) has a full-width clip [4, 8).
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[0],
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap();
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[1],
                 start: BeatTime::from_quarters(4).unwrap(),
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap();
         for (name, start, end) in [("half", 0, 4), ("full", 4, 8)] {
             model
-                .execute(Command::AddArrangementSection {
-                    name: name.into(),
-                    color: hex_project::ElementColor::Orange,
-                    start: BeatTime::from_quarters(start).unwrap(),
-                    end: BeatTime::from_quarters(end).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: name.into(),
+                        color: hex_project::ElementColor::Orange,
+                        start: BeatTime::from_quarters(start).unwrap(),
+                        end: BeatTime::from_quarters(end).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         let (handle, editor) = super::super::clip_drag_ui_test::editor_window(

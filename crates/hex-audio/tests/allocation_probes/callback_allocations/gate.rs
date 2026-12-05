@@ -6,37 +6,41 @@ use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue};
 #[test]
 fn gate_automation_callback_publication_history_and_save_reopen() -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "gate automation".into(),
             path: "memory/gate.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 3) as u64,
             playback_frames: (BLOCK * 3) as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("expected audio track".into());
     };
-    let Created::Device(device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state(GATE_TYPE_ID)?,
-    })?
+    let Created::Device(device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(GATE_TYPE_ID)?,
+        }))?
     else {
         return Err("expected gate".into());
     };
     let media = BTreeMap::from([(asset, Audio::new(RATE, vec![[0.0001, -0.0001]; BLOCK * 3])?)]);
     let lane = |value| -> Result<Command, hex_project::Invalid> {
-        Ok(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: p::FLOOR,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(value)?,
-                outgoing: AutomationInterpolation::Linear,
-            }],
-        })
+        Ok(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p::FLOOR,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(value)?,
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            },
+        ))
     };
     editor.execute(lane(0.75)?)?; // -20 db: constant signal remains below return.
     let table = Arc::new(SineTable::new());

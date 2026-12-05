@@ -168,20 +168,24 @@ fn main_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_and_
             let mut f = fixture(&[&[]], 4096);
             let Created::Device(existing_a) = f
                 .editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: state(19).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state(19).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first main vst3");
             };
             let Created::Device(existing_b) = f
                 .editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: state(19).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state(19).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("second main vst3");
@@ -218,10 +222,12 @@ fn main_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_and_
             });
             let Created::Device(inserted) = f
                 .editor
-                .execute(Command::InsertMainDevice {
-                    before,
-                    state: state(19).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before,
+                        state: state(19).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("inserted main vst3");
@@ -316,36 +322,42 @@ fn return_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_an
             let track = f.editor.project().tracks()[0].id();
             let Created::ReturnTrack(bus) = f
                 .editor
-                .execute(Command::AddReturnTrack { name: "r".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "r".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return track");
             };
             f.editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: bus,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
             let Created::Device(existing_a) = f
                 .editor
-                .execute(Command::InsertReturnDevice {
-                    return_track: bus,
-                    before: None,
-                    state: state(19).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: bus,
+                        before: None,
+                        state: state(19).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first return vst3");
             };
             let Created::Device(existing_b) = f
                 .editor
-                .execute(Command::InsertReturnDevice {
-                    return_track: bus,
-                    before: None,
-                    state: state(19).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: bus,
+                        before: None,
+                        state: state(19).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("second return vst3");
@@ -379,11 +391,13 @@ fn return_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_an
             });
             let Created::Device(inserted) = f
                 .editor
-                .execute(Command::InsertReturnDevice {
-                    return_track: bus,
-                    before,
-                    state: state(19).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: bus,
+                        before,
+                        state: state(19).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("inserted return vst3");
@@ -466,10 +480,12 @@ fn main_insert_before_existing_vst3_reusing_stale_downstream_binding_refuses() {
     let mut f = fixture(&[&[]], 4096);
     let Created::Device(existing) = f
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main vst3");
@@ -487,10 +503,12 @@ fn main_insert_before_existing_vst3_reusing_stale_downstream_binding_refuses() {
 
     let Created::Device(inserted) = f
         .editor
-        .execute(Command::InsertMainDevice {
-            before: Some(existing),
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: Some(existing),
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("inserted main vst3");

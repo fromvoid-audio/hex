@@ -65,31 +65,33 @@ pub(super) fn command(
     let domain = clip.audio_edit().map(|e| e.domain.as_ref());
     match action {
         Action::Pitch(delta) => {
-            return Ok(Command::SetAudioClipPitch {
+            return Ok(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: id,
                 cents: domain
                     .map_or(0, |d| d.pitch_cents)
                     .saturating_add(delta)
                     .clamp(-4_800, 4_800),
-            });
+            }));
         }
         Action::Anchor => {
-            return Ok(Command::SetAudioClipMusical {
-                clip: id,
-                enabled: clip
-                    .audio_edit()
-                    .is_none_or(|e| e.live_musical_start().is_none()),
-            });
+            return Ok(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip: id,
+                    enabled: clip
+                        .audio_edit()
+                        .is_none_or(|e| e.live_musical_start().is_none()),
+                },
+            ));
         }
         Action::Warp => {
-            return Ok(Command::SetAudioClipWarp {
+            return Ok(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip: id,
                 settings: if domain.is_some_and(|d| d.warp_enabled) {
                     None
                 } else {
                     Some(project.audio_warp_settings_for_enable(id)?)
                 },
-            });
+            }));
         }
         Action::EnvelopeAdd | Action::EnvelopeRemove(..) => {
             let mut points = domain.map_or_else(Vec::new, |d| d.source_gain.clone());
@@ -144,7 +146,9 @@ pub(super) fn command(
                 }
                 _ => {}
             }
-            return Ok(Command::SetAudioClipSourceGain { clip: id, points });
+            return Ok(Command::from(
+                hex_project::ClipCommand::SetAudioClipSourceGain { clip: id, points },
+            ));
         }
         _ => {}
     }
@@ -239,10 +243,10 @@ pub(super) fn command(
         }
         _ => return Err(Invalid("unsupported musical audio control")),
     }
-    Ok(Command::SetAudioClipWarp {
+    Ok(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
         clip: id,
         settings: Some(settings),
-    })
+    }))
 }
 
 /// Every control declares its group semantics here; source indices are local.
@@ -302,10 +306,10 @@ pub(super) fn selection_command(
             return command(project, id, action);
         }
     };
-    Ok(Command::EditClips {
+    Ok(Command::from(hex_project::ClipCommand::EditClips {
         clips: vec![id],
         edit,
-    })
+    }))
 }
 
 pub(super) fn set_marker_frame(
@@ -334,10 +338,10 @@ pub(super) fn set_marker_frame(
         ));
     }
     settings.markers[index].source_frame = frame;
-    Ok(Command::SetAudioClipWarp {
+    Ok(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
         clip: id,
         settings: Some(settings),
-    })
+    }))
 }
 
 pub(super) fn set_marker_beat(
@@ -371,10 +375,10 @@ pub(super) fn set_marker_beat(
         return Err(Invalid("marker beat must stay before next marker"));
     }
     settings.markers[index].beat = beat;
-    Ok(Command::SetAudioClipWarp {
+    Ok(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
         clip: id,
         settings: Some(settings),
-    })
+    }))
 }
 
 pub(super) fn set_envelope_frame(
@@ -411,7 +415,9 @@ pub(super) fn set_envelope_frame(
         ));
     }
     points[index].frame = frame;
-    Ok(Command::SetAudioClipSourceGain { clip: id, points })
+    Ok(Command::from(
+        hex_project::ClipCommand::SetAudioClipSourceGain { clip: id, points },
+    ))
 }
 
 pub(super) fn set_envelope_gain(
@@ -434,5 +440,7 @@ pub(super) fn set_envelope_gain(
         return Err(Invalid("source gain exceeds maximum range"));
     }
     point.gain_q16 = gain_q16;
-    Ok(Command::SetAudioClipSourceGain { clip: id, points })
+    Ok(Command::from(
+        hex_project::ClipCommand::SetAudioClipSourceGain { clip: id, points },
+    ))
 }

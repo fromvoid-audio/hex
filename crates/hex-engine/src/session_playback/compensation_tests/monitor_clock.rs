@@ -164,33 +164,37 @@ fn monitor(f: &Fixture) -> Vec<Frame> {
 fn admitted_routed_keyboard_main_receives_each_frozen_complete_origin_clock() {
     let mut f = fixture(&[&[], &[]], 64);
     f.editor
-        .execute(Command::InsertInstrument {
-            track: f.tracks[0],
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: f.tracks[0],
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     f.editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: hex_project::RoutingOwner::Track(f.tracks[0]),
             destination: f.tracks[1],
             gain: 1.0,
-        })
+        }))
         .unwrap();
     let Created::Device(main) = f
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state(0).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state(0).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main")
     };
     f.editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: main,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let expected = monitor(&f);
     assert!(
@@ -198,10 +202,10 @@ fn admitted_routed_keyboard_main_receives_each_frozen_complete_origin_clock() {
         "real held keyboard input must be audible"
     );
     f.editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: main,
             bypassed: false,
-        })
+        }))
         .unwrap();
     assert_eq!(
         monitor(&f),

@@ -7,12 +7,15 @@ fn fixture() -> Project {
     let mut ids = Vec::new();
     for _ in 0..3 {
         let Created::Track(id) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "track".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "track".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -20,43 +23,45 @@ fn fixture() -> Project {
         ids.push(id);
     }
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(ids[0]),
             destination: ids[1],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: ids[1],
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Return(bus),
             destination: ids[2],
             gain: 0.25,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: ids[1],
             source: Some(ids[0]),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: ids[2],
             source: Some(ids[1]),
-        })
+        }))
         .unwrap();
     editor.project().clone()
 }
@@ -156,33 +161,37 @@ fn content_fixture() -> Project {
         .map(|track| track.id())
         .collect();
     editor
-        .execute(Command::ImportPreparedAudioClip {
-            track: ids[0],
-            start: 0,
-            path: "original.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 48_000,
-            playback_frames: 48_000,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioClip {
+                track: ids[0],
+                start: 0,
+                path: "original.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 48_000,
+                playback_frames: 48_000,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: ids[1],
             start: hex_project::BeatTime::from_quarters(4).unwrap(),
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track: ids[0],
-            points: vec![hex_project::GainPoint {
-                beat: hex_project::BeatTime::ZERO,
-                gain: 0.5,
-                incoming_gain: None,
-                outgoing: hex_project::GainInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: ids[0],
+                points: vec![hex_project::GainPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    gain: 0.5,
+                    incoming_gain: None,
+                    outgoing: hex_project::GainInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     let device = editor
         .project()
@@ -195,47 +204,55 @@ fn content_fixture() -> Project {
         hex_lattice_contract::NativeDeviceState::new(device.state().type_id(), 1, vec![1, 2, 3])
             .unwrap();
     editor
-        .execute(Command::ReplaceDeviceComparison {
-            device: device.id(),
-            state: device.state().clone(),
-            comparison: Some(hex_project::DeviceComparison::new(
-                hex_project::DeviceVariant::B,
-                other,
-            )),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceComparison {
+                device: device.id(),
+                state: device.state().clone(),
+                comparison: Some(hex_project::DeviceComparison::new(
+                    hex_project::DeviceVariant::B,
+                    other,
+                )),
+            },
+        ))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let asset = editor.project().tracks()[0].clips()[0].asset();
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track: ids[0],
-            scene,
-            name: "session audio".into(),
-            asset,
-            source_start: 4,
-            source_end: 128,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: ids[0],
+                scene,
+                name: "session audio".into(),
+                asset,
+                source_start: 4,
+                source_end: 128,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::CreateSessionMidiClip {
-            track: ids[1],
-            scene,
-            name: "session midi".into(),
-            source_length: hex_project::BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: ids[1],
+                scene,
+                name: "session midi".into(),
+                source_length: hex_project::BeatTime::ONE,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetSessionStopCell {
-            track: ids[2],
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track: ids[2],
+                scene,
+            },
+        ))
         .unwrap();
     editor.project().clone()
 }
@@ -255,13 +272,13 @@ fn track_clipboard_roundtrips_full_and_setup_only_copies_with_routes_and_history
                 .unwrap(),
         );
         editor
-            .execute(Command::PasteTracks {
+            .execute(Command::from(hex_project::TrackCommand::PasteTracks {
                 clipboard,
                 destination: hex_project::TrackDestination {
                     parent_group: None,
                     before: None,
                 },
-            })
+            }))
             .unwrap();
         let saved = encode(editor.project()).unwrap();
         let opened = decode(&saved).unwrap();
@@ -281,24 +298,24 @@ fn reordered_track_inventory_roundtrips_complete_content_automation_and_stable_r
     let ids: Vec<_> = original.tracks().iter().map(|t| t.id()).collect();
     for (command, order) in [
         (
-            Command::MoveTrackBefore {
+            Command::from(hex_project::TrackCommand::MoveTrackBefore {
                 track: ids[2],
                 before: Some(ids[0]),
-            },
+            }),
             vec![ids[2], ids[0], ids[1]],
         ),
         (
-            Command::MoveTrackBefore {
+            Command::from(hex_project::TrackCommand::MoveTrackBefore {
                 track: ids[0],
                 before: None,
-            },
+            }),
             vec![ids[1], ids[2], ids[0]],
         ),
         (
-            Command::MoveTracksBefore {
+            Command::from(hex_project::TrackCommand::MoveTracksBefore {
                 tracks: hex_project::TrackSelectionIds::new(&[ids[2], ids[0]]).unwrap(),
                 before: None,
-            },
+            }),
             vec![ids[1], ids[0], ids[2]],
         ),
     ] {

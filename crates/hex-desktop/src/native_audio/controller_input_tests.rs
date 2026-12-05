@@ -45,12 +45,14 @@ fn resident_controller_and_keyboard_publications_keep_source_identity_through_wo
         harness.audio.as_ref().unwrap().mode,
         DocumentAudioMode::Resident
     );
-    let added = harness.run(Request::Edit(hex_project::Command::InsertTrackWithDevice {
-        name: "vector".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    }));
+    let added = harness.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "vector".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    )));
     let track = added.state.project.tracks()[0].id();
     let instrument = added
         .state
@@ -68,10 +70,12 @@ fn resident_controller_and_keyboard_publications_keep_source_identity_through_wo
         .unwrap()
         .type_id;
     let state = hex_engine::default_native_device_state_for_class(class, vector).unwrap();
-    let edited = harness.run(Request::Edit(hex_project::Command::ReplaceDeviceState {
-        device: instrument,
-        state,
-    }));
+    let edited = harness.run(Request::Edit(hex_project::Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state,
+        },
+    )));
     let generation = harness.context.unwrap().project_generation;
     let keys = Arc::new(ComputerKeyboardInput::default());
     let oracle_keys = Arc::new(ComputerKeyboardInput::default());

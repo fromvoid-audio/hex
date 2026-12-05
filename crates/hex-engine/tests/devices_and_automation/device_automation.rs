@@ -16,9 +16,9 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
     for owner in 0..5 {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -29,11 +29,11 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
         let parameter = ParameterId::new(if owner < 3 { 13 } else { 1 }).unwrap();
         let device = match owner {
             0 => match editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                })
+                }))
                 .unwrap()
             {
                 Created::Device(device) => device,
@@ -41,19 +41,21 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
             },
             1 => {
                 let Created::ReturnTrack(return_track) = editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return");
                 };
                 let Created::Device(device) = editor
-                    .execute(Command::InsertReturnDevice {
-                        return_track,
-                        before: None,
-                        state,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::InsertReturnDevice {
+                            return_track,
+                            before: None,
+                            state,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("return device");
@@ -62,10 +64,12 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
             }
             2 => {
                 let Created::Device(device) = editor
-                    .execute(Command::InsertMainDevice {
-                        before: None,
-                        state,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::InsertMainDevice {
+                            before: None,
+                            state,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("main device");
@@ -74,27 +78,31 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
             }
             _ => {
                 let Created::NativeSource(source) = editor
-                    .execute(Command::CreateNativeSource {
-                        name: "source".into(),
-                        devices: vec![hex_project::default_instrument_state().unwrap()],
-                        instrument_index: 0,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::CreateNativeSource {
+                            name: "source".into(),
+                            devices: vec![hex_project::default_instrument_state().unwrap()],
+                            instrument_index: 0,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("source");
                 };
                 if owner == 3 {
                     editor
-                        .execute(Command::BindTrackSource {
+                        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                             track,
                             source: Some(source),
-                        })
+                        }))
                         .unwrap();
                     editor
-                        .execute(Command::SetNativeSourceReceiver {
-                            source,
-                            track: Some(track),
-                        })
+                        .execute(Command::from(
+                            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                                source,
+                                track: Some(track),
+                            },
+                        ))
                         .unwrap();
                 }
                 editor
@@ -107,15 +115,17 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
         };
         assert!(compile::project(editor.project(), &BTreeMap::new()).is_ok());
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.75).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.75).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    }],
+                },
+            ))
             .unwrap();
         let before = editor.project().snapshot();
         assert_eq!(
@@ -146,11 +156,13 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
         );
         assert_eq!(editor.project().snapshot(), before);
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: Vec::new(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: Vec::new(),
+                },
+            ))
             .unwrap();
         assert!(compile::project(editor.project(), &BTreeMap::new()).is_ok());
     }

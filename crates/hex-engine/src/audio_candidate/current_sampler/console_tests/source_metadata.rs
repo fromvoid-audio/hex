@@ -5,34 +5,36 @@ fn projects() -> (Project, Project, hex_project::ClipId) {
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 16).unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "console".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "source".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "source".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
     };
     for pitch in 60..65 {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     // Removing authors retains spare canonical Vec capacity. Reopening the same
@@ -48,7 +50,11 @@ fn projects() -> (Project, Project, hex_project::ClipId) {
         .map(|n| n.id())
         .collect();
     for note in notes {
-        editor.execute(Command::RemoveMidiNote(note)).unwrap();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                note,
+            )))
+            .unwrap();
     }
     let original = editor.project().clone();
     let compact = Project::from_snapshot(original.snapshot()).unwrap();

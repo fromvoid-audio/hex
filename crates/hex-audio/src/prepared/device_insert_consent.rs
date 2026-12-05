@@ -718,43 +718,45 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 8192,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "ramp".into(),
-                asset,
-                source_start: 32,
-                source_end: 8192,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "ramp".into(),
+                    asset,
+                    source_start: 32,
+                    source_end: 8192,
+                },
+            ))
             .unwrap()
         else {
             panic!("session audio clip");
         };
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 1024,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let sample = |frame: u64| [0.125 + frame as f32 / 65_536.0; 2];
         let media = std::collections::BTreeMap::from([(
@@ -774,21 +776,21 @@ mod tests {
         )
         .unwrap();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: limiter.clone(),
-            })
+            }))
             .unwrap();
         let old = prepare(editor.project());
         let old_latency = old.arrangement().main_latency_frames();
         assert!(old_latency > 0);
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: limiter,
-            })
+            }))
             .unwrap();
         let next = prepare(editor.project());
         let latency = next.arrangement().main_latency_frames();

@@ -177,24 +177,30 @@ fn clip_detail_pointer_resize_collapse_restore_and_fixed_devices(cx: &mut TestAp
         let (project, clip, scene) = if session {
             let mut model = hex_project::Editor::new(project, 8).unwrap();
             let hex_project::Created::Scene(scene) = model
-                .execute(hex_project::Command::AddScene {
-                    name: "scene".into(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::AddScene {
+                        name: "scene".into(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("scene fixture")
             };
             model
                 .execute(if midi {
-                    hex_project::Command::CopyArrangementMidiToSession {
-                        source: clip,
-                        scene,
-                    }
+                    hex_project::Command::from(
+                        hex_project::ClipCommand::CopyArrangementMidiToSession {
+                            source: clip,
+                            scene,
+                        },
+                    )
                 } else {
-                    hex_project::Command::CopyArrangementAudioClipToSession {
-                        source: clip,
-                        scene,
-                    }
+                    hex_project::Command::from(
+                        hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                            source: clip,
+                            scene,
+                        },
+                    )
                 })
                 .unwrap();
             let clip = match model.project().session_cell(track, scene).unwrap() {
@@ -442,9 +448,11 @@ fn clip_detail_small_window_returns_scroll_useful_piano_instead_of_crushing_trac
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     for index in 0..4 {
         model
-            .execute(hex_project::Command::AddReturnTrack {
-                name: format!("return {index}"),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: format!("return {index}"),
+                },
+            ))
             .unwrap();
     }
     let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());

@@ -30,27 +30,27 @@ fn setup(
     let (mut visual, editor, environment, clip) = fixture(cx);
     let first = editor.read_with(&visual, |v, _| v.selected_track.unwrap());
     for command in [
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "middle".into(),
-        },
-        Command::AddTrack {
+        }),
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "last".into(),
-        },
-        Command::AddReturnTrack {
+        }),
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        },
-        Command::InsertInstrument {
+        }),
+        Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: first,
             state: hex_project::default_instrument_state().unwrap(),
-        },
-        Command::AddMidiNote {
+        }),
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -105,7 +105,7 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
             assert!(v.enqueue(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision: v.state.as_ref().unwrap().revision,
-                command: Command::RemoveArrangementSection(id),
+                command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(id)),
             }));
         });
         pump(&editor, &mut visual);
@@ -114,12 +114,12 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
         assert!(v.enqueue(Request::EditArrangementSection {
             project_generation: v.project_generation,
             revision: v.state.as_ref().unwrap().revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "focused".into(),
                 color: hex_project::ElementColor::Cyan,
                 start: hex_project::BeatTime::ZERO,
                 end: hex_project::BeatTime::ONE,
-            },
+            }),
         }));
     });
     pump(&editor, &mut visual);
@@ -165,10 +165,12 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
             Box::leak(format!("arrangement-track-header-{}", created.value()).into_boxed_str());
         assert!(visual.debug_bounds(header).is_some());
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::InsertInstrument {
-                track: created,
-                state: hex_project::default_instrument_state().unwrap(),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: created,
+                    state: hex_project::default_instrument_state().unwrap(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         // Keyboard focus in a track's authoring editor is not a change of active track.
@@ -197,11 +199,13 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
         }
         if let Some(start) = content_start {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                    track: created,
-                    start: hex_project::BeatTime::from_quarters(start).unwrap(),
-                    length: hex_project::BeatTime::ONE,
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track: created,
+                        start: hex_project::BeatTime::from_quarters(start).unwrap(),
+                        length: hex_project::BeatTime::ONE,
+                    }
+                ))));
             });
             pump(&editor, &mut visual);
             assert!(visual.debug_bounds(header).is_some());
@@ -274,7 +278,9 @@ fn keyboard_creation_inserts_after_first_middle_last_with_one_history_step_and_r
                     v.state.as_ref().unwrap().project.tracks()[index + 1].id()
                 });
                 editor.update(&mut visual, |v, _| {
-                    assert!(v.enqueue(Request::Edit(Command::RemoveTrack(created))))
+                    assert!(v.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::RemoveTrack(created)
+                    ))))
                 });
             } else {
                 editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
@@ -386,10 +392,12 @@ fn empty_track_preview_waits_for_its_own_reply_even_if_another_edit_finishes_fir
     let (mut visual, editor, _environment, ids) = setup(cx);
     focus(&editor, &mut visual, Some(ids[0]));
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-            track: ids[0],
-            name: "renamed".into(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: ids[0],
+                name: "renamed".into(),
+            }
+        ))));
     });
     visual.simulate_keystrokes("t");
     visual.run_until_parked();

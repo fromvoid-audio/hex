@@ -5,17 +5,17 @@ use crate::Editor;
 fn fixture(source_first: bool, target_length: u64) -> (Editor, SectionId, SectionId) {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "owned.wav".into(),
             sample_rate: 8_000,
             frames: 96_000,
-        })
+        }))
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
@@ -35,32 +35,34 @@ fn fixture(source_first: bool, target_length: u64) -> (Editor, SectionId, Sectio
         ("tail", ElementColor::Cyan, 20, 4, 84),
     ] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(start),
                 length: beat(length),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(0),
                 duration: beat(1),
                 pitch,
                 channel: 0,
                 velocity: 90,
-            })
+            }))
             .unwrap();
         let Created::ArrangementSection(id) = editor
-            .execute(Command::AddArrangementSection {
-                name: name.into(),
-                color,
-                start: beat(start),
-                end: beat(start + length),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: name.into(),
+                    color,
+                    start: beat(start),
+                    end: beat(start + length),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")
@@ -75,11 +77,11 @@ fn fixture(source_first: bool, target_length: u64) -> (Editor, SectionId, Sectio
 }
 
 fn edit(source: SectionId, target: SectionId, copy: bool) -> Command {
-    Command::ReplaceArrangementSection {
+    Command::from(crate::SectionCommand::ReplaceArrangementSection {
         source,
         target,
         copy,
-    }
+    })
 }
 fn geometry(sections: &[ArrangementSection]) -> Vec<(&str, ElementColor, BeatTime, BeatTime)> {
     sections

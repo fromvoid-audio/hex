@@ -21,11 +21,11 @@ fn sampler_epochs() {
     let track = f.editor.project().tracks()[0].id();
     let Created::Asset(asset) = f
         .editor
-        .execute(Command::ImportDeviceAsset {
+        .execute(Command::from(hex_project::DeviceCommand::ImportDeviceAsset {
             path: "original-device.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     else {
         panic!("device asset")
@@ -41,7 +41,7 @@ fn sampler_epochs() {
         release_seconds: 0.0,
     };
     f.editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state: state
                 .to_native()
@@ -51,28 +51,28 @@ fn sampler_epochs() {
                     asset: DeviceAssetKey::new(asset.value()).unwrap(),
                 }])
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = f
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("sampler midi clip")
     };
     f.editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let cancel = AtomicBool::new(false);
     let mut store = ResidentDeviceAssets::default();
@@ -110,7 +110,7 @@ fn sampler_epochs() {
     // foreign node removed. Its sampler genuinely contributes to this oracle.
     let mut dry_editor = Editor::new(canonical.clone(), 8).unwrap();
     dry_editor
-        .execute(Command::RemoveDevice(canonical.main_devices()[0].id()))
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(canonical.main_devices()[0].id())))
         .unwrap();
     let dry_resources = PreparedDeviceResources::prepare_on_control(
         &store,

@@ -260,15 +260,19 @@ fn one_file_with_legacy_riff_size_matches_worker_decode_and_single_import() {
         .filter(|color| *color != hex_project::ElementColor::Cyan)
     {
         let Created::Track(track) = fixture
-            .execute(hex_project::Command::AddTrack {
-                name: "authored color fixture".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "authored color fixture".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("expected track")
         };
         fixture
-            .execute(hex_project::Command::SetTrackColor { track, color })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetTrackColor { track, color },
+            ))
             .unwrap();
     }
     let baseline = fixture.project().clone();
@@ -414,7 +418,9 @@ fn generation_revision_gesture_and_actual_project_changes_refuse() {
     let mut s = session();
     let op = capture(&s, vec![good]);
     s.editor
-        .execute(hex_project::Command::MasterGain { gain: 0.5 })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 0.5 },
+        ))
         .unwrap();
     let before = s.project().clone();
     assert!(matches!(
@@ -521,9 +527,11 @@ fn real_compile_failure_drops_staged_batch_and_preserves_history() {
     let mut s = session();
     let track = match s
         .editor
-        .execute(hex_project::Command::AddTrack {
-            name: "target".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "target".into(),
+            },
+        ))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -536,11 +544,13 @@ fn real_compile_failure_drops_staged_batch_and_preserves_history() {
     )
     .unwrap();
     s.editor
-        .execute(hex_project::Command::InsertDevice {
-            track,
-            before: None,
-            state,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let before = s.project().clone();
     let op = capture(&s, vec![good]);

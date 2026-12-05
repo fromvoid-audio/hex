@@ -53,12 +53,14 @@ pub(super) fn fixture(
     let service = Service::new(48_000, 32, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "preset owner".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "preset owner".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let added = event(&service);
     let track = added.state.project.tracks()[0].id();
@@ -117,28 +119,34 @@ pub(super) fn fixture(
     }
     if class == NativeDeviceClass::Instrument {
         service
-            .submit(Request::Edit(Command::MoveTrackDevice {
-                device,
-                track,
-                before: None,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::MoveTrackDevice {
+                    device,
+                    track,
+                    before: None,
+                },
+            )))
             .unwrap();
         let moved = event(&service);
         assert!(moved.error.is_none());
         let second = moved.state.project.track(track).unwrap().devices()[1].id();
         service
-            .submit(Request::Edit(Command::MoveTrackDevice {
-                device,
-                track,
-                before: Some(second),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::MoveTrackDevice {
+                    device,
+                    track,
+                    before: Some(second),
+                },
+            )))
             .unwrap();
     } else {
         service
-            .submit(Request::Edit(Command::SetDeviceBypass {
-                device,
-                bypassed: true,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::SetDeviceBypass {
+                    device,
+                    bypassed: true,
+                },
+            )))
             .unwrap();
     }
     let positioned = event(&service);
@@ -167,10 +175,12 @@ fn device_preset_complete_state_one_undo_redo_preserves_identity_and_neighbors()
             .with_input_gain_millidb(-6_789)
             .unwrap();
         service
-            .submit(Request::Edit(Command::ReplaceDeviceState {
-                device,
-                state: trimmed,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: trimmed,
+                },
+            )))
             .unwrap();
         let added = event(&service);
         assert!(added.error.is_none());
@@ -227,7 +237,9 @@ fn device_preset_complete_state_one_undo_redo_preserves_identity_and_neighbors()
             .unwrap();
         }
         service
-            .submit(Request::Edit(Command::ReplaceDeviceState { device, state }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            )))
             .unwrap();
         let authored = event(&service);
         assert!(authored.error.is_none(), "{:?}", authored.error);
@@ -433,31 +445,37 @@ fn device_preset_with_an_above_nyquist_fixed_tone_loads_and_compiles() {
         fixture(NativeDeviceClass::Instrument, "hex.instrument.operator");
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let placed = event(&service);
     assert!(placed.error.is_none(), "{:?}", placed.error);
     let clip = placed.state.project.tracks()[0].midi_clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::from_quarters(1).unwrap(),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::from_quarters(1).unwrap(),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .unwrap();
     let notes = event(&service);
     assert!(notes.error.is_none());
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "redo guard".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "redo guard".into(),
+            },
+        )))
         .unwrap();
     event(&service);
     service.submit(Request::Undo).unwrap();
@@ -520,11 +538,13 @@ fn device_preset_valid_native_state_can_fail_live_admission_without_mutation() {
         fixture(NativeDeviceClass::Instrument, "hex.instrument.operator");
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(12).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(12).unwrap(),
+            },
+        )))
         .unwrap();
     let placed = event(&service);
     assert!(placed.error.is_none(), "{:?}", placed.error);
@@ -533,22 +553,26 @@ fn device_preset_valid_native_state_can_fail_live_admission_without_mutation() {
     // capacity with the default release tails.
     for index in 0..65_u8 {
         service
-            .submit(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: hex_project::BeatTime::from_ratio(u64::from(index), 8).unwrap(),
-                duration: hex_project::BeatTime::from_ratio(1, 32).unwrap(),
-                pitch: 36 + index % 48,
-                channel: 0,
-                velocity: 100,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: hex_project::BeatTime::from_ratio(u64::from(index), 8).unwrap(),
+                    duration: hex_project::BeatTime::from_ratio(1, 32).unwrap(),
+                    pitch: 36 + index % 48,
+                    channel: 0,
+                    velocity: 100,
+                },
+            )))
             .unwrap();
         let added = event(&service);
         assert!(added.error.is_none(), "{:?}", added.error);
     }
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "redo guard".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "redo guard".into(),
+            },
+        )))
         .unwrap();
     event(&service);
     service.submit(Request::Undo).unwrap();
@@ -684,10 +708,12 @@ fn comparison_preset_roundtrip_restores_both_variants_but_not_global_trims_or_by
             .with_output_gain_millidb(4_321)
             .unwrap();
         service
-            .submit(Request::Edit(Command::ReplaceDeviceState {
-                device,
-                state: trimmed,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: trimmed,
+                },
+            )))
             .unwrap();
         let trimmed = event(&service);
         assert!(trimmed.error.is_none());
@@ -710,7 +736,9 @@ fn comparison_preset_roundtrip_restores_both_variants_but_not_global_trims_or_by
         assert!(edited.error.is_none());
         let bypassed = !edited.state.project.device(device).unwrap().bypassed();
         service
-            .submit(Request::Edit(Command::SetDeviceBypass { device, bypassed }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::SetDeviceBypass { device, bypassed },
+            )))
             .unwrap();
         let before = event(&service);
         assert!(before.error.is_none());
@@ -726,11 +754,13 @@ fn comparison_preset_roundtrip_restores_both_variants_but_not_global_trims_or_by
             .unwrap();
         let mut expected = hex_project::Editor::new((*before.state.project).clone(), 1).unwrap();
         expected
-            .execute(Command::ReplaceDeviceComparison {
-                device,
-                state: expected_state,
-                comparison: Some(expected_pair),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state: expected_state,
+                    comparison: Some(expected_pair),
+                },
+            ))
             .unwrap();
         service
             .submit(Request::LoadDevicePreset {
@@ -784,10 +814,12 @@ fn actual_worker_preset_uses_retained_source_child_as_an_effect() {
         fixture(NativeDeviceClass::Instrument, "hex.instrument.operator");
     let utility = added.state.project.tracks()[0].devices()[0].state().clone();
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: instrument,
-            state: utility.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: utility.clone(),
+            },
+        )))
         .unwrap();
     let inserted = event(&service);
     assert!(inserted.error.is_none(), "{:?}", inserted.error);
@@ -837,10 +869,12 @@ fn worker_restores_a_complete_unit_and_uses_it_for_new_defaults() {
     let track = first.state.project.tracks()[0].id();
     let base = first.state.project.device(root).unwrap().state().clone();
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: root,
-            state: base.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: root,
+                state: base.clone(),
+            },
+        )))
         .unwrap();
     let child_added = event(&service);
     assert!(child_added.error.is_none(), "{:?}", child_added.error);
@@ -848,10 +882,12 @@ fn worker_restores_a_complete_unit_and_uses_it_for_new_defaults() {
         panic!("nested utility")
     };
     service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device: child,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device: child,
+                bypassed: true,
+            },
+        )))
         .unwrap();
     assert!(event(&service).error.is_none());
 
@@ -864,44 +900,48 @@ fn worker_restores_a_complete_unit_and_uses_it_for_new_defaults() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceComparison {
-            device: root,
-            state: active,
-            comparison: Some(DeviceComparison::new(DeviceVariant::B, inactive)),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceComparison {
+                device: root,
+                state: active,
+                comparison: Some(DeviceComparison::new(DeviceVariant::B, inactive)),
+            },
+        )))
         .unwrap();
     let compared = event(&service);
     assert!(compared.error.is_none(), "{:?}", compared.error);
     let next = compared.state.project.next_identity();
     let slot = ModulationSourceId::new(next).unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceModulation {
-            device: root,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: slot,
-                    color: ElementColor::Cyan,
-                    enabled: true,
-                    state: hex_engine::macro_modulator::Settings { value: 0.625 }
-                        .encode()
-                        .unwrap(),
-                }],
-                vec![DeviceModulationRoute {
-                    id: ModulationRouteId::new(next + 1).unwrap(),
-                    source: slot,
-                    output: ModulationOutputId::MAIN,
-                    destination: ModulationDestination::Device {
-                        device_type: base.type_id(),
-                        target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
-                        vst3_class: None,
-                    },
-                    amount: ModulationAmount::new(0.15).unwrap(),
-                    range: ModulationRange::default(),
-                    enabled: true,
-                }],
-            )
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: root,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: slot,
+                        color: ElementColor::Cyan,
+                        enabled: true,
+                        state: hex_engine::macro_modulator::Settings { value: 0.625 }
+                            .encode()
+                            .unwrap(),
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: ModulationRouteId::new(next + 1).unwrap(),
+                        source: slot,
+                        output: ModulationOutputId::MAIN,
+                        destination: ModulationDestination::Device {
+                            device_type: base.type_id(),
+                            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                            vst3_class: None,
+                        },
+                        amount: ModulationAmount::new(0.15).unwrap(),
+                        range: ModulationRange::default(),
+                        enabled: true,
+                    }],
+                )
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let authored = event(&service);
     assert!(authored.error.is_none(), "{:?}", authored.error);
@@ -934,7 +974,9 @@ fn worker_restores_a_complete_unit_and_uses_it_for_new_defaults() {
     assert!(event(&service).error.is_none());
 
     service
-        .submit(Request::Edit(Command::RemoveDevice(child)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(child),
+        )))
         .unwrap();
     let removed = event(&service);
     assert!(removed.error.is_none(), "{:?}", removed.error);
@@ -1177,11 +1219,13 @@ fn same_request_gesture_barrier_commit_succeeds_for_compare_preset_default_and_p
     // 7. ConvertClip commits active gesture and passes revision validation (reaches unsupported audio->midi check rather than stale project error).
     let clip_track = current.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track: clip_track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: clip_track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     current = event(&service);
     let clip = current
@@ -1369,10 +1413,12 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
         .set_device_defaults_directory(dir.0.clone())
         .unwrap();
     service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device: root,
-            bypassed: false,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device: root,
+                bypassed: false,
+            },
+        )))
         .unwrap();
     assert!(event(&service).error.is_none());
     let track = first.state.project.tracks()[0].id();
@@ -1380,24 +1426,28 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
 
     // Give the track a playable MIDI note so live playback reflects the full unit.
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(2).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+            },
+        )))
         .unwrap();
     let Created::Clip(clip) = event(&service).created.unwrap() else {
         panic!("clip");
     };
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            pitch: 60,
-            start: BeatTime::ZERO,
-            duration: BeatTime::from_quarters(1).unwrap(),
-            velocity: 100,
-            channel: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                pitch: 60,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_quarters(1).unwrap(),
+                velocity: 100,
+                channel: 0,
+            },
+        )))
         .unwrap();
     let before_unit_authored = event(&service);
     let baseline_pcm = render(&before_unit_authored.state.project);
@@ -1412,67 +1462,77 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device: root,
-            state: half_gain.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: root,
+                state: half_gain.clone(),
+            },
+        )))
         .unwrap();
     assert!(event(&service).error.is_none());
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: root,
-            state: half_gain.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: root,
+                state: half_gain.clone(),
+            },
+        )))
         .unwrap();
     let Created::Device(child) = event(&service).created.unwrap() else {
         panic!("child");
     };
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: child,
-            state: half_gain,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: child,
+                state: half_gain,
+            },
+        )))
         .unwrap();
     let Created::Device(grandchild) = event(&service).created.unwrap() else {
         panic!("grandchild");
     };
     service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device: grandchild,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device: grandchild,
+                bypassed: true,
+            },
+        )))
         .unwrap();
     let with_children = event(&service);
     let next = with_children.state.project.next_identity();
     let slot = ModulationSourceId::new(next).unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceModulation {
-            device: root,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: slot,
-                    color: ElementColor::Cyan,
-                    enabled: true,
-                    state: hex_engine::macro_modulator::Settings { value: 0.5 }
-                        .encode()
-                        .unwrap(),
-                }],
-                vec![DeviceModulationRoute {
-                    id: ModulationRouteId::new(next + 1).unwrap(),
-                    source: slot,
-                    output: ModulationOutputId::MAIN,
-                    destination: ModulationDestination::Device {
-                        device_type: base.type_id(),
-                        target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
-                        vst3_class: None,
-                    },
-                    amount: ModulationAmount::new(0.1).unwrap(),
-                    range: ModulationRange::default(),
-                    enabled: true,
-                }],
-            )
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: root,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: slot,
+                        color: ElementColor::Cyan,
+                        enabled: true,
+                        state: hex_engine::macro_modulator::Settings { value: 0.5 }
+                            .encode()
+                            .unwrap(),
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: ModulationRouteId::new(next + 1).unwrap(),
+                        source: slot,
+                        output: ModulationOutputId::MAIN,
+                        destination: ModulationDestination::Device {
+                            device_type: base.type_id(),
+                            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                            vst3_class: None,
+                        },
+                        amount: ModulationAmount::new(0.1).unwrap(),
+                        range: ModulationRange::default(),
+                        enabled: true,
+                    }],
+                )
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let authored = event(&service);
     assert!(authored.error.is_none(), "{:?}", authored.error);
@@ -1499,15 +1559,19 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
 
     // Remove the nested unit from track, add a fresh factory utility, then load the full-unit preset atomically.
     service
-        .submit(Request::Edit(Command::RemoveDevice(root)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(root),
+        )))
         .unwrap();
     assert!(event(&service).error.is_none());
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: base.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: base.clone(),
+            },
+        )))
         .unwrap();
     let clean_target = event(&service);
     let Created::Device(target) = clean_target.created.unwrap() else {
@@ -1577,14 +1641,17 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
     let nested_session = crate::Session::new(48_000, 8, 1024).unwrap();
     let nested_cmd = crate::service::device_defaults::initialize(
         &nested_session,
-        Command::InsertNestedDevice {
+        Command::from(hex_project::DeviceCommand::InsertNestedDevice {
             parent: target,
             state: base,
-        },
+        }),
         class,
         Some(&dir.0),
     )
     .unwrap();
-    assert!(matches!(nested_cmd.command, Command::InitializeDevice(_)));
+    assert!(matches!(
+        (nested_cmd.command).as_device(),
+        Some(hex_project::DeviceCommand::InitializeDevice(_))
+    ));
     assert!(nested_cmd.originals.is_empty());
 }

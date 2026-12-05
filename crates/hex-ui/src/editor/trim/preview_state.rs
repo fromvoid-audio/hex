@@ -175,19 +175,19 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "midi".into(),
-            })
+            }))
             .expect("track")
         else {
             panic!("track result")
         };
         let Created::Clip(clip_id) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::ONE,
-            })
+            }))
             .expect("midi clip")
         else {
             panic!("clip result")

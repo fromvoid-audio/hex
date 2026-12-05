@@ -183,9 +183,11 @@ fn workspace_generation2_startup_app_bindings_and_browser_return_route_tab(
         });
     }
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "focus return".into()
-        })))
+        assert!(v.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "focus return".into()
+            }
+        ))))
     });
     let deadline = crate::test_wait::hang_deadline();
     loop {
@@ -298,9 +300,9 @@ fn workspace_review_tab_preserves_held_clip_paint_until_release_or_escape(cx: &m
             } else {
                 let command = v.test_probes.last_enqueued_edit.clone().unwrap();
                 assert!(
-                    matches!(command, hex_project::Command::PlaceMidiClipWithOverwrite {
+                    matches!((command).as_midi(), Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
                     track: target, length, ..
-                } if target == track && length.raw() > 0)
+                }) if target == track && length.raw() > 0)
                 );
                 let mut canonical = hex_project::Editor::new(project.clone(), 8).unwrap();
                 let hex_project::Created::Clip(clip) = canonical.execute(command).unwrap() else {
@@ -408,9 +410,11 @@ fn fixture(
     service.submit(Request::Import(path.clone())).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddScene {
-            name: "test scene".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "test scene".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -936,11 +940,13 @@ fn workspace_three_returns_delayed_click_preserves_other_pointer_identity(cx: &m
         let (project, _, target, clip) = super::clip_drag_ui_test::audio_project();
         let mut model = hex_project::Editor::new(project, 8).unwrap();
         let hex_project::Created::Clip(other) = model
-            .execute(hex_project::Command::CopyClipTo {
-                clip,
-                track: target,
-                start: 0,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::CopyClipTo {
+                    clip,
+                    track: target,
+                    start: 0,
+                },
+            ))
             .unwrap()
         else {
             panic!("actual second clip");

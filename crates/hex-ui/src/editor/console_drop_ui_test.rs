@@ -61,12 +61,12 @@ fn fixture(
         .unwrap();
     receive_worker(&editor, cx);
     for request in [
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        }),
-        Request::Edit(Command::AddScene {
+        })),
+        Request::Edit(Command::from(hex_project::ClipCommand::AddScene {
             name: "first".into(),
-        }),
+        })),
     ] {
         editor.update(cx, |view, _| {
             assert!(view.enqueue(request), "request refused: {:?}", view.error)
@@ -586,8 +586,16 @@ fn console_browser_view_project_and_deleted_target_changes_reject_late_drop(
                 });
                 receive_worker(&editor, cx);
             }
-            2 => history(&editor, cx, Request::Edit(Command::RemoveScene(scene))),
-            _ => history(&editor, cx, Request::Edit(Command::RemoveTrack(track))),
+            2 => history(
+                &editor,
+                cx,
+                Request::Edit(Command::from(hex_project::ClipCommand::RemoveScene(scene))),
+            ),
+            _ => history(
+                &editor,
+                cx,
+                Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(track))),
+            ),
         }
         let before = project(&editor, cx);
         assert_retired(&drag);
@@ -609,7 +617,9 @@ fn console_actual_verified_worker_drop_uses_typed_session_clip_and_file_source(
     history(
         &editor,
         cx,
-        Request::Edit(Command::RemoveInstrument { track }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )),
     );
     let saved = editor.read_with(cx, |view, _| {
         view.test_environment.home.join("streaming.hex")
@@ -706,9 +716,9 @@ fn console_release_hit_not_last_move_or_selection_owns_the_drop(cx: &mut TestApp
     history(
         &editor,
         cx,
-        Request::Edit(Command::AddScene {
+        Request::Edit(Command::from(hex_project::ClipCommand::AddScene {
             name: "second".into(),
-        }),
+        })),
     );
     let second = project(&editor, cx).scenes()[1].id();
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -751,7 +761,11 @@ fn console_release_hit_not_last_move_or_selection_owns_the_drop(cx: &mut TestApp
     visual.simulate_mouse_down(menu_at, MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(menu_at, MouseButton::Right, Modifiers::default());
     editor.read_with(cx, |view, _| assert!(view.context_menu.is_some()));
-    history(&editor, cx, Request::Edit(Command::RemoveScene(first)));
+    history(
+        &editor,
+        cx,
+        Request::Edit(Command::from(hex_project::ClipCommand::RemoveScene(first))),
+    );
     visual.run_until_parked();
     editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
     let before = project(&editor, cx);
@@ -800,11 +814,11 @@ fn arrangement_midi_source(
     history(
         editor,
         cx,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(4).unwrap(),
-        }),
+        })),
     );
     let clip = project(editor, cx).track(track).unwrap().midi_clips()[0].id();
     for (start, pitch, channel, velocity) in
@@ -813,14 +827,14 @@ fn arrangement_midi_source(
         history(
             editor,
             cx,
-            Request::Edit(Command::AddMidiNote {
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
                 pitch,
                 channel,
                 velocity,
-            }),
+            })),
         );
     }
     clip
@@ -907,7 +921,9 @@ fn console_arrangement_midi_stop_cell_refuses_before_worker_and_preserves_stop(
     history(
         &editor,
         cx,
-        Request::Edit(Command::SetSessionStopCell { track, scene }),
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell { track, scene },
+        )),
     );
     let before = project(&editor, cx);
     let submitted = drop_actual_arrangement_midi(cx, handle, &editor, source, track, scene);
@@ -992,7 +1008,10 @@ fn console_arrangement_midi_empty_cell_copies_real_source_once_and_protects_occu
     history(
         &editor,
         cx,
-        Request::Edit(Command::ClearSessionCell { track, scene }),
+        Request::Edit(Command::from(hex_project::ClipCommand::ClearSessionCell {
+            track,
+            scene,
+        })),
     );
     history(&editor, cx, Request::ImportToSession { path, track, scene });
     let audio_before = project(&editor, cx);
@@ -1015,17 +1034,19 @@ fn console_column_sample_boundaries_create_atomic_tracks_and_preserve_cells(
         history(
             &editor,
             cx,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "second".into(),
-            }),
+            })),
         );
         history(
             &editor,
             cx,
-            Request::Edit(Command::SetSessionStopCell {
-                track: first,
-                scene,
-            }),
+            Request::Edit(Command::from(
+                hex_project::ClipCommand::SetSessionStopCell {
+                    track: first,
+                    scene,
+                },
+            )),
         );
         let before = project(&editor, cx);
         let second = before.tracks()[1].id();
@@ -1093,8 +1114,16 @@ fn console_column_empty_and_append_row_birth_track_scene_clip_together(cx: &mut 
     for empty in [false, true] {
         let (handle, editor, track, scene, _) = fixture(cx);
         if empty {
-            history(&editor, cx, Request::Edit(Command::RemoveTrack(track)));
-            history(&editor, cx, Request::Edit(Command::RemoveScene(scene)));
+            history(
+                &editor,
+                cx,
+                Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(track))),
+            );
+            history(
+                &editor,
+                cx,
+                Request::Edit(Command::from(hex_project::ClipCommand::RemoveScene(scene))),
+            );
         }
         let before = project(&editor, cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -1126,9 +1155,9 @@ fn console_column_paged_narrow_target_uses_painted_anchor_and_rejects_stale_sour
         history(
             &editor,
             cx,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("column {i}"),
-            }),
+            })),
         );
     }
     editor.update(cx, |view, cx| {
@@ -1189,9 +1218,9 @@ fn console_column_paged_narrow_target_uses_painted_anchor_and_rejects_stale_sour
     history(
         &editor,
         cx,
-        Request::Edit(Command::AddScene {
+        Request::Edit(Command::from(hex_project::ClipCommand::AddScene {
             name: "intervening".into(),
-        }),
+        })),
     );
     let changed = project(&editor, cx);
     // AddScene reveals the new row. At this narrow window height the original
@@ -1487,10 +1516,10 @@ fn console_column_real_arrangement_audio_copies_plain_source_and_refuses_process
     history(
         &editor,
         cx,
-        Request::Edit(Command::SetAudioClipPitch {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: source,
             cents: 100,
-        }),
+        })),
     );
     let processed = project(&editor, cx);
     let mut visual = begin_arrangement_clip_in_console(cx, handle, &editor, source);
@@ -1798,7 +1827,9 @@ fn new_track_sample_drop_round_trip(cx: &mut TestAppContext, auto_warp: bool, em
     let (handle, editor, track, _, _) = fixture(cx);
     if empty {
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::RemoveTrack(track))));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(track)
+            ))));
         });
         receive_worker(&editor, cx);
     }

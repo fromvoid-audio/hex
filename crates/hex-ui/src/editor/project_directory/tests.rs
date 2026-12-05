@@ -323,9 +323,11 @@ fn project_directory_dirty_open_cancel_save_as_cancel_and_dont_save_failure_keep
     let target = saved_target(&owned, "Other Project");
     let (mut visual, editor) = owned.window(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "keep current".into()
-        })))
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "keep current".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual, |view| {
         settled(view) && view.state.as_ref().unwrap().unsaved
@@ -582,9 +584,11 @@ fn project_directory_named_save_uses_actual_document_path_without_a_chooser(
         settled(view) && !view.settings.project_directory.loading
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "named save content".into()
-        })))
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "named save content".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual, |view| {
         settled(view) && view.state.as_ref().unwrap().unsaved
@@ -813,9 +817,11 @@ fn startup_named_document(
         settled(view) && gate.reached.load(Ordering::Acquire)
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "actual startup save".into()
-        })))
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "actual startup save".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual, |view| {
         settled(view) && view.state.as_ref().unwrap().unsaved

@@ -70,15 +70,19 @@ fn project(sources: &[Source], rate: u32) -> Result<Project> {
     let mut editor = Editor::new(Project::new(rate)?, 1)?;
     let mut scenes = Vec::new();
     for name in ["all sources", "offset 30 seconds"] {
-        let Created::Scene(scene) = editor.execute(Command::AddScene { name: name.into() })? else {
+        let Created::Scene(scene) =
+            editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: name.into(),
+            }))?
+        else {
             return Err("scene creation returned an unexpected identity".into());
         };
         scenes.push(scene);
     }
     for (index, source) in sources.iter().enumerate() {
         let frames = converted_frame_count(source.frames, source.rate, rate)?;
-        let Created::Imported { track, asset, .. } =
-            editor.execute(Command::ImportPreparedAudioTrackAt {
+        let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                 name: format!("stream {:03} · {} hz", index + 1, source.rate),
                 before_track: None,
                 start: 0,
@@ -91,14 +95,15 @@ fn project(sources: &[Source], rate: u32) -> Result<Project> {
                 } else {
                     hex_project::SINC_CONVERSION_V1
                 },
-            })?
+            },
+        ))?
         else {
             return Err("import returned an unexpected identity".into());
         };
-        editor.execute(Command::Gain {
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
             track,
             gain: TRACK_GAIN,
-        })?;
+        }))?;
         for (scene_index, scene) in scenes.iter().enumerate() {
             // Short test fixtures still have valid, nonempty second scenes.
             let offset = if scene_index == 0 {
@@ -106,17 +111,21 @@ fn project(sources: &[Source], rate: u32) -> Result<Project> {
             } else {
                 (u64::from(rate) * 30).min(frames / 2)
             };
-            editor.execute(Command::CreateSessionAudioClip {
-                track,
-                scene: *scene,
-                name: format!("source {:03}", index + 1),
-                asset,
-                source_start: offset,
-                source_end: frames,
-            })?;
+            editor.execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene: *scene,
+                    name: format!("source {:03}", index + 1),
+                    asset,
+                    source_start: offset,
+                    source_end: frames,
+                },
+            ))?;
         }
     }
-    editor.execute(Command::MasterGain { gain: MASTER_GAIN })?;
+    editor.execute(Command::from(hex_project::TrackCommand::MasterGain {
+        gain: MASTER_GAIN,
+    }))?;
     let project = editor.project().clone();
     // This validates the existing closed class, not native admission/readiness.
     hex_engine::AudioCandidateReservationQuote::for_project(&project, sources.len())

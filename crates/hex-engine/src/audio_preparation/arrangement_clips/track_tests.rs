@@ -24,19 +24,23 @@ fn fixture(
     let first = p.tracks()[0].id();
     let mut e = Editor::new(p, 32).unwrap();
     let Created::Track(second) = e
-        .execute(Command::InsertTrackWithDevice {
-            name: "second".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "second".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
-    e.execute(Command::RemoveInstrument { track: second })
-        .unwrap();
-    e.execute(Command::PlaceClip {
+    e.execute(Command::from(
+        hex_project::DeviceCommand::RemoveInstrument { track: second },
+    ))
+    .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track: second,
         asset,
         start: 0,
@@ -44,12 +48,12 @@ fn fixture(
         source_offset: 0,
         source_length: 8,
         looping: false,
-    })
+    }))
     .unwrap();
     let Created::ReturnTrack(bus) = e
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")

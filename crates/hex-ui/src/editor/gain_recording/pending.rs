@@ -51,13 +51,17 @@ impl SealedTake {
             ),
             Proposal::Mixer { target, points } => matches!(
                 request,
-                Request::Edit(hex_project::Command::SetTrackMixerAutomation {
-                    track,
-                    target: candidate_target,
-                    points: candidate_points,
-                }) if track.value() == self.target.track_id
-                    && candidate_target == target
-                    && candidate_points == points
+                Request::Edit(cmd)
+                    if matches!(
+                        cmd.as_automation(),
+                        Some(hex_project::AutomationCommand::SetTrackMixerAutomation {
+                            track,
+                            target: candidate_target,
+                            points: candidate_points,
+                        }) if track.value() == self.target.track_id
+                            && candidate_target == target
+                            && candidate_points == points
+                    )
             ),
         }
     }
@@ -333,11 +337,13 @@ impl EditorView {
                         return;
                     }
                 };
-                let request = Request::Edit(hex_project::Command::SetTrackMixerAutomation {
-                    track,
-                    target: mixer_target,
-                    points: points.clone(),
-                });
+                let request = Request::Edit(hex_project::Command::from(
+                    hex_project::AutomationCommand::SetTrackMixerAutomation {
+                        track,
+                        target: mixer_target,
+                        points: points.clone(),
+                    },
+                ));
                 (
                     Proposal::Mixer {
                         target: mixer_target,

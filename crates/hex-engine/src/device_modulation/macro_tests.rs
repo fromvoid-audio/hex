@@ -32,12 +32,14 @@ fn vector_output_trim_refuses_legacy_and_input_routes() {
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "vector".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "vector".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("vector track");
@@ -55,7 +57,7 @@ fn vector_output_trim_refuses_legacy_and_input_routes() {
         );
         let next = editor.project().next_identity();
         let source = ModulationSourceId::new(next).unwrap();
-        let edit = Command::ReplaceDeviceModulation {
+        let edit = Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
@@ -79,7 +81,7 @@ fn vector_output_trim_refuses_legacy_and_input_routes() {
                 }],
             )
             .unwrap(),
-        };
+        });
         let stable = editor.project().clone();
         assert!(
             editor
@@ -104,11 +106,11 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
     let asset = editor.project().assets().next().unwrap().id();
     let base = UTILITY_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: base.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -135,18 +137,20 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
         enabled: true,
     })
     .collect();
-    let replace = |value| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(
-            vec![Modulator {
-                color: Default::default(),
-                id: source,
-                enabled: true,
-                state: Settings { value }.encode().unwrap(),
-            }],
-            routes.clone(),
-        )
-        .unwrap(),
+    let replace = |value| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(
+                vec![Modulator {
+                    color: Default::default(),
+                    id: source,
+                    enabled: true,
+                    state: Settings { value }.encode().unwrap(),
+                }],
+                routes.clone(),
+            )
+            .unwrap(),
+        })
     };
     let audio = Audio::new(48_000, vec![[0.125, -0.25]; 8]).unwrap();
     let media = BTreeMap::from([(asset, audio.clone())]);
@@ -192,11 +196,11 @@ fn saved_button_switches_signed_gain_after_live_handoff() {
     let asset = editor.project().assets().next().unwrap().id();
     let base = UTILITY_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: base.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -216,18 +220,20 @@ fn saved_button_switches_signed_gain_after_live_handoff() {
         range: ModulationRange::default(),
         enabled: true,
     };
-    let replace = |on, route| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(
-            vec![Modulator {
-                color: Default::default(),
-                id: source,
-                enabled: true,
-                state: button::encode(on).unwrap(),
-            }],
-            vec![route],
-        )
-        .unwrap(),
+    let replace = |on, route| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(
+                vec![Modulator {
+                    color: Default::default(),
+                    id: source,
+                    enabled: true,
+                    state: button::encode(on).unwrap(),
+                }],
+                vec![route],
+            )
+            .unwrap(),
+        })
     };
     let dry = [0.125, -0.25];
     let audio = Audio::new(48_000, vec![dry; 8]).unwrap();
@@ -347,11 +353,11 @@ fn saved_source_routes_deliver_sample_rate_pcm_and_preserve_authored_macro_value
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().assets().next().unwrap().id();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -410,9 +416,11 @@ fn saved_source_routes_deliver_sample_rate_pcm_and_preserve_authored_macro_value
         route(2, 2, macro_target(1, macro_value::VALUE_PARAMETER), 0.25),
         route(3, 3, macro_target(1, macro_value::VALUE_PARAMETER), 0.25),
     ];
-    let replacement = |routes| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(sources.clone(), routes).unwrap(),
+    let replacement = |routes| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(sources.clone(), routes).unwrap(),
+        })
     };
     let audio = Audio::new(48_000, vec![[0.125, -0.25]; 8]).unwrap();
     let media = BTreeMap::from([(asset, audio.clone())]);
@@ -478,11 +486,11 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
     let asset = editor.project().assets().next().unwrap().id();
     let state = UTILITY_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -539,10 +547,15 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
             0.5 / MAX_UTILITY_GAIN,
         ),
     ];
-    let command = |rate| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(vec![manual.clone(), oscillator(rate)], routes.clone())
+    let command = |rate| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(
+                vec![manual.clone(), oscillator(rate)],
+                routes.clone(),
+            )
             .unwrap(),
+        })
     };
     let audio = Audio::new(48_000, vec![[0.125, -0.25]; 8]).unwrap();
     let media = BTreeMap::from([(asset, audio.clone())]);
@@ -552,10 +565,10 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
     let beat = hex_project::BeatTime::from_ratio(1, 6_000).unwrap();
     assert_eq!(editor.project().tempo_map().beat_to_frame(beat).unwrap(), 4);
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat,
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
 
     // At +1 octave, the free 6 kHz oscillator advances a quarter
@@ -608,11 +621,11 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().assets().next().unwrap().id();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -661,27 +674,29 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
         enabled: true,
         state: macro_four::Settings { values }.encode().unwrap(),
     };
-    let replace = |values, routes| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(
-            vec![
-                macro_slot(next, values),
-                Modulator {
-                    color: Default::default(),
-                    id: upstream,
-                    enabled: true,
-                    state: lfo::Settings {
-                        rate: lfo::Rate::Hertz(12_000.0),
-                        phase: 0.0,
-                        waveform: lfo::Waveform::Square,
-                    }
-                    .encode()
-                    .unwrap(),
-                },
-            ],
-            routes,
-        )
-        .unwrap(),
+    let replace = |values, routes| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(
+                vec![
+                    macro_slot(next, values),
+                    Modulator {
+                        color: Default::default(),
+                        id: upstream,
+                        enabled: true,
+                        state: lfo::Settings {
+                            rate: lfo::Rate::Hertz(12_000.0),
+                            phase: 0.0,
+                            waveform: lfo::Waveform::Square,
+                        }
+                        .encode()
+                        .unwrap(),
+                    },
+                ],
+                routes,
+            )
+            .unwrap(),
+        })
     };
     let dry = [0.125, -0.25];
     let audio = Audio::new(48_000, vec![dry; 8]).unwrap();
@@ -722,7 +737,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
             .execute_prepared(replace(initial_values, invalid), prepare)
             .is_err()
     );
-    let over_budget = Command::ReplaceDeviceModulation {
+    let over_budget = Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
         device,
         modulation: DeviceModulation::new(
             (prior.next_identity()..prior.next_identity() + 9)
@@ -731,7 +746,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
             Vec::new(),
         )
         .unwrap(),
-    };
+    });
     assert!(editor.execute_prepared(over_budget, prepare).is_err());
     assert_eq!(*editor.project(), prior);
 
@@ -842,7 +857,7 @@ fn check_saved_routed_source_from(
     let asset = editor.project().assets().next().unwrap().id();
     if start != 0 {
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start,
@@ -850,16 +865,16 @@ fn check_saved_routed_source_from(
                 source_offset: 0,
                 source_length: 8,
                 looping: false,
-            })
+            }))
             .unwrap();
     }
     let base = UTILITY_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: base.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility");
@@ -930,9 +945,11 @@ fn check_saved_routed_source_from(
         },
         0.25 / MAX_UTILITY_GAIN,
     ));
-    let edit = |routes| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(slots.clone(), routes).unwrap(),
+    let edit = |routes| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(slots.clone(), routes).unwrap(),
+        })
     };
     let dry = [0.125, -0.25];
     let audio = Audio::new(48_000, vec![dry; 8]).unwrap();
@@ -987,11 +1004,11 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
     let asset = editor.project().assets().next().unwrap().id();
     let base = UTILITY_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: base.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility");
@@ -1018,18 +1035,20 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
         enabled: true,
     })
     .collect::<Vec<_>>();
-    let edit = |on, routes| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(
-            vec![Modulator {
-                id: source,
-                color: Default::default(),
-                enabled: true,
-                state: buttons::Settings { on }.encode().unwrap(),
-            }],
-            routes,
-        )
-        .unwrap(),
+    let edit = |on, routes| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(
+                vec![Modulator {
+                    id: source,
+                    color: Default::default(),
+                    enabled: true,
+                    state: buttons::Settings { on }.encode().unwrap(),
+                }],
+                routes,
+            )
+            .unwrap(),
+        })
     };
     let dry = [0.125, -0.25];
     let audio = Audio::new(48_000, vec![dry; 8]).unwrap();
@@ -1103,12 +1122,14 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
         )
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "fm4".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: base.clone(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: base.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("fm4 track");
@@ -1153,7 +1174,9 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let project = editor.project();
     let instrument = project.device(device).unwrap();

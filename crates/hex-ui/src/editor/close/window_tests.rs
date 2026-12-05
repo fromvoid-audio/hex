@@ -80,9 +80,11 @@ fn dirty_replaced_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Ed
             let service = Service::new(48_000, 32, 8_000_000).expect("disposable service");
             let _ = next_service_event(&service);
             service
-                .submit(Request::Edit(hex_project::Command::AddTrack {
-                    name: "close fixture".into(),
-                }))
+                .submit(Request::Edit(hex_project::Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "close fixture".into(),
+                    },
+                )))
                 .unwrap();
             let dirty = next_service_event(&service);
             let editor = window.replace_root(cx, |window, cx| {
@@ -401,9 +403,11 @@ fn clean_base_device_draft_is_committed_before_cancel_and_discard_prompt(cx: &mu
     let service = Service::new(48_000, 32, 8_000_000).expect("disposable service");
     let _ = next_service_event(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "device draft".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "device draft".into(),
+            },
+        )))
         .expect("add track");
     let track = next_service_event(&service).state.project.tracks()[0].id();
     let type_id = hex_session::device_gesture::DeviceTypeId::new("hex.utility").expect("type id");
@@ -513,9 +517,11 @@ fn failed_gesture_compile_refuses_deferred_save_and_export(cx: &mut TestAppConte
     let service = Service::new(48_000, 64, 8_000_000).expect("disposable service");
     let _ = next_service_event(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "compile-limited chain".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "compile-limited chain".into(),
+            },
+        )))
         .expect("add track");
     let mut state = next_service_event(&service).state;
     let track = state.project.tracks()[0].id();
@@ -738,9 +744,11 @@ fn os_quit_with_unsaved_work_prompts_through_editor_window_root(cx: &mut TestApp
             let service = Service::new(48_000, 32, 8_000_000).expect("disposable service");
             let _ = next_service_event(&service);
             service
-                .submit(Request::Edit(hex_project::Command::AddTrack {
-                    name: "wrapped close fixture".into(),
-                }))
+                .submit(Request::Edit(hex_project::Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "wrapped close fixture".into(),
+                    },
+                )))
                 .unwrap();
             let dirty = next_service_event(&service);
             let editor = cx

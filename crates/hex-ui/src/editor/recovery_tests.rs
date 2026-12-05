@@ -35,15 +35,17 @@ fn stop_during_fresh_vst3_recovery_cancels_play_without_revoking_sources(
     let mut project =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     project
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
-                1,
-                vec![0],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
+                    1,
+                    vec![0],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let (_, editor) = super::super::clip_drag_ui_test::editor_window(
         cx,
@@ -98,15 +100,17 @@ fn stop_renews_current_resident_vst3_playback_before_an_edit(cx: &mut gpui::Test
     let mut project =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = project
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
-                1,
-                vec![0],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
+                    1,
+                    vec![0],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("vst3 effect");
@@ -176,7 +180,9 @@ fn stop_renews_current_resident_vst3_playback_before_an_edit(cx: &mut gpui::Test
             view.audio.as_ref().unwrap().control.output_identity(),
             Some(identity)
         );
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device)
+        ))));
         assert!(matches!(
             view.pending_requests.back(),
             Some(Request::Edit(Command::RemoveDevice(id))) if *id == device
@@ -385,7 +391,11 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
         }
     };
     next(&service);
-    let add_track = |name: &str| Request::Edit(Command::AddTrack { name: name.into() });
+    let add_track = |name: &str| {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
+    };
     service
         .submit(
             if matches!(
@@ -408,11 +418,13 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
     let loop_edit = matches!(edit, EditFixture::LoopToggle | EditFixture::LoopRange);
     let ready = if loop_edit {
         service
-            .submit(Request::Edit(Command::SetLoopRegion {
-                start: 0,
-                end: 32_768,
-                enabled: false,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 0,
+                    end: 32_768,
+                    enabled: false,
+                },
+            )))
             .unwrap();
         next(&service).state
     } else {
@@ -1932,18 +1944,22 @@ fn second_limiter_while_playing_applies_without_stopping(cx: &mut gpui::TestAppC
     };
     receive();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "audio".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "audio".into(),
+            },
+        )))
         .unwrap();
     let track = match receive().created.unwrap() {
         Created::Track(track) => track,
         other => panic!("{other:?}"),
     };
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "second".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "second".into(),
+            },
+        )))
         .unwrap();
     let second_track = match receive().created.unwrap() {
         Created::Track(track) => track,
@@ -2204,9 +2220,11 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
     };
     receive();
     service
-        .submit(hex_session::service::Request::Edit(Command::AddMidiTrack {
-            name: "recovery".into(),
-        }))
+        .submit(hex_session::service::Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "recovery".into(),
+            },
+        )))
         .unwrap();
     let event = receive();
     let track = event.state.project.tracks()[0].id();
@@ -2261,33 +2279,35 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
         .unwrap()
         .id();
     service
-        .submit(hex_session::service::Request::Edit(
-            Command::ReplaceDeviceState { device, state },
-        ))
+        .submit(hex_session::service::Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        )))
         .unwrap();
     receive();
     service
-        .submit(hex_session::service::Request::Edit(
-            Command::PlaceMidiClip {
+        .submit(hex_session::service::Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
             },
-        ))
+        )))
         .unwrap();
     let clip = receive();
     let Created::Clip(clip) = clip.created.unwrap() else {
         panic!("clip")
     };
     service
-        .submit(hex_session::service::Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            velocity: 127,
-            channel: 0,
-        }))
+        .submit(hex_session::service::Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                velocity: 127,
+                channel: 0,
+            },
+        )))
         .unwrap();
     let current = receive().state;
     let (_, editor) = super::super::clip_drag_ui_test::editor_window(
@@ -3088,9 +3108,11 @@ fn setup_degraded_device_recovery(
         Service::with_audio_sink(16, 8_000_000, None, Box::new(RestartObserver(restarts))).unwrap();
     next_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "vst-track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "vst-track".into(),
+            },
+        )))
         .unwrap();
     let track = next_service_event(&service).state.project.tracks()[0].id();
     service
@@ -3165,7 +3187,9 @@ fn degraded_remove_device_recovers_audio_and_applies_or_cancels(cx: &mut gpui::T
         let (editor, track, device, old_guard, restarted) =
             setup_degraded_device_recovery(&mut app);
         editor.update(&mut app, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::RemoveDevice(device))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::RemoveDevice(device)
+            ))));
             assert!(v.audio_pub.recovery.generation().is_some());
             assert!(v.audio_pub.recovery.deferred_edit.is_some());
             assert_eq!(
@@ -3198,7 +3222,9 @@ fn degraded_remove_device_recovers_audio_and_applies_or_cancels(cx: &mut gpui::T
     {
         let (editor, _track, device, old_guard, _restarted) = setup_degraded_device_recovery(cx);
         editor.update(cx, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::RemoveDevice(device))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::RemoveDevice(device)
+            ))));
             assert!(v.audio_pub.recovery.deferred_edit.is_some());
             v.fail_audio_recovery("fixture recovery failure");
             assert!(v.audio_pub.recovery.deferred_edit.is_none());
@@ -3356,10 +3382,12 @@ fn degraded_toggle_solo_and_mute_recover_audio_while_playing_and_paused(
                 .unwrap()
                 .playing
                 .store(true, std::sync::atomic::Ordering::Release);
-            assert!(v.enqueue(Request::Edit(Command::ToggleSolo {
-                track,
-                exclusive: false,
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleSolo {
+                    track,
+                    exclusive: false,
+                }
+            ))));
             assert!(v.audio_pub.recovery.generation().is_some());
             assert!(v.audio_pub.recovery.deferred_edit.is_some());
             assert!(
@@ -3411,7 +3439,9 @@ fn degraded_toggle_solo_and_mute_recover_audio_while_playing_and_paused(
                     .playing
                     .load(std::sync::atomic::Ordering::Acquire)
             );
-            assert!(v.enqueue(Request::Edit(Command::ToggleMute(track))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleMute(track)
+            ))));
             assert!(v.audio_pub.recovery.generation().is_some());
             assert!(v.audio_pub.recovery.deferred_edit.is_some());
             assert!(
@@ -3468,18 +3498,24 @@ fn degraded_general_graph_edits_and_pending_receipts_recover_or_retire_cleanly(
         editor.update(&mut app, |v, _| {
             let tracks = hex_project::TrackSelectionIds::new(&[track]).unwrap();
             assert_eq!(
-                v.recoverable_graph_edit(&Request::Edit(Command::ToggleSoloTracks {
-                    tracks: tracks.clone(),
-                    exclusive: false,
-                })),
+                v.recoverable_graph_edit(&Request::Edit(Command::from(
+                    hex_project::TrackCommand::ToggleSoloTracks {
+                        tracks: tracks.clone(),
+                        exclusive: false,
+                    }
+                ))),
                 Some(crate::editor::recovery_state::DeferredEditKind::GraphEdit)
             );
             assert_eq!(
-                v.recoverable_graph_edit(&Request::Edit(Command::ToggleTracksMute(tracks.clone()))),
+                v.recoverable_graph_edit(&Request::Edit(Command::from(
+                    hex_project::TrackCommand::ToggleTracksMute(tracks.clone())
+                ))),
                 Some(crate::editor::recovery_state::DeferredEditKind::GraphEdit)
             );
             assert_eq!(
-                v.recoverable_graph_edit(&Request::Edit(Command::Mute { track, muted: true })),
+                v.recoverable_graph_edit(&Request::Edit(Command::from(
+                    hex_project::TrackCommand::Mute { track, muted: true }
+                ))),
                 Some(crate::editor::recovery_state::DeferredEditKind::GraphEdit)
             );
             assert!(v.recoverable_graph_edit(&Request::SaveCurrent).is_none());
@@ -3543,10 +3579,12 @@ fn degraded_general_graph_edits_and_pending_receipts_recover_or_retire_cleanly(
             );
             assert!(v.pending_edits.pending_track_clipboard.is_some());
             // Submitting a second graph edit while recovery is pending refuses cleanly.
-            assert!(!v.enqueue(Request::Edit(Command::ToggleSolo {
-                track,
-                exclusive: false,
-            })));
+            assert!(!v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleSolo {
+                    track,
+                    exclusive: false,
+                }
+            ))));
             assert_eq!(
                 v.error.as_deref(),
                 Some("audio recovery pending · wait before editing")
@@ -3599,10 +3637,12 @@ fn install_eq_node_and_strand_pair_commit(
                 .with_host_metadata_from(&existing)
                 .unwrap();
             v.service
-                .submit(Request::Edit(Command::ReplaceDeviceState {
-                    device,
-                    state: encoded,
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: encoded,
+                    },
+                )))
                 .unwrap();
             let updated = next_service_event(&v.service);
             v.receive(updated);
@@ -4156,37 +4196,42 @@ fn single_degraded_vst3_isolates_unrelated_edits_and_stop_from_teardown(
 
         let tracks = hex_project::TrackSelectionIds::new(&[track]).unwrap();
         let unrelated_requests = [
-            Request::Edit(Command::ToggleMute(track)),
-            Request::Edit(Command::ToggleSolo {
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleMute(track))),
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: false,
-            }),
-            Request::Edit(Command::ToggleSoloTracks {
+            })),
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleSoloTracks {
                 tracks: tracks.clone(),
                 exclusive: false,
-            }),
-            Request::Edit(Command::ToggleTracksMute(tracks)),
-            Request::Edit(Command::Gain { track, gain: 0.75 }),
-            Request::Edit(Command::Balance {
+            })),
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleTracksMute(
+                tracks,
+            ))),
+            Request::Edit(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.75,
+            })),
+            Request::Edit(Command::from(hex_project::TrackCommand::Balance {
                 track,
                 balance: -0.25,
-            }),
-            Request::Edit(Command::SetLoopRegion {
+            })),
+            Request::Edit(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 48_000,
                 enabled: true,
-            }),
-            Request::Edit(Command::AddTrack {
+            })),
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "other".into(),
-            }),
-            Request::Edit(Command::InsertDevice {
+            })),
+            Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine::default_native_device_state(
                     hex_engine::DeviceTypeId::from_static("hex.utility"),
                 )
                 .unwrap(),
-            }),
+            })),
             Request::Undo,
             Request::Redo,
         ];
@@ -4201,16 +4246,22 @@ fn single_degraded_vst3_isolates_unrelated_edits_and_stop_from_teardown(
         // Submitting unrelated edits (ToggleMute, ToggleSolo, Gain, AddTrack, Undo, Redo)
         // must NOT trigger recover_audio(), stop playback, or close healthy VST3 editors.
         let identity = v.audio.as_ref().unwrap().control.output_identity();
-        assert!(v.enqueue(Request::Edit(Command::ToggleMute(track))));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track)
+        ))));
         let muted = next_service_event(&v.service);
         v.receive(muted);
-        assert!(v.enqueue(Request::Edit(Command::ToggleSolo {
-            track,
-            exclusive: false,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: false,
+            }
+        ))));
         let soloed = next_service_event(&v.service);
         v.receive(soloed);
-        assert!(v.enqueue(Request::Edit(Command::Gain { track, gain: 0.5 })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain { track, gain: 0.5 }
+        ))));
         let gained = next_service_event(&v.service);
         v.receive(gained);
         assert!(v.enqueue(Request::Undo));

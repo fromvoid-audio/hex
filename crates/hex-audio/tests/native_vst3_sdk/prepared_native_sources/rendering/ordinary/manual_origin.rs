@@ -72,26 +72,26 @@ fn verify_location(location: usize, held: bool, restore_base: bool) {
         // Keep the actual SDK grant, but remove this target from the reading
         // program so a plain Release cannot change the held value.
         f.editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
+            .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target: hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 },
                 points: Vec::new(),
-            })
+            }))
             .unwrap();
     }
     let insert = |editor: &mut Editor, before, state| {
         let command = match location {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: editor.project().tracks()[0].id(),
                 before,
                 state,
-            },
-            1 => Command::InsertReturnDevice {
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: editor.project().return_tracks()[0].id(),
                 before,
                 state,
-            },
-            _ => Command::InsertMainDevice { before, state },
+            }),
+            _ => Command::from(hex_project::DeviceCommand::InsertMainDevice { before, state }),
         };
         editor.execute(command).unwrap();
     };

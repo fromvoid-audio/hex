@@ -3,12 +3,12 @@ use crate::{AudioEventEdit, ClipId, Command, Created, Editor, Project, TrimEdge}
 fn imported(frames: u64) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "test".into(),
             path: "test.wav".into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
@@ -22,10 +22,10 @@ fn place(
     event: u64,
     start: i64,
 ) -> Result<Created, crate::Invalid> {
-    editor.execute(Command::EditAudioEvents {
+    editor.execute(Command::from(crate::ClipCommand::EditAudioEvents {
         clip,
         operation: AudioEventEdit::Place { event, start },
-    })
+    }))
 }
 
 // (project start, project end, source frame at start) of every active event,
@@ -50,10 +50,10 @@ fn song_events(editor: &Editor, clip: ClipId) -> Vec<(u64, u64, u64)> {
 fn events_placed_past_either_edge_are_kept_and_revealed_by_widening() {
     let (mut editor, clip) = imported(100);
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 40 },
-        })
+        }))
         .unwrap();
     let window = |editor: &Editor| {
         let clip = editor.project().clip(clip).unwrap();
@@ -91,11 +91,11 @@ fn events_placed_past_either_edge_are_kept_and_revealed_by_widening() {
     assert_eq!(shown, [(0, 40, 0), (155, 215, 40)]);
     // Widening the window reveals the far event at its placed song time.
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(crate::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: 190,
-        })
+        }))
         .unwrap();
     assert_eq!(window(&editor), (0, 190));
     assert!(editor.undo());
@@ -111,9 +111,11 @@ fn events_placed_past_either_edge_are_kept_and_revealed_by_widening() {
 fn duplicates_use_fresh_ids_without_moving_the_source_window() {
     let (mut editor, clip) = imported(100);
     let before = editor.project().clone();
-    let command = |start| Command::EditAudioEvents {
-        clip,
-        operation: AudioEventEdit::Duplicate { event: 1, start },
+    let command = |start| {
+        Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Duplicate { event: 1, start },
+        })
     };
     for invalid in [i64::MIN, -1, 0, 99, i64::MAX] {
         assert!(editor.execute(command(invalid)).is_err());
@@ -140,13 +142,13 @@ fn duplicates_use_fresh_ids_without_moving_the_source_window() {
         assert_eq!(original.length(), copy.length());
         assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetGain {
                     event: 2,
                     gain: crate::ClipGain::new(-4500).unwrap(),
                 },
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor
@@ -168,7 +170,9 @@ fn duplicates_use_fresh_ids_without_moving_the_source_window() {
         assert!(editor.undo());
     }
     editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+            vec![clip],
+        )))
         .unwrap();
     let linked = editor.project().clone();
     assert!(editor.execute(command(-100)).is_err());
@@ -188,10 +192,10 @@ fn placement_refuses_unsupported_roots_and_unbounded_timelines() {
     }
     assert!(place(&mut editor, clip, 9, 10).is_err());
     editor
-        .execute(Command::SetAudioClipMusical {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: true,
-        })
+        }))
         .unwrap();
     let musical = editor.project().clone();
     assert!(place(&mut editor, clip, 1, i64::MAX).is_err());
@@ -208,16 +212,16 @@ fn looping_audio_scope_preserves_the_arrangement_gate_in_each_clock() {
         let (mut editor, clip) = imported(96_000);
         if musical {
             editor
-                .execute(Command::SetAudioClipMusical {
+                .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
                     clip,
                     enabled: true,
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::SetTempoPoint {
+                .execute(Command::from(crate::TrackCommand::SetTempoPoint {
                     beat: BeatTime::ONE,
                     tempo: Tempo::new(160_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let length = editor
@@ -238,18 +242,23 @@ fn looping_audio_scope_preserves_the_arrangement_gate_in_each_clock() {
             AudioViewResizeOperation::PlayStart { position: cursor },
         ] {
             editor
-                .execute(Command::ResizeAudioClipView { clip, operation })
+                .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         if frozen {
             editor
-                .execute(Command::DuplicateAliasClips(vec![clip]))
+                .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+                    vec![clip],
+                )))
                 .unwrap();
             editor
-                .execute(Command::SetAudioClipMusical {
+                .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
                     clip,
                     enabled: false,
-                })
+                }))
                 .unwrap();
             assert!(matches!(
                 editor
@@ -284,7 +293,10 @@ fn looping_audio_scope_preserves_the_arrangement_gate_in_each_clock() {
             assert_eq!(start + placement.cycle_phase, expected_cursor);
             assert_eq!(root.domain, original.audio_event_root().domain);
             editor
-                .execute(Command::ResizeAudioClipView { clip, operation })
+                .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
             assert_eq!(editor.project().clip(clip), Some(&preview));
             let after = editor.project().clone();
@@ -301,23 +313,23 @@ fn looping_audio_scope_preserves_the_arrangement_gate_in_each_clock() {
 fn legacy_looping_audio_scope_captures_a_cycle_without_resizing() {
     let (mut editor, clip) = imported(96_000);
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(crate::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     let original = editor.project().clip(clip).unwrap();
     assert!(original.audio_edit().is_none());
     let gate = (original.start(), original.duration());
     editor
-        .execute(Command::ResizeAudioClipView {
+        .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
             clip,
             operation: crate::AudioViewResizeOperation::ScopeRange {
                 start: 24_000,
                 end: 48_000,
                 looping: true,
             },
-        })
+        }))
         .unwrap();
     let changed = editor.project().clip(clip).unwrap();
     assert_eq!((changed.start(), changed.duration()), gate);
@@ -342,17 +354,17 @@ fn signed_musical_moves_preserve_the_scope_and_its_read_phase() {
             )
             .unwrap();
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                })
+                }))
                 .unwrap();
         } else {
             editor
-                .execute(Command::SetAudioClipMusical {
+                .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
                     clip,
                     enabled: true,
-                })
+                }))
                 .unwrap();
         }
         for operation in [
@@ -366,7 +378,10 @@ fn signed_musical_moves_preserve_the_scope_and_its_read_phase() {
             },
         ] {
             editor
-                .execute(Command::ResizeAudioClipView { clip, operation })
+                .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         let before = editor.project().clone();
@@ -441,7 +456,10 @@ fn signed_range_moves_keep_whole_ids_split_sources_and_replace_through_gaps() {
         AudioEventEdit::Delete { start: 40, end: 60 },
     ] {
         editor
-            .execute(Command::EditAudioEvents { clip, operation })
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+                clip,
+                operation,
+            }))
             .unwrap();
     }
     let before = editor.project().clone();
@@ -458,7 +476,10 @@ fn signed_range_moves_keep_whole_ids_split_sources_and_replace_through_gaps() {
         };
         assert!(
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -474,7 +495,10 @@ fn signed_range_moves_keep_whole_ids_split_sources_and_replace_through_gaps() {
             .preview_audio_event_edit(clip, &operation)
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents { clip, operation })
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+                clip,
+                operation,
+            }))
             .unwrap();
         let placed = editor.project().clip(clip).unwrap();
         assert_eq!(placed, preview.clip());
@@ -517,13 +541,17 @@ fn long_frame_event_roots_refuse_links_and_linked_roots_keep_the_dense_limit() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::DuplicateAliasClips(vec![clip]))
+            .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+                vec![clip]
+            )))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     assert!(editor.undo());
     editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+            vec![clip],
+        )))
         .unwrap();
     let before = editor.project().clone();
     assert!(place(&mut editor, clip, 1, destination).is_err());

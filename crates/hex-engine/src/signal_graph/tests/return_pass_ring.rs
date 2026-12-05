@@ -8,26 +8,30 @@ fn sole_routed_return_alignment_supplies_bounded_committed_dry_pcm() {
     let track = fixture.tracks[0];
     let Created::ReturnTrack(bus) = fixture
         .editor
-        .execute(Command::AddReturnTrack { name: "wet".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "wet".into(),
+        }))
         .unwrap()
     else {
         panic!("Return");
     };
     fixture
         .editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     fixture
         .editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: state(DELAY as u32).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state(DELAY as u32).unwrap(),
+            },
+        ))
         .unwrap();
     let revision = prepare(&fixture).unwrap();
     let graph = revision.arrangement().signal_graph.as_ref().unwrap();

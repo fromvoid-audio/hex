@@ -83,11 +83,13 @@ fn saturator_gesture_keeps_quiet_output_and_the_existing_delay_decay() {
         let track = imported.state.project.tracks()[0].id();
         let asset = imported.state.project.assets().next().unwrap().id();
         applied = h.applied(applied).0;
-        let inserted = h.run(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(saturator_type).unwrap(),
-        }));
+        let inserted = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(saturator_type).unwrap(),
+            },
+        )));
         let Some(Created::Device(device)) = inserted.created else {
             panic!("saturator")
         };
@@ -107,11 +109,13 @@ fn saturator_gesture_keeps_quiet_output_and_the_existing_delay_decay() {
             ] {
                 delay = hex_engine::patch_native_device_parameter(&delay, id, value).unwrap();
             }
-            let inserted = h.run(Request::Edit(Command::InsertDevice {
-                track,
-                before: None,
-                state: delay,
-            }));
+            let inserted = h.run(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: delay,
+                },
+            )));
             applied = h.applied(applied).0;
             inserted.state.project.clone()
         } else {

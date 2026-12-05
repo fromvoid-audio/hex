@@ -44,11 +44,13 @@ fn removing_a_held_resident_sampler_fades_its_pcm_and_keeps_the_bed() {
     const SOURCE_FRAMES: usize = 4096;
     assert_held_instrument_removal(|editor| {
         let Created::Asset(asset) = editor
-            .execute(Command::ImportDeviceAsset {
-                path: "memory/sampler-removal.wav".into(),
-                sample_rate: RATE,
-                frames: SOURCE_FRAMES as u64,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAsset {
+                    path: "memory/sampler-removal.wav".into(),
+                    sample_rate: RATE,
+                    frames: SOURCE_FRAMES as u64,
+                },
+            ))
             .unwrap()
         else {
             panic!("sampler source asset");
@@ -112,38 +114,44 @@ fn assert_held_instrument_removal(
     )]);
     let (state, assets) = instrument(&mut editor);
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "held instrument".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held instrument".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 57,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let removed = editor.project();
     let sine = Arc::new(hex_engine::SineTable::new());
     let cancel = AtomicBool::new(false);
@@ -256,77 +264,83 @@ fn removing_a_routed_instrument_with_effect_and_shared_return_fades_cleanly_with
     )
     .unwrap();
     let Created::Track(inst_track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "routed fm4".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: fm4_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "routed fm4".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: fm4_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track");
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: inst_track,
             before: None,
             state: hex_devices::delay::DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(shared_return) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "shared".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("shared return");
     };
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: shared_return,
-            before: None,
-            state: hex_devices::utility::UTILITY_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: shared_return,
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: bed_track,
             return_track: shared_return,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: inst_track,
             return_track: shared_return,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: inst_track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4).unwrap(),
             pitch: 57,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
     editor
-        .execute(Command::RemoveInstrument { track: inst_track })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: inst_track },
+        ))
         .unwrap();
     let removed = editor.project();
     let sine = Arc::new(hex_engine::SineTable::new());
@@ -406,19 +420,23 @@ fn removing_a_live_keyboard_instrument_fades_held_notes_and_keeps_the_bed_withou
     )
     .unwrap();
     let Created::Track(inst_track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "live fm4".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: fm4_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "live fm4".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: fm4_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track");
     };
     let original = editor.project().clone();
     editor
-        .execute(Command::RemoveInstrument { track: inst_track })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: inst_track },
+        ))
         .unwrap();
     let removed = editor.project();
     let sine = Arc::new(hex_engine::SineTable::new());

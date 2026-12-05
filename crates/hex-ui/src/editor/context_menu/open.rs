@@ -113,10 +113,10 @@ impl EditorView {
                     action: EditorContextAction::TrackGroup {
                         generation,
                         revision,
-                        command: Box::new(Command::GroupTracks {
+                        command: Box::new(Command::from(hex_project::TrackCommand::GroupTracks {
                             tracks,
                             name: "group".into(),
-                        }),
+                        })),
                     },
                 }));
                 if let Some(track) = after_track.filter(|id| {
@@ -132,7 +132,9 @@ impl EditorView {
                         action: EditorContextAction::TrackGroup {
                             generation,
                             revision,
-                            command: Box::new(Command::UngroupTrack(track)),
+                            command: Box::new(Command::from(
+                                hex_project::TrackCommand::UngroupTrack(track),
+                            )),
                         },
                     });
                     menu.items.push(MenuItem {
@@ -142,7 +144,9 @@ impl EditorView {
                         action: EditorContextAction::TrackGroup {
                             generation,
                             revision,
-                            command: Box::new(Command::RemoveTrack(track)),
+                            command: Box::new(Command::from(
+                                hex_project::TrackCommand::RemoveTrack(track),
+                            )),
                         },
                     });
                 }

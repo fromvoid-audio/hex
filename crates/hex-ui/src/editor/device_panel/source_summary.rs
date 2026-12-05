@@ -65,9 +65,9 @@ mod tests {
     fn source_summary_tracks_bindings_receiver_and_retained_role() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(unbound) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "Audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -77,12 +77,14 @@ mod tests {
             None
         );
         let Created::Track(receiver) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "Receiver A".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "Receiver A".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("receiver")
@@ -94,10 +96,12 @@ mod tests {
             .source_id()
             .unwrap();
         editor
-            .execute(Command::RenameNativeSource {
-                source,
-                name: "Bright Bass".into(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::RenameNativeSource {
+                    source,
+                    name: "Bright Bass".into(),
+                },
+            ))
             .unwrap();
         assert_eq!(
             source_summary(editor.project(), editor.project().track(receiver).unwrap()),
@@ -109,10 +113,12 @@ mod tests {
             })
         );
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: None,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: None,
+                },
+            ))
             .unwrap();
         let without_receiver =
             source_summary(editor.project(), editor.project().track(receiver).unwrap()).unwrap();
@@ -120,18 +126,18 @@ mod tests {
         assert_eq!(without_receiver.role, "midi contributor");
         assert!(editor.undo());
         let Created::Track(peer) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "Peer".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("peer")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: peer,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         assert_eq!(
             source_summary(editor.project(), editor.project().track(peer).unwrap()),
@@ -160,10 +166,10 @@ mod tests {
             })
         );
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: peer,
                 source: None,
-            })
+            }))
             .unwrap();
         let unlinked = Arc::new(editor.project().clone());
         assert_eq!(cache.get(&unlinked, peer), None);

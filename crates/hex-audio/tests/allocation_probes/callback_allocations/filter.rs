@@ -5,15 +5,16 @@ use hex_lattice_contract::{ParameterId, ParameterValue};
 #[test]
 fn modulated_filter_callback_is_allocation_free_and_reopens() -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "filter".into(),
             path: "memory/filter.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 3) as u64,
             playback_frames: (BLOCK * 3) as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("expected audio track".into());
     };
@@ -27,11 +28,11 @@ fn modulated_filter_callback_is_allocation_free_and_reopens() -> Result<(), Box<
             ParameterValue::Float(value),
         )?;
     }
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state,
-    })?;
+    }))?;
     assert!(editor.undo());
     assert!(editor.redo());
     let temp_file = crate::common::TestTempFile::new("hex-filter", "hex");

@@ -30,7 +30,7 @@ impl Editor {
     }
 
     /// Apply the captured import policy to each new or reused Arrangement source
-    /// before placement and preparation. `Command::ImportExistingAudio` members
+    /// before placement and preparation. `ClipCommand::ImportExistingAudio` members
     /// place an existing asset under the same law without adding one. Refusal
     /// preserves the complete previous history.
     /// Console imports remain unwarped and reject a non-Off policy.
@@ -74,26 +74,31 @@ impl Editor {
         let arrangement = !commands.is_empty()
             && commands.iter().all(|command| {
                 matches!(
-                    command,
-                    Command::ImportPreparedAudioTrackAt { .. }
-                        | Command::ImportPreparedAudioClip { .. }
-                        | Command::ImportPreparedAudioClipWithOverwrite { .. }
+                    command.as_clip(),
+                    Some(
+                        crate::ClipCommand::ImportPreparedAudioTrackAt { .. }
+                            | crate::ClipCommand::ImportPreparedAudioClip { .. }
+                            | crate::ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
+                    )
                 ) || matches!(
-                    command,
-                    Command::ImportExistingAudio { placement, .. } if placement.is_arrangement()
+                    command.as_clip(),
+                    Some(crate::ClipCommand::ImportExistingAudio { placement, .. })
+                        if placement.is_arrangement()
                 )
             });
         if !arrangement
             && new_track_gain.is_some()
             && commands.iter().any(|command| {
-                matches!(command, Command::ImportPreparedAudioTrackAt { .. })
-                    || matches!(
-                        command,
-                        Command::ImportExistingAudio {
-                            placement: crate::ExistingAudioPlacement::NewTrack { .. },
-                            ..
-                        }
+                matches!(
+                    command.as_clip(),
+                    Some(
+                        crate::ClipCommand::ImportPreparedAudioTrackAt { .. }
+                            | crate::ClipCommand::ImportExistingAudio {
+                                placement: crate::ExistingAudioPlacement::NewTrack { .. },
+                                ..
+                            }
                     )
+                )
             })
         {
             return Err(E::from(Invalid(
@@ -135,12 +140,14 @@ impl Editor {
                 || !commands.is_empty()
                     && commands.iter().all(|c| {
                         matches!(
-                            c,
-                            Command::ImportPreparedAudioTrackAt { .. }
-                                | Command::ImportExistingAudio {
-                                    placement: crate::ExistingAudioPlacement::NewTrack { .. },
-                                    ..
-                                }
+                            c.as_clip(),
+                            Some(
+                                crate::ClipCommand::ImportPreparedAudioTrackAt { .. }
+                                    | crate::ClipCommand::ImportExistingAudio {
+                                        placement: crate::ExistingAudioPlacement::NewTrack { .. },
+                                        ..
+                                    }
+                            )
                         )
                     })
         });

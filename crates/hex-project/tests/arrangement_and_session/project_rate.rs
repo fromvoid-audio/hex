@@ -7,27 +7,29 @@ use hex_project::{
 fn sample_rate_keeps_retained_sources_beats_loop_and_console_windows() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, asset } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "Original.wav".into(),
-            source_sample_rate: 44_100,
-            source_frames: 44_101,
-            playback_frames: 48_001,
-            conversion_version: 1,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "Original.wav".into(),
+                source_sample_rate: 44_100,
+                source_frames: 44_101,
+                playback_frames: 48_001,
+                conversion_version: 1,
+            },
+        ))
         .unwrap()
     else {
         panic!("audio import");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 960,
             fade_out: 480,
-        })
+        }))
         .unwrap();
     let Created::Clip(second) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 60_800,
@@ -35,36 +37,38 @@ fn sample_rate_keeps_retained_sources_beats_loop_and_console_windows() {
             source_offset: 8_000,
             source_length: 8_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("second audio clip");
     };
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(vec![clip, second]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            clip, second,
+        ])))
         .unwrap()
     else {
         panic!("retained audio group");
     };
     let Created::Clip(midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(8).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 1,
             velocity: 92,
-        })
+        }))
         .unwrap();
     let gain = GainPoint {
         beat: BeatTime::ONE,
@@ -73,41 +77,45 @@ fn sample_rate_keeps_retained_sources_beats_loop_and_console_windows() {
         outgoing: GainInterpolation::Linear,
     };
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track,
-            points: vec![gain],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track,
+                points: vec![gain],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(4).unwrap(),
             tempo: Tempo::new(100_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 24_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "cell".into(),
-            asset,
-            source_start: 8_000,
-            source_end: 48_001,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "cell".into(),
+                asset,
+                source_start: 8_000,
+                source_end: 48_001,
+            },
+        ))
         .unwrap();
 
     let source = editor.project();
@@ -147,11 +155,11 @@ fn sample_rate_keeps_retained_sources_beats_loop_and_console_windows() {
 fn collapsed_loop_refuses_and_same_rate_is_an_exact_no_op() {
     let mut editor = Editor::new(Project::new(96_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 1,
             enabled: true,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     assert_eq!(project.at_sample_rate(96_000).unwrap(), *project);
@@ -164,29 +172,34 @@ fn collapsed_loop_refuses_and_same_rate_is_an_exact_no_op() {
 fn downsampling_wraps_the_last_looping_read_at_the_exclusive_end() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "loop".into(),
             path: "loop.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
     };
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     for pitch in [0, 100] {
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: pitch })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: pitch,
+            }))
             .unwrap();
         for (phase, expected) in [(47_998, 23_999), (47_999, 0)] {
             editor
-                .execute(Command::SetClipSourcePhase { clip, phase })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetClipSourcePhase { clip, phase },
+                ))
                 .unwrap();
             let converted = editor.project().at_sample_rate(24_000).unwrap();
             assert_eq!(converted.clip(clip).unwrap().source_phase(), expected);
@@ -204,32 +217,36 @@ fn downsampling_reprojects_slipped_repeat_phase_from_the_scope_origin() {
     use hex_project::AudioViewResizeOperation;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "scope".into(),
             path: "scope.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
     };
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::CycleRange {
-                start: 1,
-                end: 48_000,
-                looping: true,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::CycleRange {
+                    start: 1,
+                    end: 48_000,
+                    looping: true,
+                },
             },
-        })
+        ))
         .unwrap();
     for (position, expected) in [(47_999, 0), (6, 2)] {
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::PlayStart { position },
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::PlayStart { position },
+                },
+            ))
             .unwrap();
         let converted = editor.project().at_sample_rate(24_000).unwrap();
         let edit = converted.clip(clip).unwrap().audio_edit().unwrap();
@@ -245,12 +262,12 @@ fn downsampling_reprojects_slipped_repeat_phase_from_the_scope_origin() {
 fn reversed_split_reprojects_a_shared_seam_in_playback_order() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "reverse".into(),
             path: "src.wav".into(),
             frames: 48_000,
             sample_rate: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
@@ -258,21 +275,29 @@ fn reversed_split_reprojects_a_shared_seam_in_playback_order() {
     for (origin, flip_left) in [(0, false), (1, false), (0, true)] {
         let mut editor = Editor::new(editor.project().clone(), 8).unwrap();
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: origin,
-            })
+            }))
             .unwrap();
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
         editor
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip,
                 frame: origin + 24_001,
-            })
+            }))
             .unwrap();
         if flip_left {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    clip,
+                ])))
+                .unwrap();
         }
         let original = editor.project().snapshot();
         for rate in [24_000, 44_100, 88_200, 96_000] {
@@ -297,31 +322,34 @@ fn reversed_split_reprojects_a_shared_seam_in_playback_order() {
 fn off_grid_pitch_split_keeps_the_source_and_timeline_seams_together() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "pitch".into(),
             path: "src.wav".into(),
             frames: 47_999,
             sample_rate: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 13,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 100,
+        }))
         .unwrap();
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 24_000,
-        })
+        }))
         .unwrap();
     for rate in [24_000, 44_100, 88_200, 96_000] {
         let converted = editor.project().at_sample_rate(rate).unwrap();
@@ -348,25 +376,25 @@ fn off_grid_pitch_split_keeps_the_source_and_timeline_seams_together() {
 fn off_grid_group_events_preserve_their_retained_source_spans() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, asset } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "group".into(),
             path: "src.wav".into(),
             frames: 47_999,
             sample_rate: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             track,
             clip,
             start: 1,
-        })
+        }))
         .unwrap();
     let Created::Clip(second) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 50_001,
@@ -374,13 +402,15 @@ fn off_grid_group_events_preserve_their_retained_source_spans() {
             source_offset: 234,
             source_length: 8_801,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("second clip")
     };
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(vec![clip, second]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            clip, second,
+        ])))
         .unwrap()
     else {
         panic!("audio group")
@@ -406,13 +436,13 @@ fn off_grid_group_events_preserve_their_retained_source_spans() {
         );
     }
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::Move {
                 event: 2,
                 start: 49_997,
             },
-        })
+        }))
         .unwrap();
     let converted = editor.project().at_sample_rate(24_000).unwrap();
     let group = converted.clip(group).unwrap();

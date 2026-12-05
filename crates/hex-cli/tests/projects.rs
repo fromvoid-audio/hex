@@ -164,12 +164,12 @@ fn explicit_cli_export_range_stems_and_overwrite_preserve_previous_file() {
 fn valid_project_with_missing_media(path: &str) -> Project {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
     match editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "imported audio".into(),
             path: path.into(),
             sample_rate: 48_000,
             frames: 3,
-        })
+        }))
         .expect("metadata import")
     {
         Created::Imported { .. } => editor.project().clone(),
@@ -309,14 +309,16 @@ fn renders_converted_source_at_project_rate_and_refuses_changed_source_shape() {
     fs::write(&source, wav(&samples)).expect("source WAV");
     let mut editor = Editor::new(Project::new(44_100).expect("project"), 4).expect("editor");
     editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "converted".into(),
-            path: "Source.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 480,
-            playback_frames: 441,
-            conversion_version: hex_project::SINC_CONVERSION_V1,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "converted".into(),
+                path: "Source.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 480,
+                playback_frames: 441,
+                conversion_version: hex_project::SINC_CONVERSION_V1,
+            },
+        ))
         .expect("converted metadata");
     hex_storage::save_new(directory.path().join("Converted.hex"), editor.project()).expect("save");
     let rendered = run(
@@ -453,24 +455,26 @@ fn persisted_balance_and_master_gain_reach_the_shared_wav_renderer() {
     fs::write(&source, wav(&[-8192, 4096, 16384])).expect("input WAV");
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     let Created::Imported { track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "mix".into(),
             path: "Stereo-Input.WAV".into(),
             sample_rate: 48_000,
             frames: 3,
-        })
+        }))
         .expect("import metadata")
     else {
         panic!("import result")
     };
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: 0.5,
-        })
+        }))
         .expect("balance");
     editor
-        .execute(Command::MasterGain { gain: 1.5 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 1.5,
+        }))
         .expect("master");
     hex_storage::save_new(directory.path().join("Mix.hex"), editor.project()).expect("save mix");
     let result = run(
@@ -533,11 +537,11 @@ fn reverb_tail_project(directory: &Path) -> (Project, PathBuf) {
     ))
     .unwrap();
     let Created::Device(_) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("reverb")
@@ -716,12 +720,12 @@ fn render_and_export_load_nested_retained_audio_roots() {
         clip: first_clip,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: first_wav,
             sample_rate: 48_000,
             frames: 2,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected imported first clip");
@@ -731,26 +735,33 @@ fn render_and_export_load_nested_retained_audio_roots() {
         clip: second_clip,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "other".into(),
             path: second_wav,
             sample_rate: 48_000,
             frames: 2,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected imported second clip");
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: second_clip,
             track,
             start: 2,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::RemoveTrack(second_track)).unwrap();
     editor
-        .execute(Command::GroupClips(vec![first_clip, second_clip]))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            second_track,
+        )))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            first_clip,
+            second_clip,
+        ])))
         .unwrap();
     let unique_assets: std::collections::BTreeSet<_> = editor.project().tracks()[0].clips()[0]
         .referenced_assets()
@@ -833,45 +844,47 @@ fn render_and_export_support_device_referenced_sampler_projects() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi track");
     };
     editor
-        .execute(Command::ImportDeviceAssetIntoNewInstrument {
-            destination: hex_project::InstrumentLoadDestination::Track {
-                track,
-                placement: hex_project::InstrumentLoadPlacement::First,
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAssetIntoNewInstrument {
+                destination: hex_project::InstrumentLoadDestination::Track {
+                    track,
+                    placement: hex_project::InstrumentLoadPlacement::First,
+                },
+                path: sample_wav,
+                sample_rate: 48_000,
+                frames: 2048,
+                state: template,
+                source_slot,
             },
-            path: sample_wav,
-            sample_rate: 48_000,
-            frames: 2048,
-            state: template,
-            source_slot,
-        })
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             channel: 0,
             pitch: 60,
             velocity: 127,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::from_ratio(1, 2).unwrap(),
-        })
+        }))
         .unwrap();
     hex_storage::save_new(directory.path().join("sampler.hex"), editor.project()).unwrap();
 
@@ -1007,12 +1020,12 @@ fn export_project_overwrite_refuses_input_project_and_source_media_including_ali
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: PathBuf::from("media/source.wav"),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap();
     let project_path = directory.path().join("input.hex");
     hex_storage::save_new(&project_path, editor.project()).unwrap();
@@ -1141,12 +1154,12 @@ fn render_and_export_arrangement_with_distinct_session_only_audio_asset_from_out
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: PathBuf::from("media/arrangement.wav"),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected imported audio track");
@@ -1155,32 +1168,34 @@ fn render_and_export_arrangement_with_distinct_session_only_audio_asset_from_out
     hex_storage::save_new(&baseline_project, editor.project()).unwrap();
 
     let Created::Asset(session_asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("media/session_only.wav"),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected session asset");
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene 1".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected created scene");
     };
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "session clip".into(),
-            asset: session_asset,
-            source_start: 0,
-            source_end: 128,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "session clip".into(),
+                asset: session_asset,
+                source_start: 0,
+                source_end: 128,
+            },
+        ))
         .unwrap();
     let session_project = project_dir.path().join("with-session.hex");
     hex_storage::save_new(&session_project, editor.project()).unwrap();
@@ -1282,21 +1297,21 @@ fn render_and_export_support_frozen_tracks() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "frozen-synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
     };
     editor
-        .execute(Command::FreezeTrack {
+        .execute(Command::from(hex_project::TrackCommand::FreezeTrack {
             track,
             path: frozen_wav,
             start: 0,
             duration: 4,
             frames: 4,
-        })
+        }))
         .unwrap();
     hex_storage::save_new(directory.path().join("frozen.hex"), editor.project()).unwrap();
 

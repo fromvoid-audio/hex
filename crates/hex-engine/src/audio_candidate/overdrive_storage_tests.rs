@@ -15,12 +15,12 @@ fn overdrive_sealed_storage_and_compensated_render_match_the_ordinary_graph() {
     const FRAMES: usize = 97;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "overdrive".into(),
             path: "overdrive.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
@@ -33,25 +33,27 @@ fn overdrive_sealed_storage_and_compensated_render_match_the_ordinary_graph() {
         .with_output_gain_millidb(1500)
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("effect fixture");
     };
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Parameter(parameter::DRY_WET),
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.8).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Parameter(parameter::DRY_WET),
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.8).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
 
     if !crate::audio_storage_constructor_layout_supported() {
@@ -73,7 +75,10 @@ fn overdrive_sealed_storage_and_compensated_render_match_the_ordinary_graph() {
     let effects = AudioCandidateEffects::new(&registry);
     for bypassed in [false, true] {
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let project = editor.project();
         let graph = crate::compile::project(project, &media).unwrap();
@@ -134,11 +139,11 @@ fn overdrive_sealed_storage_and_compensated_render_match_the_ordinary_graph() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: malformed,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let quote = effects.quote(project, 1).unwrap();

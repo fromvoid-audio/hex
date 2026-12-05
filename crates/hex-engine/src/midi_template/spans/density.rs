@@ -442,34 +442,34 @@ mod tests {
     fn test_voice() -> (NoteId, PreparedAnalyticNote) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let track = match editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "keys".into(),
-            })
+            }))
             .unwrap()
         {
             Created::Track(id) => id,
             _ => unreachable!(),
         };
         let clip = match editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         {
             Created::Clip(id) => id,
             _ => unreachable!(),
         };
         let note = match editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         {
             Created::Note(id) => id,

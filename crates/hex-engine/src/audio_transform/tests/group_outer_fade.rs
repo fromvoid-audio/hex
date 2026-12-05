@@ -18,14 +18,17 @@ fn outer_group(
     let (mut editor, ids, media) = group_fixture();
     if shape == Shape::Sparse {
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip: ids[1],
                 track: editor.project().tracks()[0].id(),
                 start: 250_000,
-            })
+            }))
             .unwrap();
     }
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group");
     };
     if shape == Shape::Repeat {
@@ -40,7 +43,11 @@ fn outer_group(
         });
         editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     } else if shape == Shape::Reverse {
-        editor.execute(Command::ReverseClips(vec![group])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                group,
+            ])))
+            .unwrap();
     }
     (editor, group, media)
 }

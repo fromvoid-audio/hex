@@ -79,9 +79,9 @@ fn meter_capture_combines_each_owner_before_advancing_and_discards_refused_block
     let mut editor = Editor::new(project(1.0, 0, 8 << 32), 8).unwrap();
     let first = editor.project().tracks()[0].id();
     let Created::Track(second) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture track");
@@ -246,12 +246,14 @@ fn closed_candidate_main_checks_prepared_and_actual_runtime_before_any_groups() 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         if with_main {
             editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: hex_devices::utility::UTILITY_DEFINITION
-                        .default_state()
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_devices::utility::UTILITY_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         let revision = PreparedRevision::prepare(
@@ -324,10 +326,12 @@ fn analytic_clip_volume_survives_track_stop_and_removed_track_handoffs() {
                     )
                     .unwrap();
                     editor
-                        .execute(Command::ReplaceMidiClipVolume {
-                            clip,
-                            volume: curve,
-                        })
+                        .execute(Command::from(
+                            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                                clip,
+                                volume: curve,
+                            },
+                        ))
                         .unwrap();
                 }
                 let table = Arc::new(hex_devices::SineTable::new());
@@ -344,7 +348,9 @@ fn analytic_clip_volume_survives_track_stop_and_removed_track_handoffs() {
                 playback.apply(SessionPlaybackCommand::Play).unwrap();
                 playback.render(&mut [[0.0; 2]; 64]).unwrap();
                 if removed {
-                    editor.execute(Command::RemoveTrack(track)).unwrap();
+                    editor
+                        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+                        .unwrap();
                     let mut next = SessionPlayback::new(revision(editor.project(), table)).unwrap();
                     next.try_inherit_state_from(&mut playback).unwrap();
                     playback = next;

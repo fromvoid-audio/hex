@@ -247,9 +247,9 @@ impl NonlinearOracle {
 fn shared_project() -> (Project, hex_project::TrackId, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver track")
@@ -257,10 +257,12 @@ fn shared_project() -> (Project, hex_project::TrackId, hex_project::TrackId) {
     let type_id =
         hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
     editor
-        .execute(Command::InsertInstrument {
-            track: receiver,
-            state: hex_lattice_contract::NativeDeviceState::new(type_id, 1, vec![0]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: receiver,
+                state: hex_lattice_contract::NativeDeviceState::new(type_id, 1, vec![0]).unwrap(),
+            },
+        ))
         .unwrap();
     let source = editor
         .project()
@@ -269,39 +271,39 @@ fn shared_project() -> (Project, hex_project::TrackId, hex_project::TrackId) {
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor track")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(8).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("arrangement MIDI clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(4).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     (editor.project().clone(), receiver, contributor)
@@ -527,7 +529,11 @@ fn retained_role_change_refuses_live_handoff_without_touching_old_source() {
 fn retained_receiver_with_no_peers_suppresses_own_mutable_midi() {
     let (ordinary, receiver, contributor) = shared_project();
     let mut editor = Editor::new(ordinary, 32).unwrap();
-    editor.execute(Command::RemoveTrack(contributor)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            contributor,
+        )))
+        .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.retained_source_paths.push(receiver.value());
     let project = Project::from_snapshot(snapshot).unwrap();

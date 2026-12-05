@@ -5,7 +5,7 @@ use super::{
     validate_clip, validate_expression_lanes, validate_lane_points, validate_note,
     validate_note_expression_points, validate_source_boundary,
 };
-use crate::edit::{Command, MidiNoteUpdate};
+use crate::edit::{MidiCommand, MidiNoteUpdate};
 use crate::{BeatTime, ClipId, Created, Invalid, MAX_NOTES, NoteId, Project};
 use std::sync::Arc;
 
@@ -68,29 +68,29 @@ fn extend_recording_clip(
     Ok(())
 }
 
-pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, Invalid> {
-    let grow_source = matches!(&command, Command::UpdateMidiNotesWithSourceExtent { .. });
+pub(crate) fn apply(project: &mut Project, command: MidiCommand) -> Result<Created, Invalid> {
+    let grow_source = matches!(command, MidiCommand::UpdateMidiNotesWithSourceExtent { .. });
     match command {
-        Command::ResizeMidiClipView { clip, operation } => {
+        MidiCommand::ResizeMidiClipView { clip, operation } => {
             crate::midi_loop_resize::apply(project, clip, operation)
         }
-        Command::AddMidiTrack { name } => {
+        MidiCommand::AddMidiTrack { name } => {
             let id = crate::edit::insert_track_before(project, name, None)?;
             Ok(Created::Track(id))
         }
-        Command::PlaceMidiClipWithOverwrite {
+        MidiCommand::PlaceMidiClipWithOverwrite {
             track,
             start,
             length,
         } => apply(
             project,
-            Command::PlaceMidiClip {
+            MidiCommand::PlaceMidiClip {
                 track,
                 start,
                 length,
             },
         ),
-        Command::PlaceMidiClip {
+        MidiCommand::PlaceMidiClip {
             track,
             start,
             length,
@@ -118,7 +118,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 true,
             )
         }
-        Command::PlaceMidiClipWithNotes {
+        MidiCommand::PlaceMidiClipWithNotes {
             track,
             start,
             length,
@@ -155,7 +155,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             crate::midi_batch::edit(project, clip_id, Vec::new(), notes)?;
             Ok(Created::Clip(clip_id))
         }
-        Command::PlaceMidiClipWithExpressiveNotes {
+        MidiCommand::PlaceMidiClipWithExpressiveNotes {
             track,
             start,
             length,
@@ -196,7 +196,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             crate::midi_batch::edit_expressive(project, clip_id, Vec::new(), notes)?;
             Ok(Created::Clip(clip_id))
         }
-        Command::ExtendMidiClipWithNotes {
+        MidiCommand::ExtendMidiClipWithNotes {
             clip,
             length,
             notes,
@@ -207,7 +207,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             extend_recording_clip(project, clip, length)?;
             crate::midi_batch::edit(project, clip, Vec::new(), notes)
         }
-        Command::ExtendMidiClipWithExpressiveNotes {
+        MidiCommand::ExtendMidiClipWithExpressiveNotes {
             clip,
             length,
             notes,
@@ -222,10 +222,10 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             extend_recording_clip(project, clip, length)?;
             crate::midi_batch::edit_expressive(project, clip, Vec::new(), notes)
         }
-        Command::StretchMidiClipEdge { clip, edge, beat } => {
+        MidiCommand::StretchMidiClipEdge { clip, edge, beat } => {
             crate::midi_stretch::apply(project, clip, edge, beat)
         }
-        Command::TrimMidiClipEdge { clip, edge, beat } => {
+        MidiCommand::TrimMidiClipEdge { clip, edge, beat } => {
             let original = project
                 .midi_clip(clip)
                 .ok_or(Invalid("midi clip no longer exists"))?;
@@ -241,8 +241,8 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             target.apply_edge_trim(preview)?;
             crate::clip_group::replace_midi(project, target)
         }
-        Command::SplitMidiClip { clip, beat } => super::split::split_clip(project, clip, beat),
-        Command::SetMidiClipSource {
+        MidiCommand::SplitMidiClip { clip, beat } => super::split::split_clip(project, clip, beat),
+        MidiCommand::SetMidiClipSource {
             clip,
             source_length,
             source_start,
@@ -292,7 +292,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             target.source_playback()?;
             crate::clip_group::replace_midi(project, target)
         }
-        Command::SetMidiExpressionLane {
+        MidiCommand::SetMidiExpressionLane {
             clip,
             kind,
             mut points,
@@ -318,7 +318,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             source.expression_lanes = next_lanes;
             Ok(Created::None)
         }
-        Command::SetMidiNoteExpression {
+        MidiCommand::SetMidiNoteExpression {
             clip,
             note,
             expression,
@@ -347,7 +347,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             target_note.expression_points = points;
             Ok(Created::None)
         }
-        Command::AddMidiNote {
+        MidiCommand::AddMidiNote {
             clip,
             start,
             duration,
@@ -372,31 +372,31 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 _ => Err(Invalid("single midi note authoring returned no note")),
             }
         }
-        Command::AddMidiNotes { clip, notes } => {
+        MidiCommand::AddMidiNotes { clip, notes } => {
             crate::midi_batch::edit(project, clip, Vec::new(), notes)
         }
-        Command::AddMidiNotesWithExpression { clip, notes } => {
+        MidiCommand::AddMidiNotesWithExpression { clip, notes } => {
             crate::midi_batch::edit_expressive(project, clip, Vec::new(), notes)
         }
-        Command::EditMidiNotesWithExpression {
+        MidiCommand::EditMidiNotesWithExpression {
             clip,
             remove,
             insert,
         } => crate::midi_batch::edit_expressive(project, clip, remove, insert),
-        Command::EditMidiNotesWithSourceExtent {
+        MidiCommand::EditMidiNotesWithSourceExtent {
             clip,
             remove,
             insert,
         } => crate::midi_batch::edit_with_source_extent(project, clip, remove, insert),
-        Command::EditMidiNotes {
+        MidiCommand::EditMidiNotes {
             clip,
             remove,
             insert,
         } => crate::midi_batch::edit(project, clip, remove, insert),
-        Command::DuplicateMidiSourceRange { clip, start, end } => {
+        MidiCommand::DuplicateMidiSourceRange { clip, start, end } => {
             crate::midi_source_range::duplicate(project, clip, start, end)
         }
-        Command::UpdateMidiNote {
+        MidiCommand::UpdateMidiNote {
             note,
             start,
             duration,
@@ -408,7 +408,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 find_note_source(project, note).ok_or(Invalid("midi note no longer exists"))?;
             apply(
                 project,
-                Command::UpdateMidiNotes {
+                MidiCommand::UpdateMidiNotes {
                     clip: clip_id,
                     notes: vec![MidiNoteUpdate {
                         note,
@@ -421,8 +421,8 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 },
             )
         }
-        Command::UpdateMidiNotes { clip, notes }
-        | Command::UpdateMidiNotesWithSourceExtent { clip, notes } => {
+        MidiCommand::UpdateMidiNotes { clip, notes }
+        | MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes } => {
             let target = project
                 .midi_source(clip)
                 .ok_or(Invalid("midi clip no longer exists"))?;
@@ -479,7 +479,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             crate::midi_note_overwrite::retain_gates(target, &plan.retained)?;
             Ok(Created::None)
         }
-        Command::SetMidiNotesActive {
+        MidiCommand::SetMidiNotesActive {
             clip,
             notes,
             active,
@@ -498,7 +498,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             }
             Ok(Created::None)
         }
-        Command::RemoveMidiNote(note) => {
+        MidiCommand::RemoveMidiNote(note) => {
             let (clip_id, _) =
                 find_note_source(project, note).ok_or(Invalid("midi note no longer exists"))?;
             let source = project.midi_source_mut(clip_id)?;
@@ -510,10 +510,10 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             source.notes.remove(index);
             Ok(Created::None)
         }
-        Command::RemoveMidiNotes { clip, notes } => {
+        MidiCommand::RemoveMidiNotes { clip, notes } => {
             crate::midi_batch::edit(project, clip, notes, Vec::new())
         }
-        Command::MoveMidiClipToNewTrack {
+        MidiCommand::MoveMidiClipToNewTrack {
             clip,
             name,
             before_track,
@@ -531,16 +531,16 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 before_track,
                 initial_gain,
             )?;
-            apply(project, Command::MoveMidiClip { clip, track, start })?;
+            apply(project, MidiCommand::MoveMidiClip { clip, track, start })?;
             Ok(Created::Track(track))
         }
-        Command::MoveMidiClipWithOverwrite { clip, track, start } => {
-            apply(project, Command::MoveMidiClip { clip, track, start })
+        MidiCommand::MoveMidiClipWithOverwrite { clip, track, start } => {
+            apply(project, MidiCommand::MoveMidiClip { clip, track, start })
         }
-        Command::CopyMidiClipTo { clip, track, start } => {
+        MidiCommand::CopyMidiClipTo { clip, track, start } => {
             crate::clip_copy::midi_to(project, clip, track, start)
         }
-        Command::MoveMidiClip { clip, track, start } => {
+        MidiCommand::MoveMidiClip { clip, track, start } => {
             let source_id = project
                 .tracks
                 .iter()
@@ -566,7 +566,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 false,
             )
         }
-        Command::RemoveMidiClip(clip) => {
+        MidiCommand::RemoveMidiClip(clip) => {
             let clips = project.midi_clips_mut(clip)?;
             let index = clips
                 .iter()
@@ -575,7 +575,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             clips.remove(index);
             Ok(Created::None)
         }
-        Command::DuplicateMidiClip(clip) => {
+        MidiCommand::DuplicateMidiClip(clip) => {
             let source = project
                 .midi_clip(clip)
                 .ok_or(Invalid("midi clip no longer exists"))?;

@@ -15,26 +15,30 @@ fn resizing_a_browser_audition_keeps_its_live_end_and_authored_playback_in_sync(
     {
         let mut editor = Editor::new(hex_project::Project::new(44_100).unwrap(), 4).unwrap();
         let Created::Imported { track, asset, clip } = editor
-            .execute(Command::ImportPreparedAudioTrackAt {
-                name: "sample".into(),
-                before_track: None,
-                start,
-                path: "sample.wav".into(),
-                source_sample_rate: 44_100,
-                source_frames: 2048,
-                playback_frames: 2048,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                    name: "sample".into(),
+                    before_track: None,
+                    start,
+                    path: "sample.wav".into(),
+                    source_sample_rate: 44_100,
+                    source_frames: 2048,
+                    playback_frames: 2048,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected import");
         };
-        let resize = |duration| Command::TrimClip {
-            clip,
-            start,
-            duration,
-            source_offset: 0,
-            source_length: duration,
+        let resize = |duration| {
+            Command::from(hex_project::ClipCommand::TrimClip {
+                clip,
+                start,
+                duration,
+                source_offset: 0,
+                source_length: duration,
+            })
         };
         if original < 2048 {
             editor.execute(resize(original)).unwrap();
@@ -109,16 +113,18 @@ fn rapid_triggers_on_distinct_tracks_suppress_only_the_monitored_occurrences() {
     };
     let import = |editor: &mut Editor, media: &mut BTreeMap<_, _>, start, level| {
         let Created::Imported { asset, track, .. } = editor
-            .execute(Command::ImportPreparedAudioTrackAt {
-                name: format!("sample {start}"),
-                before_track: editor.project().tracks().first().map(|track| track.id()),
-                start,
-                path: format!("{start}.wav").into(),
-                source_sample_rate: 44_100,
-                source_frames: 1024,
-                playback_frames: 1024,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                    name: format!("sample {start}"),
+                    before_track: editor.project().tracks().first().map(|track| track.id()),
+                    start,
+                    path: format!("{start}.wav").into(),
+                    source_sample_rate: 44_100,
+                    source_frames: 1024,
+                    playback_frames: 1024,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected import");
@@ -129,11 +135,11 @@ fn rapid_triggers_on_distinct_tracks_suppress_only_the_monitored_occurrences() {
     let backing = 0.03125;
     import(&mut editor, &mut media, 0, backing);
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 512,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut old = prepare(&editor, &media);
     old.apply(PlaybackCommand::Play);
@@ -218,16 +224,18 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
         asset: asset_a,
         ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrackAt {
-            name: "first".into(),
-            before_track: None,
-            start: 0,
-            path: "first.wav".into(),
-            source_sample_rate: rate,
-            source_frames: first_len as u64,
-            playback_frames: first_len as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "first".into(),
+                before_track: None,
+                start: 0,
+                path: "first.wav".into(),
+                source_sample_rate: rate,
+                source_frames: first_len as u64,
+                playback_frames: first_len as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected first import");
@@ -239,14 +247,16 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
 
     let (_, retrigger) = editor
         .execute_audio_imports_with_warp_prepared(
-            vec![Command::ImportExistingAudio {
-                asset: asset_a,
-                placement: hex_project::ExistingAudioPlacement::Clip {
-                    track: track_a,
-                    start: 0,
-                    overwrite: true,
+            vec![Command::from(
+                hex_project::ClipCommand::ImportExistingAudio {
+                    asset: asset_a,
+                    placement: hex_project::ExistingAudioPlacement::Clip {
+                        track: track_a,
+                        start: 0,
+                        overwrite: true,
+                    },
                 },
-            }],
+            )],
             hex_project::AudioImportWarp::Off,
             |project, _| {
                 PreparedRevision::prepare(project, &media, Arc::clone(&table), None).map(Arc::new)
@@ -261,16 +271,18 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
         asset: asset_b,
         ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrackAt {
-            name: "second".into(),
-            before_track: None,
-            start: 0,
-            path: "second.wav".into(),
-            source_sample_rate: rate,
-            source_frames: second_len as u64,
-            playback_frames: second_len as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "second".into(),
+                before_track: None,
+                start: 0,
+                path: "second.wav".into(),
+                source_sample_rate: rate,
+                source_frames: second_len as u64,
+                playback_frames: second_len as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected second import");

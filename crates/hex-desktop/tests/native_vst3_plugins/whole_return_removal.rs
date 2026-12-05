@@ -124,18 +124,20 @@ fn rolling_hosted_return(files: &Files) -> RollingHostedReturn {
     let imported = h.run(Request::Import(timed_wav(files)));
     let track = imported.state.project.tracks()[0].id();
     let (dry, _) = h.applied(empty);
-    let created = h.run(Request::Edit(Command::AddReturnTrack {
-        name: "wet".into(),
-    }));
+    let created = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddReturnTrack { name: "wet".into() },
+    )));
     let Some(Created::ReturnTrack(bus)) = created.created else {
         panic!("Return bus");
     };
     let (bus_revision, _) = h.applied(dry);
-    let sent = h.run(Request::Edit(Command::SetReturnSend {
-        track,
-        return_track: bus,
-        gain: 0.5,
-    }));
+    let sent = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetReturnSend {
+            track,
+            return_track: bus,
+            gain: 0.5,
+        },
+    )));
     let (send_revision, _) = h.applied(bus_revision);
     h.service
         .submit(Request::InsertPluginEffect(request(
@@ -235,7 +237,9 @@ fn running_resident_whole_vst3_return_removal_keeps_the_dry_track_and_returns_th
         let (ready, resume, _busy) = h.probe_next_native_publication();
         let (submitted, submit_resume) = h.probe_next_submitted_device_insert();
         h.service
-            .submit(Request::Edit(Command::RemoveReturnTrack(bus)))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveReturnTrack(bus),
+            )))
             .unwrap();
         await_preparation(&mut h, &ready);
         assert_predecessor(&h, &inserted);

@@ -255,34 +255,38 @@ fn selected_session_off_uses_the_midi_root_policy_in_a_shared_native_receiver() 
             .unwrap()
             .id();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: crate::default_native_device_state_for_class(
-                    crate::NativeDeviceClass::Instrument,
-                    hex_devices::operator_state::OPERATOR_TYPE_ID,
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Instrument,
+                        hex_devices::operator_state::OPERATOR_TYPE_ID,
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver");
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: receiver,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: Some(receiver),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: Some(receiver),
+                },
+            ))
             .unwrap();
         let prepared = revision(editor.project(), Arc::new(hex_devices::SineTable::new()));
         let mut old = start(Arc::clone(&prepared));

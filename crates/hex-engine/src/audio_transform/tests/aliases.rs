@@ -8,7 +8,9 @@ fn aliases_preserve_pcm_local_fades_and_cached_content_after_make_unique() {
     let expected = render(&original, 0, 8_000, 127);
     assert!(expected.iter().flatten().any(|sample| sample.abs() > 0.02));
     let Created::Clips { first: alias, last } = editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
         .unwrap()
     else {
         panic!("alias")
@@ -23,28 +25,30 @@ fn aliases_preserve_pcm_local_fades_and_cached_content_after_make_unique() {
     // Shared content edits affect both placements, while destination fades
     // remain independent. The original placement must stay byte-for-byte stable.
     editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: alias,
             cents: 137,
-        })
+        }))
         .unwrap();
     let pitched = prepare(&editor, &media, &context);
     let pitched_pcm = render(&pitched, 0, 16_000, 127);
     assert_ne!(&pitched_pcm[..8_000], expected);
     assert_eq!(&pitched_pcm[..8_000], &pitched_pcm[8_000..]);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: alias,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let faded = prepare(&editor, &media, &context);
     let faded_pcm = render(&faded, 0, 16_000, 17);
     assert_eq!(&faded_pcm[..8_000], &pitched_pcm[..8_000]);
     assert_ne!(&faded_pcm[8_000..], &pitched_pcm[8_000..]);
     editor
-        .execute(Command::MakeClipsUnique(vec![alias]))
+        .execute(Command::from(hex_project::ClipCommand::MakeClipsUnique(
+            vec![alias],
+        )))
         .unwrap();
     let unique = prepare(&editor, &media, &context);
     for block in [1, 17, 257] {

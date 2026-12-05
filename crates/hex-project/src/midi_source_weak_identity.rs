@@ -25,32 +25,32 @@ mod tests {
     fn weak_view_identity_follows_real_history_without_retaining_source_content() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "view".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         let Created::Note(note) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("note")
@@ -58,18 +58,20 @@ mod tests {
         let source = editor.project().midi_clip(clip).unwrap().source_identity();
         let weak = source.downgrade();
         editor
-            .execute(Command::UpdateMidiNotesWithSourcePrefix {
-                clip,
-                prefix: BeatTime::ONE,
-                notes: vec![MidiNoteUpdate {
-                    note,
-                    start: BeatTime::ZERO,
-                    duration: BeatTime::ONE,
-                    pitch: 60,
-                    channel: 0,
-                    velocity: 100,
-                }],
-            })
+            .execute(Command::from(
+                crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                    clip,
+                    prefix: BeatTime::ONE,
+                    notes: vec![MidiNoteUpdate {
+                        note,
+                        start: BeatTime::ZERO,
+                        duration: BeatTime::ONE,
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    }],
+                },
+            ))
             .unwrap();
         assert!(!weak.matches(&editor.project().midi_clip(clip).unwrap().source_identity()));
         assert!(editor.undo());

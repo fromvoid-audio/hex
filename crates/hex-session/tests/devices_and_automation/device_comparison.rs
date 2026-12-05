@@ -6,12 +6,14 @@ use hex_session::Session;
 fn fixture() -> (Session, hex_project::DeviceId) {
     let mut session = Session::new(48_000, 16, 0).unwrap();
     let Created::Track(track) = session
-        .command(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -34,11 +36,13 @@ fn malformed_inactive_provider_refuses_before_preparation_and_preserves_history(
         NativeDeviceState::new(state.type_id(), u32::MAX, state.payload().to_vec()).unwrap();
     assert!(
         session
-            .command(Command::ReplaceDeviceComparison {
-                device,
-                state: state.clone(),
-                comparison: Some(DeviceComparison::new(DeviceVariant::A, invalid.clone())),
-            })
+            .command(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state: state.clone(),
+                    comparison: Some(DeviceComparison::new(DeviceVariant::A, invalid.clone())),
+                }
+            ))
             .is_err(),
         "inactive state must not bypass registered provider validation"
     );
@@ -62,11 +66,13 @@ fn class_specific_pair_refusal_does_not_accept_effect_payload_as_instrument() {
     .unwrap();
     assert!(
         session
-            .command(Command::ReplaceDeviceComparison {
-                device,
-                state: wrong.clone(),
-                comparison: Some(DeviceComparison::new(DeviceVariant::B, wrong)),
-            })
+            .command(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state: wrong.clone(),
+                    comparison: Some(DeviceComparison::new(DeviceVariant::B, wrong)),
+                }
+            ))
             .is_err()
     );
     assert_eq!(session.project(), &before);
@@ -100,14 +106,16 @@ fn malformed_current_format_inactive_provider_refuses_new_session() {
 fn main_fixture() -> (Session, hex_project::DeviceId) {
     let mut session = Session::new(48_000, 16, 0).unwrap();
     session
-        .command(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state_for_class(
-                NativeDeviceClass::Effect,
-                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-            )
-            .unwrap(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::Effect,
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let id = session.project().main_devices()[0].id();
     (session, id)
@@ -122,11 +130,13 @@ fn main_comparison_malformed_inactive_refuses_atomically_and_keeps_history() {
         NativeDeviceState::new(state.type_id(), u32::MAX, state.payload().to_vec()).unwrap();
     assert!(
         session
-            .command(Command::ReplaceDeviceComparison {
-                device,
-                state,
-                comparison: Some(DeviceComparison::new(DeviceVariant::A, invalid)),
-            })
+            .command(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state,
+                    comparison: Some(DeviceComparison::new(DeviceVariant::A, invalid)),
+                }
+            ))
             .is_err(),
         "Main inactive provider must obey the same validation as Track/Return"
     );
@@ -188,11 +198,11 @@ fn main_comparison_switch_copy_both_directions_roundtrip_and_undo_keep_global_tr
     use hex_project::{DeviceComparisonAction as Action, DeviceVariant as Slot};
     let (mut session, device) = main_fixture();
     session
-        .command(Command::CompareDevice {
+        .command(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::A,
             action: Action::Switch,
-        })
+        }))
         .unwrap();
     let original_b = session.project().device(device).unwrap().state().clone();
     let changed_b = hex_engine::patch_native_device_parameter_for_class(
@@ -205,18 +215,20 @@ fn main_comparison_switch_copy_both_directions_roundtrip_and_undo_keep_global_tr
     .with_input_gain_db(-3.0)
     .unwrap();
     session
-        .command(Command::ReplaceDeviceState {
-            device,
-            state: changed_b.clone(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: changed_b.clone(),
+            },
+        ))
         .unwrap();
     let before_copy = session.project().clone();
     session
-        .command(Command::CompareDevice {
+        .command(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::B,
             action: Action::CopyToInactive,
-        })
+        }))
         .unwrap();
     let copied = session.project().clone();
     assert_eq!(copied.device(device).unwrap().active_variant(), Slot::B);
@@ -239,11 +251,11 @@ fn main_comparison_switch_copy_both_directions_roundtrip_and_undo_keep_global_tr
     assert_eq!(decoded, copied);
     let mut reopened = Session::from_prepared(decoded, 16, 0, vec![]).unwrap();
     reopened
-        .command(Command::CompareDevice {
+        .command(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::B,
             action: Action::Switch,
-        })
+        }))
         .unwrap();
     assert_eq!(
         reopened.project().device(device).unwrap().active_variant(),
@@ -261,18 +273,20 @@ fn main_comparison_switch_copy_both_directions_roundtrip_and_undo_keep_global_tr
     )
     .unwrap();
     reopened
-        .command(Command::ReplaceDeviceState {
-            device,
-            state: changed_a.clone(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: changed_a.clone(),
+            },
+        ))
         .unwrap();
     let before_copy = reopened.project().clone();
     reopened
-        .command(Command::CompareDevice {
+        .command(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::A,
             action: Action::CopyToInactive,
-        })
+        }))
         .unwrap();
     assert_eq!(
         reopened.project().device(device).unwrap().active_variant(),

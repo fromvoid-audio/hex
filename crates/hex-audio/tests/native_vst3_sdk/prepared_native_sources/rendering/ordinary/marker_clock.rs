@@ -146,24 +146,24 @@ fn verify_installed_marker<const QUANTUM: usize>(rate: u32, host_buffer_frames: 
     };
     let duration = beat_at_frame(2);
     f.editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: beat_at_frame(1),
             duration,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_id,
             start: beat_at_frame(second_onset),
             duration,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let playback = compile(&f, true);
     assert_eq!(

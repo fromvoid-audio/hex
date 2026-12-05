@@ -5,9 +5,9 @@ fn compact_state_rejects_corruption_missing_slots_and_invalid_base_versions() {
     use hex_project::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "historical vst3".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track")
@@ -19,11 +19,11 @@ fn compact_state_rejects_corruption_missing_slots_and_invalid_base_versions() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let bytes = crate::encode_stacked_legacy(editor.project()).unwrap();
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

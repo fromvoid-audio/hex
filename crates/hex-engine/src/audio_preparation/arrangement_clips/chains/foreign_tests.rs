@@ -88,41 +88,43 @@ fn setup(location: usize) -> (hex_project::Project, crate::OwnedAudioInputs, Fac
     let track = editor.project().tracks()[0].id();
     let (command, owner) = match location {
         0 => (
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state(19).unwrap(),
-            },
+            }),
             ProcessorChainOwner::Track(track.value()),
         ),
         1 => {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: "bus".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "bus".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: id,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
             (
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: id,
                     before: None,
                     state: state(19).unwrap(),
-                },
+                }),
                 ProcessorChainOwner::Return(id.value()),
             )
         }
         _ => (
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state(19).unwrap(),
-            },
+            }),
             ProcessorChainOwner::Main,
         ),
     };
@@ -343,19 +345,21 @@ fn closed_foreign_main_coexists_with_original_sampler_sources() {
     let audio_asset = project.assets().next().unwrap().id();
     let mut editor = Editor::new(project, 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "original-sampler.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original-sampler.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -373,27 +377,29 @@ fn closed_foreign_main_coexists_with_original_sampler_sources() {
         }])
         .unwrap();
     editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let originals = vec![
         (
@@ -573,7 +579,9 @@ fn main_effect_data_and_peak_refuse_before_factory_and_source_transfer() {
     let mut custody = crate::AudioPreparationCustody::try_new_on_control().unwrap();
     let mut blank = Editor::new(project.clone(), 4).unwrap();
     blank
-        .execute(Command::RemoveDevice(project.main_devices()[0].id()))
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            project.main_devices()[0].id(),
+        )))
         .unwrap();
     let mut baseline = crate::AudioPreparationCustody::try_new_on_control().unwrap();
     let mut inputs = Some(bank);
@@ -679,7 +687,10 @@ fn closed_compensated_foreign_runtime_has_literal_pcm_and_complete_constructor_d
         };
         let mut editor = Editor::new(project, 16).unwrap();
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let project = editor.project().clone();
         let original = bank.sources.as_ptr();
@@ -805,7 +816,11 @@ impl crate::AudioCandidateOwner {
         } else {
             let device = project.main_devices()[0].id();
             let mut editor = Editor::new(project, 8).unwrap();
-            editor.execute(Command::RemoveDevice(device)).unwrap();
+            editor
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    device,
+                )))
+                .unwrap();
             project = editor.project().clone();
         }
         let definitions: [&dyn NativeDeviceDefinition; 1] = [&facts];
@@ -847,11 +862,14 @@ fn grouped_faded_pcm_preserves_closed_foreign_track_return_and_main_roots() {
             .iter()
             .map(|c| c.id())
             .collect();
-        let Created::Clip(group) = editor.execute(Command::GroupClips(clips)).unwrap() else {
+        let Created::Clip(group) = editor
+            .execute(Command::from(hex_project::ClipCommand::GroupClips(clips)))
+            .unwrap()
+        else {
             panic!("group")
         };
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: group,
                 operation: hex_project::AudioEventEdit::SetFade {
                     event: 1,
@@ -863,7 +881,7 @@ fn grouped_faded_pcm_preserves_closed_foreign_track_return_and_main_roots() {
                         .unwrap(),
                     ),
                 },
-            })
+            }))
             .unwrap();
         let defs: [&dyn NativeDeviceDefinition; 1] = [&facts];
         let registry = NativeDeviceRegistry::new(&defs).unwrap();

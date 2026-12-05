@@ -16,23 +16,23 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
     const FRAMES: usize = 16;
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "random".into(),
             path: "random.wav".into(),
             sample_rate: 8_000,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let state = UTILITY_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -67,10 +67,12 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank,
+            },
+        ))
         .unwrap();
     assert_eq!(editor.project().device(device).unwrap().state(), &state);
 
@@ -97,11 +99,11 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
     // An Arrangement loop wraps the content cursor while keeping the
     // stateful source on its running sequence.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 3,
             enabled: true,
-        })
+        }))
         .unwrap();
     let graph = crate::compile::project(editor.project(), &media).unwrap();
     let mut looped = Playback::new(graph);
@@ -112,10 +114,12 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
     assert_eq!(restarted, output);
 
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::default(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::default(),
+            },
+        ))
         .unwrap();
     let graph = crate::compile::project(editor.project(), &media).unwrap();
     let mut renderer = Renderer::new(&graph);

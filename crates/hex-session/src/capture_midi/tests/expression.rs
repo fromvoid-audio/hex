@@ -81,16 +81,16 @@ fn expression_and_bar_count_follow_tempo_and_meter_changes() {
     let (mut editor, track) = instrument_project();
     let q = |n| BeatTime::from_quarters(n).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: q(4),
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: q(4),
             meter: hex_project::Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     let mut buf = CaptureMidiBuffer::new();
     push_note(&mut buf, track, 60, 0, 5_000, true, 0, 240_000);
@@ -127,7 +127,9 @@ fn expression_and_bar_count_follow_tempo_and_meter_changes() {
             panic!("arrangement")
         };
         assert_eq!(bar_count, 2);
-        let Command::PlaceMidiClipWithExpressiveNotes { notes, .. } = &commands[0] else {
+        let Some(hex_project::MidiCommand::PlaceMidiClipWithExpressiveNotes { notes, .. }) =
+            commands[0].as_midi()
+        else {
             panic!("expressive notes")
         };
         assert_eq!(notes[0].duration, q(7));
@@ -152,7 +154,9 @@ fn expression_and_bar_count_follow_tempo_and_meter_changes() {
     else {
         panic!("arrangement")
     };
-    let Command::PlaceMidiClipWithNotes { notes, .. } = &commands[0] else {
+    let Some(hex_project::MidiCommand::PlaceMidiClipWithNotes { notes, .. }) =
+        commands[0].as_midi()
+    else {
         panic!("plain notes")
     };
     assert_eq!((notes[1].start, notes[1].duration), (q(5), q(2)));
@@ -280,9 +284,9 @@ fn planner_refuses_expression_loss_but_coalesces_equal_times_at_capacity() {
 fn release_tail_trimming_never_moves_a_late_expression_change() {
     let (mut editor, track) = instrument_project();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")

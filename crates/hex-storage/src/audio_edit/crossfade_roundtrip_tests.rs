@@ -8,51 +8,57 @@ mod common;
 fn fixture() -> (Editor, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "metadata-only.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture import")
     };
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase { clip, phase: 16 })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 16 },
+        ))
         .unwrap();
     editor
-        .execute(Command::CopyClipTo {
+        .execute(Command::from(hex_project::ClipCommand::CopyClipTo {
             clip,
             track,
             start: 96_000,
-        })
+        }))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main fixture device")
     };
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: hex_lattice_contract::ParameterId::from_static(7),
-            points: vec![hex_project::AutomationPoint {
-                beat: hex_project::BeatTime::ZERO,
-                value: hex_project::AutomationValue::new(0.25).unwrap(),
-                outgoing: hex_project::AutomationInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: hex_lattice_contract::ParameterId::from_static(7),
+                points: vec![hex_project::AutomationPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    value: hex_project::AutomationValue::new(0.25).unwrap(),
+                    outgoing: hex_project::AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
     (editor, track)
 }
@@ -79,9 +85,11 @@ fn current_crossfade_roundtrip_and_historical_disjoint_migration_are_complete() 
         before
     );
     editor
-        .execute(Command::CreateArrangementFades {
-            range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateArrangementFades {
+                range: TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
+            },
+        ))
         .unwrap();
     let after = editor.project().snapshot();
     let encoded = crate::encode(editor.project()).unwrap();

@@ -104,7 +104,9 @@ fn utility_filter_bypass_track_return_main_matches_automated_wet_and_dry_referen
             let mut candidate = make(&source, None);
             let mut wet = make(&source, None);
             editor
-                .execute(Command::ToggleDeviceBypass { device })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ToggleDeviceBypass { device },
+                ))
                 .unwrap();
             let mut dry = make(editor.project(), None);
             for playback in [&mut candidate, &mut wet, &mut dry] {
@@ -115,7 +117,9 @@ fn utility_filter_bypass_track_return_main_matches_automated_wet_and_dry_referen
             for (bypassed, fade_frames) in [(true, 240), (false, 24)] {
                 if !bypassed {
                     editor
-                        .execute(Command::ToggleDeviceBypass { device })
+                        .execute(Command::from(
+                            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+                        ))
                         .unwrap();
                     // Start the filter at the cut while the analytic note keeps its phase.
                     wet = make(&source, None);

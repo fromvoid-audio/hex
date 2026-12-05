@@ -612,38 +612,38 @@ fn shared_chase_and_handoff(limiter: Option<bool>, handoff_frames: &[usize]) {
         let source = project.track(receiver).unwrap().source_id().unwrap();
         let mut editor = Editor::new(project, 8).unwrap();
         let Created::Track(contributor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "contributor".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: contributor,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: contributor,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::from_raw(start),
                 duration: BeatTime::from_raw(duration),
                 pitch,
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         if let Some(main) = limiter {
@@ -862,7 +862,9 @@ mod note_chase {
                     _ => {
                         let mut editor = Editor::new(project.clone(), 8).unwrap();
                         editor
-                            .execute(Command::RemoveTrack(project.tracks()[0].id()))
+                            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                                project.tracks()[0].id(),
+                            )))
                             .unwrap();
                         editor.project().clone()
                     }
@@ -1105,14 +1107,16 @@ mod note_chase {
     fn audio_only_legacy_and_unavailable_session_fallback_keep_normal_pcm() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "audio".into(),
-                path: "chase-audio.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 32,
-                playback_frames: 32,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "audio".into(),
+                    path: "chase-audio.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 32,
+                    playback_frames: 32,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("audio import")

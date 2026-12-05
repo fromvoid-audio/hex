@@ -72,7 +72,7 @@ pub(super) fn apply(
         // Constant-depth owner composition; the outer Editor owns rollback.
         super::apply(
             project,
-            Command::AddArrangementSection {
+            crate::SectionCommand::AddArrangementSection {
                 name: gap_name,
                 color: gap_color,
                 start: plan.gap_start,

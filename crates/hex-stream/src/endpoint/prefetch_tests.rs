@@ -13,11 +13,11 @@ const LATENCY: u64 = 6;
 fn source() -> StreamSourceKey {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "prefetch-test.wav".into(),
             sample_rate: 48_000,
             frames: PAGES * STREAM_PAGE_FRAMES as u64,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => StreamSourceKey::new(91, asset),
@@ -545,11 +545,11 @@ fn concurrent_multitrack_lookahead_admits_16_aligned_sources_without_misses_or_o
     let mut keys = Vec::with_capacity(TRACKS);
     for idx in 0..TRACKS {
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: format!("track-{idx}.wav").into(),
                 sample_rate: 48_000,
                 frames: MULTI_PAGES * STREAM_PAGE_FRAMES as u64,
-            })
+            }))
             .expect("asset")
         else {
             panic!("expected asset");
@@ -720,11 +720,11 @@ fn forty_seven_source_adaptive_lookahead_absorbs_burst_io_stalls_without_misses(
     let mut keys = Vec::with_capacity(TRACKS);
     for idx in 0..TRACKS {
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: format!("stem-{idx:02}.wav").into(),
                 sample_rate: 44_100,
                 frames: MULTI_PAGES * STREAM_PAGE_FRAMES as u64,
-            })
+            }))
             .expect("asset")
         else {
             panic!("expected asset");

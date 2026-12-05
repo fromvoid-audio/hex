@@ -11,9 +11,9 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
     let mut session = Session::new(48_000, 32, 0).unwrap();
     let (Created::Track(track), _) = session
         .command_prepared_revision(
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "manual".into(),
-            },
+            }),
             None,
         )
         .unwrap()
@@ -22,14 +22,14 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
     };
     let (Created::Device(device), mut prepared) = session
         .command_prepared_revision(
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                     "hex.utility",
                 ))
                 .unwrap(),
-            },
+            }),
             None,
         )
         .unwrap()
@@ -45,15 +45,17 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
     ] {
         prepared = session
             .command_prepared_revision(
-                Command::ReplaceDeviceAutomationTarget {
-                    device,
-                    target,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(0.4).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                },
+                Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.4).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ),
                 Some(&prepared),
             )
             .unwrap()

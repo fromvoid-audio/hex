@@ -63,10 +63,10 @@ fn actual_native_replacement_selects_new_source_or_preserves_original_on_refusal
                 assert_ne!(captured, saved);
                 let mut editor = Editor::new(project.clone(), 8).unwrap();
                 editor
-                    .execute(Command::ReplaceDeviceState {
+                    .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device,
                         state: captured,
-                    })
+                    }))
                     .unwrap();
                 control.publish_native_source_endpoint(next).unwrap();
                 allocation_free(|| {

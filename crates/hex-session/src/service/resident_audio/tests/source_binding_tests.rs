@@ -315,11 +315,11 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        },
+        }),
         1,
     );
     snapshot = next;
@@ -334,14 +334,14 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        },
+        }),
         2,
     );
     snapshot = next;
@@ -355,11 +355,11 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: effect_state,
-        },
+        }),
         3,
     );
     let Created::Device(local_effect) = created else {
@@ -376,10 +376,10 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
     assert!(
         session
             .command_resident_snapshot(
-                Command::BindTrackSource {
+                Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track,
                     source: None,
-                },
+                }),
                 context(4),
                 &mut sink,
                 sampler_export::Admission::default(),
@@ -396,10 +396,10 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        },
+        }),
         5,
     );
     snapshot = next;
@@ -421,7 +421,7 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::RemoveNativeSource(source_id),
+        Command::from(hex_project::DeviceCommand::RemoveNativeSource(source_id)),
         8,
     );
     snapshot = next;
@@ -445,10 +445,10 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source_id),
-        },
+        }),
         12,
     );
     snapshot = next;
@@ -464,7 +464,7 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::RemoveTrack(track),
+        Command::from(hex_project::TrackCommand::RemoveTrack(track)),
         15,
     );
     snapshot = next;
@@ -499,19 +499,21 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
         })
         .unwrap();
     let Created::Track(track) = session
-        .command(Command::AddMidiTrack {
+        .command(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
     };
     let Created::NativeSource(source) = session
-        .command(Command::CreateNativeSource {
-            name: "shared".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -523,23 +525,27 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
         .instrument()
         .id();
     let Created::Device(child) = session
-        .command(Command::InsertNestedDevice {
-            parent,
-            state: hex_engine::default_native_device_state_for_class(
-                hex_engine::NativeDeviceClass::Effect,
-                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-            )
-            .unwrap(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Effect,
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("child")
     };
     let before = session.project().snapshot();
     let original = prepare(&session, &mut sink);
-    let bind = || Command::BindTrackSource {
-        track,
-        source: Some(source),
+    let bind = || {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
+            track,
+            source: Some(source),
+        })
     };
 
     observed
@@ -613,9 +619,11 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
         }],
     )
     .unwrap();
-    let edit = || Command::ReplaceDeviceModulation {
-        device: child,
-        modulation: bank.clone(),
+    let edit = || {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device: child,
+            modulation: bank.clone(),
+        })
     };
     observed
         .refuse_source_confirmation
@@ -664,21 +672,21 @@ fn unassigned_sampler_parameter_owner_validates_and_commits_resident_history() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        },
+        }),
         1,
     );
     let (Created::NativeSource(other), snapshot) = command(
         &mut session,
         &snapshot,
         &mut sink,
-        Command::CreateNativeSource {
+        Command::from(hex_project::DeviceCommand::CreateNativeSource {
             name: "other".into(),
             devices: vec![hex_project::default_instrument_state().unwrap()],
             instrument_index: 0,
-        },
+        }),
         2,
     ) else {
         panic!("other source")
@@ -755,10 +763,10 @@ fn unassigned_sampler_parameter_owner_validates_and_commits_resident_history() {
         &mut session,
         &redo,
         &mut sink,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        },
+        }),
         6,
     );
     let bound_project = session.project().clone();
@@ -784,21 +792,21 @@ fn unassigned_sampler_parameter_owner_validates_and_commits_resident_history() {
         &mut session,
         &bound,
         &mut sink,
-        Command::ReplaceTrackInstrument {
+        Command::from(hex_project::DeviceCommand::ReplaceTrackInstrument {
             track,
             replacing: device,
             state: replacement,
-        },
+        }),
         7,
     );
     let (_, unbound) = command(
         &mut session,
         &replaced,
         &mut sink,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        },
+        }),
         8,
     );
     let after_replace = session.project().clone();
@@ -815,7 +823,7 @@ fn unassigned_sampler_parameter_owner_validates_and_commits_resident_history() {
         &mut session,
         &unbound,
         &mut sink,
-        Command::RemoveNativeSource(source),
+        Command::from(hex_project::DeviceCommand::RemoveNativeSource(source)),
         9,
     );
     let after_remove = session.project().clone();
@@ -867,9 +875,11 @@ fn resident_worker_edits_unassigned_sampler_without_binding_a_track() {
     };
     receive();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "unassigned".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "unassigned".into(),
+            },
+        )))
         .unwrap();
     let added = receive();
     assert!(added.error.is_none(), "{:?}", added.error);
@@ -905,10 +915,12 @@ fn resident_worker_edits_unassigned_sampler_without_binding_a_track() {
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track,
-            source: None,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: None,
+            },
+        )))
         .unwrap();
     let created = receive();
     assert!(created.error.is_none(), "{:?}", created.error);
@@ -991,11 +1003,13 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unassigned".into(),
-            devices: vec![empty],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned".into(),
+                devices: vec![empty],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive();
     assert!(created.error.is_none(), "{:?}", created.error);
@@ -1010,19 +1024,21 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "other".into(),
-            devices: vec![
-                created
-                    .state
-                    .project
-                    .device(device)
-                    .unwrap()
-                    .state()
-                    .clone(),
-            ],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "other".into(),
+                devices: vec![
+                    created
+                        .state
+                        .project
+                        .device(device)
+                        .unwrap()
+                        .state()
+                        .clone(),
+                ],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let other_event = receive();
     let Some(Created::NativeSource(other)) = other_event.created else {
@@ -1036,7 +1052,9 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::RemoveNativeSource(other)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(other),
+        )))
         .unwrap();
     let created = receive();
     assert!(created.error.is_none(), "{:?}", created.error);
@@ -1130,19 +1148,23 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
         second.state.project.device(device).unwrap().state()
     );
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "assigned".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "assigned".into(),
+            },
+        )))
         .unwrap();
     let track_event = receive();
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let assigned = receive();
     assert!(assigned.error.is_none(), "{:?}", assigned.error);

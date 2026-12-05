@@ -51,30 +51,36 @@ fn resident_grouping_publishes_exact_pcm_with_atomic_refusal_history_and_reopen(
         start: 224,
     });
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::EditAudioEvents {
-        clip: first_clip,
-        operation: hex_project::AudioEventEdit::Delete { start: 11, end: 23 },
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::EditAudioEvents {
+            clip: first_clip,
+            operation: hex_project::AudioEventEdit::Delete { start: 11, end: 23 },
+        },
+    )));
     (applied, _) = h.applied(applied);
     // A child-authored envelope must survive native grouping and reconstruction.
-    h.run(Request::Edit(Command::EditAudioEvents {
-        clip: first_clip,
-        operation: hex_project::AudioEventEdit::SetFade {
-            event: 1,
-            fade: Some(
-                hex_project::AudioEventFade::new(
-                    0,
-                    hex_project::ClipFade::new(11, 0, 3, 4).unwrap(),
-                )
-                .unwrap(),
-            ),
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::EditAudioEvents {
+            clip: first_clip,
+            operation: hex_project::AudioEventEdit::SetFade {
+                event: 1,
+                fade: Some(
+                    hex_project::AudioEventFade::new(
+                        0,
+                        hex_project::ClipFade::new(11, 0, 3, 4).unwrap(),
+                    )
+                    .unwrap(),
+                ),
+            },
         },
-    }));
+    )));
     (applied, _) = h.applied(applied);
-    let before = h.run(Request::Edit(Command::SetAudioClipGain {
-        clip: second_clip,
-        millidb: -3_111,
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipGain {
+            clip: second_clip,
+            millidb: -3_111,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let expected = replay(&mut h);
     assert!(expected.iter().any(|frame| *frame != [0.0; 2]));
@@ -137,19 +143,21 @@ fn resident_grouping_publishes_exact_pcm_with_atomic_refusal_history_and_reopen(
         .unwrap()
         .audio_events()
         .events[0];
-    let faded = h.run(Request::Edit(Command::EditAudioEvents {
-        clip: grouped_clip,
-        operation: hex_project::AudioEventEdit::SetFade {
-            event: event.id,
-            fade: Some(
-                hex_project::AudioEventFade::new(
-                    event.source_start,
-                    hex_project::ClipFade::new(event.length(), 0, 17, 9).unwrap(),
-                )
-                .unwrap(),
-            ),
+    let faded = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::EditAudioEvents {
+            clip: grouped_clip,
+            operation: hex_project::AudioEventEdit::SetFade {
+                event: event.id,
+                fade: Some(
+                    hex_project::AudioEventFade::new(
+                        event.source_start,
+                        hex_project::ClipFade::new(event.length(), 0, 17, 9).unwrap(),
+                    )
+                    .unwrap(),
+                ),
+            },
         },
-    }));
+    )));
     h.applied(applied);
     let mut expected = expected;
     for (i, frame) in expected
@@ -181,10 +189,12 @@ fn resident_grouping_publishes_exact_pcm_with_atomic_refusal_history_and_reopen(
         .find(|clip| clip.has_retained_audio_roots())
         .unwrap()
         .id();
-    let looped = h.run(Request::Edit(Command::ResizeAudioClipView {
-        clip: group,
-        operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame: 200 },
-    }));
+    let looped = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: group,
+            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame: 200 },
+        },
+    )));
     let (applied, _) = h.applied(applied);
     let preview = looped
         .state
@@ -204,10 +214,12 @@ fn resident_grouping_publishes_exact_pcm_with_atomic_refusal_history_and_reopen(
     let (applied, _) = h.applied(applied);
     assert_eq!(replay(&mut h), expected);
     // Re-group a repeated retained root through the actual publication lane.
-    let before_render = h.run(Request::Edit(Command::ResizeAudioClipView {
-        clip: group,
-        operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame: 205 },
-    }));
+    let before_render = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: group,
+            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame: 205 },
+        },
+    )));
     let (mut applied, _) = h.applied(applied);
     let expected = replay(&mut h);
     let clips = before_render
@@ -306,9 +318,11 @@ fn resident_sampler_and_grouped_audio_retain_every_media_root_and_pcm() {
     });
     (applied, _) = h.applied(applied);
     let second_clip = second.state.project.track(audio_track).unwrap().clips()[1].id();
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     let Some(Created::Track(sampler_track)) = added.created else {
         panic!("track")
@@ -338,23 +352,27 @@ fn resident_sampler_and_grouped_audio_retain_every_media_root_and_pcm() {
             .instrument()
             .is_some()
     );
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track: sampler_track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track: sampler_track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let Some(Created::Clip(midi)) = placed.created else {
         panic!("midi")
     };
-    let before = h.run(Request::Edit(Command::AddMidiNote {
-        clip: midi,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip: midi,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let expected = replay(&mut h);
     assert!(

@@ -32,19 +32,21 @@ pub(crate) fn device_track_command(
     gain: Option<f32>,
 ) -> Command {
     match gain {
-        Some(gain) => Command::InsertDefaultTrackWithDeviceAndGain {
+        Some(gain) => Command::from(
+            hex_project::TrackCommand::InsertDefaultTrackWithDeviceAndGain {
+                before_track,
+                slot,
+                state,
+                device_name,
+                gain,
+            },
+        ),
+        None => Command::from(hex_project::TrackCommand::InsertDefaultTrackWithDevice {
             before_track,
             slot,
             state,
             device_name,
-            gain,
-        },
-        None => Command::InsertDefaultTrackWithDevice {
-            before_track,
-            slot,
-            state,
-            device_name,
-        },
+        }),
     }
 }
 
@@ -85,26 +87,33 @@ pub(crate) fn arrangement_device_command(
             Ok(match class {
                 NativeDeviceClass::MidiProcessor => {
                     if let Some(existing) = target.midi_processor() {
-                        Command::ReplaceTrackMidiProcessor {
+                        Command::from(hex_project::DeviceCommand::ReplaceTrackMidiProcessor {
                             track,
                             replacing: existing.id(),
                             state,
-                        }
+                        })
                     } else {
-                        Command::InsertMidiProcessor { track, state }
+                        Command::from(hex_project::DeviceCommand::InsertMidiProcessor {
+                            track,
+                            state,
+                        })
                     }
                 }
-                NativeDeviceClass::Effect => Command::InsertDevice {
-                    track,
-                    before: None,
-                    state,
-                },
-                NativeDeviceClass::Instrument => Command::LoadInstrument {
-                    track,
-                    replacing: instrument,
-                    state,
-                    device_name: native_device_name(class, type_id)?,
-                },
+                NativeDeviceClass::Effect => {
+                    Command::from(hex_project::DeviceCommand::InsertDevice {
+                        track,
+                        before: None,
+                        state,
+                    })
+                }
+                NativeDeviceClass::Instrument => {
+                    Command::from(hex_project::DeviceCommand::LoadInstrument {
+                        track,
+                        replacing: instrument,
+                        state,
+                        device_name: native_device_name(class, type_id)?,
+                    })
+                }
             })
         }
     }

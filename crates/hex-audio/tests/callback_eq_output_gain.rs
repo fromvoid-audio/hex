@@ -26,22 +26,25 @@ fn flexible_eq_output_gain_publication_reading_history_and_storage_allocate_noth
     use hex_devices::eq::{EQ_DEFINITION as D, OUTPUT_GAIN};
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut e = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } = e.execute(Command::ImportPreparedAudioTrack {
-        name: "eq output".into(),
-        path: "memory/eq-output.wav".into(),
-        source_sample_rate: RATE,
-        source_frames: (BLOCK * 12) as u64,
-        playback_frames: (BLOCK * 12) as u64,
-        conversion_version: hex_project::IDENTITY_CONVERSION,
-    })?
+    let Created::Imported { track, asset, .. } = e.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
+            name: "eq output".into(),
+            path: "memory/eq-output.wav".into(),
+            source_sample_rate: RATE,
+            source_frames: (BLOCK * 12) as u64,
+            playback_frames: (BLOCK * 12) as u64,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        },
+    ))?
     else {
         return Err("audio track".into());
     };
-    let Created::Device(device) = e.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state: D.default_state()?,
-    })?
+    let Created::Device(device) =
+        e.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: D.default_state()?,
+        }))?
     else {
         return Err("eq".into());
     };
@@ -70,15 +73,17 @@ fn flexible_eq_output_gain_publication_reading_history_and_storage_allocate_noth
     measured_block(&mut callback, &mut out);
     measured_block(&mut old_callback, &mut old_out);
     compare_output(&out, &old_out);
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter: OUTPUT_GAIN,
-        points: vec![AutomationPoint {
-            beat: BeatTime::ZERO,
-            value: AutomationValue::new(0.5 / 16.0)?,
-            outgoing: AutomationInterpolation::Step,
-        }],
-    })?;
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: OUTPUT_GAIN,
+            points: vec![AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(0.5 / 16.0)?,
+                outgoing: AutomationInterpolation::Step,
+            }],
+        },
+    ))?;
     let authored = e.project().snapshot();
     assert!(e.undo());
     assert!(e.redo());
@@ -119,11 +124,13 @@ fn flexible_eq_output_gain_publication_reading_history_and_storage_allocate_noth
         (AutomationReadSelection::Base, 1.0),
         (AutomationReadSelection::Authored, 0.5),
     ] {
-        e.execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: hex_lattice_contract::DeviceAutomationTarget::Parameter(OUTPUT_GAIN),
-            selection,
-        })?;
+        e.execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: hex_lattice_contract::DeviceAutomationTarget::Parameter(OUTPUT_GAIN),
+                selection,
+            },
+        ))?;
         let revision = control
             .publish(Playback::try_from_prepared_with_session(prepare(
                 e.project(),
@@ -145,7 +152,10 @@ fn flexible_eq_output_gain_publication_reading_history_and_storage_allocate_noth
         control.reclaim();
     }
     for bypassed in [true, false] {
-        e.execute(Command::SetDeviceBypass { device, bypassed })?;
+        e.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+            device,
+            bypassed,
+        }))?;
         control
             .publish(Playback::try_from_prepared_with_session(prepare(
                 e.project(),
@@ -155,7 +165,9 @@ fn flexible_eq_output_gain_publication_reading_history_and_storage_allocate_noth
         assert!(out.iter().flatten().all(|v| v.is_finite()));
         control.reclaim();
     }
-    e.execute(Command::RemoveDevice(device))?;
+    e.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             e.project(),

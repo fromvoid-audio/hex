@@ -130,7 +130,9 @@ fn authored_fades_reveal_on_hover_and_each_endpoint_and_curve_uses_its_real_hand
     let mut canonical = hex_project::Editor::new(project, 16).unwrap();
     let fade = ClipFade::new(96_000, 0, 24_000, 24_000).unwrap();
     canonical
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     for (kind, dx, dy) in [
         (Handle::InBottom, 9.0, 0.0),
@@ -231,11 +233,11 @@ fn authored_fades_reveal_on_hover_and_each_endpoint_and_curve_uses_its_real_hand
         match kind {
             Handle::InBottom => {
                 assert!(matches!(
-                    command,
-                    Command::TrimClipFadeEdge {
+                    (command).as_clip(),
+                    Some(hex_project::ClipCommand::TrimClipFadeEdge {
                         edge: TrimEdge::Left,
                         ..
-                    }
+                    })
                 ));
                 assert_eq!(changed.in_start(), 0);
                 assert_eq!(changed_clip.start() + changed.fade_in(), 24_000);
@@ -243,11 +245,11 @@ fn authored_fades_reveal_on_hover_and_each_endpoint_and_curve_uses_its_real_hand
             }
             Handle::OutBottom => {
                 assert!(matches!(
-                    command,
-                    Command::TrimClipFadeEdge {
+                    (command).as_clip(),
+                    Some(hex_project::ClipCommand::TrimClipFadeEdge {
                         edge: TrimEdge::Right,
                         ..
-                    }
+                    })
                 ));
                 assert_eq!(changed.out_end_offset(), 0);
                 assert_eq!(changed_clip.duration() - changed.fade_out(), 72_000);
@@ -321,34 +323,34 @@ fn f_exposes_editable_handles_for_a_split_whose_retained_fades_are_outside_the_c
     let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let mut canonical = hex_project::Editor::new(project, 16).unwrap();
     canonical
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 1000,
             fade_out: 1000,
-        })
+        }))
         .unwrap();
     // One-shot cuts reanchor fades into each part; a looped clip still keeps
     // the retained split domain, as do legacy saved splits.
     canonical
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     let hex_project::Created::Clip(middle) = canonical
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 24_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
     };
     canonical
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: middle,
             frame: 72_000,
-        })
+        }))
         .unwrap();
     let source = canonical.project().clip(middle).unwrap();
     assert_eq!(source.fade().gain_at(0), 1.0);
@@ -455,13 +457,15 @@ fn lower_handles_noop_return_to_origin_and_release_modifier_use_one_trim(cx: &mu
         let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
         let mut canonical = hex_project::Editor::new(project, 8).unwrap();
         canonical
-            .execute(Command::SetClipFadeEnvelope {
-                clip,
-                fade: ClipFade::new(96_000, 0, 40_000, 10_000)
-                    .unwrap()
-                    .with_shape(4000, 2000, 500, -500)
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: ClipFade::new(96_000, 0, 40_000, 10_000)
+                        .unwrap()
+                        .with_shape(4000, 2000, 500, -500)
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
             cx,
@@ -575,7 +579,10 @@ fn held_f_neutral_lower_handle_resizes_without_authoring_a_ramp(cx: &mut TestApp
     let command = editor.read_with(&visual, |view, _| {
         view.test_probes.last_enqueued_edit.clone().unwrap()
     });
-    assert!(matches!(command, Command::TrimClipFadeEdge { .. }));
+    assert!(matches!(
+        (command).as_clip(),
+        Some(hex_project::ClipCommand::TrimClipFadeEdge { .. })
+    ));
     canonical.execute(command).unwrap();
     assert_eq!(canonical.project().clip(clip).unwrap(), &preview);
 }
@@ -591,10 +598,12 @@ fn stationary_command_changes_refresh_both_lower_previews_and_release_uses_curre
                 let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
                 let mut canonical = hex_project::Editor::new(project, 8).unwrap();
                 canonical
-                    .execute(Command::SetClipFadeEnvelope {
-                        clip,
-                        fade: ClipFade::new(96_000, 0, 40_000, 40_000).unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::SetClipFadeEnvelope {
+                            clip,
+                            fade: ClipFade::new(96_000, 0, 40_000, 40_000).unwrap(),
+                        },
+                    ))
                     .unwrap();
                 let original = canonical.project().clone();
                 let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
@@ -725,7 +734,10 @@ fn stationary_command_changes_refresh_both_lower_previews_and_release_uses_curre
                             panic!("{kind:?}/{grid:?}/{release_snapped}: release must enqueue")
                         })
                 });
-                assert!(matches!(edit, Command::TrimClipFadeEdge { .. }));
+                assert!(matches!(
+                    (edit).as_clip(),
+                    Some(hex_project::ClipCommand::TrimClipFadeEdge { .. })
+                ));
                 canonical.execute(edit).unwrap();
                 let expected = if release_snapped { &snapped } else { &free };
                 assert_eq!(canonical.project().clip(clip), Some(expected));
@@ -749,10 +761,12 @@ fn lower_source_limits_are_noops_with_and_without_command(cx: &mut TestAppContex
                 let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
                 let mut canonical = hex_project::Editor::new(project, 8).unwrap();
                 canonical
-                    .execute(Command::SetClipFadeEnvelope {
-                        clip,
-                        fade: ClipFade::new(96_000, 0, 40_000, 40_000).unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::SetClipFadeEnvelope {
+                            clip,
+                            fade: ClipFade::new(96_000, 0, 40_000, 40_000).unwrap(),
+                        },
+                    ))
                     .unwrap();
                 let original = canonical.project().clone();
                 let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
@@ -819,7 +833,9 @@ fn two_axis_curve_drags_change_pcm_keep_endpoints_and_bound_vertical_travel(
             let mut model = hex_project::Editor::new(project, 8).unwrap();
             let fade = ClipFade::new(96_000, 0, 24_000, 24_000).unwrap();
             model
-                .execute(Command::SetClipFadeEnvelope { clip, fade })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+                ))
                 .unwrap();
             let (window, editor) = super::super::clip_drag_ui_test::editor_window(
                 cx,
@@ -964,11 +980,13 @@ fn real_faded_clip(
         v.state.as_ref().unwrap().project.tracks()[0].clips()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetClipFades {
-            clip,
-            fade_in: 24_000,
-            fade_out: 24_000
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 24_000,
+                fade_out: 24_000
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     (files, editor, visual, clip)
@@ -987,10 +1005,12 @@ fn double_click_straightens_only_the_selected_s_curve(cx: &mut TestAppContext) {
             .unwrap()
             .fade()
             .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
-        assert!(v.enqueue(Request::Edit(Command::SetClipFadeEnvelope {
-            clip,
-            fade: authored
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: authored
+            }
+        ))));
         authored
     });
     pump(&editor, &mut visual);
@@ -1112,11 +1132,13 @@ fn released_two_axis_fade_stays_painted_until_real_worker_ack(cx: &mut TestAppCo
         v.state.as_ref().unwrap().project.tracks()[0].clips()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetClipFades {
-            clip,
-            fade_in: 24_000,
-            fade_out: 24_000
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 24_000,
+                fade_out: 24_000
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     clear_waveform_paints(&editor, &mut visual);
@@ -1273,11 +1295,11 @@ fn real_refusal_retires_frozen_curve_with_its_canonical_state(cx: &mut TestAppCo
     let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     model
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 24_000,
             fade_out: 24_000,
-        })
+        }))
         .unwrap();
     // The rendered fixture has a clip absent from the real empty Service. That
     // worker must refuse the command; no fabricated completion/state is used.
@@ -1332,7 +1354,9 @@ fn sample_zoomed_short_curves_follow_subframe_pointer_motion(cx: &mut TestAppCon
         let fade =
             ClipFade::new(96_000, 0, if out { 0 } else { 3 }, if out { 3 } else { 0 }).unwrap();
         model
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         let (window, editor) = super::super::clip_drag_ui_test::editor_window(
             cx,
@@ -1395,20 +1419,22 @@ fn hover_reveals_the_held_f_handle_set_on_the_hovered_clip_only(cx: &mut TestApp
     let (project, _, _, first) = super::super::clip_drag_ui_test::audio_project();
     let mut canonical = hex_project::Editor::new(project, 16).unwrap();
     let hex_project::Created::Clip(second) = canonical
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: first,
             frame: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
     };
     // One authored clip (curve handles too) and one fade-free clip.
     canonical
-        .execute(Command::SetClipFadeEnvelope {
-            clip: first,
-            fade: ClipFade::new(48_000, 0, 12_000, 12_000).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip: first,
+                fade: ClipFade::new(48_000, 0, 12_000, 12_000).unwrap(),
+            },
+        ))
         .unwrap();
     let (handle, _) = super::super::clip_drag_ui_test::editor_window(
         cx,
@@ -1521,13 +1547,13 @@ fn narrow_clip_hides_hover_and_f_targets_until_zoomed_in(cx: &mut TestAppContext
     let (project, track, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     model
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 0,
             duration: 8_000,
             source_offset: 0,
             source_length: 8_000,
-        })
+        }))
         .unwrap();
     let original = model.project().clone();
     let (window, editor) =
@@ -1775,20 +1801,20 @@ fn clip_fade_shading_survives_idle_selection_and_narrow_repaints(cx: &mut TestAp
     let (project, track, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     model
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 0,
             duration: 128,
             source_offset: 0,
             source_length: 128,
-        })
+        }))
         .unwrap();
     model
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 32,
             fade_out: 32,
-        })
+        }))
         .unwrap();
     let (window, editor) =
         super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
@@ -1864,27 +1890,26 @@ fn repeated_clip_fade_preview(cx: &mut TestAppContext, processed: bool) {
     });
     if processed {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetAudioClipPitch {
-                clip,
-                cents: 137,
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 137 }
+            ))));
         });
         pump(&editor, &mut visual);
     }
     let initial_fade = if processed {
-        Command::SetClipFadeEnvelope {
+        Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
             clip,
             fade: ClipFade::new(76_696, 0, 13_184, 23_254).unwrap(),
-        }
+        })
     } else {
-        Command::SetClipFades {
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 13_184,
             fade_out: 23_254,
-        }
+        })
     };
     for command in [
-        Command::EditAudioEvents {
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetFade {
                 event: 1,
@@ -1892,13 +1917,13 @@ fn repeated_clip_fade_preview(cx: &mut TestAppContext, processed: bool) {
                     AudioEventFade::new(0, ClipFade::new(19_174, 0, 301, 3_787).unwrap()).unwrap(),
                 ),
             },
-        },
-        Command::ResizeAudioClipView {
+        }),
+        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: AudioViewResizeOperation::RepeatOuterEnd {
                 project_frame: 76_696,
             },
-        },
+        }),
         initial_fade,
     ] {
         editor.update(&mut visual, |v, _| {
@@ -2062,19 +2087,24 @@ fn hover_after_splitting_faded_clip_keeps_corner_handles_visible_on_both_halves(
         let mut canonical = hex_project::Editor::new(project, 16).unwrap();
         if pitched {
             canonical
-                .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                    clip,
+                    cents: 137,
+                }))
                 .unwrap();
         }
         let duration = canonical.project().clip(clip).unwrap().duration();
         let fade = ClipFade::new(duration, 0, 12_000, 12_000).unwrap();
         canonical
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         let hex_project::Created::Clip(right) = canonical
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip,
                 frame: duration / 2,
-            })
+            }))
             .unwrap()
         else {
             panic!("split")
@@ -2237,10 +2267,9 @@ fn double_click_straightens_bent_curve_and_resets_single_top_ramp_through_delaye
         .unwrap();
         assert!(bent.ramp_is_curved(false));
         assert_ne!(bent.curve_laws()[0], ClipFade::DEFAULT_S_CURVE);
-        assert!(v.enqueue(Request::Edit(Command::SetClipFadeEnvelope {
-            clip,
-            fade: bent,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade: bent }
+        ))));
         bent
     });
     pump(&editor, &mut visual);
@@ -2370,11 +2399,11 @@ fn opt_drag_unlocks_bottom_fade_handle_vertically_without_trimming_and_double_cl
     let (mut project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     model
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 16_000,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     project = model.project().clone();
     let (handle, editor) =
@@ -2424,17 +2453,23 @@ fn opt_drag_unlocks_bottom_fade_handle_vertically_without_trimming_and_double_cl
     visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     let committed_fade = editor.read_with(&visual, |v, _| match v.test_probes.last_enqueued_edit {
-        Some(Command::SetClipFadeEnvelope { clip: id, fade }) if id == clip => fade,
+        Some(Command::from(hex_project::ClipCommand::SetClipFadeEnvelope { clip: id, fade }))
+            if id == clip =>
+        {
+            fade
+        }
         ref other => panic!("expected SetClipFadeEnvelope, got {other:?}"),
     });
     assert_eq!(committed_fade.in_floor(), lifted_floor);
 
     // Commit to project state and double-click the lifted bottom handle to re-lock it to 0.
     model
-        .execute(Command::SetClipFadeEnvelope {
-            clip,
-            fade: committed_fade,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: committed_fade,
+            },
+        ))
         .unwrap();
     let (handle2, editor2) =
         super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
@@ -2454,7 +2489,9 @@ fn opt_drag_unlocks_bottom_fade_handle_vertically_without_trimming_and_double_cl
     });
     visual2.run_until_parked();
     editor2.read_with(&visual2, |v, _| match v.test_probes.last_enqueued_edit {
-        Some(Command::SetClipFadeEnvelope { clip: id, fade }) if id == clip => {
+        Some(Command::from(hex_project::ClipCommand::SetClipFadeEnvelope { clip: id, fade }))
+            if id == clip =>
+        {
             assert_eq!(fade.in_floor(), 0, "double-click must re-lock floor to 0");
         }
         ref other => panic!("expected reset SetClipFadeEnvelope, got {other:?}"),
@@ -2466,17 +2503,17 @@ fn muted_clip_hides_fade_handles_and_refuses_fade_controls(cx: &mut TestAppConte
     let (mut project, track, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     model
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 16_000,
             fade_out: 8_000,
-        })
+        }))
         .unwrap();
     model
-        .execute(Command::EditClips {
+        .execute(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![clip],
             edit: hex_project::ClipEdit::Active { active: false },
-        })
+        }))
         .unwrap();
     project = model.project().clone();
     let (handle, editor) =
@@ -2522,10 +2559,10 @@ fn muted_clip_hides_fade_handles_and_refuses_fade_controls(cx: &mut TestAppConte
 
     // Unmuting restores fade handles immediately.
     model
-        .execute(Command::EditClips {
+        .execute(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![clip],
             edit: hex_project::ClipEdit::Active { active: true },
-        })
+        }))
         .unwrap();
     let (handle2, _) =
         super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());

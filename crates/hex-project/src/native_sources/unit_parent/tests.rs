@@ -3,11 +3,11 @@ use crate::{Command, Created, DeviceId, Editor, Invalid, Project, SourceId};
 fn fixture(count: usize, instrument_index: usize) -> (Editor, SourceId, Vec<DeviceId>) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "unit".into(),
             devices: vec![crate::default_instrument_state().unwrap(); count],
             instrument_index,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -35,16 +35,16 @@ fn initialized_source_children_insert_in_one_prepared_history_step() {
         .with_output_gain_millidb(-3000)
         .unwrap();
     let comparison = crate::DeviceComparison::new(crate::DeviceVariant::B, state.clone());
-    let command = Command::InitializeDevice(Box::new(
+    let command = Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
         crate::DeviceInitialization::new(
-            Command::InsertNestedDevice {
+            Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: ids[1],
                 state: state.clone(),
-            },
+            }),
             Some(comparison.clone()),
         )
         .unwrap(),
-    ));
+    )));
     let before = editor.project().snapshot();
     let refused: Result<_, Invalid> = editor.execute_prepared(command.clone(), |_| {
         Err::<(), _>(Invalid("prepare refused"))
@@ -77,10 +77,10 @@ fn initialized_source_children_insert_in_one_prepared_history_step() {
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), after);
     let Created::Device(grandchild) = editor
-        .execute(Command::InsertNestedDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: child,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("grandchild")
@@ -130,7 +130,10 @@ fn source_reparenting_moves_complete_units_and_recomputes_instrument_position() 
     ] {
         let before = editor.project().snapshot();
         editor
-            .execute(Command::ReparentDevice { device, parent })
+            .execute(Command::from(crate::DeviceCommand::ReparentDevice {
+                device,
+                parent,
+            }))
             .unwrap();
         let current = editor.project().native_source(source).unwrap();
         assert_eq!(
@@ -158,11 +161,11 @@ fn source_reparenting_moves_complete_units_and_recomputes_instrument_position() 
 fn invalid_source_membership_edits_preserve_registry_identities_and_redo() {
     let (mut editor, source, ids) = fixture(4, 0);
     let Created::NativeSource(other) = editor
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "other".into(),
             devices: vec![crate::default_instrument_state().unwrap()],
             instrument_index: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -174,37 +177,37 @@ fn invalid_source_membership_edits_preserve_registry_identities_and_redo() {
         .instrument()
         .id();
     editor
-        .execute(Command::ReparentDevice {
+        .execute(Command::from(crate::DeviceCommand::ReparentDevice {
             device: ids[2],
             parent: Some(ids[1]),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RenameNativeSource {
+        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
             source,
             name: "temporary".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     for command in [
-        Command::ReparentDevice {
+        Command::from(crate::DeviceCommand::ReparentDevice {
             device: ids[1],
             parent: Some(ids[1]),
-        },
-        Command::ReparentDevice {
+        }),
+        Command::from(crate::DeviceCommand::ReparentDevice {
             device: ids[1],
             parent: Some(ids[2]),
-        },
-        Command::ReparentDevice {
+        }),
+        Command::from(crate::DeviceCommand::ReparentDevice {
             device: ids[1],
             parent: Some(foreign),
-        },
-        Command::ReparentDevice {
+        }),
+        Command::from(crate::DeviceCommand::ReparentDevice {
             device: ids[0],
             parent: Some(ids[3]),
-        },
-        Command::InsertNestedDevice {
+        }),
+        Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: ids[1],
             state: crate::default_instrument_state()
                 .unwrap()
@@ -213,7 +216,7 @@ fn invalid_source_membership_edits_preserve_registry_identities_and_redo() {
                     asset: hex_lattice_contract::DeviceAssetKey::new(999_999).unwrap(),
                 }])
                 .unwrap(),
-        },
+        }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project().snapshot(), before);
@@ -232,14 +235,14 @@ fn source_depth_and_node_limits_refuse_atomically() {
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     let before = editor.project().snapshot();
     for command in [
-        Command::ReparentDevice {
+        Command::from(crate::DeviceCommand::ReparentDevice {
             device: ids[8],
             parent: Some(ids[7]),
-        },
-        Command::InsertNestedDevice {
+        }),
+        Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: ids[7],
             state: crate::default_instrument_state().unwrap(),
-        },
+        }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project().snapshot(), before);
@@ -249,10 +252,10 @@ fn source_depth_and_node_limits_refuse_atomically() {
     let before = editor.project().snapshot();
     assert_eq!(
         editor
-            .execute(Command::InsertNestedDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: ids[0],
                 state: crate::default_instrument_state().unwrap()
-            })
+            }))
             .unwrap_err(),
         Invalid("source device limit reached")
     );
@@ -264,34 +267,34 @@ fn source_depth_and_node_limits_refuse_atomically() {
 fn bound_source_child_edit_commits_only_after_preparation_and_updates_the_binding() {
     let (mut editor, source, ids) = fixture(1, 0);
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "bound".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RenameNativeSource {
+        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
             source,
             name: "temporary".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     assert_eq!(
         editor
             .execute_prepared(
-                Command::InsertNestedDevice {
+                Command::from(crate::DeviceCommand::InsertNestedDevice {
                     parent: ids[0],
                     state: crate::default_instrument_state().unwrap()
-                },
+                }),
                 |candidate| {
                     assert_eq!(
                         candidate.native_source(source).unwrap().devices().count(),
@@ -307,19 +310,19 @@ fn bound_source_child_edit_commits_only_after_preparation_and_updates_the_bindin
     assert_eq!(editor.project().snapshot(), before);
     assert!(editor.can_redo());
     editor
-        .execute(Command::ReparentDevice {
+        .execute(Command::from(crate::DeviceCommand::ReparentDevice {
             device: ids[0],
             parent: None,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().snapshot(), before);
     assert!(editor.can_redo());
     assert!(editor.redo());
     let Created::Device(child) = editor
-        .execute(Command::InsertNestedDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: ids[0],
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("child")

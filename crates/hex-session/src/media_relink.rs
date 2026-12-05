@@ -238,26 +238,27 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
-        let (_, revision) =
-            self.editor
-                .execute_prepared(Command::RelinkAssets(paths), |candidate| {
-                    prepare(
-                        Preparation {
-                            project: candidate,
-                            media: &candidate_media,
-                            native,
-                            table: sine_table,
-                            transforms,
-                            waveforms,
-                            legacy: &legacy,
-                            limits,
-                            max_frames,
-                            shutdown,
-                            previous,
-                        },
-                        &mut admit,
-                    )
-                })?;
+        let (_, revision) = self.editor.execute_prepared(
+            Command::from(hex_project::ClipCommand::RelinkAssets(paths)),
+            |candidate| {
+                prepare(
+                    Preparation {
+                        project: candidate,
+                        media: &candidate_media,
+                        native,
+                        table: sine_table,
+                        transforms,
+                        waveforms,
+                        legacy: &legacy,
+                        limits,
+                        max_frames,
+                        shutdown,
+                        previous,
+                    },
+                    &mut admit,
+                )
+            },
+        )?;
         // All fallible work is complete; publication is a sequence of moves.
         *self.audio_clip_waveforms.get_mut() = candidate_waveforms.into_inner();
         for (id, resident) in residents {

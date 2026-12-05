@@ -53,11 +53,13 @@ fn asset_id(index: u64) -> AssetId {
     let mut last = None;
     for _ in 0..index {
         let hex_project::Created::Asset(id) = editor
-            .execute(hex_project::Command::AddAsset {
-                path: "x.wav".into(),
-                sample_rate: 48_000,
-                frames: 1,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: "x.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 1,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")
@@ -892,12 +894,12 @@ fn offline_report_counts_all_arrangement_uses_and_keeps_the_first_names() {
     use hex_project::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "Kit".into(),
             path: "kit.wav".into(),
             sample_rate: 48000,
             frames: 1,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
@@ -940,12 +942,12 @@ fn offline_media_report_attributes_assets_inside_nested_grouped_clips() {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let mut import = |name: &str| {
         let Created::Imported { track, clip, asset } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: format!("{name}.wav").into(),
                 sample_rate: 48000,
                 frames: 128,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
@@ -955,20 +957,22 @@ fn offline_media_report_attributes_assets_inside_nested_grouped_clips() {
     let (track, first, anchor) = import("drums");
     let (_, second, child) = import("claps");
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: second,
             track,
             start: 128,
-        })
+        }))
         .unwrap();
     let Created::Clip(inner) = editor
-        .execute(Command::GroupClips(vec![first, second]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            first, second,
+        ])))
         .unwrap()
     else {
         panic!("inner group");
     };
     let Created::Clip(repeat) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset: child,
             start: 256,
@@ -976,13 +980,15 @@ fn offline_media_report_attributes_assets_inside_nested_grouped_clips() {
             source_offset: 0,
             source_length: 128,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("repeat");
     };
     let Created::Clip(outer) = editor
-        .execute(Command::GroupClips(vec![inner, repeat]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            inner, repeat,
+        ])))
         .unwrap()
     else {
         panic!("outer group");
@@ -1021,11 +1027,13 @@ fn missing_media_reports_the_owner_of_a_shared_instrument_and_inactive_bindings(
     let empty =
         NativeDeviceState::new(DeviceTypeId::from_static("test.resource"), 1, vec![0]).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "rack".into(),
-            devices: vec![empty],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "rack".into(),
+                devices: vec![empty],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -1043,16 +1051,18 @@ fn missing_media_reports_the_owner_of_a_shared_instrument_and_inactive_bindings(
             .with_host_metadata_from(&expected)
             .unwrap();
         let Created::Asset(id) = editor
-            .execute(Command::ImportDeviceAssetReplacingInstrument {
-                owner: InstrumentAssetOwner::Source(source),
-                device,
-                expected_state: expected,
-                path: format!("absent-{generation}.wav").into(),
-                sample_rate: 48000,
-                frames: 4,
-                state,
-                source_slot: DeviceAssetSlot::new(1).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                    owner: InstrumentAssetOwner::Source(source),
+                    device,
+                    expected_state: expected,
+                    path: format!("absent-{generation}.wav").into(),
+                    sample_rate: 48000,
+                    frames: 4,
+                    state,
+                    source_slot: DeviceAssetSlot::new(1).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")
@@ -1079,27 +1089,29 @@ fn missing_media_reports_the_owner_of_a_shared_instrument_and_inactive_bindings(
     };
     check(editor.project(), "rack", &[a]);
     editor
-        .execute(Command::CompareDevice {
+        .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: DeviceVariant::A,
             action: DeviceComparisonAction::Switch,
-        })
+        }))
         .unwrap();
     check(editor.project(), "rack", &[a]);
     let b = bind(&mut editor, 2);
     check(editor.project(), "rack", &[a, b]);
     for name in ["receiver", "contributor"] {
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack { name: name.into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     check(editor.project(), "receiver", &[a, b]);
@@ -1111,29 +1123,35 @@ fn offline_media_report_records_frozen_track_usage() {
     let base = std::env::temp_dir().join("hex-offline-report");
     let other_path = base.join("Elsewhere.wav");
     let hex_project::Created::Asset(other) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: other_path.clone(),
-            sample_rate: 48_000,
-            frames: 129,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: other_path.clone(),
+                sample_rate: 48_000,
+                frames: 129,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset fixture");
     };
     let hex_project::Created::Track(track) = editor
-        .execute(hex_project::Command::AddTrack { name: "pad".into() })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack { name: "pad".into() },
+        ))
         .unwrap()
     else {
         panic!("track fixture");
     };
     editor
-        .execute(hex_project::Command::FreezeTrack {
-            track,
-            path: PathBuf::from("frozen/pad.wav"),
-            start: 120,
-            duration: 640,
-            frames: 640,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::FreezeTrack {
+                track,
+                path: PathBuf::from("frozen/pad.wav"),
+                start: 120,
+                duration: 640,
+                frames: 640,
+            },
+        ))
         .unwrap();
     let asset = editor
         .project()
@@ -1209,12 +1227,14 @@ fn saving_an_open_folder_with_a_missing_local_take_keeps_its_reference() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let path = Path::new("samples/recorded/take.wav");
     let hex_project::Created::Imported { asset, .. } = editor
-        .execute(hex_project::Command::ImportAudioTrack {
-            name: "take".into(),
-            path: path.into(),
-            sample_rate: 48_000,
-            frames: 128,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::ImportAudioTrack {
+                name: "take".into(),
+                path: path.into(),
+                sample_rate: 48_000,
+                frames: 128,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")

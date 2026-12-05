@@ -177,10 +177,7 @@ impl Editor {
         let mut command = command;
         let alias_plan = crate::clip_alias_edit::Plan::capture(&self.project, &mut command)?;
         let section_publication = command.requires_section_publication();
-        let stopped_bounce = matches!(
-            &command,
-            Command::CommitArrangementBounce { target, in_place, .. } if target.bakes_devices(*in_place)
-        );
+        let stopped_bounce = matches!(command.as_clip(), Some(crate::ClipCommand::CommitArrangementBounce { target, in_place, .. }) if target.bakes_devices(*in_place));
         let plan = crate::midi_history::Plan::capture(&command, &self.project);
         let plan = if require_midi {
             plan?

@@ -76,13 +76,13 @@ pub(in crate::editor) fn window_with_gain(
     };
     event(&service);
     let track_command = if sampler_path.is_some() {
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "host automation".into(),
-        }
+        })
     } else {
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "host automation".into(),
-        }
+        })
     };
     service.submit(Request::Edit(track_command)).unwrap();
     let track_event = event(&service);
@@ -91,15 +91,17 @@ pub(in crate::editor) fn window_with_gain(
     };
     let revision = if with_gain {
         service
-            .submit(Request::Edit(Command::UpsertTrackGainPoint {
-                track,
-                point: hex_project::GainPoint {
-                    incoming_gain: None,
-                    beat: BeatTime::from_raw(2),
-                    gain: 1.0,
-                    outgoing: hex_project::GainInterpolation::Linear,
+            .submit(Request::Edit(Command::from(
+                hex_project::AutomationCommand::UpsertTrackGainPoint {
+                    track,
+                    point: hex_project::GainPoint {
+                        incoming_gain: None,
+                        beat: BeatTime::from_raw(2),
+                        gain: 1.0,
+                        outgoing: hex_project::GainInterpolation::Linear,
+                    },
                 },
-            }))
+            )))
             .unwrap();
         let edited = event(&service);
         assert!(edited.error.is_none(), "{:?}", edited.error);
@@ -131,35 +133,37 @@ pub(in crate::editor) fn window_with_gain(
     let (owner, command) = match slot {
         Slot::Track => (
             Owner::Track(track),
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
         ),
         Slot::Main => (
             Owner::Main,
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
         ),
         Slot::Return => {
             service
-                .submit(Request::Edit(Command::AddReturnTrack {
-                    name: "return".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddReturnTrack {
+                        name: "return".into(),
+                    },
+                )))
                 .unwrap();
             let Created::ReturnTrack(id) = event(&service).created.unwrap() else {
                 panic!("return")
             };
             (
                 Owner::Return(id),
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: id,
                     before: None,
                     state,
-                },
+                }),
             )
         }
     };
@@ -550,9 +554,11 @@ fn shift_a_reveals_authored_and_remembered_lanes_across_tracks(cx: &mut TestAppC
     choose_label(&mut visual, &editor, "show used automation lanes");
 
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "other track".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "other track".into(),
+            }
+        ))));
     });
     pump(&mut visual, &editor);
     let other = editor.read_with(&visual, |view, _| {
@@ -560,14 +566,16 @@ fn shift_a_reveals_authored_and_remembered_lanes_across_tracks(cx: &mut TestAppC
     });
     editor.update(&mut visual, |view, _| {
         assert!(
-            view.enqueue(Request::Edit(Command::InsertDevice {
-                track: other,
-                before: None,
-                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                    "hex.utility"
-                ))
-                .unwrap(),
-            }))
+            view.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: other,
+                    before: None,
+                    state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                        "hex.utility"
+                    ))
+                    .unwrap(),
+                }
+            )))
         );
     });
     pump(&mut visual, &editor);
@@ -582,8 +590,8 @@ fn shift_a_reveals_authored_and_remembered_lanes_across_tracks(cx: &mut TestAppC
             .id()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::ReplaceDeviceAutomationTarget {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device: second,
                 target: authored,
                 points: vec![AutomationPoint {
@@ -591,8 +599,8 @@ fn shift_a_reveals_authored_and_remembered_lanes_across_tracks(cx: &mut TestAppC
                     value: AutomationValue::new(0.4).unwrap(),
                     outgoing: AutomationInterpolation::Linear,
                 }],
-            }))
-        );
+            }
+        ))));
         view.selected_track = Some(track);
     });
     pump(&mut visual, &editor);
@@ -625,9 +633,11 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
     let (mut visual, editor, owner, _, device) = window(cx, "hex.overdrive", Slot::Track);
     let target = DeviceAutomationTarget::HostInputGain;
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "destination".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into()
+            }
+        ))))
     });
     pump(&mut visual, &editor);
     editor.update(&mut visual, |view, cx| {
@@ -656,11 +666,13 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
             select_range: None,
             cut_clipboard: None,
         });
-        assert!(view.enqueue(Request::Edit(Command::MoveDevice {
-            device,
-            track: destination,
-            before: None
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::MoveDevice {
+                device,
+                track: destination,
+                before: None
+            }
+        ))));
         assert!(view.enqueue(Request::DeviceAutomation {
             project_generation: view.project_generation,
             revision,
@@ -865,7 +877,9 @@ fn stale_reenable_keeps_pending_selection_until_its_terminal_then_restores_canon
             view.device_automation_read_selection(entry.target),
             Some(Read::Base)
         );
-        assert!(view.enqueue(Request::Edit(Command::Gain { track, gain: 0.5 })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain { track, gain: 0.5 }
+        ))));
         let edit = Edit::ReadSelection {
             device,
             target,
@@ -1234,7 +1248,9 @@ fn unrelated_edit_refuses_during_automation_gesture_but_release_commits(cx: &mut
     visual.simulate_mouse_down(at, MouseButton::Left, CMD);
     editor.update(&mut visual, |view, _| {
         assert!(view.automation_view.devices.draft.is_some());
-        assert!(!view.enqueue(Request::Edit(Command::Mute { track, muted: true })));
+        assert!(!view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Mute { track, muted: true }
+        ))));
         assert!(view.automation_view.devices.draft.is_some());
         assert!(
             view.error
@@ -1270,7 +1286,9 @@ fn selection_marquee_does_not_block_an_unrelated_edit(cx: &mut TestAppContext) {
     editor.update(&mut visual, |view, _| {
         assert!(view.automation_view.devices.marquee.is_some());
         assert!(view.automation_view.devices.draft.is_none());
-        assert!(view.enqueue(Request::Edit(Command::Mute { track, muted: true })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Mute { track, muted: true }
+        ))));
     });
     visual.simulate_mouse_up(at, MouseButton::Left, CMD);
 }
@@ -1424,9 +1442,9 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
     // the desktop SDK consumers, rather than fabricated by an offline service.
     let mut model = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "vst guide".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -1443,11 +1461,11 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
     )
     .unwrap();
     let Created::Device(device) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -1716,10 +1734,12 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
     )
     .unwrap();
     model
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: installed_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: installed_state,
+            },
+        ))
         .unwrap();
     editor.update(&mut visual, |view, cx| {
         assert!(
@@ -2028,14 +2048,14 @@ fn clearing_a_recorded_only_lane_removes_the_take_with_one_undo(cx: &mut TestApp
         }],
     }];
     editor.update(&mut visual, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::SpliceDeviceAutomationTouch {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
                 vst3_class: None,
                 device,
                 target: kind,
                 spans: touch.clone(),
-            }))
-        );
+            }
+        ))));
     });
     pump(&mut visual, &editor);
     let target = visual.update(|window, cx| {
@@ -2198,9 +2218,9 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
     let client = output.take_client().unwrap();
     let mut model = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "vst recording".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -2211,7 +2231,7 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
     payload[8..24].fill(2);
     payload[24..88].fill(3);
     let Created::Device(device) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_lattice_contract::NativeDeviceState::new(
@@ -2220,7 +2240,7 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
                 payload,
             )
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device");
@@ -2532,13 +2552,13 @@ fn same_grid_line_keeps_both_points_and_either_can_move_again(cx: &mut TestAppCo
         outgoing: AutomationInterpolation::Linear,
     });
     editor.update(&mut visual, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::ReplaceDeviceAutomationTarget {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target,
                 points: points.to_vec(),
-            }))
-        );
+            }
+        ))));
         view.snap_grid = crate::editor::musical_time::SnapGrid::Quarter;
     });
     pump(&mut visual, &editor);
@@ -2822,13 +2842,13 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
         },
     ];
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(
-            hex_project::Command::ReplaceDeviceAutomationTarget {
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target,
                 points: seed.clone(),
             }
-        )));
+        ))));
     });
     pump(&mut visual, &editor);
 
@@ -3014,13 +3034,13 @@ fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_stic
         },
     ];
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(
-            hex_project::Command::ReplaceDeviceAutomationTarget {
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target,
                 points: seed,
             }
-        )));
+        ))));
     });
     pump(&mut visual, &editor);
 

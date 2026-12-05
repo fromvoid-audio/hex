@@ -102,15 +102,19 @@ pub(in crate::editor) fn actor_fixture_in_mode(
     let mut state = None;
     for gain in [0.5, 1.5] {
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "volume".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "volume".into(),
+                },
+            )))
             .unwrap();
         let Created::Track(track) = receive(&service).created.unwrap() else {
             panic!("track")
         };
         service
-            .submit(Request::Edit(Command::Gain { track, gain }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain { track, gain },
+            )))
             .unwrap();
         state = Some(receive(&service).state);
         tracks.push(track);
@@ -227,18 +231,22 @@ fn degraded_group_volume_recovery(cx: &mut TestAppContext, released: bool, faile
     let service = Service::with_audio_sink(32, 8_000_000, None, Box::new(RestartSink)).unwrap();
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "member".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "member".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(member) = next_event(&service).created.unwrap() else {
         panic!("member track")
     };
     service
-        .submit(Request::Edit(Command::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&[member]).unwrap(),
-            name: "group".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[member]).unwrap(),
+                name: "group".into(),
+            },
+        )))
         .unwrap();
     let grouped = next_event(&service);
     let Created::Track(group) = grouped.created.unwrap() else {
@@ -537,7 +545,9 @@ fn degraded_plugin_track_pan_and_main_volume_recover_automatically(cx: &mut Test
     let service = Service::with_audio_sink(32, 8_000_000, None, Box::new(RestartSink)).unwrap();
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack { name: "pan".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "pan".into() },
+        )))
         .unwrap();
     let added = next_event(&service);
     let Created::Track(track) = added.created.unwrap() else {
@@ -826,11 +836,11 @@ fn verified_track_volume_drag_uses_actor_and_keeps_return_gain_explicit(cx: &mut
                 == 0.5
     });
     editor.update(cx, |view, _| {
-        view.enqueue(hex_session::service::Request::Edit(
-            Command::AddReturnTrack {
+        view.enqueue(hex_session::service::Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
                 name: "streamed bus".into(),
             },
-        ))
+        )))
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -905,8 +915,8 @@ fn header_volume_text_commit_uses_canonical_gain_and_automation_refuses_drag(
                 == 1.0
     });
     editor.update(cx, |view, _| {
-        view.enqueue(hex_session::service::Request::Edit(
-            Command::ReplaceTrackGainEnvelope {
+        view.enqueue(hex_session::service::Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
                 track,
                 points: vec![hex_project::GainPoint {
                     incoming_gain: None,
@@ -915,7 +925,7 @@ fn header_volume_text_commit_uses_canonical_gain_and_automation_refuses_drag(
                     outgoing: hex_project::GainInterpolation::Step,
                 }],
             },
-        ))
+        )))
     });
     pump(&editor, cx, |view| {
         !view
@@ -972,16 +982,16 @@ fn fixture(
     };
     let mut model = Editor::new(project, 8).unwrap();
     model
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: first,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     model
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: second,
             gain: 1.5,
-        })
+        }))
         .unwrap();
     let browser = BrowserDirectory::new();
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -1120,7 +1130,7 @@ fn automation_readout_owns_gain(
         mode,
     );
     let command = if recorded {
-        Command::SpliceGainTouch {
+        Command::from(hex_project::AutomationCommand::SpliceGainTouch {
             track,
             expected_epoch: 0,
             span: GainTouchSpan {
@@ -1145,9 +1155,9 @@ fn automation_readout_owns_gain(
                     source_sequence: 1,
                 }],
             },
-        }
+        })
     } else {
-        Command::ReplaceTrackGainEnvelope {
+        Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
             track,
             points: vec![GainPoint {
                 incoming_gain: None,
@@ -1155,7 +1165,7 @@ fn automation_readout_owns_gain(
                 gain: 0.8,
                 outgoing: GainInterpolation::Step,
             }],
-        }
+        })
     };
     editor.update(cx, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(command)))
@@ -1398,9 +1408,9 @@ fn return_header_filled_gain_commits_and_keyboard_invalid_draft_blocks_owner_tra
 ) {
     let (_browser, mut visual, editor, _) = actor_fixture(cx);
     editor.update(cx, |view, _| {
-        view.enqueue(hex_session::service::Request::Edit(
-            Command::AddReturnTrack { name: "bus".into() },
-        ))
+        view.enqueue(hex_session::service::Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack { name: "bus".into() },
+        )))
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -1957,10 +1967,12 @@ fn console_selected_group_uses_shared_gain_gesture_and_meter(cx: &mut TestAppCon
     use hex_session::service::Request;
     let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&[track]).unwrap(),
-            name: "group".into(),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[track]).unwrap(),
+                name: "group".into(),
+            }
+        ))))
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.state.as_ref().unwrap().project.has_group_tracks()
@@ -2129,8 +2141,8 @@ fn console_selected_group_uses_shared_gain_gesture_and_meter(cx: &mut TestAppCon
             .is_some()
     );
     editor.update(cx, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::ReplaceTrackGainEnvelope {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
                 track: other,
                 points: vec![hex_project::GainPoint {
                     incoming_gain: None,
@@ -2138,8 +2150,8 @@ fn console_selected_group_uses_shared_gain_gesture_and_meter(cx: &mut TestAppCon
                     gain: 0.8,
                     outgoing: hex_project::GainInterpolation::Step
                 }],
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -2260,7 +2272,9 @@ fn console_gain_draft_retires_when_source_tracks_are_removed(cx: &mut TestAppCon
     visual.simulate_input("+100 db");
     editor.update(cx, |view, _| {
         view.service
-            .submit(Request::Edit(Command::RemoveTracks(vec![track, other])))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTracks(vec![track, other]),
+            )))
             .unwrap()
     });
     pump(&editor, cx, |view| {
@@ -2282,10 +2296,12 @@ fn console_track_activator_and_solo_use_canonical_commands(cx: &mut TestAppConte
     use hex_session::service::Request;
     let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&[track]).unwrap(),
-            name: "group".into(),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[track]).unwrap(),
+                name: "group".into(),
+            }
+        ))))
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.state.as_ref().unwrap().project.has_group_tracks()
@@ -2611,10 +2627,12 @@ fn stale_selected_gain_begin_refuses_the_whole_group_without_an_extra_undo(
     // Another actor edit precedes Begin while the rendered projection is stale.
     editor.update(cx, |view, _| {
         view.service
-            .submit(Request::Edit(Command::Gain {
-                track: other,
-                gain: 0.75,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: other,
+                    gain: 0.75,
+                },
+            )))
             .unwrap();
         view.worker_submitted();
     });
@@ -2690,7 +2708,9 @@ fn dragging_a_silent_selected_anchor_preserves_other_selected_gains(cx: &mut Tes
     use hex_session::{device_gesture::GestureTarget, service::Request};
     let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::Gain { track, gain: 0.0 })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain { track, gain: 0.0 }
+        ))))
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -2883,10 +2903,12 @@ fn verified_main_slider_keeps_explicit_entry_and_finalization_without_held_previ
     visual.simulate_keystrokes("cmd-a");
     visual.simulate_input("-12 db");
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::Gain {
-            track: tracks[0],
-            gain: 0.2
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain {
+                track: tracks[0],
+                gain: 0.2
+            }
+        ))))
     });
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -2918,9 +2940,9 @@ fn verified_return_slider_keeps_atomic_history_and_reverts_refused_edits(cx: &mu
         DocumentAudioMode::VerifiedStreaming,
     );
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-            name: "bus".into()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack { name: "bus".into() }
+        ))));
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -3004,10 +3026,12 @@ fn verified_return_slider_keeps_atomic_history_and_reverts_refused_edits(cx: &mu
     visual.simulate_keystrokes("cmd-a");
     visual.simulate_input("-12 db");
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::Gain {
-            track: tracks[0],
-            gain: 0.2
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain {
+                track: tracks[0],
+                gain: 0.2
+            }
+        ))))
     });
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -3043,11 +3067,13 @@ fn clip_duplicate_then_immediate_volume_drag_succeeds_without_refusal_banner(
     let (_browser, mut visual, editor, tracks) = actor_fixture(cx);
     // Seed a MIDI clip on tracks[0] so we can duplicate it.
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: tracks[0],
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: tracks[0],
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
     });
     pump(&editor, cx, |view| {
         view.worker_requests_pending == 0

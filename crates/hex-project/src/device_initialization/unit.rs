@@ -124,7 +124,7 @@ impl CompleteUnit {
                 .map(crate::Device::id)
                 .collect();
             for child in children {
-                project.apply(Command::RemoveDevice(child))?;
+                project.apply(Command::from(crate::DeviceCommand::RemoveDevice(child)))?;
             }
         }
 
@@ -152,7 +152,10 @@ impl CompleteUnit {
                     .ok_or(Invalid("portable unit parent is missing"))?;
                 let state = remap::map_state(&node.state, &destination)?;
                 let Created::Device(child) =
-                    project.apply(Command::InsertNestedDevice { parent, state })?
+                    project.apply(Command::from(crate::DeviceCommand::InsertNestedDevice {
+                        parent,
+                        state,
+                    }))?
                 else {
                     return Err(Invalid("portable unit child was not created"));
                 };
@@ -168,7 +171,9 @@ impl CompleteUnit {
                 Ok(())
             })?;
             let modulation = remap::remap_bank(&node.modulation, project.next_id)?;
-            project.apply(Command::ReplaceDeviceModulation { device, modulation })?;
+            project.apply(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))?;
         }
         Ok(created)
     }

@@ -7,8 +7,14 @@ fn actual_native_abc_moves_independent_utility_subsets_and_reclaims_each_origina
     }
     let (a_project, [x, y, z]) = utility_fixture::abc_project();
     let mut edit = hex_project::Editor::new(a_project.clone(), 8).unwrap();
-    edit.execute(hex_project::Command::RemoveTrack(x)).unwrap();
-    edit.execute(hex_project::Command::RemoveTrack(y)).unwrap();
+    edit.execute(hex_project::Command::from(
+        hex_project::TrackCommand::RemoveTrack(x),
+    ))
+    .unwrap();
+    edit.execute(hex_project::Command::from(
+        hex_project::TrackCommand::RemoveTrack(y),
+    ))
+    .unwrap();
     let b_project = edit.project();
     let (mut a, a_bank) = utility_fixture::owner_with_bank(&a_project);
     let a_id = a.identity();

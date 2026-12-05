@@ -80,33 +80,39 @@ fn prepare_revision_from_frames(frames: Vec<Frame>) -> Arc<PreparedRevision> {
     let project = hex_project::Project::new(SAMPLE_RATE).expect("project");
     let mut editor = hex_project::Editor::new(project, 1).expect("editor");
     let hex_project::Created::Track(track_id) = editor
-        .execute(hex_project::Command::AddTrack {
-            name: "bench".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "bench".into(),
+            },
+        ))
         .expect("add track")
     else {
         panic!("expected track");
     };
     let hex_project::Created::Asset(asset_id) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: PathBuf::from("bench.wav"),
-            sample_rate: SAMPLE_RATE,
-            frames: duration,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: PathBuf::from("bench.wav"),
+                sample_rate: SAMPLE_RATE,
+                frames: duration,
+            },
+        ))
         .expect("add asset")
     else {
         panic!("expected asset");
     };
     editor
-        .execute(hex_project::Command::PlaceClip {
-            track: track_id,
-            asset: asset_id,
-            start: 0,
-            duration,
-            source_offset: 0,
-            source_length: duration,
-            looping: false,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track: track_id,
+                asset: asset_id,
+                start: 0,
+                duration,
+                source_offset: 0,
+                source_length: duration,
+                looping: false,
+            },
+        ))
         .expect("place clip");
     let mut sources = BTreeMap::new();
     sources.insert(asset_id, audio);

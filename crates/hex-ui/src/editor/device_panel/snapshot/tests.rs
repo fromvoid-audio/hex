@@ -9,9 +9,9 @@ use std::sync::Arc;
 fn fixture(cx: &mut TestAppContext) -> (gpui::Entity<EditorView>, DeviceId, DeviceId) {
     let mut project = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = project
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "test".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -23,11 +23,11 @@ fn fixture(cx: &mut TestAppContext) -> (gpui::Entity<EditorView>, DeviceId, Devi
         )
         .unwrap();
         let Created::Device(device) = project
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap()
         else {
             panic!()

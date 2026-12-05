@@ -10,19 +10,19 @@ use hex_project::{
 fn fixture() -> (Editor, hex_project::TrackId, DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -143,28 +143,32 @@ fn canonical_input_target_resolves_each_effect_owner_and_exact_current_value_dom
     );
     assert_eq!(target.device_type(), UTILITY_DEFINITION.type_id());
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::Device(return_device) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: UTILITY_DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
     };
     let Created::Device(main_device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: UTILITY_DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
@@ -282,7 +286,11 @@ fn canonical_input_target_resolves_each_effect_owner_and_exact_current_value_dom
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     assert!(
         target
             .validate_set(
@@ -305,11 +313,11 @@ fn native_input_refuses_unsupported_foreign_and_source_owners() {
     ] {
         let unsupported = state.type_id() == hex_devices::limiter::TYPE_ID;
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
@@ -336,14 +344,16 @@ fn native_input_refuses_unsupported_foreign_and_source_owners() {
         );
     }
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "shared".into(),
-            devices: vec![
-                hex_project::default_instrument_state().unwrap(),
-                UTILITY_DEFINITION.default_state().unwrap(),
-            ],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared".into(),
+                devices: vec![
+                    hex_project::default_instrument_state().unwrap(),
+                    UTILITY_DEFINITION.default_state().unwrap(),
+                ],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -370,15 +380,17 @@ fn native_input_refuses_unsupported_foreign_and_source_owners() {
 fn input_quote_preparation_share_reading_slot_growth_and_host_only_laws() {
     let (mut editor, _, device) = fixture();
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: parameter::GAIN,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: parameter::GAIN,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     let registry = hex_devices::native_registry().unwrap();
     let missing = native_parameter_input_target(
@@ -418,11 +430,13 @@ fn input_quote_preparation_share_reading_slot_growth_and_host_only_laws() {
         0
     );
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: existing.target(),
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: existing.target(),
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
     let current = editor.project().device(device).unwrap();
     let armed = prepare_with_registry_and_input(current, &registry, Some(existing)).unwrap();
@@ -474,15 +488,17 @@ fn read_selection_changes_values_without_removing_retained_native_or_host_eligib
     ];
     for target in targets {
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.8).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.8).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     let saved = editor.project().device(device).unwrap().state().clone();
@@ -500,11 +516,13 @@ fn read_selection_changes_values_without_removing_retained_native_or_host_eligib
     ] {
         for target in targets {
             editor
-                .execute(Command::SetDeviceAutomationReadSelection {
-                    device,
-                    target,
-                    selection,
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                        device,
+                        target,
+                        selection,
+                    },
+                ))
                 .unwrap();
         }
         let current = editor.project().device(device).unwrap();
@@ -547,22 +565,26 @@ fn unread_slots_are_quoted_before_base_live_and_external_union_preparation() {
     let (mut editor, _, device) = fixture();
     let target = DeviceAutomationTarget::Parameter(parameter::GAIN);
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.7).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.7).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target,
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target,
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
     let input = native_parameter_input_target(
         editor.project(),

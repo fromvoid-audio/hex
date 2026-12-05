@@ -40,9 +40,11 @@ fn check_browser_insert_contention(case: Contention) {
     );
     assert!(h.next().error.is_none());
     let (initial, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "test".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "test".into(),
+        },
+    )));
     let (track_revision, _) = h.applied(initial);
     let track = added.state.project.tracks()[0].id();
     h.run(Request::InsertPluginEffect(request(

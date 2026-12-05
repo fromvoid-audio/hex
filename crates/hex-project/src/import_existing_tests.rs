@@ -7,7 +7,7 @@ use std::path::PathBuf;
 fn new_import(track: TrackId, start: u64, path: &str, frames: u64, overwrite: bool) -> Command {
     let path = PathBuf::from(path);
     if overwrite {
-        Command::ImportPreparedAudioClipWithOverwrite {
+        Command::from(crate::ClipCommand::ImportPreparedAudioClipWithOverwrite {
             track,
             start,
             path,
@@ -15,9 +15,9 @@ fn new_import(track: TrackId, start: u64, path: &str, frames: u64, overwrite: bo
             source_frames: frames,
             playback_frames: frames,
             conversion_version: 0,
-        }
+        })
     } else {
-        Command::ImportPreparedAudioClip {
+        Command::from(crate::ClipCommand::ImportPreparedAudioClip {
             track,
             start,
             path,
@@ -25,21 +25,21 @@ fn new_import(track: TrackId, start: u64, path: &str, frames: u64, overwrite: bo
             source_frames: frames,
             playback_frames: frames,
             conversion_version: 0,
-        }
+        })
     }
 }
 
 fn reuse(asset: AssetId, placement: ExistingAudioPlacement) -> Command {
-    Command::ImportExistingAudio { asset, placement }
+    Command::from(crate::ClipCommand::ImportExistingAudio { asset, placement })
 }
 
 /// One track holding one imported 100-frame clip of `existing.wav`.
 fn fixture() -> (Editor, TrackId, AssetId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("expected a track");
@@ -180,9 +180,9 @@ fn reused_overwrite_and_warp_match_new_asset_imports() {
 fn console_member_places_existing_asset_without_a_new_asset() {
     let (mut editor, track, asset) = fixture();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .expect("scene")
     else {
         panic!("expected a scene");
@@ -301,11 +301,14 @@ fn missing_offline_and_device_assets_are_refused_atomically() {
 fn captured_gain_applies_only_to_new_import_tracks_and_undoes_atomically() {
     let (mut editor, track, asset) = fixture();
     editor
-        .execute(Command::Gain { track, gain: 0.8 })
+        .execute(Command::from(crate::TrackCommand::Gain {
+            track,
+            gain: 0.8,
+        }))
         .expect("existing gain");
     let before = editor.project().clone();
     let commands = vec![
-        Command::ImportPreparedAudioTrackAt {
+        Command::from(crate::ClipCommand::ImportPreparedAudioTrackAt {
             name: "fresh".into(),
             before_track: None,
             start: 0,
@@ -314,7 +317,7 @@ fn captured_gain_applies_only_to_new_import_tracks_and_undoes_atomically() {
             source_frames: 50,
             playback_frames: 50,
             conversion_version: 0,
-        },
+        }),
         reuse(
             asset,
             ExistingAudioPlacement::NewTrack {
@@ -368,7 +371,10 @@ fn captured_gain_applies_only_to_new_import_tracks_and_undoes_atomically() {
 fn captured_gain_refusal_preserves_project_and_redo() {
     let (mut editor, track, asset) = fixture();
     editor
-        .execute(Command::Gain { track, gain: 0.8 })
+        .execute(Command::from(crate::TrackCommand::Gain {
+            track,
+            gain: 0.8,
+        }))
         .expect("gain");
     assert!(editor.undo());
     let before = editor.project().clone();
@@ -411,7 +417,10 @@ fn captured_gain_refusal_preserves_project_and_redo() {
     assert!(
         editor
             .execute_audio_imports_with_track_gain_prepared(
-                vec![command(), Command::Gain { track, gain: 0.5 }],
+                vec![
+                    command(),
+                    Command::from(crate::TrackCommand::Gain { track, gain: 0.5 })
+                ],
                 AudioImportWarp::Off,
                 Some(0.25),
                 |_, _| Ok::<_, Invalid>(()),
@@ -444,9 +453,9 @@ fn progressive_import_preserves_separate_edits_and_refused_parts_do_not_consume_
     assert!(part(&mut editor, 110, true).is_err());
     part(&mut editor, 110, false).unwrap();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "separate".into(),
-        })
+        }))
         .unwrap();
     part(&mut editor, 120, false).unwrap();
     assert!(editor.undo());
@@ -464,16 +473,18 @@ fn edits_during_new_track_import_undo_before_the_whole_drop() {
     let (mut editor, original, _) = fixture();
     let part = |editor: &mut Editor, name: &str, refuse: bool| {
         editor.execute_grouped_audio_imports_prepared(
-            vec![Command::ImportPreparedAudioTrackAt {
-                name: name.into(),
-                before_track: Some(original),
-                start: 17,
-                path: name.into(),
-                source_sample_rate: 48_000,
-                source_frames: 50,
-                playback_frames: 50,
-                conversion_version: 0,
-            }],
+            vec![Command::from(
+                crate::ClipCommand::ImportPreparedAudioTrackAt {
+                    name: name.into(),
+                    before_track: Some(original),
+                    start: 17,
+                    path: name.into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 50,
+                    playback_frames: 50,
+                    conversion_version: 0,
+                },
+            )],
             AudioImportWarp::Off,
             None,
             Some(99),
@@ -487,11 +498,13 @@ fn edits_during_new_track_import_undo_before_the_whole_drop() {
         )
     };
     part(&mut editor, "one", false).unwrap();
-    editor.execute(Command::ToggleMute(original)).unwrap();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::ToggleMute(original)))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap();
     assert!(part(&mut editor, "not installed", true).is_err());
     let (added, ()) = part(&mut editor, "two", false).unwrap();
@@ -521,11 +534,11 @@ fn relocating_document_media_is_isolated_and_keeps_offline_status() {
     let empty = crate::Project::new(48_000).unwrap();
     let mut editor = crate::Editor::new(empty.clone(), 8).unwrap();
     let crate::Created::Asset(id) = editor
-        .execute(crate::Command::AddAsset {
+        .execute(crate::Command::from(crate::ClipCommand::AddAsset {
             path: "old.wav".into(),
             sample_rate: 48_000,
             frames: 64,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -553,9 +566,9 @@ fn missing_arrangement_audio_cannot_become_a_console_source() {
     let (mut editor, track, asset) = fixture();
     let source = editor.project().track(track).unwrap().clips()[0].id();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -567,15 +580,15 @@ fn missing_arrangement_audio_cannot_become_a_console_source() {
         .unwrap();
     let mut editor = Editor::new(offline.clone(), 8).unwrap();
     for command in [
-        Command::CreateSessionAudioClip {
+        Command::from(crate::ClipCommand::CreateSessionAudioClip {
             track,
             scene,
             name: "clip".into(),
             asset,
             source_start: 0,
             source_end: 100,
-        },
-        Command::CopyArrangementAudioClipToSession { source, scene },
+        }),
+        Command::from(crate::ClipCommand::CopyArrangementAudioClipToSession { source, scene }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &offline);
@@ -615,11 +628,11 @@ fn importable_assets_follow_placement_rules_for_both_device_variants() {
     };
     let mut editor = Editor::new(project, 1).unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(active),
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.tracks[0].devices[0].comparison = Some(crate::DeviceComparison::new(

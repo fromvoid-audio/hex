@@ -42,20 +42,22 @@ fn pasted_native_instrument_waits_for_its_own_note_while_the_original_keeps_play
     assert_ne!(state, default_state);
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(source_track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sounding instrument".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sounding instrument".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("source instrument track");
     };
     let Created::Track(target_track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "clipboard destination".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("target midi track");
@@ -65,26 +67,31 @@ fn pasted_native_instrument_waits_for_its_own_note_while_the_original_keeps_play
         (source_track, BeatTime::ZERO, 60, -1.0),
         (target_track, target_beat, 67, 1.0),
     ] {
-        editor.execute(Command::Balance { track, balance }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Balance {
+                track,
+                balance,
+            }))
+            .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("arrangement midi clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: onset,
                 duration: BeatTime::from_raw(1 << 31),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     let original = editor
@@ -118,11 +125,11 @@ fn pasted_native_instrument_waits_for_its_own_note_while_the_original_keeps_play
             .unwrap(),
     );
     let Created::Device(copy) = editor
-        .execute(Command::PasteDevices {
+        .execute(Command::from(hex_project::DeviceCommand::PasteDevices {
             clipboard,
             owner: DeviceChainOwner::Track(target_track),
             before: None,
-        })
+        }))
         .unwrap()
     else {
         panic!("pasted instrument");

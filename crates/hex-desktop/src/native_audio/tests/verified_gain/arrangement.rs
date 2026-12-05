@@ -14,7 +14,9 @@ fn verified_arrangement_gain_auditions_cancels_commits_and_undoes() {
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     // A supported transformed clip must keep using the verified raw source
     // with its authored reverse read direction.
-    let base = h.run(Request::Edit(Command::ReverseClips(vec![clip])));
+    let base = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::ReverseClips(vec![clip]),
+    )));
     let context = h.context.unwrap();
     assert!(matches!(
         base.state
@@ -55,10 +57,12 @@ fn verified_arrangement_gain_auditions_cancels_commits_and_undoes() {
         assert!(matches_gain(h.render()[63], half));
         std::thread::sleep(Duration::from_millis(1));
     }
-    let committed = h.run(Request::Edit(Command::SetAudioClipGain {
-        clip,
-        millidb: half.millidb(),
-    }));
+    let committed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipGain {
+            clip,
+            millidb: half.millidb(),
+        },
+    )));
     assert_eq!(committed.state.project.clip(clip).unwrap().gain(), half);
     h.applied(h.context.unwrap());
     expect_gain(&h, half);
@@ -105,18 +109,22 @@ fn verified_arrangement_play_start_auditions_cancels_commits_and_undoes() {
             .1,
         AudioSourceBinding::VerifiedFile(_)
     ));
-    h.run(Request::Edit(Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
-    let base = h.run(Request::Edit(Command::TrimClip {
-        clip,
-        start: 0,
-        duration: u64::from(segment),
-        source_offset: 0,
-        source_length: u64::from(segment * 3),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
+    let base = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::TrimClip {
+            clip,
+            start: 0,
+            duration: u64::from(segment),
+            source_offset: 0,
+            source_length: u64::from(segment * 3),
+        },
+    )));
     let context = h.context.unwrap();
     h.applied(context);
     let domain = h.domain(context).0;
@@ -179,13 +187,15 @@ fn verified_arrangement_play_start_auditions_cancels_commits_and_undoes() {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    let committed = h.run(Request::Edit(Command::TrimClip {
-        clip,
-        start: 0,
-        duration: u64::from(segment),
-        source_offset: u64::from(segment * 2),
-        source_length: u64::from(segment),
-    }));
+    let committed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::TrimClip {
+            clip,
+            start: 0,
+            duration: u64::from(segment),
+            source_offset: u64::from(segment * 2),
+            source_length: u64::from(segment),
+        },
+    )));
     assert_eq!(
         committed.state.project.clip(clip).unwrap().source_offset(),
         u64::from(segment * 2)
@@ -202,10 +212,12 @@ fn verified_arrangement_play_start_auditions_cancels_commits_and_undoes() {
     expect_pcm_level(&h, 0.25);
 
     // 2. Looped SetClipSourcePhase (AudioSourcePhase) in VerifiedStreaming.
-    let looped = h.run(Request::Edit(Command::SetClipLooping {
-        clip,
-        looping: true,
-    }));
+    let looped = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipLooping {
+            clip,
+            looping: true,
+        },
+    )));
     let looped_context = h.context.unwrap();
     h.applied(looped_context);
     let looped_domain = h.domain(looped_context).0;
@@ -251,10 +263,12 @@ fn verified_arrangement_play_start_auditions_cancels_commits_and_undoes() {
         .as_ref()
         .unwrap()
         .finish_arrangement_play_start_audition();
-    let phase_committed = h.run(Request::Edit(Command::SetClipSourcePhase {
-        clip,
-        phase: u64::from(segment * 2),
-    }));
+    let phase_committed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipSourcePhase {
+            clip,
+            phase: u64::from(segment * 2),
+        },
+    )));
     assert_eq!(
         phase_committed
             .state
@@ -359,11 +373,13 @@ fn verified_arrangement_play_start_refuses_transformed_streamed_clips_without_in
     let path = files.wav(48_000, segment * 2);
     let imported = h.run(Request::Import(path));
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    h.run(Request::Edit(Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
     let context = h.context.unwrap();
     let canonical = h.applied(context);
     let domain = h.domain(context).0;
@@ -388,22 +404,24 @@ fn verified_arrangement_play_start_refuses_transformed_streamed_clips_without_in
         .audition_arrangement_play_start(None);
 
     // Case 2: Warped VerifiedFile clip refuses AudioTrimStart without interrupting playback.
-    let warped = h.run(Request::Edit(Command::SetAudioClipWarp {
-        clip,
-        settings: Some(WarpSettings {
-            mode: WarpMode::RePitch,
-            markers: vec![
-                WarpMarker {
-                    source_frame: 0,
-                    beat: BeatTime::ZERO,
-                },
-                WarpMarker {
-                    source_frame: u64::from(segment * 2),
-                    beat: BeatTime::from_quarters(8).unwrap(),
-                },
-            ],
-        }),
-    }));
+    let warped = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(WarpSettings {
+                mode: WarpMode::RePitch,
+                markers: vec![
+                    WarpMarker {
+                        source_frame: 0,
+                        beat: BeatTime::ZERO,
+                    },
+                    WarpMarker {
+                        source_frame: u64::from(segment * 2),
+                        beat: BeatTime::from_quarters(8).unwrap(),
+                    },
+                ],
+            }),
+        },
+    )));
     let warped_context = h.context.unwrap();
     let warped_canonical = h.applied(warped_context);
     let warped_domain = h.domain(warped_context).0;
@@ -499,10 +517,10 @@ fn verified_graph_edit_refuses_the_retired_gain_preview_until_canonical_audio_in
         hex_engine::DeviceTypeId::from_static("hex.limiter"),
     )
     .unwrap();
-    let command = Command::InsertMainDevice {
+    let command = Command::from(hex_project::DeviceCommand::InsertMainDevice {
         before: None,
         state,
-    };
+    });
     h.service
         .as_ref()
         .unwrap()

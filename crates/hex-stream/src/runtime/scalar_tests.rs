@@ -20,9 +20,9 @@ fn definition_spaced(looped: bool, count: u64, stride: u64) -> (DraftFile, Scala
     let path = crate::test_temp::unique_path("hex-scalar-stream", "");
     let mut editor = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "scalar".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -118,11 +118,11 @@ fn audio_definition() -> (crate::worker::tests::Fixture, SourceDefinition) {
     let reader = hex_media::VerifiedWavReader::open(&wav.0, limits).unwrap();
     let mut editor = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "mixed.wav".into(),
             sample_rate: 48000,
             frames: 16001,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -209,11 +209,11 @@ fn scalar_installed_zero_and_gap_are_distinct_from_missing_and_catalog_facts_are
                 StreamSourceKey::new(7, {
                     let mut e = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
                     let Created::Asset(a) = e
-                        .execute(Command::AddAsset {
+                        .execute(Command::from(hex_project::ClipCommand::AddAsset {
                             path: "unrelated.wav".into(),
                             sample_rate: 48000,
                             frames: 24,
-                        })
+                        }))
                         .unwrap()
                     else {
                         panic!("asset")

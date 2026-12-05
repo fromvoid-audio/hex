@@ -124,9 +124,9 @@ fn retained_active_and_inactive_originals_import_in_another_project_at_original_
     let mut destination = session(22050);
     destination
         .editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "different identity space".into(),
-        })
+        }))
         .unwrap();
     let reopened = OriginalStore::new(&directory.0, 1024).unwrap();
     for ((entry, (rate, frames)), source_id) in manifest.into_iter().zip(authored).zip(source_ids) {
@@ -193,9 +193,9 @@ fn session_captures_live_resident_original_unit_without_mutating_project() {
     let mut live = session(48_000);
     let Created::Track(track) = live
         .editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -223,7 +223,9 @@ fn session_captures_live_resident_original_unit_without_mutating_project() {
     .unwrap();
     let Created::Device(root) = live
         .editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap()
     else {
         panic!("instrument")

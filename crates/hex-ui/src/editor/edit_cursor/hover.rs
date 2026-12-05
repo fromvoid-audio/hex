@@ -378,24 +378,26 @@ mod ui_tests {
         let mut tracks = Vec::with_capacity(track_count);
         for index in 0..track_count {
             let Created::Track(track) = model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("track {index}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track");
             };
             model
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::from_quarters(8).unwrap(),
-                })
+                }))
                 .unwrap();
             tracks.push(track);
         }
         model
-            .execute(Command::AddArrangementLocator { frame: 0 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 0 },
+            ))
             .unwrap();
         (model.project().clone(), tracks)
     }

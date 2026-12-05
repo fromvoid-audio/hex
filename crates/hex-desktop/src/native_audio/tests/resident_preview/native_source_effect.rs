@@ -54,12 +54,12 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
     };
     let inserted = edit(
         &mut h,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "held source".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().unwrap(),
-        },
+        }),
     );
     let Some(Created::Track(contributor)) = inserted.created else {
         panic!("contributor");
@@ -69,20 +69,20 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
     let instrument = track.instrument().unwrap().id();
     edit(
         &mut h,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: None,
-        },
+        }),
     );
     let effect = edit(
         &mut h,
-        Command::InsertNestedDevice {
+        Command::from(hex_project::DeviceCommand::InsertNestedDevice {
             parent: instrument,
             state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        },
+        }),
     );
     let Some(Created::Device(device)) = effect.created else {
         panic!("source effect");
@@ -90,33 +90,33 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
     for track in [receiver, contributor] {
         edit(
             &mut h,
-            Command::BindTrackSource {
+            Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source_id),
-            },
+            }),
         );
     }
     let placed = edit(
         &mut h,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: contributor,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip");
     };
     edit(
         &mut h,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 96,
-        },
+        }),
     );
     let limiter = hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
         "hex.limiter",
@@ -130,10 +130,10 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
     .unwrap();
     let before = edit(
         &mut h,
-        Command::InsertMainDevice {
+        Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: limiter,
-        },
+        }),
     );
     let project = &before.state.project;
     assert_eq!(
@@ -335,9 +335,11 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
         use hex_storage::automation_draft::{
             DraftAbortReason, DraftOutcome, DraftReadLimits, DraftReader,
         };
-        let rebind = || Command::SetNativeSourceReceiver {
-            source: source_id,
-            track: Some(contributor),
+        let rebind = || {
+            Command::from(hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source: source_id,
+                track: Some(contributor),
+            })
         };
         match interruption {
             Interruption::Stop => {}

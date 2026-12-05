@@ -426,10 +426,12 @@ impl PackageGestureHarness {
         let next_state =
             self.patch_in_state(&current_state, token.device, &[(token.parameter, value)])?;
         self.editor
-            .execute(Command::ReplaceDeviceState {
-                device: token.device,
-                state: next_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: token.device,
+                    state: next_state,
+                },
+            ))
             .map_err(|_| "editor rejected edit")?;
         self.pending_override
             .remove(&(token.device, token.parameter));
@@ -456,10 +458,12 @@ impl PackageGestureHarness {
         let current_state = self.validate_token(token)?;
         let next_state = self.patch_in_state(&current_state, token.device, snapshot.entries())?;
         self.editor
-            .execute(Command::ReplaceDeviceState {
-                device: token.device,
-                state: next_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: token.device,
+                    state: next_state,
+                },
+            ))
             .map_err(|_| "editor rejected compound edit")?;
         Ok(())
     }
@@ -587,7 +591,9 @@ fn packaged_controls_exercise_undo_cancel_invalid_text_save_draft_replacement_re
  {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack { name: "pkg".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "pkg".into(),
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -603,20 +609,22 @@ fn packaged_controls_exercise_undo_cancel_invalid_text_save_draft_replacement_re
     let sine_defaults: Vec<_> = sine_descs.iter().map(|d| (d.id, d.default)).collect();
 
     let Created::Device(util_id) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: encode_test_package_state("hex.pkg.utility", util_sha_v1, &util_defaults),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility device");
     };
     let Created::Device(sine_id) = editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: encode_test_package_state("hex.pkg.sine", sine_sha_v1, &sine_defaults),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: encode_test_package_state("hex.pkg.sine", sine_sha_v1, &sine_defaults),
+            },
+        ))
         .unwrap()
     else {
         panic!("sine instrument");
@@ -790,10 +798,12 @@ fn packaged_controls_exercise_undo_cancel_invalid_text_save_draft_replacement_re
     let v2_state = encode_test_package_state("hex.pkg.utility", util_sha_v2, &util_defaults);
     harness
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: util_id,
-            state: v2_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: util_id,
+                state: v2_state.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(
         harness.commit(stale_v1_token, ParameterValue::Float(0.2), true),

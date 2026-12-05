@@ -32,35 +32,37 @@ fn seed(cx: &mut TestAppContext, vertical: bool) -> Seed {
             + (v.midi_editor.piano_pitch.test_row_count() - 1) / 2
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNotes {
-            clip,
-            notes: vec![
-                MidiNoteInsert {
-                    active: true,
-                    start: BeatTime::ZERO,
-                    duration: beat(2),
-                    pitch,
-                    channel: 3,
-                    velocity: 91
-                },
-                MidiNoteInsert {
-                    active: true,
-                    start: beat(3),
-                    duration: half(1),
-                    pitch: pitch + u8::from(vertical),
-                    channel: 7,
-                    velocity: 103
-                },
-                MidiNoteInsert {
-                    active: true,
-                    start: BeatTime::ONE,
-                    duration: beat(2),
-                    pitch: pitch + 2,
-                    channel: 1,
-                    velocity: 77
-                },
-            ],
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNotes {
+                clip,
+                notes: vec![
+                    MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::ZERO,
+                        duration: beat(2),
+                        pitch,
+                        channel: 3,
+                        velocity: 91
+                    },
+                    MidiNoteInsert {
+                        active: true,
+                        start: beat(3),
+                        duration: half(1),
+                        pitch: pitch + u8::from(vertical),
+                        channel: 7,
+                        velocity: 103
+                    },
+                    MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::ONE,
+                        duration: beat(2),
+                        pitch: pitch + 2,
+                        channel: 1,
+                        velocity: 77
+                    },
+                ],
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let (old, incoming) = editor.update(&mut visual, |v, cx| {
@@ -259,7 +261,9 @@ fn escape_and_real_stale_revision_restore_unclipped_canonical_notes(cx: &mut Tes
         assert_ne!(bodies(&mut visual, y), before_bodies);
         if stale {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::MasterGain { gain: 0.7 })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::MasterGain { gain: 0.7 }
+                ))))
             });
             pump(&editor, &mut visual);
         } else {
@@ -295,17 +299,19 @@ fn trailing_resize_and_group_move_paint_retirement_before_atomic_worker_commit(
         } = seed(cx, false);
         let companion = if group {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: vec![MidiNoteInsert {
-                        active: true,
-                        start: half(5),
-                        duration: half(1),
-                        pitch: pitch + 1,
-                        channel: 5,
-                        velocity: 87,
-                    }],
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: vec![MidiNoteInsert {
+                            active: true,
+                            start: half(5),
+                            duration: half(1),
+                            pitch: pitch + 1,
+                            channel: 5,
+                            velocity: 87,
+                        }],
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
             Some(editor.read_with(&visual, |v, _| {
@@ -320,27 +326,29 @@ fn trailing_resize_and_group_move_paint_retirement_before_atomic_worker_commit(
             }))
         } else {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::UpdateMidiNotes {
-                    clip,
-                    notes: vec![
-                        hex_project::MidiNoteUpdate {
-                            note: old,
-                            start: beat(2),
-                            duration: half(3),
-                            pitch,
-                            channel: 3,
-                            velocity: 91,
-                        },
-                        hex_project::MidiNoteUpdate {
-                            note: incoming,
-                            start: BeatTime::ZERO,
-                            duration: half(1),
-                            pitch,
-                            channel: 7,
-                            velocity: 103,
-                        },
-                    ],
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::UpdateMidiNotes {
+                        clip,
+                        notes: vec![
+                            hex_project::MidiNoteUpdate {
+                                note: old,
+                                start: beat(2),
+                                duration: half(3),
+                                pitch,
+                                channel: 3,
+                                velocity: 91,
+                            },
+                            hex_project::MidiNoteUpdate {
+                                note: incoming,
+                                start: BeatTime::ZERO,
+                                duration: half(1),
+                                pitch,
+                                channel: 7,
+                                velocity: 103,
+                            },
+                        ],
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
             None
@@ -473,7 +481,9 @@ fn normal_and_draw_creation_paint_whole_old_tail_retirement_then_real_ack(cx: &m
             pitch,
         } = seed(cx, false);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::RemoveMidiNote(incoming))))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::RemoveMidiNote(incoming)
+            ))))
         });
         pump(&editor, &mut visual);
         let old_start = if draw {
@@ -482,14 +492,16 @@ fn normal_and_draw_creation_paint_whole_old_tail_retirement_then_real_ack(cx: &m
             beat(1)
         };
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::UpdateMidiNote {
-                note: old,
-                start: old_start,
-                duration: beat(2),
-                pitch,
-                channel: 3,
-                velocity: 91,
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::UpdateMidiNote {
+                    note: old,
+                    start: old_start,
+                    duration: beat(2),
+                    pitch,
+                    channel: 3,
+                    velocity: 91,
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |v, cx| {

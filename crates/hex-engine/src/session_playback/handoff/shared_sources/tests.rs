@@ -25,19 +25,21 @@ fn fixture() -> Fixture {
 fn fixture_at(rate: u32) -> Fixture {
     let mut editor = Editor::new(hex_project::Project::new(rate).unwrap(), 64).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "held.wav".into(),
-            sample_rate: rate,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "held.wav".into(),
+                sample_rate: rate,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(receiver) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
@@ -62,10 +64,12 @@ fn fixture_at(rate: u32) -> Fixture {
         }])
         .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track: receiver,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: receiver,
+                state,
+            },
+        ))
         .unwrap();
     let source = editor
         .project()
@@ -74,52 +78,52 @@ fn fixture_at(rate: u32) -> Fixture {
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: receiver,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: contributor,
             gain: 0.75,
-        })
+        }))
         .unwrap();
     let mut store = ResidentDeviceAssets::default();
     store
@@ -210,10 +214,12 @@ fn shared_analytic_release_through_receiver_suffix(
             .unwrap()
             .id();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let note = f
             .editor
@@ -224,14 +230,14 @@ fn shared_analytic_release_through_receiver_suffix(
             .notes()[0]
             .id();
         f.editor
-            .execute(Command::UpdateMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let registry = hex_devices::native_registry().unwrap();
         let definition = registry.definition(effect).unwrap();
@@ -244,23 +250,25 @@ fn shared_analytic_release_through_receiver_suffix(
             .unwrap();
         for _ in 0..contributor_effects {
             f.editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: f.contributor,
                     before: None,
                     state: state.clone(),
-                })
+                }))
                 .unwrap();
         }
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.receiver,
                 before: None,
                 state,
-            })
+            }))
             .unwrap();
         let mut baseline_editor = Editor::new(f.editor.project().clone(), 16).unwrap();
         baseline_editor
-            .execute(Command::RemoveTrack(f.contributor))
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                f.contributor,
+            )))
             .unwrap();
         let clip = baseline_editor
             .project()
@@ -269,14 +277,14 @@ fn shared_analytic_release_through_receiver_suffix(
             .midi_clips()[0]
             .id();
         baseline_editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         fn prepare(project: &hex_project::Project) -> Arc<PreparedRevision> {
             Arc::new(
@@ -309,10 +317,10 @@ fn shared_analytic_release_through_receiver_suffix(
             })
             .unwrap();
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: f.receiver,
                 source: None,
-            })
+            }))
             .unwrap();
         let mut candidate = SessionPlayback::new(prepare(f.editor.project())).unwrap();
         if contributor_effects != 0 {
@@ -372,17 +380,19 @@ fn analytic_pause_advances_release_age_without_clock_or_resume_retrigger() {
                 .unwrap()
                 .id();
             f.editor
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: hex_project::default_instrument_state().unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: hex_project::default_instrument_state().unwrap(),
+                    },
+                ))
                 .unwrap();
             let scene = if console {
                 let Created::Scene(scene) = f
                     .editor
-                    .execute(Command::AddScene {
+                    .execute(Command::from(hex_project::ClipCommand::AddScene {
                         name: "scene".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("scene")
@@ -390,25 +400,27 @@ fn analytic_pause_advances_release_age_without_clock_or_resume_retrigger() {
                 for track in [f.receiver, f.contributor] {
                     let Created::SessionClip(clip) = f
                         .editor
-                        .execute(Command::CreateSessionMidiClip {
-                            track,
-                            scene,
-                            name: "notes".into(),
-                            source_length: BeatTime::ONE,
-                        })
+                        .execute(Command::from(
+                            hex_project::ClipCommand::CreateSessionMidiClip {
+                                track,
+                                scene,
+                                name: "notes".into(),
+                                source_length: BeatTime::ONE,
+                            },
+                        ))
                         .unwrap()
                     else {
                         panic!("console clip")
                     };
                     f.editor
-                        .execute(Command::AddMidiNote {
+                        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                             clip,
                             start: BeatTime::ZERO,
                             duration: BeatTime::ONE,
                             pitch: 60,
                             channel: 0,
                             velocity: 127,
-                        })
+                        }))
                         .unwrap();
                 }
                 Some(scene)
@@ -480,17 +492,19 @@ fn analytic_pause_suppresses_only_the_current_arrangement_loop_pass() {
             .unwrap()
             .id();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         f.editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 64,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let mut actual = playback(&f);
         actual.apply(SessionPlaybackCommand::Play).unwrap();
@@ -521,24 +535,26 @@ fn shared_handoff_relink_does_not_chase_or_reset_either_source() {
             .clone();
         let Created::Track(other) = f
             .editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "other receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("other")
         };
         f.editor
-            .execute(Command::InsertInstrument {
-                track: other,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: other,
+                    state,
+                },
+            ))
             .unwrap();
         f.editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: other,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let target = f
             .editor
@@ -549,33 +565,33 @@ fn shared_handoff_relink_does_not_chase_or_reset_either_source() {
             .unwrap();
         let Created::Clip(clip) = f
             .editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: other,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         f.editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let mut old = playback(&f);
         old.apply(SessionPlaybackCommand::Play).unwrap();
         check_pcm(&mut old, 0, 7, 1.0);
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: f.contributor,
                 source: Some(target),
-            })
+            }))
             .unwrap();
         let mut next = playback(&f);
         next.try_inherit_state_from(&mut old).unwrap();
@@ -601,10 +617,12 @@ fn shared_operator_class_adoption_imports_every_contributor_before_receiver_effe
             .id();
         let state = crate::operator_legacy_test::legacy_operator_state();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: state.clone(),
+                },
+            ))
             .unwrap();
         let note = f
             .editor
@@ -615,14 +633,14 @@ fn shared_operator_class_adoption_imports_every_contributor_before_receiver_effe
             .notes()[0]
             .id();
         f.editor
-            .execute(Command::UpdateMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let mut old = playback(&f);
         let mut oracle = playback(&f);
@@ -639,15 +657,19 @@ fn shared_operator_class_adoption_imports_every_contributor_before_receiver_effe
         )
         .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         // A receiver move must only change the final track fader. Local
         // topology is not the identity of the sounding source kernel.
         f.editor
-            .execute(Command::SetNativeSourceReceiver {
-                source: f.source,
-                track: Some(f.contributor),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source: f.source,
+                    track: Some(f.contributor),
+                },
+            ))
             .unwrap();
         let mut next = playback(&f);
         next.try_inherit_state_from(&mut old).unwrap();
@@ -693,7 +715,9 @@ fn shared_operator_class_adoption_imports_every_contributor_before_receiver_effe
         )
         .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let mut edited = playback(&f);
         edited.try_inherit_state_from(&mut next).unwrap();
@@ -789,12 +813,14 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             )
             .unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "receiver".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "receiver".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("receiver")
@@ -806,40 +832,40 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             .source_id()
             .unwrap();
         let Created::Track(contributor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "contributor".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: contributor,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         for (track, count) in [(receiver, 2), (contributor, 45)] {
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
             };
             for pitch in 0..count {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::ZERO,
                         duration: BeatTime::ONE,
                         pitch,
                         channel: 0,
                         velocity: 100,
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -886,10 +912,10 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             "retained {retained}, quoted {quoted}"
         );
         editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let candidate = prepare(editor.project());
         assert!(
@@ -917,14 +943,14 @@ fn operator_mute_retains_prepared_arrangement_identity() {
         assert!(!candidate.has_mutable_track_revision(contributor));
         let clip = editor.project().track(contributor).unwrap().midi_clips()[0].id();
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 90,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let changed = prepare(editor.project());
         assert!(
@@ -941,24 +967,28 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             .map(|note| note.id())
             .collect();
         for note in notes {
-            editor.execute(Command::RemoveMidiNote(note)).unwrap();
+            editor
+                .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                    note,
+                )))
+                .unwrap();
         }
         let remaining = editor.project().midi_source(clip).unwrap().notes()[0].id();
         editor
-            .execute(Command::UpdateMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note: remaining,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let device = editor
             .project()
@@ -968,17 +998,19 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             .unwrap()
             .id();
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: Some(contributor),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: Some(contributor),
+                },
+            ))
             .unwrap();
         let swapped = prepare(editor.project());
         editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: receiver,
                 muted: true,
-            })
+            }))
             .unwrap();
         let swapped_muted = prepare(editor.project());
         assert!(swapped.retained_source_configuration_matches(&swapped_muted, source));
@@ -1010,10 +1042,12 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: changed_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: changed_state,
+                },
+            ))
             .unwrap();
         let changed_configuration = prepare(editor.project());
         assert!(!swapped.retained_source_configuration_matches(&changed_configuration, source));
@@ -1022,10 +1056,12 @@ fn operator_mute_retains_prepared_arrangement_identity() {
                 .retained_source_configuration_matches_on_callback(&changed_configuration, source)
         );
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: None,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: None,
+                },
+            ))
             .unwrap();
         let no_receiver = prepare(editor.project());
         assert!(!swapped.retained_source_configuration_matches(&no_receiver, source));
@@ -1042,14 +1078,14 @@ fn shared_source_unchanged_peak_keeps_gain_edit_with_held_live_keys() {
         let clip = f.editor.project().track(f.receiver).unwrap().midi_clips()[0].id();
         for pitch in 40..50 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::from_ratio(1, 16).unwrap(),
                     duration: BeatTime::from_ratio(1, 2).unwrap(),
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let input = Arc::new(ComputerKeyboardInput::default());
@@ -1076,10 +1112,10 @@ fn shared_source_unchanged_peak_keeps_gain_edit_with_held_live_keys() {
             old.render(&mut output).unwrap();
         }
         f.editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: f.receiver,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let (mut candidate, _) = live_playback_on(&f, &input, f.receiver);
         candidate
@@ -1134,14 +1170,14 @@ fn shared_source_arrangement_peak_increase_with_held_live_keys_is_safe() {
         let clip = f.editor.project().track(f.receiver).unwrap().midi_clips()[0].id();
         for pitch in 40..50 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::from_ratio(1, 4).unwrap(),
                     duration: BeatTime::from_ratio(1, 2).unwrap(),
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let (mut candidate, _) = live_playback_on(&f, &input, f.receiver);
@@ -1211,10 +1247,12 @@ fn shared_source_mute_preserves_saturated_unchanged_arrangement() {
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let receiver_clip = f.editor.project().track(f.receiver).unwrap().midi_clips()[0].id();
         let contributor_clip = f
@@ -1230,14 +1268,14 @@ fn shared_source_mute_preserves_saturated_unchanged_arrangement() {
         ] {
             for pitch in pitches {
                 f.editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::ZERO,
                         duration: BeatTime::ONE,
                         pitch,
                         channel: 0,
                         velocity: 127,
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -1245,10 +1283,10 @@ fn shared_source_mute_preserves_saturated_unchanged_arrangement() {
         old.apply(SessionPlaybackCommand::Play).unwrap();
         old.render(&mut [[0.0; 2]; 7]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut candidate = playback(&f);
         assert!(
@@ -1271,10 +1309,10 @@ fn shared_source_mute_preserves_saturated_unchanged_arrangement() {
             .expect("muting cannot add future source demand");
         candidate.render(&mut [[0.0; 2]; 64]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let mut reenabled = playback(&f);
         assert!(matches!(
@@ -1305,10 +1343,12 @@ fn shared_source_future_notes_do_not_overrun_retained_authored_releases() {
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let clip = f
             .editor
@@ -1319,14 +1359,14 @@ fn shared_source_future_notes_do_not_overrun_retained_authored_releases() {
             .id();
         for pitch in 0..13 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let mut old = playback(&f);
@@ -1346,18 +1386,22 @@ fn shared_source_future_notes_do_not_overrun_retained_authored_releases() {
             .collect();
         assert_eq!(notes.len(), 14);
         for note in notes {
-            f.editor.execute(Command::RemoveMidiNote(note)).unwrap();
+            f.editor
+                .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                    note,
+                )))
+                .unwrap();
         }
         for pitch in 30..44 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::from_ratio(1, 16).unwrap(),
                     duration: BeatTime::from_ratio(1, 2).unwrap(),
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let mut candidate = playback(&f);
@@ -1390,7 +1434,11 @@ fn shared_source_future_notes_do_not_overrun_retained_authored_releases() {
             .map(|note| note.id())
             .collect();
         for note in new_notes {
-            f.editor.execute(Command::RemoveMidiNote(note)).unwrap();
+            f.editor
+                .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                    note,
+                )))
+                .unwrap();
         }
         let mut peer_only = playback(&f);
         retry.try_inherit_state_from(&mut old).unwrap();
@@ -1438,35 +1486,37 @@ fn shared_source_peak_increase_with_held_live_keys_is_safe() {
         );
         let Created::Scene(scene) = f
             .editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "higher peak".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip) = f
             .editor
-            .execute(Command::CreateSessionMidiClip {
-                track: f.receiver,
-                scene,
-                name: "higher peak".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: f.receiver,
+                    scene,
+                    name: "higher peak".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")
         };
         for pitch in 40..50 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let (mut candidate, _) = live_playback_on(&f, &input, f.receiver);
@@ -1520,35 +1570,37 @@ fn shared_source_session_launch_with_live_keys_respects_reserved_capacity() {
         let mut f = fixture();
         let Created::Scene(scene) = f
             .editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "capacity".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip) = f
             .editor
-            .execute(Command::CreateSessionMidiClip {
-                track: f.receiver,
-                scene,
-                name: "next".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: f.receiver,
+                    scene,
+                    name: "next".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")
         };
         for pitch in 40..48 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let input = Arc::new(ComputerKeyboardInput::default());
@@ -1556,10 +1608,10 @@ fn shared_source_session_launch_with_live_keys_respects_reserved_capacity() {
         old.apply(PlaybackCommand::Play);
         old.render(&mut [[0.0; 2]; 7]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let (mut candidate, _) = live_playback_on(&f, &input, f.receiver);
         candidate
@@ -1611,10 +1663,10 @@ fn shared_source_session_launch_with_live_keys_respects_reserved_capacity() {
             "the launch must retain admitted live voices"
         );
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let (mut unmuted, _) = live_playback_on(&f, &input, f.receiver);
         let (mut active, refused) = match unmuted.try_inherit_runtime_in_control_context(
@@ -1689,10 +1741,12 @@ fn shared_source_refuses_session_launch_at_retained_voice_capacity_atomically() 
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let clip = f
             .editor
@@ -1703,46 +1757,48 @@ fn shared_source_refuses_session_launch_at_retained_voice_capacity_atomically() 
             .id();
         for pitch in 0..14 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let Created::Scene(scene) = f
             .editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "capacity".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(session_clip) = f
             .editor
-            .execute(Command::CreateSessionMidiClip {
-                track: f.receiver,
-                scene,
-                name: "next".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: f.receiver,
+                    scene,
+                    name: "next".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")
         };
         f.editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: session_clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 64,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let mut old = playback(&f);
         let mut twin = playback(&f);
@@ -1751,10 +1807,10 @@ fn shared_source_refuses_session_launch_at_retained_voice_capacity_atomically() 
             runtime.render(&mut [[0.0; 2]; 7]).unwrap();
         }
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut candidate = playback(&f);
         let mut oracle = playback(&f);
@@ -1825,10 +1881,12 @@ fn shared_source_rejects_live_key_at_capacity_without_fault_or_stuck_input() {
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let clip = f
             .editor
@@ -1839,14 +1897,14 @@ fn shared_source_rejects_live_key_at_capacity_without_fault_or_stuck_input() {
             .id();
         for pitch in 0..12 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
         }
         let input = Arc::new(ComputerKeyboardInput::default());
@@ -1858,10 +1916,10 @@ fn shared_source_rejects_live_key_at_capacity_without_fault_or_stuck_input() {
         old.render(&mut [[0.0; 2]; 7]).unwrap();
         old_muted_input.render(&mut [[0.0; 2]; 7]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let (mut muted, _) = live_playback_on(&f, &input, f.receiver);
         let (mut muted_selected, _) = live_playback(&f, &muted_input);
@@ -1959,7 +2017,11 @@ fn live_sampler_power_cycles_without_reusing_old_input_ids() {
                 .flat_map(|track| track.midi_clips().iter().map(|clip| clip.id()))
                 .collect();
             for clip in clips {
-                f.editor.execute(Command::RemoveMidiClip(clip)).unwrap();
+                f.editor
+                    .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+                        clip,
+                    )))
+                    .unwrap();
             }
             let instrument = f
                 .editor
@@ -1978,7 +2040,9 @@ fn live_sampler_power_cycles_without_reusing_old_input_ids() {
                 .with_asset_references(instrument.state().asset_references().to_vec())
                 .unwrap();
             f.editor
-                .execute(Command::ReplaceDeviceState { device, state })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))
                 .unwrap();
             if let Some(gain_db) = utility_gain_db {
                 let state = hex_devices::utility::UTILITY_DEFINITION
@@ -1987,11 +2051,11 @@ fn live_sampler_power_cycles_without_reusing_old_input_ids() {
                     .with_output_gain_db(gain_db)
                     .unwrap();
                 f.editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track: f.receiver,
                         before: None,
                         state,
-                    })
+                    }))
                     .unwrap();
             }
             let input = Arc::new(ComputerKeyboardInput::default());
@@ -2023,10 +2087,10 @@ fn live_sampler_power_cycles_without_reusing_old_input_ids() {
                 compare(&mut actual, &mut oracle, 13, "physical release");
             }
             f.editor
-                .execute(Command::SetDeviceBypass {
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                     device,
                     bypassed: true,
-                })
+                }))
                 .unwrap();
             let (mut disabled, _) = live_playback(&f, &input);
             disabled
@@ -2058,10 +2122,10 @@ fn live_sampler_power_cycles_without_reusing_old_input_ids() {
                 assert!((actual - expected).abs() < 0.000_001);
             }
             f.editor
-                .execute(Command::SetDeviceBypass {
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                     device,
                     bypassed: false,
-                })
+                }))
                 .unwrap();
             // Resident input attachment drops a bypassed source. A later
             // activation gets a fresh root/generation, even if tokens repeat.
@@ -2123,10 +2187,12 @@ fn shared_operator_class_adoption_preserves_live_generation_and_real_key_off() {
             .unwrap();
         }
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: state.clone(),
+                },
+            ))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         let oracle_input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
@@ -2153,7 +2219,9 @@ fn shared_operator_class_adoption_preserves_live_generation_and_real_key_off() {
         )
         .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let (mut next, next_revision) = live_playback(&f, &input);
         next.try_inherit_runtime_in_control_context(&mut old, Some(19), Some(19))
@@ -2205,18 +2273,24 @@ fn singleton_clip_activation_and_effect_edit_keep_live_source_phase_and_key_off(
     on_control(|| {
         use crate::playback::PlaybackCommand;
         let mut f = fixture();
-        f.editor.execute(Command::RemoveTrack(f.receiver)).unwrap();
         f.editor
-            .execute(Command::SetNativeSourceReceiver {
-                source: f.source,
-                track: Some(f.contributor),
-            })
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                f.receiver,
+            )))
             .unwrap();
         f.editor
-            .execute(Command::Gain {
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source: f.source,
+                    track: Some(f.contributor),
+                },
+            ))
+            .unwrap();
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: f.contributor,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -2237,10 +2311,10 @@ fn singleton_clip_activation_and_effect_edit_keep_live_source_phase_and_key_off(
             .midi_clips()[0]
             .id();
         f.editor
-            .execute(Command::SetClipActive {
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip,
                 active: false,
-            })
+            }))
             .unwrap();
         let (mut muted, _) = live_playback(&f, &input);
         muted
@@ -2270,11 +2344,11 @@ fn singleton_clip_activation_and_effect_edit_keep_live_source_phase_and_key_off(
         )
         .unwrap();
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.contributor,
                 before: None,
                 state,
-            })
+            }))
             .unwrap();
         let (mut effected, _) = live_playback(&f, &input);
         effected
@@ -2322,10 +2396,12 @@ fn singleton_clip_activation_and_effect_edit_keep_live_source_phase_and_key_off(
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state,
+                },
+            ))
             .unwrap();
         // The live handoff restarts audio at the cursor instead of
         // refusing (Pulse #3784). It must still never sound two source
@@ -2372,15 +2448,17 @@ fn reenable_refuses_a_second_source_kernel_until_retired_tail_is_quiet() {
             .unwrap();
         let device = device.id();
         f.editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let mut old = started(&f);
         let mut reference = started(&f);
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let mut disabled = playback(&f);
         disabled.try_inherit_state_from(&mut old).unwrap();
@@ -2390,10 +2468,10 @@ fn reenable_refuses_a_second_source_kernel_until_retired_tail_is_quiet() {
             1
         );
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: false,
-            })
+            }))
             .unwrap();
         let mut reenabled = playback(&f);
         assert_eq!(
@@ -2451,7 +2529,9 @@ fn long_sampler_release(f: &mut Fixture) -> hex_project::DeviceId {
         .unwrap();
     let device = instrument.id();
     f.editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     device
 }
@@ -2481,10 +2561,10 @@ fn check_mutable_power_restart(f: &mut Fixture, device: hex_project::DeviceId) {
         runtime.render(&mut [[0.0; 2]; 7]).unwrap();
     }
     f.editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let mut disabled = playback(f);
     disabled.try_inherit_state_from(&mut previous).unwrap();
@@ -2499,10 +2579,10 @@ fn check_mutable_power_restart(f: &mut Fixture, device: hex_project::DeviceId) {
         .try_inherit_state_live_from(&mut disabled)
         .unwrap();
     f.editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: false,
-        })
+        }))
         .unwrap();
     let mut enabled = playback(f);
     assert_eq!(
@@ -2561,11 +2641,11 @@ fn power_fade_enters_the_live_stateful_receiver_once() {
         let instrument = long_sampler_release(&mut f);
         let Created::Device(gate) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.receiver,
                 before: None,
                 state: crate::default_native_device_state(hex_devices::gate::GATE_TYPE_ID).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("Gate");
@@ -2600,10 +2680,10 @@ fn power_fade_enters_the_live_stateful_receiver_once() {
             (input, output)
         };
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: instrument,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let mut disabled = playback(&f);
         disabled.try_inherit_state_from(&mut previous).unwrap();
@@ -2629,10 +2709,10 @@ fn power_fade_enters_the_live_stateful_receiver_once() {
         );
 
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: instrument,
                 bypassed: false,
-            })
+            }))
             .unwrap();
         let mut enabled = playback(&f);
         enabled.try_inherit_state_live_from(&mut disabled).unwrap();
@@ -2657,19 +2737,21 @@ fn source_owned_effects(
         .instrument()
         .id();
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: hex_devices::fm4::device::FM4_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: hex_devices::fm4::device::FM4_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     for track in [f.receiver, f.contributor] {
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: None,
-            })
+            }))
             .unwrap();
     }
     let ids = effects
@@ -2677,10 +2759,12 @@ fn source_owned_effects(
         .map(|state| {
             let Created::Device(device) = f
                 .editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect");
@@ -2690,10 +2774,10 @@ fn source_owned_effects(
         .collect();
     for track in [f.receiver, f.contributor] {
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(f.source),
-            })
+            }))
             .unwrap();
     }
     (instrument, ids)
@@ -2717,10 +2801,10 @@ fn source_owned_gate_keeps_its_single_path_through_mutable_power_cycles() {
         assert_ne!(uninterrupted[0], [0.0; 2]);
 
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: instrument,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let mut disabled = playback(&f);
         disabled.try_inherit_state_live_from(&mut previous).unwrap();
@@ -2733,10 +2817,10 @@ fn source_owned_gate_keeps_its_single_path_through_mutable_power_cycles() {
             .unwrap();
 
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: instrument,
                 bypassed: false,
-            })
+            }))
             .unwrap();
         let mut enabled = playback(&f);
         assert_eq!(
@@ -2780,7 +2864,9 @@ fn source_owned_removal_fades_once_and_keeps_the_held_generator() {
             let mut old = playback(&f);
             let mut wet = playback(&f);
             f.editor
-                .execute(Command::RemoveDevice(*devices.last().unwrap()))
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    *devices.last().unwrap(),
+                )))
                 .unwrap();
             let mut next = playback(&f);
             let mut dry = playback(&f);
@@ -2858,11 +2944,11 @@ fn static_utility_receiver_preserves_its_processing_during_power_fade() {
                     .unwrap();
             }
             f.editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: f.receiver,
                     before: None,
                     state,
-                })
+                }))
                 .unwrap();
             if case == 2 {
                 let state = utility
@@ -2873,11 +2959,11 @@ fn static_utility_receiver_preserves_its_processing_during_power_fade() {
                     )
                     .unwrap();
                 f.editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track: f.receiver,
                         before: None,
                         state,
-                    })
+                    }))
                     .unwrap();
             }
             check_mutable_power_restart(&mut f, device);
@@ -2899,10 +2985,12 @@ fn rapid_shared_analytic_reenable_keeps_the_first_power_off_deadline() {
             .unwrap()
             .id();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         assert!(playback(&f).mutable_instruments.iter().all(Option::is_none));
         let maximum_tail = f.editor.project().sample_rate().div_ceil(200) as usize;
@@ -2924,7 +3012,10 @@ fn check_rapid_source_toggles(f: &mut Fixture, device: hex_project::DeviceId, ma
     held.render(&mut boundary).unwrap();
     for (turn, bypassed) in TOGGLES.into_iter().enumerate() {
         f.editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let mut candidate = playback(f);
         candidate.try_inherit_state_live_from(&mut current).unwrap();
@@ -2983,10 +3074,12 @@ fn completed_one_shot_keeps_past_notes_silent_across_live_and_receiver_handoffs(
         };
         let state = state.replace_in(device.state()).unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state,
+                },
+            ))
             .unwrap();
         let clip = f.editor.project().track(f.receiver).unwrap().midi_clips()[0].id();
         let future = f.editor.project().tempo_map().frame_to_beat(16).unwrap();
@@ -2999,14 +3092,14 @@ fn completed_one_shot_keeps_past_notes_silent_across_live_and_receiver_handoffs(
             16
         );
         f.editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: future,
                 duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
                 pitch: 72,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -3026,10 +3119,12 @@ fn completed_one_shot_keeps_past_notes_silent_across_live_and_receiver_handoffs(
             "completed authored/live notes cannot restart"
         );
         f.editor
-            .execute(Command::SetNativeSourceReceiver {
-                source: f.source,
-                track: Some(f.contributor),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source: f.source,
+                    track: Some(f.contributor),
+                },
+            ))
             .unwrap();
         let oracle_input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         oracle_input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -3079,12 +3174,18 @@ fn ended_one_shot_cannot_chase_authored_or_held_input_into_analytic_class() {
             let state = state.replace_in(device.state()).unwrap();
             let device = device.id();
             f.editor
-                .execute(Command::ReplaceDeviceState { device, state })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))
                 .unwrap();
             if live_only {
                 for track in [f.receiver, f.contributor] {
                     let clip = f.editor.project().track(track).unwrap().midi_clips()[0].id();
-                    f.editor.execute(Command::RemoveMidiClip(clip)).unwrap();
+                    f.editor
+                        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+                            clip,
+                        )))
+                        .unwrap();
                 }
                 let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
                 input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -3095,10 +3196,12 @@ fn ended_one_shot_cannot_chase_authored_or_held_input_into_analytic_class() {
                 assert!(prefix[..4].iter().flatten().any(|value| value.abs() > 0.01));
                 assert_eq!(prefix[4..], [[0.0; 2]; 4]);
                 f.editor
-                    .execute(Command::ReplaceDeviceState {
-                        device,
-                        state: hex_project::default_instrument_state().unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device,
+                            state: hex_project::default_instrument_state().unwrap(),
+                        },
+                    ))
                     .unwrap();
                 // The live handoff restarts audio instead of refusing
                 // (Pulse #3784). Releasing the held key leaves silence, and
@@ -3130,10 +3233,12 @@ fn ended_one_shot_cannot_chase_authored_or_held_input_into_analytic_class() {
                 assert!(prefix[..4].iter().flatten().any(|value| value.abs() > 0.01));
                 assert_eq!(prefix[4..], [[0.0; 2]; 4]);
                 f.editor
-                    .execute(Command::ReplaceDeviceState {
-                        device,
-                        state: hex_project::default_instrument_state().unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device,
+                            state: hex_project::default_instrument_state().unwrap(),
+                        },
+                    ))
                     .unwrap();
                 let mut refused = playback(&f);
                 assert_eq!(
@@ -3300,10 +3405,12 @@ fn shared_handoff_receiver_change_preserves_held_phase_and_single_kernel() {
         let mut f = fixture();
         let mut old = started(&f);
         f.editor
-            .execute(Command::SetNativeSourceReceiver {
-                source: f.source,
-                track: Some(f.contributor),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source: f.source,
+                    track: Some(f.contributor),
+                },
+            ))
             .unwrap();
         let mut candidate = playback(&f);
         candidate.try_inherit_state_from(&mut old).unwrap();
@@ -3334,17 +3441,21 @@ fn pause_after_removing_all_receivers_keeps_the_detached_source_release() {
             .with_asset_references(original.asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device_id,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device_id,
+                    state,
+                },
+            ))
             .unwrap();
         let mut old = started(&f);
         let mut oracle_old = started(&f);
         old.apply(SessionPlaybackCommand::Pause).unwrap();
         oracle_old.apply(SessionPlaybackCommand::Pause).unwrap();
         for track in [f.contributor, f.receiver] {
-            f.editor.execute(Command::RemoveTrack(track)).unwrap();
+            f.editor
+                .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+                .unwrap();
         }
         let mut actual = playback(&f);
         let mut oracle = playback(&f);
@@ -3387,10 +3498,12 @@ fn shared_sampler_scalar_retarget_preserves_ages_and_owns_no_outgoing_kernel() {
             hex_devices::sampler::state::SamplerState::from_native(&original).unwrap();
         settings.gain = 0.5;
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: settings.replace_in(&original).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: settings.replace_in(&original).unwrap(),
+                },
+            ))
             .unwrap();
         let before = old.mutable_instruments[0]
             .as_ref()
@@ -3423,10 +3536,12 @@ fn shared_sampler_scalar_retarget_preserves_ages_and_owns_no_outgoing_kernel() {
         let current = f.editor.project().device(device).unwrap().state().clone();
         settings.envelope.attack_seconds = 0.002; // sixteen frames at 8 kHz
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: settings.replace_in(&current).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: settings.replace_in(&current).unwrap(),
+                },
+            ))
             .unwrap();
         let mut attacked = playback(&f);
         attacked.try_inherit_state_from(&mut next).unwrap();
@@ -3447,10 +3562,10 @@ fn shared_sampler_scalar_retarget_preserves_ages_and_owns_no_outgoing_kernel() {
             }
         }
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: f.contributor,
                 source: None,
-            })
+            }))
             .unwrap();
         let mut detached = playback(&f);
         detached.try_inherit_state_from(&mut attacked).unwrap();
@@ -3479,10 +3594,12 @@ fn shared_analytic_receiver_change_preserves_every_held_phase() {
             .unwrap()
             .id();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let mut previous = playback(&f);
         let mut oracle = playback(&f);
@@ -3491,10 +3608,12 @@ fn shared_analytic_receiver_change_preserves_every_held_phase() {
             runtime.render(&mut [[0.0; 2]; 129]).unwrap();
         }
         f.editor
-            .execute(Command::SetNativeSourceReceiver {
-                source: f.source,
-                track: Some(f.contributor),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source: f.source,
+                    track: Some(f.contributor),
+                },
+            ))
             .unwrap();
         let mut next = playback(&f);
         next.try_inherit_state_from(&mut previous).unwrap();
@@ -3523,12 +3642,12 @@ fn shared_handoff_unlink_and_remove_release_only_the_disconnected_contributor() 
             let mut old = started(&f);
             f.editor
                 .execute(if remove {
-                    Command::RemoveTrack(f.contributor)
+                    Command::from(hex_project::TrackCommand::RemoveTrack(f.contributor))
                 } else {
-                    Command::BindTrackSource {
+                    Command::from(hex_project::DeviceCommand::BindTrackSource {
                         track: f.contributor,
                         source: None,
-                    }
+                    })
                 })
                 .unwrap();
             let mut candidate = playback(&f);
@@ -3555,10 +3674,10 @@ fn check_shared_mute_partitions(rate: u32) {
         let mut f = fixture_at(rate);
         let mut old = started(&f);
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut muted = playback(&f);
         muted.try_inherit_state_from(&mut old).unwrap();
@@ -3623,16 +3742,18 @@ fn shared_mute_multiplies_the_running_clip_volume_curve() {
         )
         .unwrap();
         f.editor
-            .execute(Command::ReplaceMidiClipVolume { clip, volume })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume { clip, volume },
+            ))
             .unwrap();
         let mut old = playback(&f);
         old.apply(SessionPlaybackCommand::Play).unwrap();
         old.render(&mut [[0.0; 2]; 7]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut muted = playback(&f);
         muted.try_inherit_state_from(&mut old).unwrap();
@@ -3661,10 +3782,10 @@ fn muted_authored_voice_retires_at_natural_gate_and_seek_restarts_cleanly() {
         let mut f = fixture();
         let mut old = started(&f);
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut muted = playback(&f);
         muted.try_inherit_state_from(&mut old).unwrap();
@@ -3704,20 +3825,20 @@ fn changed_midi_content_uses_existing_release_instead_of_retaining_stale_voice()
             .midi_clips()[0]
             .id();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         f.editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 62,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let mut candidate = playback(&f);
         candidate.try_inherit_state_from(&mut old).unwrap();
@@ -3730,19 +3851,19 @@ fn shared_authored_note_started_muted_resumes_when_unmuted() {
     on_control(|| {
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut old = playback(&f);
         old.apply(SessionPlaybackCommand::Play).unwrap();
         check_pcm(&mut old, 0, 7, 0.25);
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let mut next = playback(&f);
         next.try_inherit_state_from(&mut old).unwrap();
@@ -3776,19 +3897,19 @@ fn shared_authored_note_started_excluded_by_solo_resumes_on_unsolo_across_rates_
             on_control(move || {
                 let mut f = fixture_at(rate);
                 f.editor
-                    .execute(Command::ToggleSolo {
+                    .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                         track: f.receiver,
                         exclusive: true,
-                    })
+                    }))
                     .unwrap();
                 let mut old = playback(&f);
                 old.apply(SessionPlaybackCommand::Play).unwrap();
                 check_pcm(&mut old, 0, 7, 0.25);
                 f.editor
-                    .execute(Command::ToggleSolo {
+                    .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                         track: f.receiver,
                         exclusive: false,
-                    })
+                    }))
                     .unwrap();
                 let mut next = playback(&f);
                 next.try_inherit_state_from(&mut old).unwrap();
@@ -3823,19 +3944,19 @@ fn pending_shared_unmute_survives_empty_render_and_refuses_another_handoff() {
     on_control(|| {
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut old = playback(&f);
         old.apply(SessionPlaybackCommand::Play).unwrap();
         check_pcm(&mut old, 0, 7, 0.25);
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let mut next = playback(&f);
         next.try_inherit_state_from(&mut old).unwrap();
@@ -3864,19 +3985,19 @@ fn pending_shared_unmute_clears_on_stop_and_seek() {
         for seek in [false, true] {
             let mut f = fixture();
             f.editor
-                .execute(Command::Mute {
+                .execute(Command::from(hex_project::TrackCommand::Mute {
                     track: f.contributor,
                     muted: true,
-                })
+                }))
                 .unwrap();
             let mut old = playback(&f);
             old.apply(SessionPlaybackCommand::Play).unwrap();
             check_pcm(&mut old, 0, 7, 0.25);
             f.editor
-                .execute(Command::Mute {
+                .execute(Command::from(hex_project::TrackCommand::Mute {
                     track: f.contributor,
                     muted: false,
-                })
+                }))
                 .unwrap();
             let mut next = playback(&f);
             next.try_inherit_state_from(&mut old).unwrap();
@@ -3908,11 +4029,11 @@ fn shared_unmute_refuses_multiple_missing_notes_and_active_loop() {
             let mut f = fixture();
             if looped {
                 f.editor
-                    .execute(Command::SetLoopRegion {
+                    .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                         start: 0,
                         end: 512,
                         enabled: true,
-                    })
+                    }))
                     .unwrap();
             } else {
                 let clip = f
@@ -3923,30 +4044,30 @@ fn shared_unmute_refuses_multiple_missing_notes_and_active_loop() {
                     .midi_clips()[0]
                     .id();
                 f.editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::ZERO,
                         duration: BeatTime::ONE,
                         pitch: 62,
                         channel: 0,
                         velocity: 127,
-                    })
+                    }))
                     .unwrap();
             }
             f.editor
-                .execute(Command::Mute {
+                .execute(Command::from(hex_project::TrackCommand::Mute {
                     track: f.contributor,
                     muted: true,
-                })
+                }))
                 .unwrap();
             let mut old = playback(&f);
             old.apply(SessionPlaybackCommand::Play).unwrap();
             check_pcm(&mut old, 0, 7, 0.25);
             f.editor
-                .execute(Command::Mute {
+                .execute(Command::from(hex_project::TrackCommand::Mute {
                     track: f.contributor,
                     muted: false,
-                })
+                }))
                 .unwrap();
             let mut next = playback(&f);
             assert!(matches!(
@@ -3963,10 +4084,10 @@ fn failed_shared_unmute_render_retries_the_same_fade() {
     on_control(|| {
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut old = playback(&f);
         let mut reference_old = playback(&f);
@@ -3975,10 +4096,10 @@ fn failed_shared_unmute_render_retries_the_same_fade() {
             check_pcm(playback, 0, 7, 0.25);
         }
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let mut failed = playback(&f);
         let mut reference = playback(&f);
@@ -4038,17 +4159,19 @@ fn shared_contributor_mute_settles_independently_of_authored_release() {
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let mut old = started(&f);
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut candidate = playback(&f);
         candidate.try_inherit_state_from(&mut old).unwrap();
@@ -4077,17 +4200,19 @@ fn shared_contributor_unmute_restores_held_voice_without_doubling() {
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let mut old = started(&f);
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let mut muted = playback(&f);
         muted.try_inherit_state_from(&mut old).unwrap();
@@ -4120,15 +4245,15 @@ fn shared_contributor_mute_and_solo_preserve_receiver_voice() {
             let mut old = started(&f);
             f.editor
                 .execute(if solo {
-                    Command::ToggleSolo {
+                    Command::from(hex_project::TrackCommand::ToggleSolo {
                         track: f.receiver,
                         exclusive: true,
-                    }
+                    })
                 } else {
-                    Command::Mute {
+                    Command::from(hex_project::TrackCommand::Mute {
                         track: f.contributor,
                         muted: true,
-                    }
+                    })
                 })
                 .unwrap();
             let mut candidate = playback(&f);
@@ -4184,15 +4309,15 @@ fn muting_shared_contributor_fades_its_live_key_with_authored_voice() {
                     old.render(&mut [[0.0; 2]; 7]).unwrap();
                     f.editor
                         .execute(if solo {
-                            Command::ToggleSolo {
+                            Command::from(hex_project::TrackCommand::ToggleSolo {
                                 track: f.receiver,
                                 exclusive: true,
-                            }
+                            })
                         } else {
-                            Command::Mute {
+                            Command::from(hex_project::TrackCommand::Mute {
                                 track: f.contributor,
                                 muted: true,
-                            }
+                            })
                         })
                         .unwrap();
                     let (mut candidate, _) = live_playback(&f, &input);
@@ -4241,15 +4366,15 @@ fn live_contributor_rapid_unmute_preserves_key_up() {
             old.render(&mut [[0.0; 2]; 7]).unwrap();
             f.editor
                 .execute(if solo {
-                    Command::ToggleSolo {
+                    Command::from(hex_project::TrackCommand::ToggleSolo {
                         track: f.receiver,
                         exclusive: true,
-                    }
+                    })
                 } else {
-                    Command::Mute {
+                    Command::from(hex_project::TrackCommand::Mute {
                         track: f.contributor,
                         muted: true,
-                    }
+                    })
                 })
                 .unwrap();
             let (mut muted, _) = live_playback(&f, &input);
@@ -4300,10 +4425,10 @@ fn keyboard_tracks_only_a_held_press_suppressed_by_source_mute() {
         use crate::playback::PlaybackCommand;
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -4321,10 +4446,10 @@ fn keyboard_tracks_only_a_held_press_suppressed_by_source_mute() {
         };
         assert_eq!(count(&mut old), 1);
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let (mut next, _) = live_playback(&f, &input);
         next.try_inherit_runtime_in_control_context(&mut old, Some(19), Some(19))
@@ -4356,10 +4481,10 @@ fn keyboard_tracks_only_a_held_press_suppressed_by_source_mute() {
         assert_eq!(count(&mut next), 0);
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut stopped, _) = live_playback(&f, &input);
@@ -4378,10 +4503,10 @@ fn live_key_started_while_muted_resumes_on_unmute() {
         use crate::playback::PlaybackCommand;
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -4390,10 +4515,10 @@ fn live_key_started_while_muted_resumes_on_unmute() {
         let mut before = [[0.0; 2]; 7];
         old.render(&mut before).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let (mut next, _) = live_playback(&f, &input);
         next.try_inherit_runtime_in_control_context(&mut old, Some(19), Some(19))
@@ -4434,10 +4559,10 @@ fn muted_live_key_continuation_refuses_source_replacement_and_multiple_keys() {
         for multiple in [false, true] {
             let mut f = fixture();
             f.editor
-                .execute(Command::Mute {
+                .execute(Command::from(hex_project::TrackCommand::Mute {
                     track: f.contributor,
                     muted: true,
-                })
+                }))
                 .unwrap();
             let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
             input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -4458,10 +4583,10 @@ fn muted_live_key_continuation_refuses_source_replacement_and_multiple_keys() {
             );
             if multiple {
                 f.editor
-                    .execute(Command::Mute {
+                    .execute(Command::from(hex_project::TrackCommand::Mute {
                         track: f.contributor,
                         muted: false,
-                    })
+                    }))
                     .unwrap();
             } else {
                 let device = f
@@ -4480,10 +4605,12 @@ fn muted_live_key_continuation_refuses_source_replacement_and_multiple_keys() {
                     .with_asset_references(device.state().asset_references().to_vec())
                     .unwrap();
                 f.editor
-                    .execute(Command::ReplaceDeviceState {
-                        device: device.id(),
-                        state: replacement,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: device.id(),
+                            state: replacement,
+                        },
+                    ))
                     .unwrap();
             }
             let (mut candidate, _) = live_playback(&f, &input);
@@ -4505,10 +4632,10 @@ fn muted_live_key_released_before_first_render_is_not_replayed() {
         use crate::playback::PlaybackCommand;
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -4516,10 +4643,10 @@ fn muted_live_key_released_before_first_render_is_not_replayed() {
         old.apply(PlaybackCommand::Play);
         old.render(&mut [[0.0; 2]; 7]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let (mut next, _) = live_playback(&f, &input);
         next.try_inherit_runtime_in_control_context(&mut old, Some(19), Some(19))
@@ -4546,10 +4673,10 @@ fn muted_live_key_keeps_peer_phase_through_unchanged_handoff() {
         use crate::playback::PlaybackCommand;
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -4579,10 +4706,10 @@ fn resumed_live_key_rolls_back_when_later_route_fails() {
         use crate::playback::PlaybackCommand;
         let mut f = fixture();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         let reference_input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
@@ -4595,10 +4722,10 @@ fn resumed_live_key_rolls_back_when_later_route_fails() {
             playback.render(&mut [[0.0; 2]; 7]).unwrap();
         }
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: false,
-            })
+            }))
             .unwrap();
         let (mut failed, _) = live_playback(&f, &input);
         let (mut reference, _) = live_playback(&f, &reference_input);
@@ -4645,10 +4772,10 @@ fn live_contributor_fade_advances_during_stopped_monitoring() {
         let (mut old, _) = live_playback(&f, &input);
         old.render(&mut [[0.0; 2]; 7]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let (mut muted, _) = live_playback(&f, &input);
         muted
@@ -4725,10 +4852,12 @@ fn live_key_up_while_muted_does_not_revive_a_long_release() {
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
@@ -4736,10 +4865,10 @@ fn live_key_up_while_muted_does_not_revive_a_long_release() {
         old.apply(PlaybackCommand::Play);
         old.render(&mut [[0.0; 2]; 7]).unwrap();
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
                 muted: true,
-            })
+            }))
             .unwrap();
         let (mut muted, _) = live_playback(&f, &input);
         muted
@@ -4780,11 +4909,11 @@ fn shared_handoff_local_effect_edit_undo_redo_keep_source_history() {
             .unwrap();
         let effect_gain = state.output_gain_linear();
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.receiver,
                 before: None,
                 state,
-            })
+            }))
             .unwrap();
         let mut changed = playback(&f);
         changed.try_inherit_state_from(&mut old).unwrap();
@@ -4820,10 +4949,12 @@ fn shared_handoff_unsupported_active_source_edit_refuses_without_touching_donor(
             .with_asset_references(device.state().asset_references().to_vec())
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state: next,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state: next,
+                },
+            ))
             .unwrap();
         let mut candidate = playback(&f);
         assert!(candidate.try_inherit_state_from(&mut old).is_err());
@@ -4846,10 +4977,12 @@ fn shared_provider_replacement_requires_stop_and_undo_restores_one_source() {
             .default_state()
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let mut candidate = playback(&f);
         assert_eq!(
@@ -4889,10 +5022,10 @@ fn shared_sampler_tuning_uses_actual_cursor_through_skipped_preview_and_cancel()
             let mut scale = hex_tuning::ProjectTuning::default().scale();
             scale.set_reference(69, hz, 0).unwrap();
             f.editor
-                .execute(Command::SetTuning(
+                .execute(Command::from(hex_project::TrackCommand::SetTuning(
                     hex_tuning::ProjectTuning::new(true, scale, hex_tuning::Audition::default())
                         .unwrap(),
-                ))
+                )))
                 .unwrap();
         }
         fn literal(runtime: &mut SessionPlayback, position: usize, step: usize, count: usize) {
@@ -4946,7 +5079,9 @@ fn shared_sampler_tuning_uses_actual_cursor_through_skipped_preview_and_cancel()
         assert!(tuned.tails.mutable_instruments.iter().all(Option::is_none));
         octave(&mut tuned, 21);
         f.editor
-            .execute(Command::SetTuning(neutral.tuning()))
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
+                neutral.tuning(),
+            )))
             .unwrap();
         let mut cancelled = playback_with_tuning(&f, Some((&tuned_project, &tuned.revision)));
         cancelled.try_inherit_state_from(&mut tuned).unwrap();

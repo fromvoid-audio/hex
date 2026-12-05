@@ -11,22 +11,26 @@ fn fixture() -> Project {
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     for version in [9, 10] {
         let Created::ReturnTrack(id) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: id,
-                before: None,
-                state: NativeDeviceState::new(
-                    DeviceTypeId::new("vendor.future").unwrap(),
-                    version,
-                    vec![0, 255, 42],
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: id,
+                    before: None,
+                    state: NativeDeviceState::new(
+                        DeviceTypeId::new("vendor.future").unwrap(),
+                        version,
+                        vec![0, 255, 42],
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
     }
     editor.project().clone()

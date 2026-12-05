@@ -72,66 +72,66 @@ fn check_loop_and_successor(chain: Chain) {
     let state = state(19).unwrap();
     let (command, owner, gain) = match chain {
         Chain::Track => (
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             ProcessorChainOwner::Track(track.value()),
             0.25,
         ),
         Chain::Main => (
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
             ProcessorChainOwner::Main,
             0.25,
         ),
         Chain::ReturnSend | Chain::ReturnFeed => {
             let Created::ReturnTrack(bus) = f
                 .editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return bus")
             };
             f.editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: bus,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
             let gain = if matches!(chain, Chain::ReturnFeed) {
                 let Created::Track(receiver) = f
                     .editor
-                    .execute(Command::AddTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddTrack {
                         name: "receiver".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("audio receiver")
                 };
                 f.editor
-                    .execute(Command::SetAudioFeed {
+                    .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                         source: hex_project::RoutingOwner::Return(bus),
                         destination: receiver,
                         gain: 0.5,
-                    })
+                    }))
                     .unwrap();
                 1.375
             } else {
                 1.25
             };
             (
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
                     state,
-                },
+                }),
                 ProcessorChainOwner::Return(bus.value()),
                 gain,
             )
@@ -141,11 +141,11 @@ fn check_loop_and_successor(chain: Chain) {
         panic!("effect")
     };
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: loop_start as u64,
             end: loop_end as u64,
             enabled: true,
-        })
+        }))
         .unwrap();
 
     let binding = hex_lattice_contract::ForeignProcessorBinding {
@@ -257,10 +257,10 @@ fn check_loop_and_successor(chain: Chain) {
     };
     render(&mut runtime, &extents, initial.frames);
     f.editor
-        .execute(Command::RenameTrack {
+        .execute(Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: "successor".into(),
-        })
+        }))
         .unwrap();
     let mut successor = prepare(f.editor.project());
     extents.clear();

@@ -803,17 +803,17 @@ mod tests {
     fn fixture() -> (Editor, TrackId, TrackId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(a) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track a");
         };
         let Created::Track(b) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "drums".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track b");
@@ -823,10 +823,10 @@ mod tests {
 
     fn add_type(editor: &mut Editor, name: &str, color: ElementColor) -> MarkTypeId {
         let Created::MarkType(id) = editor
-            .execute(Command::AddMarkType {
+            .execute(Command::from(crate::TrackCommand::AddMarkType {
                 name: name.into(),
                 color,
-            })
+            }))
             .unwrap()
         else {
             panic!("mark type");
@@ -843,12 +843,12 @@ mod tests {
 
         // First starter toggle seeds defaults and applies index 0 in one undo step.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(4),
                 end: q(8),
                 mark_type: FocalMarkTarget::Starter(0),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().mark_types().len(),
@@ -864,12 +864,12 @@ mod tests {
         assert!(editor.redo());
 
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(8),
                 end: q(12),
                 mark_type: FocalMarkTarget::Existing(foundation),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -891,12 +891,12 @@ mod tests {
 
         // Interior toggle of the same mark type splits into left and right fragments.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(6),
                 end: q(10),
                 mark_type: FocalMarkTarget::Existing(foundation),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -929,22 +929,22 @@ mod tests {
         let motion = add_type(&mut editor, "motion", ElementColor::Green);
 
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(0),
                 end: q(12),
                 mark_type: FocalMarkTarget::Existing(foundation),
-            })
+            }))
             .unwrap();
 
         // Painting a different mark type over [4, 8) splits foundation and keeps flush boundaries.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(4),
                 end: q(8),
                 mark_type: FocalMarkTarget::Existing(motion),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -969,12 +969,12 @@ mod tests {
 
         // Painting foundation back over [4, 8) merges all three back into [0, 12).
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(4),
                 end: q(8),
                 mark_type: FocalMarkTarget::Existing(foundation),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -983,11 +983,11 @@ mod tests {
 
         // Explicit remove_track_focal_range removes [2, 6) cleanly and rejects empty spans.
         editor
-            .execute(Command::RemoveTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::RemoveTrackFocalRange {
                 track: a,
                 start: q(2),
                 end: q(6),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -998,11 +998,11 @@ mod tests {
         );
         assert!(
             editor
-                .execute(Command::RemoveTrackFocalRange {
+                .execute(Command::from(crate::TrackCommand::RemoveTrackFocalRange {
                     track: a,
                     start: q(2),
                     end: q(6),
-                })
+                }))
                 .is_err()
         );
     }
@@ -1019,19 +1019,19 @@ mod tests {
 
         // Rename & recolor preserves ranges referencing the same MarkTypeId.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a, b],
                 start: q(0),
                 end: q(4),
                 mark_type: FocalMarkTarget::Existing(t1),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::UpdateMarkType {
+            .execute(Command::from(crate::TrackCommand::UpdateMarkType {
                 mark_type: t1,
                 name: "sub".into(),
                 color: ElementColor::Cyan,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().mark_type(t1).unwrap().name(), "sub");
         assert_eq!(
@@ -1046,14 +1046,16 @@ mod tests {
         // Removing a mark type cascades deletion of all ranges using it; Undo restores both.
         let t2 = add_type(&mut editor, "lead", ElementColor::Rose);
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(8),
                 end: q(12),
                 mark_type: FocalMarkTarget::Existing(t2),
-            })
+            }))
             .unwrap();
-        editor.execute(Command::RemoveMarkType(t1)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::RemoveMarkType(t1)))
+            .unwrap();
         assert!(editor.project().mark_type(t1).is_none());
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -1076,10 +1078,10 @@ mod tests {
         ] {
             assert!(
                 editor
-                    .execute(Command::AddMarkType {
+                    .execute(Command::from(crate::TrackCommand::AddMarkType {
                         name: bad.into(),
                         color: ElementColor::Red,
-                    })
+                    }))
                     .is_err()
             );
         }
@@ -1089,10 +1091,10 @@ mod tests {
         }
         assert!(
             editor
-                .execute(Command::AddMarkType {
+                .execute(Command::from(crate::TrackCommand::AddMarkType {
                     name: "overflow".into(),
                     color: ElementColor::Red,
-                })
+                }))
                 .is_err()
         );
     }
@@ -1103,21 +1105,21 @@ mod tests {
         let t1 = add_type(&mut editor, "foundation", ElementColor::Orange);
         let t2 = add_type(&mut editor, "motion", ElementColor::Green);
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(0),
                 end: q(8),
                 mark_type: FocalMarkTarget::Existing(t1),
-            })
+            }))
             .unwrap();
         // Track A is covered by t1, track B is not -> toggle marks both with t1.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a, b],
                 start: q(0),
                 end: q(8),
                 mark_type: FocalMarkTarget::Existing(t1),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -1130,12 +1132,12 @@ mod tests {
 
         // Toggling t2 on tracks already covered by t1 switches both to t2 (not clearing).
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a, b],
                 start: q(0),
                 end: q(8),
                 mark_type: FocalMarkTarget::Existing(t2),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -1148,12 +1150,12 @@ mod tests {
 
         // Second press of t2 on both clears both.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a, b],
                 start: q(0),
                 end: q(8),
                 mark_type: FocalMarkTarget::Existing(t2),
-            })
+            }))
             .unwrap();
         assert!(editor.project().track(a).unwrap().focal_ranges().is_empty());
         assert!(editor.project().track(b).unwrap().focal_ranges().is_empty());
@@ -1164,21 +1166,21 @@ mod tests {
         let (mut editor, a, _b) = fixture();
         let t1 = add_type(&mut editor, "foundation", ElementColor::Orange);
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[a]).unwrap(),
                 name: "bus".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group");
         };
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![group],
                 start: q(2),
                 end: q(6),
                 mark_type: FocalMarkTarget::Existing(t1),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(group).unwrap().focal_ranges(),
@@ -1187,36 +1189,36 @@ mod tests {
 
         let before = editor.project().clone();
         for invalid in [
-            Command::ToggleTrackFocalRange {
+            Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![],
                 start: q(0),
                 end: q(4),
                 mark_type: FocalMarkTarget::Existing(t1),
-            },
-            Command::ToggleTrackFocalRange {
+            }),
+            Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a, a],
                 start: q(0),
                 end: q(4),
                 mark_type: FocalMarkTarget::Existing(t1),
-            },
-            Command::ToggleTrackFocalRange {
+            }),
+            Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a, TrackId(999_999)],
                 start: q(0),
                 end: q(4),
                 mark_type: FocalMarkTarget::Existing(t1),
-            },
-            Command::ToggleTrackFocalRange {
+            }),
+            Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(4),
                 end: q(4),
                 mark_type: FocalMarkTarget::Existing(t1),
-            },
-            Command::ToggleTrackFocalRange {
+            }),
+            Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(0),
                 end: q(4),
                 mark_type: FocalMarkTarget::Existing(MarkTypeId(999_999)),
-            },
+            }),
         ] {
             assert!(editor.execute(invalid).is_err());
             assert_eq!(editor.project(), &before);
@@ -1231,12 +1233,12 @@ mod tests {
             let start = q((i * 2) as u64);
             let end = q((i * 2 + 1) as u64);
             editor
-                .execute(Command::ToggleTrackFocalRange {
+                .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                     tracks: vec![a],
                     start,
                     end,
                     mark_type: FocalMarkTarget::Existing(t1),
-                })
+                }))
                 .unwrap();
         }
         assert_eq!(
@@ -1246,22 +1248,22 @@ mod tests {
         // Adding a disjoint range beyond capacity fails.
         assert!(
             editor
-                .execute(Command::ToggleTrackFocalRange {
+                .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                     tracks: vec![a],
                     start: q(1000),
                     end: q(1001),
                     mark_type: FocalMarkTarget::Existing(t1),
-                })
+                }))
                 .is_err()
         );
         // Bridging two adjacent gaps reduces range count and succeeds.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(1),
                 end: q(2),
                 mark_type: FocalMarkTarget::Existing(t1),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges().len(),
@@ -1275,24 +1277,26 @@ mod tests {
         let t1 = add_type(&mut editor, "foundation", ElementColor::Orange);
         let t2 = add_type(&mut editor, "events", ElementColor::Rose);
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(4),
                 end: q(12),
                 mark_type: FocalMarkTarget::Existing(t1),
-            })
+            }))
             .unwrap();
 
         // Insert 4 beats at beat 8 splits [4, 12) -> [4, 8) and [12, 16).
         editor
-            .execute(Command::InsertArrangementTime {
-                start: q(8),
-                length: q(4),
-                name: "break".into(),
-                color: ElementColor::Amber,
-                gap_name: "gap".into(),
-                gap_color: ElementColor::Gray,
-            })
+            .execute(Command::from(
+                crate::SectionCommand::InsertArrangementTime {
+                    start: q(8),
+                    length: q(4),
+                    name: "break".into(),
+                    color: ElementColor::Amber,
+                    gap_name: "gap".into(),
+                    gap_color: ElementColor::Gray,
+                },
+            ))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -1304,10 +1308,12 @@ mod tests {
 
         // Delete [8, 12) closes the gap and merges back into [4, 12).
         editor
-            .execute(Command::DeleteArrangementTime {
-                start: q(8),
-                end: q(12),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::DeleteArrangementTime {
+                    start: q(8),
+                    end: q(12),
+                },
+            ))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -1320,12 +1326,14 @@ mod tests {
             .capture_arrangement_time(q(4), q(8), "hook".into(), ElementColor::Amber)
             .unwrap();
         editor
-            .execute(Command::PasteArrangementSection {
-                clipboard: Arc::new(clipboard.clone()),
-                at: q(12),
-                gap_name: "gap".into(),
-                gap_color: ElementColor::Gray,
-            })
+            .execute(Command::from(
+                crate::SectionCommand::PasteArrangementSection {
+                    clipboard: Arc::new(clipboard.clone()),
+                    at: q(12),
+                    gap_name: "gap".into(),
+                    gap_color: ElementColor::Gray,
+                },
+            ))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().focal_ranges(),
@@ -1334,12 +1342,12 @@ mod tests {
 
         // Adjacent different-type ranges round-trip cleanly in snapshots.
         editor
-            .execute(Command::ToggleTrackFocalRange {
+            .execute(Command::from(crate::TrackCommand::ToggleTrackFocalRange {
                 tracks: vec![a],
                 start: q(16),
                 end: q(20),
                 mark_type: FocalMarkTarget::Existing(t2),
-            })
+            }))
             .unwrap();
         let snapshot = editor.project().snapshot();
         assert_eq!(snapshot.mark_types.len(), 2);
@@ -1383,14 +1391,18 @@ mod tests {
         assert!(Project::from_snapshot(empty).is_err());
 
         // Pasting clipboard after removing its mark type silently skips dangling mark ranges.
-        editor.execute(Command::RemoveMarkType(t1)).unwrap();
         editor
-            .execute(Command::PasteArrangementSection {
-                clipboard: Arc::new(clipboard),
-                at: q(0),
-                gap_name: "gap".into(),
-                gap_color: ElementColor::Gray,
-            })
+            .execute(Command::from(crate::TrackCommand::RemoveMarkType(t1)))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                crate::SectionCommand::PasteArrangementSection {
+                    clipboard: Arc::new(clipboard),
+                    at: q(0),
+                    gap_name: "gap".into(),
+                    gap_color: ElementColor::Gray,
+                },
+            ))
             .unwrap();
         assert!(
             editor

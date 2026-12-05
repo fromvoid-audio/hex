@@ -52,9 +52,9 @@ mod tests {
         let tracks: Vec<_> = (0..4)
             .map(|index| {
                 let Created::Track(id) = editor
-                    .execute(Command::AddTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddTrack {
                         name: format!("track {index}"),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("track fixture")
@@ -111,7 +111,11 @@ mod tests {
                 "warm observations reuse staging storage"
             );
         }
-        editor.execute(Command::RemoveTrack(tracks[0])).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                tracks[0],
+            )))
+            .unwrap();
         output.clear();
         console_meter_tracks(
             editor.project(),
@@ -133,18 +137,18 @@ mod tests {
         use hex_project::TrackSelectionIds;
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -161,7 +165,9 @@ mod tests {
         let mut visible = Vec::new();
         console_meter_tracks(editor.project(), None, &[0], 0, 8, None, &mut visible);
         assert_eq!(visible, vec![group], "folded child meters are not observed");
-        editor.execute(Command::RemoveTrack(group)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(group)))
+            .unwrap();
         assert_eq!(selected_console_meter(editor.project(), Some(group)), None);
         assert_eq!(selected_console_meter(editor.project(), Some(track)), None);
     }

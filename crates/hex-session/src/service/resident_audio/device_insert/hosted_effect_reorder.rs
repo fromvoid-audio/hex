@@ -103,12 +103,12 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut import = |name: &str| {
             let Created::Imported { track, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: name.into(),
                     path: format!("memory/{name}.wav").into(),
                     sample_rate: 48_000,
                     frames: 4096,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("direct audio track");
@@ -135,11 +135,11 @@ mod tests {
         .unwrap();
         for state in [native, hosted] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                })
+                }))
                 .unwrap();
         }
         let before = editor.project();
@@ -159,11 +159,11 @@ mod tests {
             section_loop: None,
         };
         let edit = editor
-            .stage_edit(Command::ReorderDevices {
+            .stage_edit(Command::from(hex_project::DeviceCommand::ReorderDevices {
                 owner: DeviceChainOwner::Track(track),
                 selected: DeviceSelectionIds::new(&[native]).unwrap(),
                 before: None,
-            })
+            }))
             .unwrap();
         let before = editor.project();
         assert_eq!(

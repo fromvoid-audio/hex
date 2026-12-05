@@ -8,7 +8,9 @@ fn beats(n: u64) -> BeatTime {
 }
 fn track(editor: &mut Editor, name: &str) -> TrackId {
     let Created::Track(id) = editor
-        .execute(Command::AddTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -17,9 +19,9 @@ fn track(editor: &mut Editor, name: &str) -> TrackId {
 }
 fn scene(editor: &mut Editor) -> hex_project::SceneId {
     let Created::Scene(id) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -28,17 +30,17 @@ fn scene(editor: &mut Editor) -> hex_project::SceneId {
 }
 fn audio(editor: &mut Editor, owner: TrackId) -> ClipId {
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 64,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: owner,
             asset,
             start: 100,
@@ -46,7 +48,7 @@ fn audio(editor: &mut Editor, owner: TrackId) -> ClipId {
             source_offset: 7,
             source_length: 20,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -59,24 +61,26 @@ fn audio_column_and_first_scene_are_one_prepared_history_edge_with_no_default_de
     let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let source_track = track(&mut e, "source");
     let clip = audio(&mut e, source_track);
-    e.execute(Command::EditClips {
+    e.execute(Command::from(hex_project::ClipCommand::EditClips {
         clips: vec![clip],
         edit: ClipEdit::Gain { millidb: -6000 },
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetClipActive {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipActive {
         clip,
         active: false,
-    })
+    }))
     .unwrap();
     let original = e.project().clip(clip).unwrap().clone();
     let Created::Track(destination) = e
-        .execute(Command::CopyArrangementAudioClipToNewSessionTrack {
-            initial_gain: Some(0.25),
-            source: clip,
-            before_track: Some(source_track),
-            scene: SessionSceneTarget::Insert { before: None },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
+                initial_gain: Some(0.25),
+                source: clip,
+                before_track: Some(source_track),
+                scene: SessionSceneTarget::Insert { before: None },
+            },
+        ))
         .unwrap()
     else {
         panic!("destination")
@@ -130,25 +134,25 @@ fn midi_column_preserves_source_loop_volume_and_existing_source_cell_with_fresh_
     let owner = track(&mut e, "notes");
     let row = scene(&mut e);
     let Created::Clip(clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: owner,
             start: beats(8),
             length: beats(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: beats(1),
         duration: beats(1),
         pitch: 64,
         channel: 2,
         velocity: 93,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: beats(8),
         source_start: beats(1),
@@ -156,21 +160,25 @@ fn midi_column_preserves_source_loop_volume_and_existing_source_cell_with_fresh_
         loop_end: beats(6),
         looping: true,
         length: beats(12),
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetSessionStopCell {
-        track: owner,
-        scene: row,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetSessionStopCell {
+            track: owner,
+            scene: row,
+        },
+    ))
     .unwrap();
     let original = e.project().midi_clip(clip).unwrap().clone();
     let Created::Track(destination) = e
-        .execute(Command::CopyArrangementMidiToNewSessionTrack {
-            initial_gain: Some(0.25),
-            source: clip,
-            before_track: None,
-            scene: SessionSceneTarget::Existing(row),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToNewSessionTrack {
+                initial_gain: Some(0.25),
+                source: clip,
+                before_track: None,
+                scene: SessionSceneTarget::Existing(row),
+            },
+        ))
         .unwrap()
     else {
         panic!("destination")
@@ -240,18 +248,22 @@ fn new_column_inserts_a_scene_at_its_stable_anchor_without_replacing_existing_ce
     let clip = audio(&mut e, owner);
     let first = scene(&mut e);
     let last = scene(&mut e);
-    e.execute(Command::SetSessionStopCell {
-        track: owner,
-        scene: last,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetSessionStopCell {
+            track: owner,
+            scene: last,
+        },
+    ))
     .unwrap();
     let Created::Track(destination) = e
-        .execute(Command::CopyArrangementAudioClipToNewSessionTrack {
-            initial_gain: None,
-            source: clip,
-            before_track: None,
-            scene: SessionSceneTarget::Insert { before: Some(last) },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
+                initial_gain: None,
+                source: clip,
+                before_track: None,
+                scene: SessionSceneTarget::Insert { before: Some(last) },
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -279,12 +291,14 @@ fn failed_preparation_preserves_all_ids_project_and_redo_after_private_track_and
     assert!(e.can_redo());
     let before = e.project().clone();
     let result = e.execute_prepared(
-        Command::CopyArrangementAudioClipToNewSessionTrack {
-            initial_gain: Some(0.25),
-            source: clip,
-            before_track: None,
-            scene: SessionSceneTarget::Insert { before: None },
-        },
+        Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
+                initial_gain: Some(0.25),
+                source: clip,
+                before_track: None,
+                scene: SessionSceneTarget::Insert { before: None },
+            },
+        ),
         |candidate| {
             assert_eq!(candidate.tracks().len(), before.tracks().len() + 1);
             assert_eq!(candidate.scenes().len(), 1);
@@ -304,11 +318,11 @@ fn invalid_column_gain_does_not_create_a_track_scene_or_history() {
     let owner = track(&mut e, "source");
     let audio = audio(&mut e, owner);
     let Created::Clip(midi) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: owner,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
@@ -318,19 +332,23 @@ fn invalid_column_gain_does_not_create_a_track_scene_or_history() {
         for midi_source in [false, true] {
             let scene = SessionSceneTarget::Insert { before: None };
             let command = if midi_source {
-                Command::CopyArrangementMidiToNewSessionTrack {
-                    source: midi,
-                    before_track: None,
-                    scene,
-                    initial_gain: Some(gain),
-                }
+                Command::from(
+                    hex_project::ClipCommand::CopyArrangementMidiToNewSessionTrack {
+                        source: midi,
+                        before_track: None,
+                        scene,
+                        initial_gain: Some(gain),
+                    },
+                )
             } else {
-                Command::CopyArrangementAudioClipToNewSessionTrack {
-                    source: audio,
-                    before_track: None,
-                    scene,
-                    initial_gain: Some(gain),
-                }
+                Command::from(
+                    hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
+                        source: audio,
+                        before_track: None,
+                        scene,
+                        initial_gain: Some(gain),
+                    },
+                )
             };
             assert!(e.execute(command).is_err());
             assert_eq!(e.project(), &before);
@@ -344,9 +362,15 @@ fn stale_anchors_wrong_source_kind_and_transformed_audio_refuse_without_partial_
     let owner = track(&mut e, "source");
     let clip = audio(&mut e, owner);
     let stale_track = track(&mut e, "removed");
-    e.execute(Command::RemoveTrack(stale_track)).unwrap();
+    e.execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+        stale_track,
+    )))
+    .unwrap();
     let stale_scene = scene(&mut e);
-    e.execute(Command::RemoveScene(stale_scene)).unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::RemoveScene(
+        stale_scene,
+    )))
+    .unwrap();
     let targets = [
         (
             Some(stale_track),
@@ -363,40 +387,46 @@ fn stale_anchors_wrong_source_kind_and_transformed_audio_refuse_without_partial_
     for (before_track, scene) in targets {
         let before = e.project().clone();
         assert!(
-            e.execute(Command::CopyArrangementAudioClipToNewSessionTrack {
-                initial_gain: None,
-                source: clip,
-                before_track,
-                scene
-            })
+            e.execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
+                    initial_gain: None,
+                    source: clip,
+                    before_track,
+                    scene
+                }
+            ))
             .is_err()
         );
         assert_eq!(e.project(), &before);
     }
     let before = e.project().clone();
     assert!(
-        e.execute(Command::CopyArrangementMidiToNewSessionTrack {
-            initial_gain: None,
-            source: clip,
-            before_track: None,
-            scene: SessionSceneTarget::Insert { before: None }
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToNewSessionTrack {
+                initial_gain: None,
+                source: clip,
+                before_track: None,
+                scene: SessionSceneTarget::Insert { before: None }
+            }
+        ))
         .is_err()
     );
     assert_eq!(e.project(), &before);
-    e.execute(Command::EditClips {
+    e.execute(Command::from(hex_project::ClipCommand::EditClips {
         clips: vec![clip],
         edit: ClipEdit::WarpEnabled { enabled: true },
-    })
+    }))
     .unwrap();
     let before = e.project().clone();
     assert!(
-        e.execute(Command::CopyArrangementAudioClipToNewSessionTrack {
-            initial_gain: None,
-            source: clip,
-            before_track: None,
-            scene: SessionSceneTarget::Insert { before: None }
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
+                initial_gain: None,
+                source: clip,
+                before_track: None,
+                scene: SessionSceneTarget::Insert { before: None }
+            }
+        ))
         .is_err()
     );
     assert_eq!(e.project(), &before);

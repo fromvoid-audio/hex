@@ -71,14 +71,14 @@ fn add_note_at(
 ) -> hex_project::NoteId {
     let event = edit(
         service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start,
             duration: BeatTime::from_quarters(1).expect("one-quarter gate"),
             pitch,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     assert!(matches!(event.created, Some(Created::Note(_))));
     match event.created.expect("note ID") {
@@ -138,12 +138,12 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     let (track_event, result) = created(
         edit(
             &service,
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "session instrument".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            },
+            }),
         ),
         "track",
     );
@@ -155,12 +155,12 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
 
     let arrangement_event = edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "arrangement instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     );
     let arrangement_track = match arrangement_event.created.expect("Arrangement track") {
         Created::Track(id) => id,
@@ -169,11 +169,11 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     let (arrangement_clip_event, result) = created(
         edit(
             &service,
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: arrangement_track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).expect("four-quarter clip"),
-            },
+            }),
         ),
         "arrangement clip",
     );
@@ -186,9 +186,9 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     let (scene_a_event, result) = created(
         edit(
             &service,
-            Command::AddScene {
+            Command::from(hex_project::ClipCommand::AddScene {
                 name: "session a".into(),
-            },
+            }),
         ),
         "scene",
     );
@@ -198,9 +198,9 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     };
     let scene_b_event = edit(
         &service,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "session b".into(),
-        },
+        }),
     );
     let scene_b = match scene_b_event.created.expect("second scene") {
         Created::Scene(id) => id,
@@ -208,9 +208,9 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     };
     let scene_stop_event = edit(
         &service,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "session stop".into(),
-        },
+        }),
     );
     let scene_stop = match scene_stop_event.created.expect("stop scene") {
         Created::Scene(id) => id,
@@ -220,12 +220,12 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     let (_clip_a_event, result) = created(
         edit(
             &service,
-            Command::CreateSessionMidiClip {
+            Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
                 track,
                 scene: scene_a,
                 name: "short loop".into(),
                 source_length: BeatTime::from_quarters(4).expect("source length"),
-            },
+            }),
         ),
         "session clip",
     );
@@ -236,25 +236,25 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     let note_a = add_note(&service, clip_a, 60);
     let _loop_a = edit(
         &service,
-        Command::SetSessionMidiClipSource {
+        Command::from(hex_project::ClipCommand::SetSessionMidiClipSource {
             clip: clip_a,
             source_length: BeatTime::from_quarters(4).expect("source length"),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,
             loop_end: BeatTime::from_quarters(2).expect("loop end"),
             looping: true,
-        },
+        }),
     );
 
     let (_clip_b_event, result) = created(
         edit(
             &service,
-            Command::CreateSessionMidiClip {
+            Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
                 track,
                 scene: scene_b,
                 name: "long source".into(),
                 source_length: BeatTime::from_quarters(8).expect("source length"),
-            },
+            }),
         ),
         "session clip",
     );
@@ -270,21 +270,21 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     );
     let _loop_b = edit(
         &service,
-        Command::SetSessionMidiClipSource {
+        Command::from(hex_project::ClipCommand::SetSessionMidiClipSource {
             clip: clip_b,
             source_length: BeatTime::from_quarters(8).expect("source length"),
             source_start: BeatTime::from_quarters(1).expect("source start"),
             loop_start: BeatTime::from_quarters(1).expect("loop start"),
             loop_end: BeatTime::from_quarters(5).expect("loop end"),
             looping: false,
-        },
+        }),
     );
     let stop = edit(
         &service,
-        Command::SetSessionStopCell {
+        Command::from(hex_project::ClipCommand::SetSessionStopCell {
             track,
             scene: scene_stop,
-        },
+        }),
     );
 
     let authored = stop.state.project.as_ref().clone();
@@ -360,10 +360,10 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
 
     let cleared = edit(
         &service,
-        Command::ClearSessionCell {
+        Command::from(hex_project::ClipCommand::ClearSessionCell {
             track,
             scene: scene_b,
-        },
+        }),
     );
     assert!(cleared.playback.is_some());
     assert!(cleared.state.unsaved);
@@ -401,7 +401,10 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
     let restored = wait(&service);
     assert_eq!(restored.state.project.as_ref(), &authored);
 
-    let removed_scene = edit(&service, Command::RemoveScene(scene_stop));
+    let removed_scene = edit(
+        &service,
+        Command::from(hex_project::ClipCommand::RemoveScene(scene_stop)),
+    );
     assert!(removed_scene.playback.is_some());
     assert!(
         removed_scene
@@ -446,10 +449,10 @@ fn session_midi_history_save_reopen_and_mixed_playback_workflow() {
 
     let rename = edit(
         &service,
-        Command::RenameScene {
+        Command::from(hex_project::ClipCommand::RenameScene {
             scene: scene_b,
             name: "session b saved".into(),
-        },
+        }),
     );
     assert!(rename.state.unsaved);
     let expected_project = rename.state.project.as_ref().clone();

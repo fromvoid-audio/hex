@@ -19,29 +19,31 @@ fn main_latency_revision_at_tempo(
     use hex_project::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(micro_bpm).unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Imported { track, asset, clip } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "transient".into(),
-            path: "memory/transient.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4_096,
-            playback_frames: 4_096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "transient".into(),
+                path: "memory/transient.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4_096,
+                playback_frames: 4_096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: beat_one_frame,
-        })
+        }))
         .unwrap();
     let definition = &hex_devices::limiter::DEFINITION;
     let state = definition
@@ -52,18 +54,20 @@ fn main_latency_revision_at_tempo(
         )
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     if let Some(region) = loop_region {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: region.start(),
                 end: region.end(),
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     let mut transient = vec![[0.0; 2]; 4_096];

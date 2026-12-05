@@ -305,9 +305,9 @@ mod tests {
     fn fixture() -> (Editor, TrackId, crate::DeviceId) {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "sampler".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -316,19 +316,19 @@ mod tests {
             NativeDeviceState::new(DeviceTypeId::from_static("test.instrument"), 1, vec![0])
                 .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertInstrument {
+            .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track,
                 state: state.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
         };
         editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: NativeDeviceState::new(state.type_id(), 1, vec![1]).unwrap(),
-            })
+            }))
             .unwrap();
         (editor, track, device)
     }
@@ -481,9 +481,9 @@ mod tests {
     fn unassigned_source_history_is_exact_and_preserves_other_owners() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -491,10 +491,12 @@ mod tests {
         let state =
             NativeDeviceState::new(DeviceTypeId::from_static("test.instrument"), 1, vec![0])
                 .unwrap();
-        let create = |name: &str| Command::CreateNativeSource {
-            name: name.into(),
-            devices: vec![state.clone(), state.clone()],
-            instrument_index: 0,
+        let create = |name: &str| {
+            Command::from(crate::DeviceCommand::CreateNativeSource {
+                name: name.into(),
+                devices: vec![state.clone(), state.clone()],
+                instrument_index: 0,
+            })
         };
         let Created::NativeSource(source) = editor.execute(create("source")).unwrap() else {
             panic!("source")
@@ -523,10 +525,10 @@ mod tests {
         let before = editor.project().clone();
         let changed = NativeDeviceState::new(state.type_id(), 1, vec![1]).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: changed.clone(),
-            })
+            }))
             .unwrap();
         let after = editor.project().clone();
         for (a, b) in [(&before, &after), (&after, &before)] {
@@ -543,51 +545,51 @@ mod tests {
         }
         assert!(before.instrument_history_delta(&before).is_none());
         editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device: other_device,
                 state: changed.clone(),
-            })
+            }))
             .unwrap();
         assert!(before.instrument_history_delta(editor.project()).is_none());
         assert!(editor.undo());
         editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device: effect,
                 state: changed,
-            })
+            }))
             .unwrap();
         assert!(before.instrument_history_delta(editor.project()).is_none());
         assert!(editor.undo());
         editor
-            .execute(Command::RenameNativeSource {
+            .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
                 source,
                 name: "renamed".into(),
-            })
+            }))
             .unwrap();
         assert!(before.instrument_history_delta(editor.project()).is_none());
         assert!(editor.undo());
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         assert!(before.instrument_history_delta(editor.project()).is_none());
         assert!(editor.undo());
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert!(before.instrument_history_delta(editor.project()).is_none());
         assert!(editor.undo());
         editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: "unrelated.wav".into(),
                 sample_rate: 48_000,
                 frames: 4,
-            })
+            }))
             .unwrap();
         assert!(before.instrument_history_delta(editor.project()).is_none());
     }

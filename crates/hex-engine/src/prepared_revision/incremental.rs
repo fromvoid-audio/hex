@@ -987,101 +987,107 @@ mod tests {
     fn incremental_mixer_midi_and_effect_deltas_match_full_compile_and_reuse_graph() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track_a) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "lead".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "lead".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track a");
         };
         let Created::Track(track_b) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "bass".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "bass".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track b");
         };
         let Created::Device(utility_id) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: track_a,
                 before: None,
                 state: hex_devices::utility::UTILITY_DEFINITION
                     .default_state()
                     .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("utility");
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: track_a,
                 return_track: ret,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: track_b,
                 return_track: ret,
                 gain: 0.35,
-            })
+            }))
             .unwrap();
         let Created::Clip(clip_a) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: track_a,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip a");
         };
         let Created::Note(note_a) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clip_a,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("note a");
         };
         let Created::Clip(clip_b) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: track_b,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip b");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clip_b,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 48,
                 channel: 0,
                 velocity: 90,
-            })
+            }))
             .unwrap();
 
         let table = Arc::new(SineTable::new());
@@ -1093,52 +1099,55 @@ mod tests {
 
         // 1. Mute, Solo, Track Gain, Balance, Master Gain, Return Gain, Return Send Gain.
         let mixer_commands = [
-            Command::Gain {
+            Command::from(hex_project::TrackCommand::Gain {
                 track: track_a,
                 gain: 0.4,
-            },
-            Command::Balance {
+            }),
+            Command::from(hex_project::TrackCommand::Balance {
                 track: track_a,
                 balance: -0.35,
-            },
-            Command::Mute {
+            }),
+            Command::from(hex_project::TrackCommand::Mute {
                 track: track_b,
                 muted: true,
-            },
-            Command::ToggleSolo {
+            }),
+            Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: track_a,
                 exclusive: true,
-            },
-            Command::ToggleSolo {
+            }),
+            Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: track_a,
                 exclusive: true,
-            },
-            Command::MasterGain { gain: 0.8 },
-            Command::ReturnGain {
+            }),
+            Command::from(hex_project::TrackCommand::MasterGain { gain: 0.8 }),
+            Command::from(hex_project::TrackCommand::ReturnGain {
                 return_track: ret,
                 gain: 0.6,
-            },
-            Command::SetReturnSend {
+            }),
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: track_a,
                 return_track: ret,
                 gain: 0.5,
-            },
-            Command::Gain {
+            }),
+            Command::from(hex_project::TrackCommand::Gain {
                 track: track_b,
                 gain: 0.4,
-            },
-            Command::SetReturnSend {
+            }),
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: track_b,
                 return_track: ret,
                 gain: 0.7,
-            },
-            Command::Gain {
+            }),
+            Command::from(hex_project::TrackCommand::Gain {
                 track: track_b,
                 gain: 1.5,
-            },
+            }),
         ];
         for (step, cmd) in mixer_commands.into_iter().enumerate() {
-            let is_send = matches!(cmd, Command::SetReturnSend { .. });
+            let is_send = matches!(
+                (cmd).as_track(),
+                Some(hex_project::TrackCommand::SetReturnSend { .. })
+            );
             editor.execute(cmd).unwrap();
             let next_project = editor.project_arc();
             let inc = Arc::new(
@@ -1186,14 +1195,14 @@ mod tests {
 
         // 2. Single-clip MIDI note move/update reuses SignalGraph + session and matches full render.
         editor
-            .execute(Command::UpdateMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note: note_a,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 channel: 0,
                 velocity: 110,
-            })
+            }))
             .unwrap();
         let next_project = editor.project_arc();
         let inc_midi = Arc::new(
@@ -1233,10 +1242,12 @@ mod tests {
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: utility_id,
-                state: patched_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: utility_id,
+                    state: patched_state,
+                },
+            ))
             .unwrap();
         let next_project = editor.project_arc();
         let inc_fx = Arc::new(
@@ -1278,45 +1289,49 @@ mod tests {
             asset,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "tone".into(),
                 path: "tone.wav".into(),
                 sample_rate: sr,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("imported track");
         };
         editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: track_a,
                 gain: 0.75,
-            })
+            }))
             .unwrap();
         let Created::Track(track_b) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "synth".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "synth".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track b");
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: track_b,
                 return_track: ret,
                 gain: 0.3,
-            })
+            }))
             .unwrap();
 
         let media = BTreeMap::from([(
@@ -1336,7 +1351,7 @@ mod tests {
 
         let steps = [
             // 1. Add track gain automation (source_mix must flip to identity).
-            Command::ReplaceTrackGainEnvelope {
+            Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
                 track: track_a,
                 points: vec![
                     GainPoint {
@@ -1352,9 +1367,9 @@ mod tests {
                         outgoing: GainInterpolation::Step,
                     },
                 ],
-            },
+            }),
             // 2. Edit track gain automation curve.
-            Command::ReplaceTrackGainEnvelope {
+            Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
                 track: track_a,
                 points: vec![
                     GainPoint {
@@ -1370,11 +1385,13 @@ mod tests {
                         outgoing: GainInterpolation::Step,
                     },
                 ],
-            },
+            }),
             // 3. Clear track gain automation (source_mix must return to mix).
-            Command::ClearTrackGainEnvelope { track: track_a },
+            Command::from(hex_project::AutomationCommand::ClearTrackGainEnvelope {
+                track: track_a,
+            }),
             // 4. Add balance automation + edit static gain + add mute automation + clear both.
-            Command::SetTrackMixerAutomation {
+            Command::from(hex_project::AutomationCommand::SetTrackMixerAutomation {
                 track: track_a,
                 target: MixerLaneTarget::Balance,
                 points: vec![
@@ -1389,12 +1406,12 @@ mod tests {
                         outgoing: AutomationInterpolation::Step,
                     },
                 ],
-            },
-            Command::Gain {
+            }),
+            Command::from(hex_project::TrackCommand::Gain {
                 track: track_a,
                 gain: 0.5,
-            },
-            Command::SetTrackMixerAutomation {
+            }),
+            Command::from(hex_project::AutomationCommand::SetTrackMixerAutomation {
                 track: track_a,
                 target: MixerLaneTarget::Mute,
                 points: vec![
@@ -1409,17 +1426,17 @@ mod tests {
                         outgoing: AutomationInterpolation::Step,
                     },
                 ],
-            },
-            Command::SetTrackMixerAutomation {
+            }),
+            Command::from(hex_project::AutomationCommand::SetTrackMixerAutomation {
                 track: track_a,
                 target: MixerLaneTarget::Balance,
                 points: Vec::new(),
-            },
-            Command::SetTrackMixerAutomation {
+            }),
+            Command::from(hex_project::AutomationCommand::SetTrackMixerAutomation {
                 track: track_a,
                 target: MixerLaneTarget::Mute,
                 points: Vec::new(),
-            },
+            }),
         ];
 
         let mut prev_pcm = render_revision(Arc::clone(&prev_rev), 2_048);
@@ -1487,24 +1504,24 @@ mod tests {
             asset,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "tone".into(),
                 path: "tone.wav".into(),
                 sample_rate: sr,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("imported track");
         };
         let Created::Device(track_utility) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: track_a,
                 before: None,
                 state: hex_devices::utility::UTILITY_DEFINITION
                     .default_state()
                     .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track utility");
@@ -1516,50 +1533,56 @@ mod tests {
             .default_state()
             .unwrap();
         let Created::Device(track_filter) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: track_a,
                 before: None,
                 state: filter_default_state,
-            })
+            }))
             .unwrap()
         else {
             panic!("track filter");
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         let Created::Device(ret_utility) = editor
-            .execute(Command::InsertReturnDevice {
-                return_track: ret,
-                before: None,
-                state: hex_devices::utility::UTILITY_DEFINITION
-                    .default_state()
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: ret,
+                    before: None,
+                    state: hex_devices::utility::UTILITY_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("return utility");
         };
         let Created::Device(main_utility) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_devices::utility::UTILITY_DEFINITION
-                    .default_state()
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_devices::utility::UTILITY_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("main utility");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: track_a,
                 return_track: ret,
                 gain: 0.4,
-            })
+            }))
             .unwrap();
 
         let media = BTreeMap::from([(
@@ -1589,54 +1612,78 @@ mod tests {
 
         let steps = [
             // Track HostOutputGain add -> edit -> clear.
-            Command::ReplaceDeviceAutomationTarget {
-                device: track_utility,
-                target: DeviceAutomationTarget::HostOutputGain,
-                points: ramp(0.2, 0.9),
-            },
-            Command::ReplaceDeviceAutomationTarget {
-                device: track_utility,
-                target: DeviceAutomationTarget::HostOutputGain,
-                points: ramp(0.85, 0.15),
-            },
-            Command::ReplaceDeviceAutomationTarget {
-                device: track_utility,
-                target: DeviceAutomationTarget::HostOutputGain,
-                points: Vec::new(),
-            },
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: track_utility,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    points: ramp(0.2, 0.9),
+                },
+            ),
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: track_utility,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    points: ramp(0.85, 0.15),
+                },
+            ),
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: track_utility,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    points: Vec::new(),
+                },
+            ),
             // Track native filter cutoff add -> edit -> clear.
-            Command::ReplaceDeviceAutomationTarget {
-                device: track_filter,
-                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::CUTOFF),
-                points: ramp(0.2, 0.8),
-            },
-            Command::ReplaceDeviceAutomationTarget {
-                device: track_filter,
-                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::CUTOFF),
-                points: ramp(0.9, 0.1),
-            },
-            Command::ReplaceDeviceAutomationTarget {
-                device: track_filter,
-                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::CUTOFF),
-                points: Vec::new(),
-            },
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: track_filter,
+                    target: DeviceAutomationTarget::Parameter(
+                        hex_devices::filter::parameter::CUTOFF,
+                    ),
+                    points: ramp(0.2, 0.8),
+                },
+            ),
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: track_filter,
+                    target: DeviceAutomationTarget::Parameter(
+                        hex_devices::filter::parameter::CUTOFF,
+                    ),
+                    points: ramp(0.9, 0.1),
+                },
+            ),
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: track_filter,
+                    target: DeviceAutomationTarget::Parameter(
+                        hex_devices::filter::parameter::CUTOFF,
+                    ),
+                    points: Vec::new(),
+                },
+            ),
             // Return chain HostOutputGain add -> edit.
-            Command::ReplaceDeviceAutomationTarget {
-                device: ret_utility,
-                target: DeviceAutomationTarget::HostOutputGain,
-                points: ramp(0.1, 1.0),
-            },
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: ret_utility,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    points: ramp(0.1, 1.0),
+                },
+            ),
             // Main chain HostOutputGain add -> clear.
-            Command::ReplaceDeviceAutomationTarget {
-                device: main_utility,
-                target: DeviceAutomationTarget::HostOutputGain,
-                points: ramp(0.9, 0.25),
-            },
-            Command::ReplaceDeviceAutomationTarget {
-                device: main_utility,
-                target: DeviceAutomationTarget::HostOutputGain,
-                points: Vec::new(),
-            },
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: main_utility,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    points: ramp(0.9, 0.25),
+                },
+            ),
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: main_utility,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    points: Vec::new(),
+                },
+            ),
         ];
 
         let mut prev_pcm = render_revision(Arc::clone(&prev_rev), 1_024);
@@ -1691,7 +1738,9 @@ mod tests {
         let sr = 48_000;
         let mut editor = Editor::new(Project::new(sr).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "fx".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "fx".into(),
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -1703,11 +1752,11 @@ mod tests {
             .default_state()
             .unwrap();
         let Created::Device(_filter) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: filter_default_state,
-            })
+            }))
             .unwrap()
         else {
             panic!("filter");
@@ -1771,7 +1820,9 @@ mod tests {
         // 3. Send automation lane changes (which can synthesize new CompiledSend edges)
         // must fall back to full compilation (Ok(None)) instead of silently skipping.
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return");
@@ -1780,15 +1831,17 @@ mod tests {
         let with_ret_rev =
             PreparedRevision::prepare(&with_ret_project, &empty, Arc::clone(&table), None).unwrap();
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: hex_project::MixerLaneTarget::Send(ret),
-                points: vec![hex_project::MixerAutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: 0.5,
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: hex_project::MixerLaneTarget::Send(ret),
+                    points: vec![hex_project::MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: 0.5,
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
         let send_lane_project = editor.project_arc();
         assert!(

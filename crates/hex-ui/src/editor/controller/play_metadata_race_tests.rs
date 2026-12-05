@@ -5,9 +5,11 @@ fn open_resident_fixture(
 ) -> super::super::worker_ui_fixture::WorkerUiFixture {
     let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
         cx,
-        vec![hex_project::Command::AddTrack {
-            name: "eq track".into(),
-        }],
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "eq track".into(),
+            },
+        )],
         false,
         true,
     );
@@ -216,12 +218,12 @@ fn fast_edit_applied_before_worker_submitted_allows_play_defers_seek_and_clears_
         let initial_applied = view.audio_status().unwrap().applied_revision.load(Acquire);
         // Withhold `ResidentSubmitted` so `PublicationApplied` lands first.
         let held_rx = std::mem::replace(&mut view.audio_events, std::sync::mpsc::channel().1);
-        assert!(
-            view.enqueue(Request::Edit(hex_project::Command::RenameTrack {
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "fast edit".into(),
-            }))
-        );
+            }
+        ))));
         (initial_applied, initial_revision, held_rx)
     });
 
@@ -312,12 +314,12 @@ fn fast_edit_applied_before_worker_submitted_allows_play_defers_seek_and_clears_
             let rev = view.state.as_ref().unwrap().revision;
             let applied = view.audio_status().unwrap().applied_revision.load(Acquire);
             let held = std::mem::replace(&mut view.audio_events, std::sync::mpsc::channel().1);
-            assert!(
-                view.enqueue(Request::Edit(hex_project::Command::RenameTrack {
+            assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::RenameTrack {
                     track,
                     name: "fast edit 2".into(),
-                }))
-            );
+                }
+            ))));
             (applied, rev, held)
         });
     let second_applied = wait_until_applied_advances(&mut fixture, cx, second_applied_before);
@@ -394,12 +396,12 @@ fn toggle_play_during_inflight_publication_defers_and_starts_once_applied(
         let track = view.state.as_ref().unwrap().project.tracks()[0].id();
         let initial_revision = view.state.as_ref().unwrap().revision;
         let initial_applied = view.audio_status().unwrap().applied_revision.load(Acquire);
-        assert!(
-            view.enqueue(Request::Edit(hex_project::Command::RenameTrack {
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "inflight edit".into(),
-            }))
-        );
+            }
+        ))));
         (initial_applied, initial_revision)
     });
 

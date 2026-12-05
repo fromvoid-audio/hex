@@ -18,14 +18,16 @@ fn compressor_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing(
     for owner in 0..3 {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "compressor automation".into(),
-                path: "compressor-automation.wav".into(),
-                source_sample_rate: RATE,
-                source_frames: FRAMES as u64,
-                playback_frames: FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "compressor automation".into(),
+                    path: "compressor-automation.wav".into(),
+                    source_sample_rate: RATE,
+                    source_frames: FRAMES as u64,
+                    playback_frames: FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("audio track");
@@ -38,36 +40,36 @@ fn compressor_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing(
             .patch_parameter(&state, p::MAKEUP, ParameterValue::Float(6.0))
             .unwrap();
         let command = match owner {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
-            1 => Command::InsertMainDevice {
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
             _ => {
                 let Created::ReturnTrack(return_track) = editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return");
                 };
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track,
                         return_track,
                         gain: 1.0,
-                    })
+                    }))
                     .unwrap();
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track,
                     before: None,
                     state,
-                }
+                })
             }
         };
         let Created::Device(device) = editor.execute(command).unwrap() else {
@@ -75,21 +77,23 @@ fn compressor_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing(
         };
         let base = editor.project().device(device).unwrap().state().clone();
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: p::DRY_WET,
-                points: [
-                    (0, 0.0, Shape::Step),
-                    (1, 0.5, Shape::Linear),
-                    (2, 1.0, Shape::Step),
-                ]
-                .map(|(beat, value, outgoing)| AutomationPoint {
-                    beat: BeatTime::from_quarters(beat).unwrap(),
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing,
-                })
-                .to_vec(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: p::DRY_WET,
+                    points: [
+                        (0, 0.0, Shape::Step),
+                        (1, 0.5, Shape::Linear),
+                        (2, 1.0, Shape::Step),
+                    ]
+                    .map(|(beat, value, outgoing)| AutomationPoint {
+                        beat: BeatTime::from_quarters(beat).unwrap(),
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing,
+                    })
+                    .to_vec(),
+                },
+            ))
             .unwrap();
         let media = BTreeMap::from([(asset, Audio::new(RATE, vec![dry; FRAMES]).unwrap())]);
         let graph = compile::project(editor.project(), &media).unwrap();
@@ -143,11 +147,11 @@ fn compressor_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing(
         assert_eq!(actual, expected);
         assert_eq!(editor.project().device(device).unwrap().state(), &base);
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 4000,
                 end: 8000,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let revision = Arc::new(
             PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
@@ -171,17 +175,21 @@ fn compressor_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing(
                 .unwrap();
         }
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: detector_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: detector_state,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: p::DRY_WET,
-                points: vec![],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: p::DRY_WET,
+                    points: vec![],
+                },
+            ))
             .unwrap();
         let detector_media = BTreeMap::from([(
             asset,
@@ -219,22 +227,24 @@ fn compressor_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing(
         };
         let peak = render_detector(editor.project(), 13);
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: p::DETECTOR,
-                points: vec![
-                    AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(0.0).unwrap(),
-                        outgoing: Shape::Step,
-                    },
-                    AutomationPoint {
-                        beat: BeatTime::ONE,
-                        value: AutomationValue::new(1.0).unwrap(),
-                        outgoing: Shape::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: p::DETECTOR,
+                    points: vec![
+                        AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.0).unwrap(),
+                            outgoing: Shape::Step,
+                        },
+                        AutomationPoint {
+                            beat: BeatTime::ONE,
+                            value: AutomationValue::new(1.0).unwrap(),
+                            outgoing: Shape::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         let rms = render_detector(editor.project(), 13);
         assert!(

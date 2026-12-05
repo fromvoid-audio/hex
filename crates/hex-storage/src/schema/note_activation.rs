@@ -122,32 +122,32 @@ mod tests {
     fn fixture() -> Project {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "notes".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         editor.project().clone()
     }
@@ -195,36 +195,40 @@ mod tests {
         let track = editor.project().tracks()[0].id();
         let arrangement = editor.project().tracks()[0].midi_clips()[0].id();
         editor
-            .execute(Command::DuplicateAliasClips(vec![arrangement]))
+            .execute(Command::from(
+                hex_project::ClipCommand::DuplicateAliasClips(vec![arrangement]),
+            ))
             .unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "session".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(session) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "cell".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "cell".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: session,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 64,
                 channel: 1,
                 velocity: 90,
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         let mut count = 0;

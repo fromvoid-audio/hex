@@ -143,14 +143,16 @@ fn routed_compressor_callback_allocates_nothing_through_publication_and_return()
     let mut media = BTreeMap::new();
     let mut import = |name: &str, pcm| {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: name.into(),
-                path: format!("memory/{name}.wav").into(),
-                source_sample_rate: 48_000,
-                source_frames: FRAMES as u64,
-                playback_frames: FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: name.into(),
+                    path: format!("memory/{name}.wav").into(),
+                    source_sample_rate: 48_000,
+                    source_frames: FRAMES as u64,
+                    playback_frames: FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("audio fixture")
@@ -161,22 +163,22 @@ fn routed_compressor_callback_allocates_nothing_through_publication_and_return()
     let receiver = import("receiver", [0.0625, 0.0]);
     let key = import("key", [0.0, 0.75]);
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: receiver,
             before: None,
             state: hex_devices::compressor::COMPRESSOR_DEFINITION
                 .default_state()
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("compressor")
     };
     editor
-        .execute(Command::SetSidechain {
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
             device,
             source: Some(key),
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)

@@ -35,9 +35,9 @@ fn note_bearing_empty_track_is_silent_then_explicit_instrument_plays_with_undo_r
     assert!(initial.created.is_none());
     let added = edit(
         &service,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "empty keys".into(),
-        },
+        }),
     );
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
@@ -53,25 +53,25 @@ fn note_bearing_empty_track_is_silent_then_explicit_instrument_plays_with_undo_r
     );
     let placed = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     let mut notes = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 69,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     assert!(
         notes
@@ -85,10 +85,10 @@ fn note_bearing_empty_track_is_silent_then_explicit_instrument_plays_with_undo_r
     assert!(render(&mut notes).iter().flatten().all(|s| *s == 0.0));
     let mut inserted = edit(
         &service,
-        Command::InsertInstrument {
+        Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state: hex_project::default_instrument_state().unwrap(),
-        },
+        }),
     );
     let instrument = inserted
         .state
@@ -135,19 +135,19 @@ fn worker_midi_clip_transfer_retains_source_devices_and_empty_destination_with_o
         next(&service);
         let added = edit(
             &service,
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "authored source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().unwrap(),
-            },
+            }),
         );
         let Some(Created::Track(source)) = added.created else {
             panic!("source")
         };
         edit(
             &service,
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: source,
                 before: None,
                 state: hex_engine::default_native_device_state_for_class(
@@ -155,29 +155,29 @@ fn worker_midi_clip_transfer_retains_source_devices_and_empty_destination_with_o
                     hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                 )
                 .unwrap(),
-            },
+            }),
         );
         let placed = edit(
             &service,
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: source,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            },
+            }),
         );
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("clip")
         };
         let mut notes = edit(
             &service,
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 69,
                 channel: 0,
                 velocity: 100,
-            },
+            }),
         );
         let baseline = std::sync::Arc::clone(&notes.state.project);
         assert!(
@@ -189,21 +189,21 @@ fn worker_midi_clip_transfer_retains_source_devices_and_empty_destination_with_o
         let mut transferred = edit(
             &service,
             if copy {
-                Command::CopyMidiClipToNewTrack {
+                Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
                     initial_gain: Some(0.25),
                     clip,
                     name: "copied clip".into(),
                     before_track: None,
                     start: BeatTime::ZERO,
-                }
+                })
             } else {
-                Command::MoveMidiClipToNewTrack {
+                Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
                     initial_gain: Some(0.25),
                     clip,
                     name: "moved clip".into(),
                     before_track: None,
                     start: BeatTime::ZERO,
-                }
+                })
             },
         );
         let Some(Created::Track(destination)) = transferred.created else {

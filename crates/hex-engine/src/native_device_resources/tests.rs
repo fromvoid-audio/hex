@@ -11,11 +11,13 @@ fn ids_with_frames(frames: u64) -> Vec<AssetId> {
     (0..3)
         .map(|n| {
             let hex_project::Created::Asset(id) = editor
-                .execute(hex_project::Command::AddAsset {
-                    path: format!("source-{n}.wav").into(),
-                    sample_rate: 44_100,
-                    frames,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::AddAsset {
+                        path: format!("source-{n}.wav").into(),
+                        sample_rate: 44_100,
+                        frames,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("asset")

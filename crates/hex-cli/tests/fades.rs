@@ -32,12 +32,12 @@ impl Fixture {
     fn editor(&self, frames: u64) -> (Editor, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "original".into(),
                 path: "Original-MiXeD.WAV".into(),
                 sample_rate: 48_000,
                 frames,
-            })
+            }))
             .unwrap()
         else {
             panic!("import creates clip");
@@ -89,21 +89,23 @@ fn saved_exports_follow_corner_anchored_fades_through_recursive_splits_and_histo
         let (mut editor, clip) = fixture.editor(13);
         if shaped {
             editor
-                .execute(Command::SetClipFadeEnvelope {
-                    clip,
-                    fade: hex_project::ClipFade::new(13, 0, 5, 5)
-                        .unwrap()
-                        .with_shape(1, 1, 500, -500)
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetClipFadeEnvelope {
+                        clip,
+                        fade: hex_project::ClipFade::new(13, 0, 5, 5)
+                            .unwrap()
+                            .with_shape(1, 1, 500, -500)
+                            .unwrap(),
+                    },
+                ))
                 .unwrap();
         } else {
             editor
-                .execute(Command::SetClipFades {
+                .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                     clip,
                     fade_in: 5,
                     fade_out: 5,
-                })
+                }))
                 .unwrap();
         }
         let original = fixture.render(editor.project(), "faded");
@@ -118,19 +120,25 @@ fn saved_exports_follow_corner_anchored_fades_through_recursive_splits_and_histo
         };
         assert_stereo_pcm(&original, expected);
         let Created::Clip(right) = editor
-            .execute(Command::SplitClip { clip, frame: 2 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 2,
+            }))
             .unwrap()
         else {
             panic!("split creates right clip");
         };
         editor
-            .execute(Command::SplitClip { clip, frame: 1 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 1,
+            }))
             .unwrap();
         let Created::Clip(tail) = editor
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip: right,
                 frame: 10,
-            })
+            }))
             .unwrap()
         else {
             panic!("split creates tail");
@@ -144,10 +152,10 @@ fn saved_exports_follow_corner_anchored_fades_through_recursive_splits_and_histo
         assert_stereo_pcm(&three_frame_tail, &expected_split);
 
         editor
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip: tail,
                 frame: 11,
-            })
+            }))
             .unwrap();
         // A fresh cut is neutral. The remaining two-frame fade-out runs
         // from full amplitude to zero for either curve.
@@ -168,22 +176,22 @@ fn overlapping_saved_ramps_multiply_and_reset_restores_neutral_pcm() {
     let neutral = fixture.render(editor.project(), "neutral");
     assert_stereo_pcm(&neutral, &[8192; 5]);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 5,
             fade_out: 5,
-        })
+        }))
         .unwrap();
     assert_stereo_pcm(
         &fixture.render(editor.project(), "overlap"),
         &[0, 1536, 2048, 1536, 0],
     );
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     assert_eq!(fixture.render(editor.project(), "reset"), neutral);
 }
@@ -194,13 +202,15 @@ fn endpoint_only_fades_save_prepare_and_export_silence() {
         let fixture = Fixture::new(13);
         let (mut editor, clip) = fixture.editor(13);
         editor
-            .execute(Command::SetClipFadeEnvelope {
-                clip,
-                fade: hex_project::ClipFade::new(13, 0, 0, 0)
-                    .unwrap()
-                    .with_shape(start, end, 500, -500)
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: hex_project::ClipFade::new(13, 0, 0, 0)
+                        .unwrap()
+                        .with_shape(start, end, 500, -500)
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         let mut expected = [8192_i16; 13];
         expected[..start as usize].fill(0);
@@ -215,18 +225,18 @@ fn lower_fade_resize_save_reopen_exports_the_resized_boundary_and_one_step_histo
     let fixture = Fixture::new(13);
     let (mut editor, clip) = fixture.editor(13);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 6,
             fade_out: 5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipFadeEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 2,
-        })
+        }))
         .unwrap();
     let left = fixture.render(editor.project(), "left");
     assert_stereo_pcm(
@@ -236,11 +246,11 @@ fn lower_fade_resize_save_reopen_exports_the_resized_boundary_and_one_step_histo
         ],
     );
     editor
-        .execute(Command::TrimClipFadeEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: 11,
-        })
+        }))
         .unwrap();
     let resized = fixture.render(editor.project(), "both");
     assert_stereo_pcm(

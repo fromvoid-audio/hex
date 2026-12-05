@@ -42,7 +42,7 @@ fn explicit_domains(value: &mut Value) -> Vec<&mut serde_json::Map<String, Value
 fn place(e: &mut Editor, start: u64, cents: i16) -> ClipId {
     let clip = e.project().tracks()[0].clips()[0].clone();
     let Created::Clip(id) = e
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: e.project().tracks()[0].id(),
             asset: clip.asset(),
             start,
@@ -50,13 +50,16 @@ fn place(e: &mut Editor, start: u64, cents: i16) -> ClipId {
             source_offset: 0,
             source_length: 48_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("place")
     };
-    e.execute(Command::SetAudioClipPitch { clip: id, cents })
-        .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+        clip: id,
+        cents,
+    }))
+    .unwrap();
     id
 }
 
@@ -65,21 +68,24 @@ fn place(e: &mut Editor, start: u64, cents: i16) -> ClipId {
 fn with_v2_content() -> Project {
     let mut e = Editor::new(decode(SCHEMA64).unwrap(), 64).unwrap();
     let pitched = place(&mut e, 2_000_000, 1_200);
-    e.execute(Command::DuplicateAliasClips(vec![pitched]))
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::ClipCommand::DuplicateAliasClips(vec![pitched]),
+    ))
+    .unwrap();
     let warped = place(&mut e, 2_400_000, 0);
     let clip = e.project().clip(warped).unwrap().clone();
     let settings = default_audio_warp(&clip, e.project().tempo_map(), WarpMode::RePitch).unwrap();
-    e.execute(Command::SetAudioClipWarp {
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
         clip: warped,
         settings: Some(settings),
-    })
+    }))
     .unwrap();
     let roots = vec![
         place(&mut e, 2_800_000, 500),
         place(&mut e, 2_900_000, -500),
     ];
-    e.execute(Command::GroupClips(roots)).unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::GroupClips(roots)))
+        .unwrap();
     e.project().clone()
 }
 
@@ -174,10 +180,10 @@ fn v1_content_keeps_its_law_after_pitch_is_removed() {
         .find(|c| c.audio_edit().is_some_and(|a| a.domain.pitch_cents == 700))
         .unwrap()
         .id();
-    e.execute(Command::SetAudioClipPitch {
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
         clip: pitched,
         cents: 0,
-    })
+    }))
     .unwrap();
     let project = e.project().clone();
     assert!(!uses_v2(&project));

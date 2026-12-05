@@ -81,22 +81,22 @@ fn streamed_loop_seam_fades_end_and_preserves_attack_without_callback_allocation
         .fingerprint();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: file.path().to_path_buf(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: LOOP_START,
             end: LOOP_END,
             enabled: true,
-        })
+        }))
         .unwrap();
     let source = StreamedSourceMetadata::new(
         StreamSourceKey::new(11, asset),

@@ -112,12 +112,14 @@ fn recipe(source: hex_project::SourceId, latency: Option<u32>) -> PreparedRuntim
 fn authored_fixture(route: usize, move_receiver: bool) -> (Editor, hex_project::AssetId) {
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver")
@@ -129,53 +131,53 @@ fn authored_fixture(route: usize, move_receiver: bool) -> (Editor, hex_project::
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     for (track, pitch) in [(receiver, 60), (contributor, 67)] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "receiver.wav".into(),
             sample_rate: 48_000,
             frames: WIDTH as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: receiver,
             asset,
             start: 0,
@@ -183,41 +185,43 @@ fn authored_fixture(route: usize, move_receiver: bool) -> (Editor, hex_project::
             source_offset: 0,
             source_length: WIDTH as u64,
             looping: false,
-        })
+        }))
         .unwrap();
     if move_receiver {
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: Some(contributor),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: Some(contributor),
+                },
+            ))
             .unwrap();
     }
     match route {
         1 => {
             let Created::ReturnTrack(bus) = editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track: receiver,
                     return_track: bus,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
         }
         2 => {
             editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                     source: hex_project::RoutingOwner::Track(contributor),
                     destination: receiver,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
         }
         _ => {}
@@ -242,15 +246,15 @@ fn compensated_pause_uses_private_source_effect_history() {
     let (mut editor, asset) = authored_fixture(0, false);
     let source = editor.project().tracks()[0].source_id().unwrap();
     let Created::Track(latency_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "latency".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("latency track")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: latency_track,
             before: None,
             state: crate::default_native_device_state_for_class(
@@ -258,7 +262,7 @@ fn compensated_pause_uses_private_source_effect_history() {
                 DeviceTypeId::from_static("hex.limiter"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![CLIP; WIDTH]).unwrap())]);
     let prepare = || {
@@ -572,10 +576,10 @@ fn registry_suffix_respects_order_and_power_without_processing_receiver_clips() 
     // detached copy to verify that dormant definitions have no retained charge.
     for track in [receiver, contributor] {
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: None,
-            })
+            }))
             .unwrap();
     }
     let utility = UTILITY_DEFINITION.default_state().unwrap();
@@ -586,28 +590,32 @@ fn registry_suffix_respects_order_and_power_without_processing_receiver_clips() 
         .patch_parameter(&utility, parameter::CHANNEL, ParameterValue::Choice(3))
         .unwrap();
     let Created::Device(invert_id) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: invert,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: invert,
+            },
+        ))
         .unwrap()
     else {
         panic!("inverting child")
     };
     let Created::Device(swap_id) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: swap,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: swap,
+            },
+        ))
         .unwrap()
     else {
         panic!("swapping sibling")
     };
     editor
-        .execute(Command::ReparentDevice {
+        .execute(Command::from(hex_project::DeviceCommand::ReparentDevice {
             device: swap_id,
             parent: None,
-        })
+        }))
         .unwrap();
 
     let native = hex_devices::native_registry().unwrap();
@@ -675,10 +683,10 @@ fn registry_suffix_respects_order_and_power_without_processing_receiver_clips() 
     }
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: instrument,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let bypassed = prepare_suffix(editor.project(), source).unwrap();
     assert!(bypassed[0].bypassed);
@@ -722,11 +730,13 @@ fn registry_suffix_refuses_prefix_latency_foreign_and_unknown_effects() {
         ),
     ] {
         let Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
-                name: "retained".into(),
-                devices: states,
-                instrument_index,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "retained".into(),
+                    devices: states,
+                    instrument_index,
+                },
+            ))
             .unwrap()
         else {
             panic!("retained source")
@@ -754,33 +764,35 @@ fn session_playing_paths_run_source_effects_once_before_mixing_receiver_clips() 
             let source = editor.project().tracks()[0].source_id().unwrap();
             let session_clip = if console {
                 let Created::Scene(scene) = editor
-                    .execute(Command::AddScene {
+                    .execute(Command::from(hex_project::ClipCommand::AddScene {
                         name: "scene".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("scene")
                 };
                 let Created::SessionClip(clip) = editor
-                    .execute(Command::CreateSessionMidiClip {
-                        track: contributor,
-                        scene,
-                        name: "console note".into(),
-                        source_length: BeatTime::ONE,
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::CreateSessionMidiClip {
+                            track: contributor,
+                            scene,
+                            name: "console note".into(),
+                            source_length: BeatTime::ONE,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("session clip")
                 };
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::ZERO,
                         duration: BeatTime::ONE,
                         pitch: 76,
                         channel: 0,
                         velocity: 100,
-                    })
+                    }))
                     .unwrap();
                 Some(clip)
             } else {
@@ -999,11 +1011,11 @@ fn moving_a_loop_behind_the_cursor_keeps_source_effect_history() {
     };
     let mut make = |end| {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let revision =
             PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None).unwrap();
@@ -1296,10 +1308,10 @@ fn registered_source_effect_factory_bounds_cover_each_supported_factory() {
         .collect();
     for track in tracks {
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: None,
-            })
+            }))
             .unwrap();
     }
     let registry = hex_devices::native_registry().unwrap();
@@ -1316,10 +1328,12 @@ fn registered_source_effect_factory_bounds_cover_each_supported_factory() {
         let state = definition.default_state().unwrap();
         metadata::validate_authored(&state, &registry).unwrap();
         editor
-            .execute(Command::InsertNestedDevice {
-                parent: instrument,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state,
+                },
+            ))
             .unwrap();
     }
     let unquoted = hex_devices::saturator::SATURATOR_DEFINITION
@@ -1418,12 +1432,14 @@ fn attaching_a_second_source_effect_keeps_the_first_sources_wet_history() {
     use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
     let (mut editor, asset) = authored_fixture(0, false);
     let Created::Track(second) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "independent source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "independent source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("second source track");
@@ -1495,18 +1511,20 @@ fn authored_modulated_suffix(
         .id();
     for track in [receiver, contributor] {
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: None,
-            })
+            }))
             .unwrap();
     }
     let device_type = state.type_id();
     let Created::Device(device) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("source effect");
@@ -1542,10 +1560,12 @@ fn authored_modulated_suffix(
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank,
+            },
+        ))
         .unwrap();
     assert_eq!(
         metadata::construction_bytes(editor.project(), None),
@@ -1553,10 +1573,10 @@ fn authored_modulated_suffix(
     );
     for track in [receiver, contributor] {
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     (editor, asset, device)
@@ -1712,7 +1732,9 @@ fn check_live_source_route_edits(matrix_route: bool) {
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![CLIP; WIDTH]).unwrap())]);
     let table = Arc::new(crate::SineTable::new());
@@ -1740,10 +1762,12 @@ fn check_live_source_route_edits(matrix_route: bool) {
     route.enabled = true;
     let set = |editor: &mut Editor, routes| {
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: DeviceModulation::new(bank.sources().to_vec(), routes).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: DeviceModulation::new(bank.sources().to_vec(), routes).unwrap(),
+                },
+            ))
             .unwrap();
     };
     let ModulationDestination::Device { device_type, .. } = route.destination else {
@@ -1878,7 +1902,9 @@ fn source_compressor_modulates_only_generator_audio_and_preserves_history_on_rou
     route.amount = ModulationAmount::new(0.25).unwrap();
     let modulation = DeviceModulation::new(bank.sources().to_vec(), vec![route]).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let next = prepare(&editor);
 
@@ -1930,10 +1956,12 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
     let source = editor.project().tracks()[0].source_id().unwrap();
     let receiver = editor.project().tracks()[0].id();
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     assert!(!crate::project_device_automation_target_supported(
         editor.project(),
@@ -1941,10 +1969,12 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
         target
     ));
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: Some(receiver),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(receiver),
+            },
+        ))
         .unwrap();
     assert!(crate::project_device_automation_target_supported(
         editor.project(),
@@ -1960,31 +1990,33 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
         )
     };
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 24,
             end: 192,
             enabled: true,
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
     let dry = prepare(&original);
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: [
-                (0, 0.25, AutomationInterpolation::Step),
-                (64, 0.5, AutomationInterpolation::Linear),
-                (160, 1.0, AutomationInterpolation::Step),
-            ]
-            .into_iter()
-            .map(|(frame, gain, outgoing)| AutomationPoint {
-                beat: BeatTime::from_ratio(frame, 24_000).unwrap(),
-                value: AutomationValue::new(gain / MAX_UTILITY_GAIN).unwrap(),
-                outgoing,
-            })
-            .collect(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: [
+                    (0, 0.25, AutomationInterpolation::Step),
+                    (64, 0.5, AutomationInterpolation::Linear),
+                    (160, 1.0, AutomationInterpolation::Step),
+                ]
+                .into_iter()
+                .map(|(frame, gain, outgoing)| AutomationPoint {
+                    beat: BeatTime::from_ratio(frame, 24_000).unwrap(),
+                    value: AutomationValue::new(gain / MAX_UTILITY_GAIN).unwrap(),
+                    outgoing,
+                })
+                .collect(),
+            },
+        ))
         .unwrap();
     let wet = prepare(editor.project());
     let recipes = &wet.arrangement().source_effects;
@@ -1997,18 +2029,22 @@ fn bound_source_automation_reads_step_linear_and_loop_on_the_shared_signal() {
     );
     let bound = editor.project().clone();
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     let dormant = prepare(editor.project());
     assert!(dormant.arrangement().source_effects.is_empty());
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: Some(receiver),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(receiver),
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project(),
@@ -2139,10 +2175,12 @@ fn native_source_effect_recording_target_follows_the_exact_receiver() {
     assert_eq!(input.validate_set(editor.project(), value), Ok(value));
 
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: Some(other),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(other),
+            },
+        ))
         .unwrap();
     let next = crate::native_parameter_input_target(editor.project(), device, kind).unwrap();
     assert_ne!(next, input);
@@ -2151,10 +2189,12 @@ fn native_source_effect_recording_target_follows_the_exact_receiver() {
     assert_eq!(next.validate_set(editor.project(), value), Ok(value));
 
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     assert!(crate::native_parameter_input_target(editor.project(), device, kind).is_err());
 }
@@ -2207,10 +2247,12 @@ fn source_utility_matrix_retarget(
                 )
                 .unwrap();
             editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap();
         }
         let mut target_state = UTILITY_DEFINITION.default_state().unwrap();
@@ -2224,10 +2266,12 @@ fn source_utility_matrix_retarget(
                 .unwrap();
         }
         let Created::Device(effect) = editor
-            .execute(Command::InsertNestedDevice {
-                parent: instrument,
-                state: target_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: target_state,
+                },
+            ))
             .unwrap()
         else {
             panic!("source effect")
@@ -2264,10 +2308,12 @@ fn source_utility_matrix_retarget(
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: effect,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: effect,
+                    state,
+                },
+            ))
             .unwrap();
         let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
         candidate
@@ -2385,10 +2431,12 @@ fn live_source_utility_filter_gain_preserves_filter_history_and_local_audio() {
                 )
                 .unwrap();
             let Created::Device(effect) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect")
@@ -2431,10 +2479,12 @@ fn live_source_utility_filter_gain_preserves_filter_history_and_local_audio() {
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state,
+                    },
+                ))
                 .unwrap();
             let other_filter = if dc {
                 parameter::BASS_MONO
@@ -2449,10 +2499,12 @@ fn live_source_utility_filter_gain_preserves_filter_history_and_local_audio() {
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state: incompatible,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state: incompatible,
+                    },
+                ))
                 .unwrap();
             let mut refused = SessionPlayback::new(prepare(&editor)).unwrap();
             assert!(refused.try_inherit_state_live_from(&mut previous).is_err());
@@ -2539,10 +2591,12 @@ fn ordinary_preview_preserves_owned_source_delay_history() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state,
+            },
+        ))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![CLIP; WIDTH]).unwrap())]);
     let revision = Arc::new(
@@ -2622,20 +2676,22 @@ fn source_delay_power_preserves_held_notes_and_undo_starts_fresh() {
             .unwrap();
     }
     let Created::Device(device) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("source Delay");
     };
     let enabled = prepare(&editor);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let disabled = prepare(&editor);
     assert!(editor.undo());
@@ -2703,10 +2759,12 @@ fn live_source_utility_balance_preserves_stereo_filter_history_and_local_audio()
                     .unwrap();
             }
             let Created::Device(effect) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect")
@@ -2746,10 +2804,12 @@ fn live_source_utility_balance_preserves_stereo_filter_history_and_local_audio()
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state,
+                    },
+                ))
                 .unwrap();
             let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
             candidate
@@ -2814,10 +2874,12 @@ fn live_source_utility_width_preserves_asymmetric_filter_history_and_local_audio
                 )
                 .unwrap();
             let Created::Device(first) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state: asymmetric,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state: asymmetric,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first effect")
@@ -2829,10 +2891,12 @@ fn live_source_utility_width_preserves_asymmetric_filter_history_and_local_audio
                     .unwrap();
             }
             let Created::Device(effect) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect")
@@ -2887,10 +2951,12 @@ fn live_source_utility_width_preserves_asymmetric_filter_history_and_local_audio
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state,
+                    },
+                ))
                 .unwrap();
             let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
             candidate
@@ -2950,10 +3016,12 @@ fn centered_source_utility_mid_side_mode_keeps_live_pcm_and_history() {
                     .unwrap();
             }
             let Created::Device(effect) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect")
@@ -2981,10 +3049,12 @@ fn centered_source_utility_mid_side_mode_keeps_live_pcm_and_history() {
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state,
+                    },
+                ))
                 .unwrap();
             let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
             candidate
@@ -3029,10 +3099,12 @@ fn source_utility_equivalent_silent_matrix_refuses_filter_changes_even_with_mute
         .patch_parameter(&state, parameter::GAIN, ParameterValue::Float(0.0))
         .unwrap();
     let Created::Device(effect) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("effect")
@@ -3061,10 +3133,12 @@ fn source_utility_equivalent_silent_matrix_refuses_filter_changes_even_with_mute
                 .unwrap();
         }
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: effect,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: effect,
+                    state,
+                },
+            ))
             .unwrap();
         let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
         assert!(
@@ -3085,10 +3159,12 @@ fn source_utility_equivalent_silent_matrix_refuses_filter_changes_even_with_mute
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: effect,
-            state: muted,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: effect,
+                state: muted,
+            },
+        ))
         .unwrap();
     let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
     candidate
@@ -3120,10 +3196,12 @@ fn live_source_utility_mid_side_preserves_asymmetric_filter_history_and_local_au
                 )
                 .unwrap();
             let Created::Device(first) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state: asymmetric,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state: asymmetric,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first effect")
@@ -3142,10 +3220,12 @@ fn live_source_utility_mid_side_preserves_asymmetric_filter_history_and_local_au
                 )
                 .unwrap();
             let Created::Device(effect) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect")
@@ -3200,10 +3280,12 @@ fn live_source_utility_mid_side_preserves_asymmetric_filter_history_and_local_au
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state,
+                    },
+                ))
                 .unwrap();
             let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
             candidate
@@ -3269,10 +3351,12 @@ fn live_source_utility_mode_switch_preserves_asymmetric_filter_history_and_local
                 )
                 .unwrap();
             let Created::Device(first) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state: asymmetric,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state: asymmetric,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first effect")
@@ -3287,10 +3371,12 @@ fn live_source_utility_mode_switch_preserves_asymmetric_filter_history_and_local
                 .patch_parameter(&state, parameter::WIDTH, ParameterValue::Float(0.0))
                 .unwrap();
             let Created::Device(effect) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect")
@@ -3345,10 +3431,12 @@ fn live_source_utility_mode_switch_preserves_asymmetric_filter_history_and_local
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state,
+                    },
+                ))
                 .unwrap();
             let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
             candidate
@@ -3414,10 +3502,12 @@ fn live_source_utility_mono_switch_preserves_asymmetric_filter_history_and_local
                 )
                 .unwrap();
             let Created::Device(first) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state: asymmetric,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state: asymmetric,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first effect")
@@ -3429,10 +3519,12 @@ fn live_source_utility_mono_switch_preserves_asymmetric_filter_history_and_local
                     .unwrap();
             }
             let Created::Device(effect) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("source effect")
@@ -3487,10 +3579,12 @@ fn live_source_utility_mono_switch_preserves_asymmetric_filter_history_and_local
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: effect,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: effect,
+                        state,
+                    },
+                ))
                 .unwrap();
             let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
             candidate
@@ -3575,10 +3669,12 @@ fn authored_first_source_utility_attachment_preserves_shared_voices_and_local_au
             )
             .unwrap();
         editor
-            .execute(Command::InsertNestedDevice {
-                parent: instrument,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state,
+                },
+            ))
             .unwrap();
         let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
         candidate.try_inherit_state_live_from(&mut donor).unwrap();
@@ -3646,10 +3742,12 @@ fn appending_neutral_source_utility_preserves_filter_history_and_shared_audio() 
             .patch_parameter(&filter, parameter::BALANCE, ParameterValue::Float(1.0))
             .unwrap();
         editor
-            .execute(Command::InsertNestedDevice {
-                parent: instrument,
-                state: filter,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: filter,
+                },
+            ))
             .unwrap();
         let media = BTreeMap::from([(asset, Audio::new(48_000, vec![CLIP; WIDTH]).unwrap())]);
         let table = Arc::new(crate::SineTable::new());
@@ -3667,10 +3765,12 @@ fn appending_neutral_source_utility_preserves_filter_history_and_shared_audio() 
             playback.render(&mut [[0.0; 2]; 64]).unwrap();
         }
         editor
-            .execute(Command::InsertNestedDevice {
-                parent: instrument,
-                state: UTILITY_DEFINITION.default_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: UTILITY_DEFINITION.default_state().unwrap(),
+                },
+            ))
             .unwrap();
         let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
         candidate.try_inherit_state_live_from(&mut donor).unwrap();
@@ -3735,10 +3835,12 @@ fn removing_shared_source_utility_refuses_live_and_restarts_quiet_chain_after_st
                 .patch_parameter(&filter, parameter::BALANCE, ParameterValue::Float(1.0))
                 .unwrap();
             let Created::Device(first) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state: filter,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state: filter,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first")
@@ -3750,20 +3852,24 @@ fn removing_shared_source_utility_refuses_live_and_restarts_quiet_chain_after_st
                     .unwrap();
             }
             let Created::Device(last) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: instrument,
-                    state: last_state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: instrument,
+                        state: last_state,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("last")
             };
             if append_third {
                 editor
-                    .execute(Command::InsertNestedDevice {
-                        parent: instrument,
-                        state: UTILITY_DEFINITION.default_state().unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::InsertNestedDevice {
+                            parent: instrument,
+                            state: UTILITY_DEFINITION.default_state().unwrap(),
+                        },
+                    ))
                     .unwrap();
             }
             let media = BTreeMap::from([(asset, Audio::new(48_000, vec![CLIP; WIDTH]).unwrap())]);
@@ -3782,13 +3888,17 @@ fn removing_shared_source_utility_refuses_live_and_restarts_quiet_chain_after_st
                 playback.render(&mut [[0.0; 2]; 64]).unwrap();
             }
             let edit = if reorder {
-                Command::MoveNativeSourceDevice {
+                Command::from(hex_project::DeviceCommand::MoveNativeSourceDevice {
                     source,
                     device: last,
                     before: Some(first),
-                }
+                })
             } else {
-                Command::RemoveDevice(if remove_first { first } else { last })
+                Command::from(hex_project::DeviceCommand::RemoveDevice(if remove_first {
+                    first
+                } else {
+                    last
+                }))
             };
             editor.execute(edit).unwrap();
             let remaining = prepare(&editor);
@@ -3870,10 +3980,12 @@ fn live_source_utility_polarity_preserves_filter_history_and_local_audio() {
                         .unwrap();
                 }
                 let Created::Device(effect) = editor
-                    .execute(Command::InsertNestedDevice {
-                        parent: instrument,
-                        state,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::InsertNestedDevice {
+                            parent: instrument,
+                            state,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("source effect")
@@ -3924,10 +4036,12 @@ fn live_source_utility_polarity_preserves_filter_history_and_local_audio() {
                     )
                     .unwrap();
                 editor
-                    .execute(Command::ReplaceDeviceState {
-                        device: effect,
-                        state,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: effect,
+                            state,
+                        },
+                    ))
                     .unwrap();
                 let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
                 candidate
@@ -3992,10 +4106,12 @@ fn live_source_utility_channel_selection_preserves_filter_history_and_local_audi
                     )
                     .unwrap();
                 editor
-                    .execute(Command::InsertNestedDevice {
-                        parent: instrument,
-                        state: asymmetric,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::InsertNestedDevice {
+                            parent: instrument,
+                            state: asymmetric,
+                        },
+                    ))
                     .unwrap();
                 let mut state = UTILITY_DEFINITION.default_state().unwrap();
                 for (id, enabled) in [(parameter::DC_REMOVE, dc), (parameter::BASS_MONO, bass)] {
@@ -4004,10 +4120,12 @@ fn live_source_utility_channel_selection_preserves_filter_history_and_local_audi
                         .unwrap();
                 }
                 let Created::Device(effect) = editor
-                    .execute(Command::InsertNestedDevice {
-                        parent: instrument,
-                        state,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::InsertNestedDevice {
+                            parent: instrument,
+                            state,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("source effect")
@@ -4053,10 +4171,12 @@ fn live_source_utility_channel_selection_preserves_filter_history_and_local_audi
                     )
                     .unwrap();
                 editor
-                    .execute(Command::ReplaceDeviceState {
-                        device: effect,
-                        state,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: effect,
+                            state,
+                        },
+                    ))
                     .unwrap();
                 let mut candidate = SessionPlayback::new(prepare(&editor)).unwrap();
                 candidate
@@ -4124,42 +4244,46 @@ fn live_tuning_enable_and_edit_succeeds_while_playing_with_source_effects() {
     ] {
         let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: label.into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: instrument_state,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: label.into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: instrument_state,
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(2).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let instrument = editor.project().tracks()[0].instrument().unwrap().id();
         editor
-            .execute(Command::InsertNestedDevice {
-                parent: instrument,
-                state: UTILITY_DEFINITION.default_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: UTILITY_DEFINITION.default_state().unwrap(),
+                },
+            ))
             .unwrap();
         let media = BTreeMap::new();
         let table = Arc::new(crate::SineTable::new());
@@ -4179,7 +4303,11 @@ fn live_tuning_enable_and_edit_succeeds_while_playing_with_source_effects() {
         scale_a.set_reference(60, 330.0, 0).unwrap();
         let tuning_a =
             hex_tuning::ProjectTuning::new(true, scale_a, hex_tuning::Audition::default()).unwrap();
-        editor.execute(Command::SetTuning(tuning_a)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
+                tuning_a,
+            )))
+            .unwrap();
         let tuned_project_a = editor.project().clone();
 
         // Without tuning continuation proof (unrelated tuning family), live handoff still refuses.
@@ -4218,7 +4346,11 @@ fn live_tuning_enable_and_edit_succeeds_while_playing_with_source_effects() {
         scale_b.set_reference(60, 495.0, 0).unwrap();
         let tuning_b =
             hex_tuning::ProjectTuning::new(true, scale_b, hex_tuning::Audition::default()).unwrap();
-        editor.execute(Command::SetTuning(tuning_b)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
+                tuning_b,
+            )))
+            .unwrap();
         let tuned_project_b = editor.project().clone();
         let tuned_b = Arc::new(
             PreparedRevision::prepare(&tuned_project_b, &media, Arc::clone(&table), None)
@@ -4251,12 +4383,14 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
 
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver");
@@ -4268,39 +4402,39 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor");
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source_id),
-        })
+        }))
         .unwrap();
     for (track, pitch) in [(receiver, 60), (contributor, 67)] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 pitch,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
     }
     let instrument = editor
@@ -4337,28 +4471,34 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
     // Attach a nested multi-device suffix on the retained NativeSource:
     // instrument -> parent_fx (0.5x) -> grandchild_fx (0.5x) + sibling_fx (0.5x).
     let Created::Device(parent_fx) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: half_gain.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: half_gain.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("parent_fx");
     };
     let Created::Device(grandchild_fx) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: parent_fx,
-            state: half_gain.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: parent_fx,
+                state: half_gain.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("grandchild_fx");
     };
     let Created::Device(sibling_fx) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: half_gain,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: half_gain,
+            },
+        ))
         .unwrap()
     else {
         panic!("sibling_fx");
@@ -4373,10 +4513,10 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
     // Bypass parent_fx: parent_fx and grandchild_fx are effectively bypassed,
     // sibling_fx stays active (0.5x), and grandchild_fx's own switch stays enabled.
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: parent_fx,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let parent_bypassed = render(editor.project());
     for (wet, dry) in parent_bypassed.iter().zip(baseline.iter()) {
@@ -4391,10 +4531,10 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
 
     // Bypassing the source instrument silences source output while preserving child switches.
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: instrument,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let instrument_bypassed = render(editor.project());
     assert!(instrument_bypassed.iter().flatten().all(|s| *s == 0.0));

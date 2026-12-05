@@ -88,12 +88,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let path = fixture.0.join(format!("source-{index:03}.wav"));
         fs::write(&path, &wav)?;
-        let Created::Imported { asset, .. } = editor.execute(Command::ImportAudioTrack {
-            name: format!("source {index:03}"),
-            path: path.clone(),
-            sample_rate: RATE,
-            frames: frames as u64,
-        })?
+        let Created::Imported { asset, .. } =
+            editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: format!("source {index:03}"),
+                path: path.clone(),
+                sample_rate: RATE,
+                frames: frames as u64,
+            }))?
         else {
             return Err("unexpected import result".into());
         };

@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 fn paused_fixture() -> (Arc<hex_engine::PreparedRevision>, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -121,15 +121,17 @@ fn check_paused_source_allocation(
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "keyboard".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     if let Some(state) = source_effect {
         let source = editor.project().track(track).unwrap().source_id().unwrap();
@@ -140,23 +142,25 @@ fn check_paused_source_allocation(
             .instrument()
             .id();
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: None,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertNestedDevice { parent, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice { parent, state },
+            ))
             .unwrap();
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state_for_class(
@@ -164,27 +168,27 @@ fn check_paused_source_allocation(
                 DeviceTypeId::from_static("hex.limiter"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_ratio(1, 64).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("MIDI clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 55,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         hex_engine::PreparedRevision::prepare(
@@ -276,9 +280,9 @@ fn check_accounted_paused_monitor(edit: bool) {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -289,11 +293,11 @@ fn check_accounted_paused_monitor(edit: bool) {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: limiter,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let assets = ResidentDeviceAssets::default();
@@ -643,9 +647,9 @@ fn paused_input_refuses_the_wrong_prepared_graph_even_with_matching_source_id() 
 fn monitor_renders_during_bound_recording_and_returns_owner_on_stop() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -774,9 +778,9 @@ fn monitor_renders_during_bound_recording_and_returns_owner_on_stop() {
 fn pcm_capture_refuses_monitor_without_interrupting_the_take() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -839,12 +843,12 @@ fn pcm_capture_refuses_monitor_without_interrupting_the_take() {
 fn priming_and_refusal_preserve_existing_audible_playback() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported audio")

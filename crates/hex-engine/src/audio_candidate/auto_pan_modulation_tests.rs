@@ -66,22 +66,22 @@ fn auto_pan_modulation_matches_independent_sample_frames_in_both_compilers() {
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "auto pan".into(),
             path: "auto-pan.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("effect fixture");
@@ -126,10 +126,12 @@ fn auto_pan_modulation_matches_independent_sample_frames_in_both_compilers() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank.clone(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     for id in IDS {
@@ -177,10 +179,12 @@ fn auto_pan_modulation_matches_independent_sample_frames_in_both_compilers() {
     slots.reverse();
     let reordered = DeviceModulation::new(slots, bank.routes().to_vec()).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: reordered.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: reordered.clone(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     let graph = crate::compile::project(project, &media).unwrap();
@@ -234,10 +238,10 @@ fn auto_pan_modulation_matches_independent_sample_frames_in_both_compilers() {
     candidate.cleanup_on_control().unwrap();
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().device(device).unwrap().modulation(),

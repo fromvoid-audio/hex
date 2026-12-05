@@ -10,12 +10,14 @@ fn b(quarters: u64) -> BeatTime {
 fn display_only_clip_summaries_equal_compiled_previews_and_refuse_duplicates() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "preview".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "preview".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -23,18 +25,18 @@ fn display_only_clip_summaries_equal_compiled_previews_and_refuse_duplicates() {
     let mut clips = Vec::new();
     for (start, active) in [(0, true), (40, false)] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: b(start),
                 length: b(32),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         // A looped source sounds more occurrences than the sampled preview keeps.
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: b(2),
                 source_start: b(0),
@@ -42,22 +44,25 @@ fn display_only_clip_summaries_equal_compiled_previews_and_refuse_duplicates() {
                 loop_end: b(2),
                 looping: true,
                 length: b(32),
-            })
+            }))
             .unwrap();
         for pitch in [48, 60, 67] {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::from_ratio(pitch as u64 % 3, 2).unwrap(),
                     duration: BeatTime::from_ratio(1, 2).unwrap(),
                     pitch,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::SetClipActive { clip, active })
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+                clip,
+                active,
+            }))
             .unwrap();
         clips.push(clip);
     }

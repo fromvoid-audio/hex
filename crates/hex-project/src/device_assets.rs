@@ -73,29 +73,31 @@ mod tests {
     fn prepared_source_and_empty_instrument_binding_share_one_commit_and_undo() {
         let mut editor = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "sample".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let before = editor.project().snapshot();
-        let command = || Command::ImportDeviceAssetIntoNewInstrument {
-            destination: crate::InstrumentLoadDestination::Track {
-                track,
-                placement: crate::InstrumentLoadPlacement::First,
-            },
-            path: "source.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-            state: NativeDeviceState::new(
-                DeviceTypeId::new("test.instrument.resource").unwrap(),
-                1,
-                vec![],
-            )
-            .unwrap(),
-            source_slot: DeviceAssetSlot::new(1).unwrap(),
+        let command = || {
+            Command::from(crate::DeviceCommand::ImportDeviceAssetIntoNewInstrument {
+                destination: crate::InstrumentLoadDestination::Track {
+                    track,
+                    placement: crate::InstrumentLoadPlacement::First,
+                },
+                path: "source.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::new("test.instrument.resource").unwrap(),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+                source_slot: DeviceAssetSlot::new(1).unwrap(),
+            })
         };
         let rejected: Result<_, Invalid> = editor.execute_prepared(command(), |candidate| {
             assert_eq!(candidate.assets().count(), 1);
@@ -148,15 +150,15 @@ mod tests {
     fn prepared_instrument_import_does_not_leave_a_track_or_asset_on_refusal() {
         let mut editor = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
         let Created::Track(anchor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "existing".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("anchor");
         };
         let before = editor.project().snapshot();
-        let command = Command::ImportDeviceAssetIntoNewInstrument {
+        let command = Command::from(crate::DeviceCommand::ImportDeviceAssetIntoNewInstrument {
             destination: crate::InstrumentLoadDestination::NewTrack {
                 before_track: Some(anchor),
             },
@@ -170,7 +172,7 @@ mod tests {
             )
             .unwrap(),
             source_slot: DeviceAssetSlot::new(1).unwrap(),
-        };
+        });
         let rejected: Result<_, Invalid> = editor.execute_prepared(command.clone(), |candidate| {
             let [inserted, existing] = candidate.tracks() else {
                 panic!("candidate should have two tracks");
@@ -202,31 +204,33 @@ mod replacement_tests {
     fn original_replacement_is_one_prepared_identity_preserving_history_edge() {
         let mut editor = Editor::new(Project::new(16000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "sample".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let slot = DeviceAssetSlot::new(1).unwrap();
         editor
-            .execute(Command::ImportDeviceAssetIntoNewInstrument {
-                destination: crate::InstrumentLoadDestination::Track {
-                    track,
-                    placement: crate::InstrumentLoadPlacement::First,
+            .execute(Command::from(
+                crate::DeviceCommand::ImportDeviceAssetIntoNewInstrument {
+                    destination: crate::InstrumentLoadDestination::Track {
+                        track,
+                        placement: crate::InstrumentLoadPlacement::First,
+                    },
+                    path: "old.wav".into(),
+                    sample_rate: 8000,
+                    frames: 4,
+                    state: NativeDeviceState::new(
+                        DeviceTypeId::from_static("test.resource"),
+                        1,
+                        vec![1],
+                    )
+                    .unwrap(),
+                    source_slot: slot,
                 },
-                path: "old.wav".into(),
-                sample_rate: 8000,
-                frames: 4,
-                state: NativeDeviceState::new(
-                    DeviceTypeId::from_static("test.resource"),
-                    1,
-                    vec![1],
-                )
-                .unwrap(),
-                source_slot: slot,
-            })
+            ))
             .unwrap();
         let device = editor.project().track(track).unwrap().instrument().unwrap();
         let id = device.id();
@@ -238,7 +242,10 @@ mod replacement_tests {
             .with_output_gain_millidb(-1000)
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device: id, state })
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
+                device: id,
+                state,
+            }))
             .unwrap();
         let before = editor.project().clone();
         let expected = before.device(id).unwrap().state().clone();
@@ -246,15 +253,17 @@ mod replacement_tests {
             .unwrap()
             .with_host_metadata_from(&expected)
             .unwrap();
-        let command = || Command::ImportDeviceAssetReplacingInstrument {
-            owner: crate::InstrumentAssetOwner::Track(track),
-            device: id,
-            expected_state: expected.clone(),
-            path: "new.wav".into(),
-            sample_rate: 12000,
-            frames: 6,
-            state: state.clone(),
-            source_slot: slot,
+        let command = || {
+            Command::from(crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                owner: crate::InstrumentAssetOwner::Track(track),
+                device: id,
+                expected_state: expected.clone(),
+                path: "new.wav".into(),
+                sample_rate: 12000,
+                frames: 6,
+                state: state.clone(),
+                source_slot: slot,
+            })
         };
         let refused = editor.execute_prepared::<(), Invalid>(command(), |candidate| {
             assert_eq!(candidate.assets().count(), 2);
@@ -265,12 +274,12 @@ mod replacement_tests {
         assert!(!editor.can_redo());
         for case in 0..3 {
             let mut bad = command();
-            if let Command::ImportDeviceAssetReplacingInstrument {
+            if let Some(crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
                 expected_state,
                 state,
                 source_slot,
                 ..
-            } = &mut bad
+            }) = bad.as_device_mut()
             {
                 match case {
                     0 => {
@@ -332,9 +341,9 @@ mod first_binding_tests {
     fn first_source_binding_preserves_existing_device_and_refuses_stale_or_forged_metadata() {
         let mut editor = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "target".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -344,10 +353,10 @@ mod first_binding_tests {
             .with_input_gain_millidb(3000)
             .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertInstrument {
+            .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track,
                 state: empty.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
@@ -358,15 +367,17 @@ mod first_binding_tests {
             .with_host_metadata_from(&empty)
             .unwrap();
         let slot = DeviceAssetSlot::new(1).unwrap();
-        let command = || Command::ImportDeviceAssetReplacingInstrument {
-            owner: crate::InstrumentAssetOwner::Track(track),
-            device,
-            expected_state: empty.clone(),
-            path: "original.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-            state: template.clone(),
-            source_slot: slot,
+        let command = || {
+            Command::from(crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                owner: crate::InstrumentAssetOwner::Track(track),
+                device,
+                expected_state: empty.clone(),
+                path: "original.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+                state: template.clone(),
+                source_slot: slot,
+            })
         };
         assert!(
             editor
@@ -376,12 +387,12 @@ mod first_binding_tests {
         assert_eq!(editor.project(), &before);
         for case in 0..4 {
             let mut bad = command();
-            if let Command::ImportDeviceAssetReplacingInstrument {
+            if let Some(crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
                 expected_state,
                 state,
                 source_slot,
                 ..
-            } = &mut bad
+            }) = bad.as_device_mut()
             {
                 match case {
                     0 => {
@@ -449,9 +460,9 @@ mod unassigned_instrument_asset_tests {
     fn original_asset_binding_to_unassigned_source_is_atomic_and_history_safe() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -460,10 +471,12 @@ mod unassigned_instrument_asset_tests {
             .unwrap()
             .with_input_gain_millidb(3000)
             .unwrap();
-        let create = |name: &str| Command::CreateNativeSource {
-            name: name.into(),
-            devices: vec![empty.clone()],
-            instrument_index: 0,
+        let create = |name: &str| {
+            Command::from(crate::DeviceCommand::CreateNativeSource {
+                name: name.into(),
+                devices: vec![empty.clone()],
+                instrument_index: 0,
+            })
         };
         let Created::NativeSource(source) = editor.execute(create("source")).unwrap() else {
             panic!("source")
@@ -491,15 +504,17 @@ mod unassigned_instrument_asset_tests {
                 .unwrap()
                 .with_host_metadata_from(&expected)
                 .unwrap();
-            let command = || Command::ImportDeviceAssetReplacingInstrument {
-                owner: InstrumentAssetOwner::Source(source),
-                device,
-                expected_state: expected.clone(),
-                path: format!("original-{generation}.wav").into(),
-                sample_rate: 48_000,
-                frames: 4,
-                state: template.clone(),
-                source_slot: slot,
+            let command = || {
+                Command::from(crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                    owner: InstrumentAssetOwner::Source(source),
+                    device,
+                    expected_state: expected.clone(),
+                    path: format!("original-{generation}.wav").into(),
+                    sample_rate: 48_000,
+                    frames: 4,
+                    state: template.clone(),
+                    source_slot: slot,
+                })
             };
             assert!(
                 editor
@@ -509,13 +524,13 @@ mod unassigned_instrument_asset_tests {
             assert_eq!(editor.project(), &before);
             for case in 0..4 {
                 let mut invalid = command();
-                if let Command::ImportDeviceAssetReplacingInstrument {
+                if let Some(crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
                     owner,
                     device,
                     expected_state,
                     state,
                     ..
-                } = &mut invalid
+                }) = invalid.as_device_mut()
                 {
                     match case {
                         0 => *device = other_device,
@@ -576,31 +591,37 @@ mod unassigned_instrument_asset_tests {
         }
         let expected = editor.project().device(device).unwrap().state().clone();
         let template = expected.clone();
-        editor.execute(Command::RemoveNativeSource(other)).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+                other,
+            )))
+            .unwrap();
         let missing = editor.project().clone();
         assert!(
             editor
-                .execute(Command::ImportDeviceAssetReplacingInstrument {
-                    owner: InstrumentAssetOwner::Source(other),
-                    device,
-                    expected_state: expected.clone(),
-                    path: "missing.wav".into(),
-                    sample_rate: 48_000,
-                    frames: 4,
-                    state: template.clone(),
-                    source_slot: slot,
-                })
+                .execute(Command::from(
+                    crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                        owner: InstrumentAssetOwner::Source(other),
+                        device,
+                        expected_state: expected.clone(),
+                        path: "missing.wav".into(),
+                        sample_rate: 48_000,
+                        frames: 4,
+                        state: template.clone(),
+                        source_slot: slot,
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project(), &missing);
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let bound = editor.project().clone();
-        let command = Command::ImportDeviceAssetReplacingInstrument {
+        let command = Command::from(crate::DeviceCommand::ImportDeviceAssetReplacingInstrument {
             owner: InstrumentAssetOwner::Source(source),
             device,
             expected_state: expected,
@@ -609,7 +630,7 @@ mod unassigned_instrument_asset_tests {
             frames: 4,
             state: template,
             source_slot: slot,
-        };
+        });
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &bound);
     }
@@ -618,11 +639,11 @@ mod unassigned_instrument_asset_tests {
     fn place_clip_refuses_device_original_asset_on_both_apply_and_editor() {
         let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::ImportDeviceAsset {
+            .execute(Command::from(crate::DeviceCommand::ImportDeviceAsset {
                 path: "original.wav".into(),
                 sample_rate: 8_000,
                 frames: 4,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset");
@@ -633,22 +654,24 @@ mod unassigned_instrument_asset_tests {
         let project = Project::from_snapshot(snapshot).unwrap();
         let mut editor = Editor::new(project, 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let before = editor.project().clone();
-        let place = || Command::PlaceClip {
-            track,
-            asset,
-            start: 0,
-            duration: 8,
-            source_offset: 0,
-            source_length: 8,
-            looping: false,
+        let place = || {
+            Command::from(crate::ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: 0,
+                duration: 8,
+                source_offset: 0,
+                source_length: 8,
+                looping: false,
+            })
         };
         let err = editor.execute(place()).unwrap_err();
         assert_eq!(

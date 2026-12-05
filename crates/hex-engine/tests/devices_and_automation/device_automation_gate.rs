@@ -15,24 +15,26 @@ fn gate_floor_lane_uses_sample_aligned_step_and_linear_controls() {
     const FRAMES: usize = 8192;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "gate automation".into(),
-            path: "gate-automation.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: FRAMES as u64,
-            playback_frames: FRAMES as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "gate automation".into(),
+                path: "gate-automation.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: FRAMES as u64,
+                playback_frames: FRAMES as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected imported audio");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(GATE_TYPE_ID).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected gate device");
@@ -49,21 +51,23 @@ fn gate_floor_lane_uses_sample_aligned_step_and_linear_controls() {
         samples
     };
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: p::FLOOR,
-            points: [
-                (0, 0.0, Shape::Step),
-                (1, 0.5, Shape::Linear),
-                (2, 1.0, Shape::Step),
-            ]
-            .map(|(beat, value, outgoing)| AutomationPoint {
-                beat: BeatTime::from_quarters(beat).unwrap(),
-                value: AutomationValue::new(value).unwrap(),
-                outgoing,
-            })
-            .to_vec(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p::FLOOR,
+                points: [
+                    (0, 0.0, Shape::Step),
+                    (1, 0.5, Shape::Linear),
+                    (2, 1.0, Shape::Step),
+                ]
+                .map(|(beat, value, outgoing)| AutomationPoint {
+                    beat: BeatTime::from_quarters(beat).unwrap(),
+                    value: AutomationValue::new(value).unwrap(),
+                    outgoing,
+                })
+                .to_vec(),
+            },
+        ))
         .unwrap();
     let expected = offline(editor.project());
     let mut gain = 0.001_f64; // saved -60 db floor
@@ -117,11 +121,11 @@ fn gate_floor_lane_uses_sample_aligned_step_and_linear_controls() {
         "seek resets the gate and binding cache together"
     );
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 4000,
             end: 8000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)

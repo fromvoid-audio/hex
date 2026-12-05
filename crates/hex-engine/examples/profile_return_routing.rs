@@ -20,11 +20,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             [phase.sin() * 0.2, (phase * 0.61).cos() * 0.15]
         })
         .collect();
-    let asset = match editor.execute(Command::AddAsset {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/profile-return.wav".into(),
         sample_rate: RATE,
         frames: BLOCK as u64,
-    })? {
+    }))? {
         Created::Asset(asset) => asset,
         _ => return Err("expected benchmark audio asset".into()),
     };
@@ -36,29 +36,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut return_ids = Vec::with_capacity(RETURNS);
     for index in 0..RETURNS {
-        let return_track = match editor.execute(Command::AddReturnTrack {
-            name: format!("filter {index}"),
-        })? {
-            Created::ReturnTrack(return_track) => return_track,
-            _ => return Err("expected benchmark Return".into()),
-        };
-        editor.execute(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: filter_state.clone(),
-        })?;
+        let return_track =
+            match editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: format!("filter {index}"),
+            }))? {
+                Created::ReturnTrack(return_track) => return_track,
+                _ => return Err("expected benchmark Return".into()),
+            };
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: filter_state.clone(),
+            },
+        ))?;
         return_ids.push(return_track);
     }
 
     let mut track_count = 0;
     for index in 0..TRACKS {
-        let track = match editor.execute(Command::AddTrack {
+        let track = match editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: format!("source {index}"),
-        })? {
+        }))? {
             Created::Track(track) => track,
             _ => return Err("expected benchmark source track".into()),
         };
-        editor.execute(Command::PlaceClip {
+        editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -66,13 +69,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source_offset: 0,
             source_length: BLOCK as u64,
             looping: true,
-        })?;
+        }))?;
         for return_track in &return_ids {
-            editor.execute(Command::SetReturnSend {
+            editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: *return_track,
                 gain: 0.05,
-            })?;
+            }))?;
         }
         track_count += 1;
     }

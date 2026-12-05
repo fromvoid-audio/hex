@@ -597,11 +597,11 @@ fn snapshot_history_and_project_removal_release_cached_ownership(cx: &mut TestAp
         "offscreen cache must not retain an older view snapshot"
     );
     history
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track: source,
             start: 24_000,
-        })
+        }))
         .expect("move");
     let moved = history.project().clone();
     assert!(history.undo());
@@ -628,7 +628,9 @@ fn snapshot_history_and_project_removal_release_cached_ownership(cx: &mut TestAp
         assert!((f32::from(bounds.origin.x) - expected).abs() <= 1.0);
     }
     history
-        .execute(Command::RemoveTrack(source))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            source,
+        )))
         .expect("remove source");
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
@@ -1122,24 +1124,28 @@ fn track_color_repaints_inherited_clips_while_flavor_stays_independent(cx: &mut 
     use hex_project::{ClipFlavor, Command, Editor, ElementColor};
     let (project, track, _, first) = super::super::clip_drag_ui_test::audio_project();
     let mut model = Editor::new(project, 8).unwrap();
-    model.execute(Command::DuplicateClip(first)).unwrap();
+    model
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+            first,
+        )))
+        .unwrap();
     let (handle, editor) =
         super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     for (index, command) in [
-        Command::SetTrackColor {
+        Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: ElementColor::Cyan,
-        },
-        Command::SetClipFlavor {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipFlavor {
             clip: first,
             flavor: ClipFlavor::Accent,
-        },
-        Command::SetTrackColor {
+        }),
+        Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: ElementColor::Orange,
-        },
+        }),
     ]
     .into_iter()
     .enumerate()

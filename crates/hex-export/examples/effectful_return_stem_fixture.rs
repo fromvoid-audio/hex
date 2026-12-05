@@ -72,109 +72,118 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(&out_dir)?;
 
     let mut editor = Editor::new(Project::new(RATE)?, 32)?;
-    let Created::Track(track_lead) = editor.execute(Command::InsertTrackWithDevice {
-        name: "lead-selected".into(),
-        before_track: None,
-        slot: TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track_lead) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "lead-selected".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("lead track creation failed".into());
     };
-    let Created::Track(track_pad) = editor.execute(Command::InsertTrackWithDevice {
-        name: "pad-unselected".into(),
-        before_track: None,
-        slot: TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track_pad) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "pad-unselected".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("pad track creation failed".into());
     };
-    editor.execute(Command::Gain {
+    editor.execute(Command::from(hex_project::TrackCommand::Gain {
         track: track_lead,
         gain: 0.85,
-    })?;
-    editor.execute(Command::Balance {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::Balance {
         track: track_lead,
         balance: -0.35,
-    })?;
-    editor.execute(Command::Gain {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::Gain {
         track: track_pad,
         gain: 0.70,
-    })?;
-    editor.execute(Command::Balance {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::Balance {
         track: track_pad,
         balance: 0.40,
-    })?;
+    }))?;
 
     // Held notes on Track 1 (C4 + E4, 0.0..1.5 s @ 120 BPM = 0..3 beats) and Track 2 (G3, 0.5..2.0 s = 1..4 beats).
-    let Created::Clip(clip_lead) = editor.execute(Command::PlaceMidiClip {
-        track: track_lead,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(4)?,
-    })?
+    let Created::Clip(clip_lead) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: track_lead,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4)?,
+        }))?
     else {
         return Err("lead midi clip failed".into());
     };
     for (pitch, velocity) in [(60, 108), (64, 96)] {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_lead,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(3)?,
             pitch,
             channel: 0,
             velocity,
-        })?;
+        }))?;
     }
-    let Created::Clip(clip_pad) = editor.execute(Command::PlaceMidiClip {
-        track: track_pad,
-        start: BeatTime::from_quarters(1)?,
-        length: BeatTime::from_quarters(4)?,
-    })?
+    let Created::Clip(clip_pad) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: track_pad,
+            start: BeatTime::from_quarters(1)?,
+            length: BeatTime::from_quarters(4)?,
+        }))?
     else {
         return Err("pad midi clip failed".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip: clip_pad,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(3)?,
         pitch: 55,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
 
     // Shared Return A with native hex.reverb.
-    let Created::ReturnTrack(return_bus) = editor.execute(Command::AddReturnTrack {
-        name: "reverb-return".into(),
-    })?
+    let Created::ReturnTrack(return_bus) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "reverb-return".into(),
+        }))?
     else {
         return Err("return track failed".into());
     };
-    editor.execute(Command::ReturnGain {
+    editor.execute(Command::from(hex_project::TrackCommand::ReturnGain {
         return_track: return_bus,
         gain: 0.90,
-    })?;
+    }))?;
     let reverb_state = default_native_device_state(DeviceTypeId::from_static("hex.reverb"))?;
     let reverb_state = hex_engine::patch_native_device_parameter(
         &reverb_state,
         hex_devices::reverb::parameter::DRY_WET,
         ParameterValue::Float(100.0),
     )?;
-    editor.execute(Command::InsertReturnDevice {
-        return_track: return_bus,
-        before: None,
-        state: reverb_state,
-    })?;
-    editor.execute(Command::SetReturnSend {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: return_bus,
+            before: None,
+            state: reverb_state,
+        },
+    ))?;
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track: track_lead,
         return_track: return_bus,
         gain: 0.65,
-    })?;
-    editor.execute(Command::SetReturnSend {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track: track_pad,
         return_track: return_bus,
         gain: 0.50,
-    })?;
+    }))?;
 
     let project_path = out_dir.join("return-listening.hex");
     hex_storage::save_new(&project_path, editor.project())?;

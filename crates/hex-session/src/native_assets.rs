@@ -212,53 +212,61 @@ impl Session {
         let transforms = &self.audio_transforms;
         let waveforms = &self.audio_clip_waveforms;
         let command = match destination {
-            NativeAssetDestination::Unassigned => Command::ImportDeviceAsset {
-                path,
-                sample_rate: source_rate,
-                frames,
-            },
+            NativeAssetDestination::Unassigned => {
+                Command::from(hex_project::DeviceCommand::ImportDeviceAsset {
+                    path,
+                    sample_rate: source_rate,
+                    frames,
+                })
+            }
             NativeAssetDestination::NewInstrument {
                 destination,
                 state,
                 source_slot,
-            } => Command::ImportDeviceAssetIntoNewInstrument {
-                destination,
-                path,
-                sample_rate: source_rate,
-                frames,
-                state,
-                source_slot,
-            },
+            } => Command::from(
+                hex_project::DeviceCommand::ImportDeviceAssetIntoNewInstrument {
+                    destination,
+                    path,
+                    sample_rate: source_rate,
+                    frames,
+                    state,
+                    source_slot,
+                },
+            ),
             NativeAssetDestination::ExistingInstrument {
                 owner,
                 device,
                 expected_state,
                 state,
                 source_slot,
-            } => Command::ImportDeviceAssetReplacingInstrument {
-                owner,
-                device,
-                expected_state,
-                path,
-                sample_rate: source_rate,
-                frames,
-                state,
-                source_slot,
-            },
+            } => Command::from(
+                hex_project::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                    owner,
+                    device,
+                    expected_state,
+                    path,
+                    sample_rate: source_rate,
+                    frames,
+                    state,
+                    source_slot,
+                },
+            ),
             NativeAssetDestination::DeviceStateUpdate {
                 device,
                 expected_state,
                 expected_asset,
                 next_state,
-            } => Command::ImportDeviceAssetForDeviceState {
-                device,
-                expected_state,
-                path,
-                sample_rate: source_rate,
-                frames,
-                expected_asset,
-                next_state,
-            },
+            } => Command::from(
+                hex_project::DeviceCommand::ImportDeviceAssetForDeviceState {
+                    device,
+                    expected_state,
+                    path,
+                    sample_rate: source_rate,
+                    frames,
+                    expected_asset,
+                    next_state,
+                },
+            ),
         };
         let (created, ((prepared, source_overviews), _summary)) = self
             .editor

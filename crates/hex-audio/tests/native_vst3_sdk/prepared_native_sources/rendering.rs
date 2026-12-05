@@ -114,28 +114,28 @@ fn prepared_fixture_with_profile(
 ) -> PreparedFixture {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let bus = if location == 1 {
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         Some(bus)
     } else {
@@ -151,40 +151,40 @@ fn prepared_fixture_with_profile(
         setup_for_identity_with_profile(identity, fixture, quantum);
     let state = control.native_source_prepared_state(binding).unwrap();
     let command = match location {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
-        1 => Command::InsertReturnDevice {
+        }),
+        1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track: bus.unwrap(),
             before: None,
             state,
-        },
-        _ => Command::InsertMainDevice {
+        }),
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
     };
     let Created::Device(device) = editor.execute(command).unwrap() else {
         panic!("device")
     };
     assert_eq!(device.value(), identity.device_id());
     editor
-        .execute(Command::SetDeviceBypass { device, bypassed })
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass { device, bypassed }))
         .unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "original-memory.wav".into(),
             sample_rate: 48_000,
             frames: 32,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -192,7 +192,7 @@ fn prepared_fixture_with_profile(
             source_offset: 0,
             source_length: 32,
             looping: false,
-        })
+        }))
         .unwrap();
     let mut samples = vec![[0.25, -0.5]; 32];
     samples[31] = [-0.125, 0.375];
@@ -880,10 +880,10 @@ fn closed_streamed_candidate_renders_eq8_through_the_original_vst3_worker() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: Some(plugin),
             state,
-        })
+        }))
         .unwrap();
     control.configure_audio_candidate_streaming(3).unwrap();
     let wav = crate::prepared::eligible_publication::tests::stream_fixture::Wav::with_frames(
@@ -1038,10 +1038,10 @@ fn actual_native_main_tail_survives_successors_and_retires_before_backend_shutdo
                 // One successor carries the audible original tail. Another
                 // follows its accepted drain, while the backend stays live.
                 editor
-                    .execute(Command::RenameTrack {
+                    .execute(Command::from(hex_project::TrackCommand::RenameTrack {
                         track: editor.project().tracks()[0].id(),
                         name: format!("successor {block}"),
-                    })
+                    }))
                     .unwrap();
             }
             let bindings = if block == 1 {
@@ -1227,11 +1227,11 @@ fn assert_live_handoff(location: usize, edit: LiveEdit) {
             let mut editor = Editor::new(project.clone(), 8).unwrap();
             editor
                 .execute(match edit {
-                    LiveEdit::Bypass => Command::SetDeviceBypass {
+                    LiveEdit::Bypass => Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                         device,
                         bypassed: true,
-                    },
-                    LiveEdit::Remove | LiveEdit::RefusedRemove => Command::RemoveDevice(device),
+                    }),
+                    LiveEdit::Remove | LiveEdit::RefusedRemove => Command::from(hex_project::DeviceCommand::RemoveDevice(device)),
                 })
                 .unwrap();
             second = Some(replacement_preparation(

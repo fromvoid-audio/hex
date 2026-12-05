@@ -29,7 +29,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         value,
                     )?;
                 }
-                editor.execute(Command::ReplaceDeviceState { device, state })?;
+                editor.execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))?;
             }
         }
         let state = editor.project().tracks()[0]

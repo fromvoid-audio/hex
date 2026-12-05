@@ -330,23 +330,33 @@ pub struct Session {
 /// Public and private editing paths share the same media-custody boundary.
 /// These commands require an owned prepared import/bounce transaction instead.
 fn validate_command_media(command: &Command) -> Result<(), SessionError> {
-    if matches!(
-        command,
-        Command::AddAsset { .. }
-            | Command::ImportDeviceAsset { .. }
-            | Command::ImportDeviceAssetIntoNewInstrument { .. }
-            | Command::ImportDeviceAssetReplacingInstrument { .. }
-            | Command::ImportDeviceAssetForDeviceState { .. }
-            | Command::ImportAudioTrack { .. }
-            | Command::ImportPreparedAudioTrack { .. }
-            | Command::ImportPreparedAudioTrackAt { .. }
-            | Command::ImportPreparedAudioClip { .. }
-            | Command::ImportPreparedAudioClipWithOverwrite { .. }
-            | Command::ImportPreparedSessionAudioClip { .. }
-            | Command::CommitArrangementBounce { .. }
-            | Command::ConvertMidiClipToAudio { .. }
-            | Command::FreezeTrack { .. }
-    ) {
+    use hex_project::{ClipCommand, DeviceCommand, TrackCommand};
+    let requires_prepared_import = match command {
+        Command::Clip(clip) => matches!(
+            clip.as_ref(),
+            ClipCommand::AddAsset { .. }
+                | ClipCommand::ImportAudioTrack { .. }
+                | ClipCommand::ImportPreparedAudioTrack { .. }
+                | ClipCommand::ImportPreparedAudioTrackAt { .. }
+                | ClipCommand::ImportPreparedAudioClip { .. }
+                | ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
+                | ClipCommand::ImportPreparedSessionAudioClip { .. }
+                | ClipCommand::CommitArrangementBounce { .. }
+                | ClipCommand::ConvertMidiClipToAudio { .. }
+        ),
+        Command::Device(device) => matches!(
+            device.as_ref(),
+            DeviceCommand::ImportDeviceAsset { .. }
+                | DeviceCommand::ImportDeviceAssetIntoNewInstrument { .. }
+                | DeviceCommand::ImportDeviceAssetReplacingInstrument { .. }
+                | DeviceCommand::ImportDeviceAssetForDeviceState { .. }
+        ),
+        Command::Track(track) => matches!(track.as_ref(), TrackCommand::FreezeTrack { .. }),
+        Command::Midi(_) | Command::Section(_) | Command::Routing(_) | Command::Automation(_) => {
+            false
+        }
+    };
+    if requires_prepared_import {
         return Err(SessionError::Invalid(
             "audio media must be committed through a prepared import",
         ));

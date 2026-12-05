@@ -172,24 +172,26 @@ mod tests {
     fn midi(looping: bool) -> (Editor, hex_project::ClipId) {
         let mut editor = editor();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ONE,
                 length: beats(4),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         if looping {
             editor
-                .execute(Command::SetMidiClipSource {
+                .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                     clip,
                     source_length: BeatTime::ONE,
                     source_start: BeatTime::ZERO,
@@ -197,7 +199,7 @@ mod tests {
                     loop_end: BeatTime::ONE,
                     looping: true,
                     length: beats(4),
-                })
+                }))
                 .unwrap();
         }
         (editor, clip)
@@ -269,12 +271,12 @@ mod tests {
     fn audio_selection_maps_to_root_positions_and_follows_a_looped_placement() {
         let mut editor = editor();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "a".into(),
                 path: "missing.wav".into(),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
@@ -292,16 +294,16 @@ mod tests {
             "the range clamps to the placement"
         );
         editor
-            .execute(Command::SetClipLooping {
+            .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
                 clip,
                 looping: true,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEndBy {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEndBy {
                 clip,
                 frames: 96_000,
-            })
+            }))
             .unwrap();
         let looped = audio(&editor);
         assert_eq!(looped.duration(), 192_000);
@@ -499,13 +501,13 @@ mod ui_tests {
         let (project, _, _, clip) = audio_project();
         let mut model = Editor::new(project, 8).unwrap();
         model
-            .execute(Command::TrimClip {
+            .execute(Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: 12_000,
                 duration: 48_000,
                 source_offset: 12_000,
                 source_length: 48_000,
-            })
+            }))
             .unwrap();
         let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
         editor.update(cx, |view, cx| {

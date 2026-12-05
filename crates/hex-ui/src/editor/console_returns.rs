@@ -331,10 +331,10 @@ impl EditorView {
                 {
                     super::device_panel::enqueue_return_edit(
                         view,
-                        hex_project::Command::ReturnMute {
+                        hex_project::Command::from(hex_project::TrackCommand::ReturnMute {
                             return_track: id,
                             muted: !muted,
-                        },
+                        }),
                         cx,
                     );
                     cx.notify();
@@ -507,9 +507,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
         for index in 0..count {
             editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: format!("bus {index}"),
-                })
+                }))
                 .unwrap();
         }
         editor.project().clone()
@@ -582,9 +582,11 @@ mod ui_tests {
         let mut model = hex_project::Editor::new(project, 32).unwrap();
         for index in 0..16 {
             model
-                .execute(hex_project::Command::AddReturnTrack {
-                    name: format!("bus {index}"),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::AddReturnTrack {
+                        name: format!("bus {index}"),
+                    },
+                ))
                 .unwrap();
         }
         let ids = model
@@ -738,9 +740,9 @@ mod ui_tests {
         use hex_session::service::Request;
         let (_directory, mut visual, editor, tracks) = actor_fixture(cx);
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-                name: "bus".into()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack { name: "bus".into() }
+            ))))
         });
         pump(&editor, cx, |view| {
             view.worker_requests_pending == 0
@@ -1019,9 +1021,9 @@ mod ui_tests {
         use hex_session::service::Request;
         let (_directory, mut visual, editor, _) = actor_fixture(cx);
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-                name: "bus".into()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack { name: "bus".into() }
+            ))))
         });
         pump(&editor, cx, |view| {
             view.worker_requests_pending == 0

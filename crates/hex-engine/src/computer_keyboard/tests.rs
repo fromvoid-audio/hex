@@ -10,12 +10,14 @@ use std::collections::BTreeMap;
 pub(super) fn fixture() -> (Project, TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -55,11 +57,11 @@ fn stopped_keyboard_pairs_cover_real_device_input_output_and_freeze_clocks() {
         .with_output_gain_millidb(-3_000)
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let input = Arc::new(ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
@@ -407,7 +409,11 @@ fn computer_keyboard_source_binding_refuses_mismatched_instrument_and_rate() {
             .is_err()
     );
     let mut editor = Editor::new(project, 4).unwrap();
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     assert!(
         playback
             .prepare_computer_keyboard(
@@ -459,24 +465,24 @@ mod integration_tests {
         let (source, track) = super::tests::fixture();
         let mut editor = Editor::new(source, 16).unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(2).unwrap(),
                 pitch: 48,
                 velocity: 80,
                 channel: 0,
-            })
+            }))
             .unwrap();
         let source = editor.project();
         let revision = prepare(source);
@@ -515,24 +521,24 @@ mod integration_tests {
         let (project, track) = super::tests::fixture();
         let mut editor = Editor::new(project, 16).unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(2).unwrap(),
                 pitch: 48,
                 velocity: 80,
                 channel: 0,
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         snapshot.tracks[0].gain = 0.25;
@@ -626,28 +632,30 @@ mod integration_tests {
             .unwrap();
         for _ in 0..2 {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state.clone(),
-                })
+                }))
                 .unwrap();
         }
         let mut snapshot = editor.project().snapshot();
         snapshot.tracks[0].instrument_position = Some(1);
         let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
         let Created::Track(destination) = editor
-            .execute(Command::AddTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("bus")
         };
         editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                 source: hex_project::RoutingOwner::Track(track),
                 destination,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let source = editor.project();
         let mut playback = Playback::from_prepared(prepare(source));
@@ -691,7 +699,9 @@ mod integration_tests {
             .unwrap()
             .id();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let source = editor.project();
         let mut playback = Playback::from_prepared(prepare(source));
@@ -831,27 +841,33 @@ mod pitch_domain_tests {
             .unwrap()
             .id();
         editor
-            .execute(hex_project::Command::ReplaceDeviceState { device, state })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let hex_project::Created::Clip(clip) = editor
-            .execute(hex_project::Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::ZERO,
-                length: hex_project::BeatTime::from_quarters(1).unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::ZERO,
+                    length: hex_project::BeatTime::from_quarters(1).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(hex_project::Command::AddMidiNote {
-                clip,
-                start: hex_project::BeatTime::ZERO,
-                duration: hex_project::BeatTime::from_quarters(1).unwrap(),
-                pitch: 60,
-                velocity: 100,
-                channel: 0,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: hex_project::BeatTime::ZERO,
+                    duration: hex_project::BeatTime::from_quarters(1).unwrap(),
+                    pitch: 60,
+                    velocity: 100,
+                    channel: 0,
+                },
+            ))
             .unwrap();
         let input = Arc::new(ComputerKeyboardInput::default());
         let keyboard = ComputerKeyboardRuntime::prepare(editor.project(), track, input).unwrap();
@@ -897,7 +913,9 @@ mod pitch_domain_tests {
             .unwrap()
             .id();
         source
-            .execute(hex_project::Command::ReplaceDeviceState { device, state })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let revision = Arc::new(
             crate::PreparedRevision::prepare(

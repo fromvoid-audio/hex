@@ -243,19 +243,19 @@ fn delayed_effect_origins_keep_their_clock_through_successive_tempo_edits() {
     let track = fixture.tracks[0];
     fixture
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Device(device) = fixture
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(19).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("one delayed foreign processor");
@@ -309,16 +309,19 @@ fn delayed_effect_origins_keep_their_clock_through_successive_tempo_edits() {
     advance(&mut playing, &mut endpoint, 512);
     fixture
         .editor
-        .execute(Command::Gain { track, gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .unwrap();
     publish(&mut playing, fixture.editor.project());
     advance(&mut playing, &mut endpoint, delay + 8);
     let first_cut = playing.performance_frame();
     fixture
         .editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     publish(&mut playing, fixture.editor.project());
     let first_cursor = playing.arrangement_frame();
@@ -397,129 +400,133 @@ fn prepared_with_tail(
     let mut f = fixture(&[&[]], 64);
     let (command, owner) = match location {
         0 => (
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: state(19).unwrap(),
-            },
+            }),
             ProcessorChainOwner::Track(f.tracks[0].value()),
         ),
         1 => {
             let Created::ReturnTrack(bus) = f
                 .editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             f.editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track: f.tracks[0],
                     return_track: bus,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
             (
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
                     state: state(19).unwrap(),
-                },
+                }),
                 ProcessorChainOwner::Return(bus.value()),
             )
         }
         3 => {
             let Created::Track(track) = f
                 .editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "midi".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             f.editor
-                .execute(Command::InsertInstrument {
-                    track,
-                    state: hex_project::default_instrument_state().unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument {
+                        track,
+                        state: hex_project::default_instrument_state().unwrap(),
+                    },
+                ))
                 .unwrap();
             (
-                Command::InsertDevice {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state(19).unwrap(),
-                },
+                }),
                 ProcessorChainOwner::Track(track.value()),
             )
         }
         4..=6 | 8..=12 => {
             let track = f.tracks[0];
             f.editor
-                .execute(Command::InsertInstrument {
-                    track,
-                    state: hex_project::default_instrument_state().unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument {
+                        track,
+                        state: hex_project::default_instrument_state().unwrap(),
+                    },
+                ))
                 .unwrap();
             let Created::Track(group) = f
                 .editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                     name: "group".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group")
             };
             f.editor
-                .execute(Command::Gain {
+                .execute(Command::from(hex_project::TrackCommand::Gain {
                     track: group,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
             if (5..=6).contains(&location) {
                 f.editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track: group,
                         before: None,
                         state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-                    })
+                    }))
                     .unwrap();
             }
             if location == 6 {
                 let Created::Track(sibling) = f
                     .editor
-                    .execute(Command::AddTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddTrack {
                         name: "slower".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("track")
                 };
                 for _ in 0..2 {
                     f.editor
-                        .execute(Command::InsertDevice {
+                        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                             track: sibling,
                             before: None,
                             state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-                        })
+                        }))
                         .unwrap();
                 }
             }
             if (8..=10).contains(&location) || location == 12 {
                 let Created::ReturnTrack(bus) = f
                     .editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return")
                 };
                 f.editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track: if matches!(location, 10 | 12) {
                             track
                         } else {
@@ -527,50 +534,50 @@ fn prepared_with_tail(
                         },
                         return_track: bus,
                         gain: if location == 8 { 0.5 } else { 0.75 },
-                    })
+                    }))
                     .unwrap();
             }
             if location == 11 {
                 let Created::Track(target) = f
                     .editor
-                    .execute(Command::AddTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddTrack {
                         name: "feed target".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("track")
                 };
                 f.editor
-                    .execute(Command::SetAudioFeed {
+                    .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                         source: hex_project::RoutingOwner::Track(track),
                         destination: target,
                         gain: 0.5,
-                    })
+                    }))
                     .unwrap();
             }
             if location == 12 {
                 f.editor
-                    .execute(Command::SetLoopRegion {
+                    .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                         start: 0,
                         end: 256,
                         enabled: true,
-                    })
+                    }))
                     .unwrap();
             }
             (
-                Command::InsertDevice {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state(19).unwrap(),
-                },
+                }),
                 ProcessorChainOwner::Track(track.value()),
             )
         }
         _ => (
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state(19).unwrap(),
-            },
+            }),
             ProcessorChainOwner::Main,
         ),
     };
@@ -578,7 +585,10 @@ fn prepared_with_tail(
         panic!("device")
     };
     f.editor
-        .execute(Command::SetDeviceBypass { device, bypassed })
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+            device,
+            bypassed,
+        }))
         .unwrap();
     let definition = BorrowedDefinition {
         binding_epoch,
@@ -825,36 +835,38 @@ fn closed_stream_demand_refuses_unbound_return(feed: bool) {
     let mut f = fixture(&[&[], &[]], 64);
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.tracks[0],
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     if feed {
         f.editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                 source: hex_project::RoutingOwner::Return(bus),
                 destination: f.tracks[1],
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     let Created::Device(device) = f
         .editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
@@ -954,11 +966,11 @@ fn foreign_preparation_distinguishes_equal_states_by_actual_device_and_owner() {
     for _ in 0..2 {
         let Created::Device(device) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: state(19).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
@@ -1226,38 +1238,38 @@ fn verify_latency_edit_worker_clock(location: usize, reorder: bool) {
         } else {
             let Created::ReturnTrack(bus) = f
                 .editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "hosted return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return bus");
             };
             f.editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: bus,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
             Some(bus)
         };
         let mut insert = |state| {
             let command = match (location, bus) {
-                (0, _) => Command::InsertDevice {
+                (0, _) => Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                },
-                (_, Some(bus)) => Command::InsertReturnDevice {
+                }),
+                (_, Some(bus)) => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
                     state,
-                },
-                (_, None) => Command::InsertMainDevice {
+                }),
+                (_, None) => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state,
-                },
+                }),
             };
             let Created::Device(id) = f.editor.execute(command).unwrap() else {
                 panic!("bus device");
@@ -1308,16 +1320,16 @@ fn verify_latency_edit_worker_clock(location: usize, reorder: bool) {
         };
         let before = prepare(f.editor.project());
         let edit = if reorder {
-            Command::ReorderDevices {
+            Command::from(hex_project::DeviceCommand::ReorderDevices {
                 owner: bus.map_or(
                     hex_project::DeviceChainOwner::Track(track),
                     hex_project::DeviceChainOwner::Return,
                 ),
                 selected: hex_project::DeviceSelectionIds::new(&[removed]).unwrap(),
                 before: None,
-            }
+            })
         } else {
-            Command::RemoveDevice(removed)
+            Command::from(hex_project::DeviceCommand::RemoveDevice(removed))
         };
         f.editor.execute(edit).unwrap();
         let after = prepare(f.editor.project());
@@ -1436,24 +1448,26 @@ fn fitting_native_removal_keeps_a_running_hosted_return_on_one_route() {
     }
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "room".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return bus");
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
-    let insert = |state| Command::InsertReturnDevice {
-        return_track: bus,
-        before: None,
-        state,
+    let insert = |state| {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus,
+            before: None,
+            state,
+        })
     };
     let Created::Device(eq) = f
         .editor
@@ -1489,7 +1503,9 @@ fn fitting_native_removal_keeps_a_running_hosted_return_on_one_route() {
     };
     let mut old = prepare(f.editor.project());
     let mut reference = prepare(f.editor.project());
-    f.editor.execute(Command::RemoveDevice(eq)).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(eq)))
+        .unwrap();
     let mut candidate = prepare(f.editor.project());
     candidate.require_continuous_insert = true;
     let mut endpoint = Borrowed::new(owner, hosted.value());
@@ -1584,37 +1600,39 @@ fn removing_compensated_track_keeps_the_hosted_return_worker_and_its_input_clock
         crate::Audio::new(48_000, vec![[-0.0625, 0.125]; FRAMES]).unwrap(),
     );
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: kept,
             before: None,
             state: LIMITER.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "shared".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     for track in [removed, kept] {
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     let Created::Device(device) = f
         .editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("hosted return effect");
@@ -1656,7 +1674,11 @@ fn removing_compensated_track_keeps_the_hosted_return_worker_and_its_input_clock
     }
     reference_media.insert(asset, crate::Audio::new(48_000, faded).unwrap());
     let reference = prepare(f.editor.project(), &reference_media, 1);
-    f.editor.execute(Command::RemoveTrack(removed)).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            removed,
+        )))
+        .unwrap();
     let next = prepare(f.editor.project(), &f.media, 1);
     assert_eq!(
         next.arrangement().main_latency_frames() as usize,
@@ -1734,19 +1756,19 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
     let bus = (location == 1).then(|| {
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "effect return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         bus
     });
@@ -1756,20 +1778,20 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
         _ => ProcessorChainOwner::Main,
     };
     let insert = |state| match location {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
-        1 => Command::InsertReturnDevice {
+        }),
+        1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track: bus.unwrap(),
             before: None,
             state,
-        },
-        _ => Command::InsertMainDevice {
+        }),
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
     };
     let Created::Device(eq) = f
         .editor
@@ -1805,11 +1827,9 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
     let mut predecessor = prepare(f.editor.project());
     let mut reference = prepare(f.editor.project());
     f.editor
-        .execute(Command::RemoveDevice(if remove_hosted {
-            hosted
-        } else {
-            eq
-        }))
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            if remove_hosted { hosted } else { eq },
+        )))
         .unwrap();
     let mut candidate = prepare(f.editor.project());
 
@@ -1918,11 +1938,11 @@ fn native_eq_append_keeps_live_foreign_track_and_delivers_eq_signal() {
     let owner = ProcessorChainOwner::Track(track.value());
     let Created::Device(hosted) = f
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(19).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("hosted effect");
@@ -1959,11 +1979,11 @@ fn native_eq_append_keeps_live_foreign_track_and_delivers_eq_signal() {
 
     let Created::Device(eq) = f
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: EQ_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("eq");
@@ -2010,10 +2030,12 @@ fn native_eq_append_keeps_live_foreign_track_and_delivers_eq_signal() {
         .add(Node::new(NodeId::new(1).unwrap(), 1_000.0, 6.0, 0).unwrap())
         .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: eq,
-            state: settings.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: eq,
+                state: settings.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let mut edited = prepare(f.editor.project());
     let report = edited.try_inherit_state_live_from(&mut appended).unwrap();
@@ -2585,11 +2607,11 @@ fn completed_foreign_track_does_not_discard_native_suffix_history() {
         let track = f.tracks[0];
         let Created::Device(device) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state(19).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
@@ -2602,11 +2624,11 @@ fn completed_foreign_track_does_not_discard_native_suffix_history() {
             )
             .unwrap();
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: utility.with_output_gain_db(gain_db).unwrap(),
-            })
+            }))
             .unwrap();
         let foreign = BorrowedDefinition {
             binding_epoch: Some(epoch),
@@ -3516,19 +3538,21 @@ fn prepared_live_monitor() -> (Arc<PreparedRevision>, Borrowed, Vec<Frame>) {
     let mut f = fixture(&[&[]], 64);
     let track = f.tracks[0];
     f.editor
-        .execute(Command::SetTrackInputMonitoring {
-            track,
-            mode: hex_project::InputMonitoring::In,
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track,
+                mode: hex_project::InputMonitoring::In,
+            },
+        ))
         .unwrap();
     let owner = ProcessorChainOwner::Track(track.value());
     let Created::Device(device) = f
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(19).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -3641,11 +3665,11 @@ fn delayed_hosted_output_keeps_native_eq_history_across_arrangement_wraps() {
     let track = f.tracks[0];
     let Created::Device(hosted) = f
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(19).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("hosted effect");
@@ -3668,18 +3692,18 @@ fn delayed_hosted_output_keeps_native_eq_history_across_arrangement_wraps() {
     eq.add(node).unwrap();
     let eq = eq.encode().unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: eq.clone(),
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: CYCLE as u64,
             enabled: true,
-        })
+        }))
         .unwrap();
     let definitions: [&dyn NativeDeviceDefinition; 2] = [&definition, &EQ_DEFINITION];
     let registry = NativeDeviceRegistry::new(&definitions).unwrap();
@@ -3743,27 +3767,29 @@ fn confirmed_return_latency_append_keeps_surviving_return_vst3_and_rejects_shift
         let track = f.tracks[0];
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return bus");
         };
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let Created::Device(hosted) = f
             .editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: state(19).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: state(19).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("return vst3");
@@ -3793,11 +3819,13 @@ fn confirmed_return_latency_append_keeps_surviving_return_vst3_and_rejects_shift
         };
         let before = prepare(f.editor.project());
         f.editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: (!trailing).then_some(hosted),
-                state: LIMITER.default_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: (!trailing).then_some(hosted),
+                    state: LIMITER.default_state().unwrap(),
+                },
+            ))
             .unwrap();
         let after = prepare(f.editor.project());
         assert_eq!(before.arrangement().main_latency_frames(), 19);
@@ -3867,20 +3895,24 @@ fn main_utility_bypass_and_gain_edits_before_foreign_vst3_apply_live_without_rej
     };
     let Created::Device(utility) = f
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: utility_state(2.0),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility_state(2.0),
+            },
+        ))
         .unwrap()
     else {
         panic!("main utility");
     };
     let Created::Device(hosted) = f
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main vst3");
@@ -3920,7 +3952,9 @@ fn main_utility_bypass_and_gain_edits_before_foreign_vst3_apply_live_without_rej
 
     // 1. Bypass non-unity Utility on Main while a foreign VST3 follows it.
     f.editor
-        .execute(Command::ToggleDeviceBypass { device: utility })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: utility },
+        ))
         .unwrap();
     let mut bypassed = SessionPlayback::new(prepare(f.editor.project())).unwrap();
     bypassed
@@ -3942,10 +3976,12 @@ fn main_utility_bypass_and_gain_edits_before_foreign_vst3_apply_live_without_rej
 
     // 2. Adjust Utility gain while bypassed on Main before the foreign VST3.
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: utility,
-            state: utility_state(0.5),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: utility,
+                state: utility_state(0.5),
+            },
+        ))
         .unwrap();
     let mut bypassed_edited = SessionPlayback::new(prepare(f.editor.project())).unwrap();
     bypassed_edited
@@ -3961,7 +3997,9 @@ fn main_utility_bypass_and_gain_edits_before_foreign_vst3_apply_live_without_rej
 
     // 3. Re-enable Utility on Main; output fades smoothly to the new 0.5x gain (0.03125).
     f.editor
-        .execute(Command::ToggleDeviceBypass { device: utility })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: utility },
+        ))
         .unwrap();
     let mut reenabled = SessionPlayback::new(prepare(f.editor.project())).unwrap();
     reenabled
@@ -3982,10 +4020,12 @@ fn main_utility_bypass_and_gain_edits_before_foreign_vst3_apply_live_without_rej
 
     // 4. Adjust active Utility gain on Main before the foreign VST3 (3.0x -> 0.1875).
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: utility,
-            state: utility_state(3.0),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: utility,
+                state: utility_state(3.0),
+            },
+        ))
         .unwrap();
     let mut active_edited = SessionPlayback::new(prepare(f.editor.project())).unwrap();
     active_edited

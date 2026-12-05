@@ -68,12 +68,14 @@ fn eq8_return_audition_begin_edit_release_hard_cancel_and_shutdown_are_callback_
 
 fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "eq8 audition allocation".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "eq8 audition allocation".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };
@@ -106,10 +108,12 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
             value,
         )?;
     }
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: operator_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: operator_state,
+        },
+    ))?;
     let mut state = hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq8"))?;
     // EQ8 defaults to all bands disabled. Enable the tested band in both
     // stereo banks so the callback admission test exercises valid DSP work.
@@ -137,54 +141,56 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
         )?;
     }
     let (owner, insertion) = if on_return {
-        let Created::ReturnTrack(return_track) = editor.execute(Command::AddReturnTrack {
-            name: "eq8 audition return".into(),
-        })?
+        let Created::ReturnTrack(return_track) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "eq8 audition return".into(),
+            }))?
         else {
             return Err("return missing".into());
         };
-        editor.execute(Command::SetReturnSend {
+        editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        })?;
+        }))?;
         (
             hex_engine::ProcessorChainOwner::Return(return_track.value()),
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
                 before: None,
                 state,
-            },
+            }),
         )
     } else {
         (
             hex_engine::ProcessorChainOwner::Track(track.value()),
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
         )
     };
     let Created::Device(device) = editor.execute(insertion)? else {
         return Err("eq8 device missing".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("midi clip missing".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
 
     let first_revision = prepare(&editor)?;
     let (mut control, mut callback) = prepared::channel(RATE)?;
@@ -264,10 +270,12 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
         ParameterId::from_static(5),
         ParameterValue::Float(2.0),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: second_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: second_state,
+        },
+    ))?;
     let second_edit = prepare(&editor)?;
     oracle = inherit_audition_oracle(&mut oracle, &second_edit, identity, selection)?;
     oracle.render(&mut expected)?;
@@ -318,10 +326,12 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
         ParameterId::from_static(4),
         ParameterValue::Float(6.0),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: changed_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: changed_state,
+        },
+    ))?;
     let edited = prepare(&editor)?;
     oracle = inherit_audition_oracle(&mut oracle, &edited, identity, selection)?;
     oracle.render(&mut expected)?;
@@ -358,7 +368,9 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     // retained old note tails remain. The current Track/Return target must keep
     // its held audition; any required suffix transfer obeys the same contract
     // as the earlier parameter handoffs, without auditioning old tails.
-    editor.execute(Command::RemoveMidiClip(clip))?;
+    editor.execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+        clip,
+    )))?;
     let current_instrument_state = editor
         .project()
         .track(track)
@@ -371,10 +383,12 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
         ParameterId::from_static(78),
         ParameterValue::Float(0.0),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: analytic_operator_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: analytic_operator_state,
+        },
+    ))?;
     let release_candidate = prepare(&editor)?;
     oracle = inherit_audition_oracle(&mut oracle, &release_candidate, identity, selection)?;
     oracle.render(&mut expected)?;

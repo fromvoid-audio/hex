@@ -125,14 +125,16 @@ fn verified_native_replacement_installs_in_the_existing_slot() {
     h.applied(h.context.unwrap());
     h.run(Request::Import(files.wav(48_000, 96_000)));
     h.applied(h.context.unwrap());
-    let before = h.run_verified_device_insert(Command::InsertMainDevice {
-        before: None,
-        state: default_native_device_state_for_class(
-            NativeDeviceClass::Effect,
-            DeviceTypeId::from_static("hex.utility"),
-        )
-        .unwrap(),
-    });
+    let before = h.run_verified_device_insert(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: default_native_device_state_for_class(
+                NativeDeviceClass::Effect,
+                DeviceTypeId::from_static("hex.utility"),
+            )
+            .unwrap(),
+        },
+    ));
     let predecessor = h.applied(h.context.unwrap());
     let device = before.state.project.main_devices()[0].id();
     let limiter = DeviceTypeId::from_static("hex.limiter");
@@ -214,10 +216,12 @@ fn verified_editor_insert_commits_only_the_confirmed_graph_and_one_undo() {
             hex_engine::DeviceTypeId::from_static("hex.limiter"),
         )
         .unwrap();
-        let staged = h.run(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: limiter,
-        }));
+        let staged = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: limiter,
+            },
+        )));
         assert!(!staged.request_complete);
         assert_eq!(staged.state.project, imported.state.project);
         if !proceed {
@@ -308,10 +312,12 @@ fn verified_main_reorder_saves_and_installs_only_the_approved_graph() {
         )
         .unwrap();
         original = Some(
-            h.run_verified_device_insert(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            h.run_verified_device_insert(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .state,
         );
         h.applied(h.context.unwrap());
@@ -338,10 +344,10 @@ fn verified_main_reorder_saves_and_installs_only_the_approved_graph() {
                 before: None,
             }
         } else {
-            Request::Edit(Command::MoveMainDevice {
+            Request::Edit(Command::from(hex_project::DeviceCommand::MoveMainDevice {
                 device: devices[0].id(),
                 before: None,
-            })
+            }))
         };
         let pending = h.run(request);
         assert!(!pending.request_complete);
@@ -451,10 +457,12 @@ fn check_auto_pan(running: bool) {
         hex_engine::DeviceTypeId::from_static("hex.auto-pan"),
     )
     .unwrap();
-    let inserted = h.run_verified_device_insert(Command::InsertMainDevice {
-        before: None,
-        state: auto_pan,
-    });
+    let inserted = h.run_verified_device_insert(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: auto_pan,
+        },
+    ));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("Auto Pan device")
     };
@@ -654,22 +662,24 @@ fn verified_limiter_tempo_case(
         hex_engine::DeviceTypeId::from_static("hex.limiter"),
     )
     .unwrap();
-    h.run_verified_device_insert(Command::InsertDevice {
+    h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: limiter,
-    });
+    }));
     h.applied(h.context.unwrap());
     let initial = loop_range.as_ref().map_or_else(
         || PlaybackCommand::Play,
         |range| PlaybackCommand::PlayFrom(range.start),
     );
     if let Some(range) = &loop_range {
-        h.run(Request::Edit(Command::SetLoopRegion {
-            start: range.start,
-            end: range.end,
-            enabled: true,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: range.start,
+                end: range.end,
+                enabled: true,
+            },
+        )));
     }
     let previous = h.applied(h.context.unwrap());
     h.audio.as_mut().unwrap().control.command(initial).unwrap();
@@ -684,9 +694,11 @@ fn verified_limiter_tempo_case(
         .transport_observation()
         .unwrap();
     let old_tempo = imported.state.project.tempo_map().clone();
-    let staged = h.run(Request::Edit(Command::SetProjectTempo {
-        tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-    }));
+    let staged = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetProjectTempo {
+            tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+        },
+    )));
     assert!(
         !staged.request_complete,
         "tempo committed before its audio cut"
@@ -880,10 +892,12 @@ fn check_main_saturator(running: bool) {
         hex_engine::DeviceTypeId::from_static("hex.saturator"),
     )
     .unwrap();
-    h.run_verified_device_insert(Command::InsertMainDevice {
-        before: None,
-        state: saturator,
-    });
+    h.run_verified_device_insert(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: saturator,
+        },
+    ));
     let installed = h.applied(h.context.unwrap());
     assert_ne!(installed.audio_revision, prior.audio_revision);
     if !running {

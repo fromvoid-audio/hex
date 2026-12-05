@@ -809,12 +809,12 @@ impl Session {
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
         let (created, (ids, artifact)) = self.editor.execute_prepared(
-            Command::CommitArrangementBounce {
+            Command::from(hex_project::ClipCommand::CommitArrangementBounce {
                 target,
                 in_place,
                 adoption,
                 files,
-            },
+            }),
             |candidate| {
                 let mut ids = candidate
                     .assets()
@@ -1080,7 +1080,9 @@ impl Session {
         &mut self,
         track: hex_project::TrackId,
     ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError> {
-        self.command(Command::UnfreezeTrack { track })?;
+        self.command(Command::from(hex_project::TrackCommand::UnfreezeTrack {
+            track,
+        }))?;
         self.compile_prepared_revision(None)
     }
 
@@ -1167,13 +1169,13 @@ impl Session {
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
         let (created, (asset_id, artifact)) = self.editor.execute_prepared(
-            Command::FreezeTrack {
+            Command::from(hex_project::TrackCommand::FreezeTrack {
                 track,
                 path: file.path,
                 start: file.start,
                 duration: file.frames,
                 frames: file.frames,
-            },
+            }),
             |candidate| {
                 let asset_id = candidate
                     .track(track)

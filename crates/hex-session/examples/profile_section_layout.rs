@@ -32,24 +32,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (label, command) in [
         (
             "reorder first after last",
-            Command::ReorderSectionAfter {
+            Command::from(hex_project::SectionCommand::ReorderSectionAfter {
                 section: first,
                 after: last,
-            },
+            }),
         ),
         (
             "duplicate first",
-            Command::DuplicateArrangementSection(first),
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                first,
+            )),
         ),
         (
             "duplicate last at first",
-            Command::DuplicateArrangementSectionAt {
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
                 section: last,
                 target: first,
                 after: false,
-            },
+            }),
         ),
-        ("delete first", Command::DeleteArrangementSection(first)),
+        (
+            "delete first",
+            Command::from(hex_project::SectionCommand::DeleteArrangementSection(first)),
+        ),
     ] {
         report(label, &project, &command)?;
     }

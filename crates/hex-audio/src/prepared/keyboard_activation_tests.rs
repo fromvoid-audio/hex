@@ -48,12 +48,14 @@ fn ordered_hardware_notes_render_exact_velocity_without_callback_allocation_or_f
     use hex_engine::computer_keyboard::LiveNoteEvent;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "hardware".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "hardware".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -111,12 +113,14 @@ fn stop_reconnect_then_physical_press_keeps_the_hardware_output_epoch_live() {
     use hex_engine::computer_keyboard::LiveNoteEvent;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -181,12 +185,14 @@ fn mutable_hardware_short_note_callback_has_zero_total_and_net_allocations() {
         .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "hardware".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "hardware".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -249,12 +255,14 @@ fn priority_stop_preserves_only_its_own_output_keyboard_epochs_without_callback_
     for same_output in [true, false] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "keys".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -455,16 +463,18 @@ mod vst_audition_probe {
     fn foreign_audition_render_and_release_do_not_allocate_or_free() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "probe".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let state = NativeDeviceState::new(VST3, 1, vec![19]).unwrap();
         editor
-            .execute(Command::InsertInstrument { track, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument { track, state },
+            ))
             .unwrap();
         let instrument = editor.project().track(track).unwrap().instrument().unwrap();
         let identity = ProcessorInstanceIdentity::new(

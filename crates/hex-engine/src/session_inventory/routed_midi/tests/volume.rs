@@ -77,10 +77,12 @@ fn volume_revision_replaces_only_program_and_charges_each_prepared_owner() {
     let timing = SessionTimingView::Canonical(inventory.timing());
     let volume = curve();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: id,
-            volume: volume.clone(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: id,
+                volume: volume.clone(),
+            },
+        ))
         .unwrap();
     let public =
         PreparedSessionInventory::prepare(editor.project(), Arc::clone(&table), Some(&inventory))
@@ -124,10 +126,12 @@ fn volume_revision_replaces_only_program_and_charges_each_prepared_owner() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: id,
-            volume: changed.clone(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: id,
+                volume: changed.clone(),
+            },
+        ))
         .unwrap();
     let second = prepare(editor.project(), &inventory, &config, &first, &timing);
     assert!(
@@ -162,10 +166,12 @@ fn volume_revision_replaces_only_program_and_charges_each_prepared_owner() {
     let mut overflowing = usize::MAX;
     assert!(account_template(&first, &mut overflowing, &mut 0).is_err());
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: id,
-            volume: MidiClipVolume::default(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: id,
+                volume: MidiClipVolume::default(),
+            },
+        ))
         .unwrap();
     let unity = prepare(editor.project(), &inventory, &config, &second, &timing);
     assert!(unity.volume_program().is_none());
@@ -182,10 +188,12 @@ fn console_volume_program_uses_actual_periodic_timing_not_canonical_fallback() {
     let old = inventory.midi_clip(id).unwrap();
     let config = config(editor.project(), old);
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: id,
-            volume: curve(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: id,
+                volume: curve(),
+            },
+        ))
         .unwrap();
     let periodic = PreparedPeriodicSessionTempo::prepare(
         inventory.timing(),
@@ -218,21 +226,23 @@ fn changed_effective_tempo_density_is_readmitted_even_with_same_curve_and_source
     // Exactly 16,384 frames/beat at 48 kHz: the one-frame global loop
     // changes boundary density without changing the admitted maximum BPM.
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: hex_project::Tempo::new(175_781_250).unwrap(),
-        })
+        }))
         .unwrap();
     let loop_end = BeatTime::from_raw(BeatTime::ONE.raw() / 64);
     editor
-        .execute(Command::SetSessionMidiClipSource {
-            clip: id,
-            source_length: beat(4),
-            source_start: beat(0),
-            loop_start: beat(0),
-            loop_end,
-            looping: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: id,
+                source_length: beat(4),
+                source_start: beat(0),
+                loop_start: beat(0),
+                loop_end,
+                looping: true,
+            },
+        ))
         .unwrap();
     let inventory =
         PreparedSessionInventory::prepare(editor.project(), Arc::new(SineTable::new()), None)
@@ -255,10 +265,12 @@ fn changed_effective_tempo_density_is_readmitted_even_with_same_curve_and_source
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: id,
-            volume: volume.clone(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: id,
+                volume: volume.clone(),
+            },
+        ))
         .unwrap();
     let canonical = SessionTimingView::Canonical(inventory.timing());
     let first = prepare(editor.project(), &inventory, &config, old, &canonical);

@@ -4,23 +4,26 @@ use hex_project::{Command, Created, Editor, Project};
 fn balance_and_master_adjustments_are_canonical_bounded_and_undoable() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "stereo".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track result")
     };
 
     editor
-        .execute(Command::BalanceBy { track, amount: 0.4 })
+        .execute(Command::from(hex_project::TrackCommand::BalanceBy {
+            track,
+            amount: 0.4,
+        }))
         .expect("relative balance");
     assert_eq!(editor.project().track(track).expect("track").balance(), 0.4);
     editor
-        .execute(Command::BalanceBy {
+        .execute(Command::from(hex_project::TrackCommand::BalanceBy {
             track,
             amount: f32::MAX,
-        })
+        }))
         .expect("finite adjustment clamps to endpoint");
     assert_eq!(editor.project().track(track).expect("track").balance(), 1.0);
     assert!(editor.undo());
@@ -30,11 +33,15 @@ fn balance_and_master_adjustments_are_canonical_bounded_and_undoable() {
     assert!(editor.redo());
 
     editor
-        .execute(Command::MasterGainBy { amount: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGainBy {
+            amount: 0.5,
+        }))
         .expect("relative master gain");
     assert_eq!(editor.project().master_gain(), 1.5);
     editor
-        .execute(Command::MasterGainBy { amount: f32::MAX })
+        .execute(Command::from(hex_project::TrackCommand::MasterGainBy {
+            amount: f32::MAX,
+        }))
         .expect("finite master adjustment clamps");
     assert_eq!(editor.project().master_gain(), 2.0);
     assert!(editor.undo());
@@ -42,26 +49,26 @@ fn balance_and_master_adjustments_are_canonical_bounded_and_undoable() {
 
     let before = editor.project().clone();
     for command in [
-        Command::Balance {
+        Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: f32::NAN,
-        },
-        Command::Balance {
+        }),
+        Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: f32::INFINITY,
-        },
-        Command::Balance {
+        }),
+        Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: 1.01,
-        },
-        Command::BalanceBy {
+        }),
+        Command::from(hex_project::TrackCommand::BalanceBy {
             track,
             amount: f32::NEG_INFINITY,
-        },
-        Command::MasterGain { gain: f32::NAN },
-        Command::MasterGain { gain: -0.01 },
-        Command::MasterGain { gain: 2.01 },
-        Command::MasterGainBy { amount: f32::NAN },
+        }),
+        Command::from(hex_project::TrackCommand::MasterGain { gain: f32::NAN }),
+        Command::from(hex_project::TrackCommand::MasterGain { gain: -0.01 }),
+        Command::from(hex_project::TrackCommand::MasterGain { gain: 2.01 }),
+        Command::from(hex_project::TrackCommand::MasterGainBy { amount: f32::NAN }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &before);
@@ -73,19 +80,23 @@ fn balance_and_master_adjustments_are_canonical_bounded_and_undoable() {
 fn snapshots_validate_and_roundtrip_mix_controls() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack { name: "one".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "one".into(),
+        }))
         .expect("track")
     else {
         panic!("track result")
     };
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: -0.25,
-        })
+        }))
         .expect("balance");
     editor
-        .execute(Command::MasterGain { gain: 1.75 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 1.75,
+        }))
         .expect("master gain");
     let snapshot = editor.project().snapshot();
     let restored = Project::from_snapshot(snapshot.clone()).expect("roundtrip");

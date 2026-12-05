@@ -19,22 +19,26 @@ fn authored(
 ) {
     let (mut visual, editor, environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::InsertInstrument {
-            track: v.selected_track.unwrap(),
-            state: hex_project::default_instrument_state().unwrap(),
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: v.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     for (beat, pitch, velocity) in [(1, 60, 37), (3, 64, 93)] {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::from_quarters(beat).unwrap(),
-                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                pitch,
-                channel: 0,
-                velocity,
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_quarters(beat).unwrap(),
+                    duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                    pitch,
+                    channel: 0,
+                    velocity,
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }
@@ -433,20 +437,22 @@ fn over_capacity_selection_refuses_the_whole_chord_without_project_changes(
     let (mut visual, editor, _environment, clip) = authored(cx);
     editor.update(&mut visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::EditMidiNotesWithSourceExtent {
-                clip,
-                remove: Vec::new(),
-                insert: (0..18)
-                    .map(|index| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::ONE,
-                        pitch: 48 + index,
-                        channel: 0,
-                        velocity: 37,
-                    })
-                    .collect(),
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
+                    clip,
+                    remove: Vec::new(),
+                    insert: (0..18)
+                        .map(|index| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::ONE,
+                            pitch: 48 + index,
+                            channel: 0,
+                            velocity: 37,
+                        })
+                        .collect(),
+                }
+            )))
         )
     });
     pump(&editor, &mut visual);
@@ -469,12 +475,14 @@ fn clip_owner_wins_over_track_selection_and_stop_or_source_loss_cannot_retrigger
     let (mut visual, editor, _environment, clip) = authored(cx);
     let owner = editor.read_with(&visual, |v, _| v.selected_track.unwrap());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::InsertTrackWithDevice {
-            name: "other".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "other".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, cx| {
@@ -928,19 +936,21 @@ fn marquee_audition_off_is_silent_and_new_contact_overflow_refuses_whole_batch(
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: (36..54)
-                    .map(|pitch| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::ONE,
-                        duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                        pitch,
-                        channel: 0,
-                        velocity: 100
-                    })
-                    .collect()
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: (36..54)
+                        .map(|pitch| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::ONE,
+                            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                            pitch,
+                            channel: 0,
+                            velocity: 100
+                        })
+                        .collect()
+                }
+            )))
         )
     });
     pump(&editor, &mut visual);

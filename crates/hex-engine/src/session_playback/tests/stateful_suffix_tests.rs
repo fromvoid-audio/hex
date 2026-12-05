@@ -361,7 +361,11 @@ fn removed_track_release_retains_its_original_device_matrix() {
 
     let mut editor = Editor::new(old_project, 8).unwrap();
     let track_id = editor.project().tracks()[0].id();
-    editor.execute(Command::RemoveTrack(track_id)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            track_id,
+        )))
+        .unwrap();
     let mut next = SessionPlayback::new(revision(editor.project(), Arc::clone(&table))).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     let mut tail = [[0.0; 2]; 64];
@@ -487,7 +491,11 @@ fn removed_track_release_runs_only_the_captured_instrument_suffix() {
 
     let mut editor = Editor::new(old_project, 8).unwrap();
     let track_id = editor.project().tracks()[0].id();
-    editor.execute(Command::RemoveTrack(track_id)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            track_id,
+        )))
+        .unwrap();
     let mut next = SessionPlayback::new(revision(editor.project(), Arc::clone(&table))).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     let mut tail = [[0.0; 2]; 64];
@@ -1097,7 +1105,11 @@ fn removing_track_keeps_its_unquiescent_arrangement_effect_suffix() {
 
     let mut editor = Editor::new(project, 8).unwrap();
     let track_id = editor.project().tracks()[0].id();
-    editor.execute(Command::RemoveTrack(track_id)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            track_id,
+        )))
+        .unwrap();
     let candidate_revision =
         Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());
     let mut candidate = SessionPlayback::new(candidate_revision).unwrap();
@@ -1323,11 +1335,11 @@ fn compatible_stateful_history_survives_crossing_the_instrument_gap() {
 
     let mut editor = Editor::new(old_project, 8).unwrap();
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: instrument_id,
             track: track_id,
             before: Some(device_id),
-        })
+        }))
         .unwrap();
     let candidate_revision = Arc::new(
         PreparedRevision::prepare(

@@ -124,13 +124,13 @@ fn fixture_with_rate(
     let mut editor = Editor::new(Project::new(rate).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
         .execute(if instrument {
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "synth".into(),
-            }
+            })
         } else {
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            }
+            })
         })
         .unwrap()
     else {
@@ -138,19 +138,19 @@ fn fixture_with_rate(
     };
     let bus = if location == 1 {
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         Some(bus)
     } else {
@@ -179,23 +179,23 @@ fn fixture_with_rate(
     let state = control.native_source_prepared_state(binding).unwrap();
     let Created::Device(device) = editor
         .execute(if instrument {
-            Command::InsertInstrument { track, state }
+            Command::from(hex_project::DeviceCommand::InsertInstrument { track, state })
         } else {
             match location {
-                0 => Command::InsertDevice {
+                0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                },
-                1 => Command::InsertReturnDevice {
+                }),
+                1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus.unwrap(),
                     before: None,
                     state,
-                },
-                _ => Command::InsertMainDevice {
+                }),
+                _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state,
-                },
+                }),
             }
         })
         .unwrap()
@@ -204,7 +204,7 @@ fn fixture_with_rate(
     };
     for &id in ids {
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
+            .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target: hex_project::DeviceAutomationTarget::Vst3 { parameter: id },
                 points: vec![hex_project::AutomationPoint {
@@ -213,46 +213,46 @@ fn fixture_with_rate(
                         .unwrap(),
                     outgoing: hex_project::AutomationInterpolation::Step,
                 }],
-            })
+            }))
             .unwrap();
     }
     let media = if instrument {
         let duration = hex_project::BeatTime::from_ratio(88, u64::from(rate)).unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: hex_project::BeatTime::ZERO,
                 duration,
                 pitch: 60,
                 channel: 2,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         BTreeMap::new()
     } else {
         let frames = if ids.is_empty() { 32 } else { 96 };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "ordinary-original.wav".into(),
                 sample_rate: rate,
                 frames,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -260,7 +260,7 @@ fn fixture_with_rate(
                 source_offset: 0,
                 source_length: frames,
                 looping: false,
-            })
+            }))
             .unwrap();
         BTreeMap::from([(
             asset,
@@ -447,7 +447,7 @@ fn approved_hosted_effect_removal_reaps_the_worker_during_playback() {
         let track = &f.editor.project().tracks()[0];
         let (track, asset) = (track.id(), *f.media.keys().next().unwrap());
         f.editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 32,
@@ -455,7 +455,7 @@ fn approved_hosted_effect_removal_reaps_the_worker_during_playback() {
                 source_offset: 0,
                 source_length: 32,
                 looping: true,
-            })
+            }))
             .unwrap();
         let predecessor_playback = compile(&f, true);
         assert!(predecessor_playback.foreign_nodes_on_control().any(|node| {
@@ -488,7 +488,7 @@ fn approved_hosted_effect_removal_reaps_the_worker_during_playback() {
             .find(|device| device.id().value() == binding.instance)
             .unwrap()
             .id();
-        f.editor.execute(Command::RemoveDevice(removed)).unwrap();
+        f.editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(removed))).unwrap();
         let successor = compile(&f, false);
         let fence = f.control.capture_fresh_runtime_fence().unwrap();
         let revision = publish_in_context(
@@ -622,29 +622,29 @@ fn verify_effect_cut_with_hosted_successor(location: usize, change: EffectChange
         hex_devices::eq::EQ_DEFINITION.default_state().unwrap()
     };
     let insert = match location {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: insert_before_host.then(|| f.editor.project().tracks()[0].devices()[0].id()),
             state,
-        },
+        }),
         1 => {
             let bus = &f.editor.project().return_tracks()[0];
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus.id(),
                 before: insert_before_host.then(|| bus.devices()[0].id()),
                 state,
-            }
+            })
         }
-        _ => Command::InsertMainDevice {
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: insert_before_host.then(|| f.editor.project().main_devices()[0].id()),
             state,
-        },
+        }),
     };
     let Created::Device(edited) = f.editor.execute(insert).unwrap() else {
         panic!("device to edit");
     };
     f.editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset: *f.media.keys().next().unwrap(),
             start: 32,
@@ -652,7 +652,7 @@ fn verify_effect_cut_with_hosted_successor(location: usize, change: EffectChange
             source_offset: 0,
             source_length: 32,
             looping: true,
-        })
+        }))
         .unwrap();
     let first = compile(&f, true);
     publish(&mut f.control, first, PublicationPolicy::InheritRuntime);
@@ -693,13 +693,13 @@ fn verify_effect_cut_with_hosted_successor(location: usize, change: EffectChange
     }
     let predecessor = f.control.status.recording_source().unwrap();
     let edit = if change == EffectChange::ReorderLimiter {
-        Command::ReorderDevices {
+        Command::from(hex_project::DeviceCommand::ReorderDevices {
             owner: hex_project::DeviceChainOwner::Track(track),
             selected: hex_project::DeviceSelectionIds::new(&[edited]).unwrap(),
             before: None,
-        }
+        })
     } else {
-        Command::RemoveDevice(edited)
+        Command::from(hex_project::DeviceCommand::RemoveDevice(edited))
     };
     f.editor.execute(edit).unwrap();
     let replacement = compile(&f, true);
@@ -864,10 +864,10 @@ fn silent_group_child_edits_keep_the_original_instrument_worker_and_gate() {
     let track = edited.editor.project().tracks()[0].id();
     for f in [&mut edited, &mut reference] {
         f.editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap();
         let playback = compile(f, true);
         assert!(playback.main_output_latency_frames() > 0);
@@ -894,10 +894,10 @@ fn silent_group_child_edits_keep_the_original_instrument_worker_and_gate() {
             3 => {
                 let Created::Track(track) = edited
                     .editor
-                    .execute(Command::InsertTrack {
+                    .execute(Command::from(hex_project::TrackCommand::InsertTrack {
                         name: "empty".into(),
                         before_track: Some(track),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("inserted track");
@@ -908,7 +908,7 @@ fn silent_group_child_edits_keep_the_original_instrument_worker_and_gate() {
             4 => {
                 edited
                     .editor
-                    .execute(Command::RemoveTrack(empty.unwrap()))
+                    .execute(Command::from(hex_project::TrackCommand::RemoveTrack(empty.unwrap())))
                     .unwrap();
                 true
             }
@@ -1001,45 +1001,45 @@ fn retained_foreign_track_tail(
     let track = f.editor.project().tracks()[0].id();
     let device = f.editor.project().tracks()[0].devices()[0].id();
     f.editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state: hex_project::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap();
     if grouped {
         let Created::Track(group) = f
             .editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
         };
         f.editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: group,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     if direct_send {
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     let first = compile(&f, true);
@@ -1069,10 +1069,10 @@ fn retained_foreign_track_tail(
     assert_ne!(old, next);
     let captured = f.control.native_source_prepared_state(next).unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device,
             state: captured.clone(),
-        })
+        }))
         .unwrap();
     f.control.publish_native_source_endpoint(next).unwrap();
     allocation_free(|| {
@@ -1207,23 +1207,23 @@ fn actual_paused_vst3_instrument_auditions_on_its_original_worker() {
     // and keyboard gates. Sustain the authored note across the Pause cut.
     let note = f.editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
     f.editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.limiter",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap();
     let keys = Arc::new(ComputerKeyboardInput::default());
     let mut playback = compile(&f, true);
@@ -1723,10 +1723,10 @@ fn actual_ordinary_native_main_tail_survives_graph_returns_then_reaps_while_back
                     .unwrap();
             } else {
                 f.editor
-                    .execute(Command::RenameTrack {
+                    .execute(Command::from(hex_project::TrackCommand::RenameTrack {
                         track: f.editor.project().tracks()[0].id(),
                         name: format!("successor {n}"),
-                    })
+                    }))
                     .unwrap();
             }
             let playback = compile(&f, false);
@@ -2061,7 +2061,7 @@ fn unbounded_return_or_main_tail(location: usize) {
         .find(|device| device.id().value() == f.binding.instance)
         .unwrap()
         .id();
-    f.editor.execute(Command::RemoveDevice(device)).unwrap();
+    f.editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(device))).unwrap();
     let successor = compile(&f, false);
     let revision = publish(&mut f.control, successor, PublicationPolicy::InheritRuntime);
     let mut heard_tail = false;

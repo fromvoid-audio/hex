@@ -18,11 +18,13 @@ fn missed_verified_tempo_point_preserves_pcm_project_and_undo() {
     let (entered, release) = hold
         .recv_timeout(h.wait)
         .expect("verified domain page gate");
-    let before = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 6000,
-        end: 6300,
-        enabled: true,
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 6000,
+            end: 6300,
+            enabled: true,
+        },
+    )));
     let old_source = h.applied(h.context.unwrap());
     h.audio
         .as_mut()
@@ -127,11 +129,13 @@ fn verified_tempo_point_preserves_the_authored_gain_step_at_its_beat() {
             value: AutomationValue::new(value).unwrap(),
             outgoing: AutomationInterpolation::Step,
         });
-    let before = h.run(Request::Edit(Command::ReplaceDeviceAutomationTarget {
-        device,
-        target: DeviceAutomationTarget::HostOutputGain,
-        points: points.to_vec(),
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target: DeviceAutomationTarget::HostOutputGain,
+            points: points.to_vec(),
+        },
+    )));
     let previous = h.applied(h.context.unwrap());
     h.audio
         .as_mut()
@@ -234,15 +238,16 @@ fn open_verified_file_with_limiter(
     let imported = h.run(Request::Import(files.wav(48_000, 16_384)));
     h.applied(h.context.unwrap());
     let track = imported.state.project.tracks()[0].id();
-    let installed = h.run_verified_device_insert(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state_for_class(
-            hex_engine::NativeDeviceClass::Effect,
-            hex_engine::DeviceTypeId::from_static("hex.limiter"),
-        )
-        .unwrap(),
-    });
+    let installed =
+        h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Effect,
+                hex_engine::DeviceTypeId::from_static("hex.limiter"),
+            )
+            .unwrap(),
+        }));
     h.applied(h.context.unwrap());
     let Some(Created::Device(device)) = installed.created else {
         panic!("installed limiter identity missing");
@@ -251,10 +256,12 @@ fn open_verified_file_with_limiter(
 }
 
 fn stage_tempo_point(h: &mut Harness, micro_bpm: u32) -> hex_session::service::Event {
-    let staged = h.run(Request::Edit(Command::SetTempoPoint {
-        beat: BeatTime::ZERO,
-        tempo: Tempo::new(micro_bpm).unwrap(),
-    }));
+    let staged = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTempoPoint {
+            beat: BeatTime::ZERO,
+            tempo: Tempo::new(micro_bpm).unwrap(),
+        },
+    )));
     assert!(
         !staged.request_complete,
         "tempo point committed before its cut"

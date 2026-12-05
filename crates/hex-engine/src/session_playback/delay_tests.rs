@@ -342,14 +342,16 @@ fn pasted_delay_starts_empty_while_the_unchanged_source_track_keeps_its_echoes()
     let [(source_track, source_asset), (target_track, target_asset)] =
         ["source input", "copy input"].map(|name| {
             let Created::Imported { track, asset, .. } = editor
-                .execute(Command::ImportPreparedAudioTrack {
-                    name: name.into(),
-                    path: format!("memory/{name}.wav").into(),
-                    source_sample_rate: RATE,
-                    source_frames: FRAMES as u64,
-                    playback_frames: FRAMES as u64,
-                    conversion_version: hex_project::IDENTITY_CONVERSION,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ImportPreparedAudioTrack {
+                        name: name.into(),
+                        path: format!("memory/{name}.wav").into(),
+                        source_sample_rate: RATE,
+                        source_frames: FRAMES as u64,
+                        playback_frames: FRAMES as u64,
+                        conversion_version: hex_project::IDENTITY_CONVERSION,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("delay copy input track");
@@ -358,11 +360,11 @@ fn pasted_delay_starts_empty_while_the_unchanged_source_track_keeps_its_echoes()
         });
     let state = delay_state();
     let Created::Device(original) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: source_track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("original delay");
@@ -394,11 +396,11 @@ fn pasted_delay_starts_empty_while_the_unchanged_source_track_keeps_its_echoes()
             .unwrap(),
     );
     editor
-        .execute(Command::PasteDevices {
+        .execute(Command::from(hex_project::DeviceCommand::PasteDevices {
             clipboard,
             owner: DeviceChainOwner::Track(target_track),
             before: None,
-        })
+        }))
         .unwrap();
     let source = &editor.project().track(source_track).unwrap().devices()[0];
     let copy = &editor.project().track(target_track).unwrap().devices()[0];

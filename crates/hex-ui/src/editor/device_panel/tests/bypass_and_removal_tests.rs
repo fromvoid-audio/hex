@@ -93,7 +93,9 @@ fn utility_mode_popup_finalizes_numeric_draft_and_closes_on_escape_or_owner_remo
     assert!(visual.debug_bounds("context-menu-panel").is_some());
 
     editor.update(cx, |view, cx| {
-        view.enqueue_device_barrier(Request::Edit(Command::RemoveDevice(device)));
+        view.enqueue_device_barrier(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device),
+        )));
         cx.notify();
     });
     pump_until(&editor, cx, |view| {
@@ -668,11 +670,11 @@ fn full_device_barrier_refusal_keeps_numeric_draft_and_retry_commits_once(cx: &m
         .remove(0);
     let mut project_editor = Editor::new(project, 8).expect("editor");
     project_editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(catalog_entry.type_id).expect("default"),
-        })
+        }))
         .expect("second device");
     let second_device = project_editor
         .project()
@@ -1090,7 +1092,9 @@ fn invalid_numeric_draft_is_cancelled_on_project_replacement_and_target_removal(
 
     let mut without_device = Editor::new(initial_project, 8).expect("replacement editor");
     without_device
-        .execute(Command::RemoveDevice(device))
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
         .expect("remove target");
     let next_project = without_device.project().clone();
     editor.update(cx, |view, cx| {
@@ -1187,7 +1191,9 @@ fn invalid_return_numeric_draft_is_cancelled_when_its_owner_is_removed(cx: &mut 
     old_control.read_with(cx, |control, _| assert!(control.is_editing()));
 
     editor.update(cx, |view, cx| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveReturnTrack(return_track))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveReturnTrack(return_track)
+        ))));
         cx.notify();
     });
     pump_until(&editor, cx, |view| {
@@ -1329,9 +1335,11 @@ fn return_send_popup_fits_minimum_window_and_retires_offscreen_or_removed_owner(
     let (service, mut state, track, return_track, _, _) = actor_return_utility_fixture();
     for index in 0..24 {
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: format!("extra {index}"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("extra {index}"),
+                },
+            )))
             .expect("add scroll fixture track");
         state = receive_service_event(&service).state;
     }
@@ -1410,7 +1418,9 @@ fn return_send_popup_fits_minimum_window_and_retires_offscreen_or_removed_owner(
     );
 
     editor.update(cx, |view, cx| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveTrack(track))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(track)
+        ))));
         cx.notify();
     });
     pump_until(&editor, cx, |view| {
@@ -1449,9 +1459,11 @@ fn valid_return_send_draft_commits_once_when_owner_scrolls_offscreen(cx: &mut Te
     let (service, mut state, track, return_track, _, _) = actor_return_utility_fixture();
     for index in 0..24 {
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: format!("extra {index}"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("extra {index}"),
+                },
+            )))
             .expect("add scroll fixture track");
         state = receive_service_event(&service).state;
     }
@@ -1541,9 +1553,11 @@ fn invalid_return_send_draft_cancels_and_restores_when_owner_scrolls_offscreen(
     let (service, mut state, track, return_track, _, _) = actor_return_utility_fixture();
     for index in 0..24 {
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: format!("extra {index}"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("extra {index}"),
+                },
+            )))
             .expect("add scroll fixture track");
         state = receive_service_event(&service).state;
     }

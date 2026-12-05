@@ -6,32 +6,32 @@ use hex_project::{Command, Created, Editor, Project};
 fn foreign_gates_keep_channel_and_identity_across_segment_boundaries() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 2,
             velocity: 101,
-        })
+        }))
         .unwrap();
     let note = editor.project().midi_clip(clip).unwrap().notes()[0].id();
     let mut onsets = MutableOnsetBuffer::default();

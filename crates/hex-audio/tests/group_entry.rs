@@ -54,12 +54,13 @@ fn import(
     name: &str,
     pcm: Vec<Frame>,
 ) -> Result<TrackId> {
-    let Created::Imported { track, asset, .. } = editor.execute(Command::ImportAudioTrack {
-        name: name.into(),
-        path: format!("memory/{name}.wav").into(),
-        sample_rate: RATE,
-        frames: pcm.len() as u64,
-    })?
+    let Created::Imported { track, asset, .. } =
+        editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: name.into(),
+            path: format!("memory/{name}.wav").into(),
+            sample_rate: RATE,
+            frames: pcm.len() as u64,
+        }))?
     else {
         return Err("audio fixture".into());
     };
@@ -67,18 +68,19 @@ fn import(
     Ok(track)
 }
 fn effect(editor: &mut Editor, track: TrackId, state: NativeDeviceState) -> Result {
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state,
-    })?;
+    }))?;
     Ok(())
 }
 fn group(editor: &mut Editor, track: TrackId, name: &str) -> Result<TrackId> {
-    let Created::Track(group) = editor.execute(Command::GroupTracks {
-        tracks: TrackSelectionIds::new(&[track])?,
-        name: name.into(),
-    })?
+    let Created::Track(group) =
+        editor.execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[track])?,
+            name: name.into(),
+        }))?
     else {
         return Err("group fixture".into());
     };
@@ -109,10 +111,12 @@ fn standalone(
         effect(&mut editor, track, state.clone())?;
     }
     for state in main_chain {
-        editor.execute(Command::InsertMainDevice {
-            before: None,
-            state: state.clone(),
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state.clone(),
+            },
+        ))?;
     }
     let mut playback = Playback::try_from_prepared_with_session(prepare(&editor, &media)?)?;
     playback.apply(PlaybackCommand::Play);
@@ -453,13 +457,13 @@ fn route_cut(partition: usize, terminal: Terminal, fade: bool, reroute: Reroute)
     let moved = import(&mut editor, &mut media, "moved", a.clone())?;
     let destination = group(&mut editor, sibling.unwrap_or(moved), "destination")?;
     if sibling.is_none() {
-        editor.execute(Command::ReparentTracks {
+        editor.execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[moved])?,
             destination: TrackDestination {
                 parent_group: None,
                 before: None,
             },
-        })?;
+        }))?;
         assert!(editor.project().track(destination).unwrap().is_group());
     }
     effect(&mut editor, destination, delay(11.0))?;
@@ -491,42 +495,44 @@ fn route_cut(partition: usize, terminal: Terminal, fade: bool, reroute: Reroute)
         main_chain.push(hex_devices::limiter::DEFINITION.default_state().unwrap());
     }
     for state in &main_chain {
-        editor.execute(Command::InsertMainDevice {
-            before: None,
-            state: state.clone(),
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state.clone(),
+            },
+        ))?;
     }
     if between_groups {
-        editor.execute(Command::ReparentTracks {
+        editor.execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[moved])?,
             destination: TrackDestination {
                 parent_group: Some(unrelated_root),
                 before: None,
             },
-        })?;
+        }))?;
     } else if moves_from_above {
-        editor.execute(Command::MoveTracksBefore {
+        editor.execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
             tracks: TrackSelectionIds::new(&[moved])?,
             before: Some(destination),
-        })?;
+        }))?;
     } else if moves_into_nested {
-        editor.execute(Command::ReparentTracks {
+        editor.execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[moved])?,
             destination: TrackDestination {
                 parent_group: Some(outer_group.ok_or("enclosing group")?),
                 before: None,
             },
-        })?;
+        }))?;
     }
     let before = prepare(&editor, &media)?;
     let inventory: Vec<_> = editor.project().tracks().iter().map(|t| t.id()).collect();
-    editor.execute(Command::ReparentTracks {
+    editor.execute(Command::from(hex_project::TrackCommand::ReparentTracks {
         tracks: TrackSelectionIds::new(&[moved])?,
         destination: TrackDestination {
             parent_group: Some(destination),
             before: None,
         },
-    })?;
+    }))?;
     assert_eq!(
         editor.project().track(moved).unwrap().parent_group(),
         Some(destination)
@@ -558,10 +564,10 @@ fn route_cut(partition: usize, terminal: Terminal, fade: bool, reroute: Reroute)
                 }),
             }
         };
-        editor.execute(Command::ReparentTracks {
+        editor.execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[moved])?,
             destination,
-        })?;
+        }))?;
         assert_eq!(
             editor.project().track(moved).unwrap().parent_group(),
             destination.parent_group

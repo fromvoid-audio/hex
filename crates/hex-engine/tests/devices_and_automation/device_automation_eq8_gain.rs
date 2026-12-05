@@ -15,50 +15,52 @@ fn eq8_gain_all_owners_follow_the_existing_smoother_and_seek_reset() {
     for owner in 0..3 {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "eq8 gain".into(),
-                path: "eq8-gain.wav".into(),
-                source_sample_rate: RATE,
-                source_frames: FRAMES as u64,
-                playback_frames: FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "eq8 gain".into(),
+                    path: "eq8-gain.wav".into(),
+                    source_sample_rate: RATE,
+                    source_frames: FRAMES as u64,
+                    playback_frames: FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
         let state = D.default_state().unwrap();
         let command = match owner {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
-            1 => Command::InsertMainDevice {
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
             _ => {
                 let Created::ReturnTrack(return_track) = editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return")
                 };
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track,
                         return_track,
                         gain: 1.0,
-                    })
+                    }))
                     .unwrap();
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track,
                     before: None,
                     state,
-                }
+                })
             }
         };
         let Created::Device(device) = editor.execute(command).unwrap() else {
@@ -66,15 +68,17 @@ fn eq8_gain_all_owners_follow_the_existing_smoother_and_seek_reset() {
         };
         let base = editor.project().device(device).unwrap().state().clone();
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: p::OUTPUT_GAIN,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(2.0 / 16.0).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: p::OUTPUT_GAIN,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(2.0 / 16.0).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
         let media = BTreeMap::from([(asset, Audio::new(RATE, vec![dry; FRAMES]).unwrap())]);
         let revision = Arc::new(
@@ -118,10 +122,12 @@ fn eq8_gain_all_owners_follow_the_existing_smoother_and_seek_reset() {
             colored = D.patch_parameter(&colored, parameter, value).unwrap();
         }
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: colored,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: colored,
+                },
+            ))
             .unwrap();
         let render = |project: &Project, width| {
             let revision = Arc::new(
@@ -147,40 +153,44 @@ fn eq8_gain_all_owners_follow_the_existing_smoother_and_seek_reset() {
                     p::q(bank, band),
                 ] {
                     editor
-                        .execute(Command::ReplaceDeviceAutomation {
-                            device,
-                            parameter,
-                            points: vec![AutomationPoint {
-                                beat: BeatTime::ZERO,
-                                value: AutomationValue::new(0.5).unwrap(),
-                                outgoing: AutomationInterpolation::Step,
-                            }],
-                        })
+                        .execute(Command::from(
+                            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                                device,
+                                parameter,
+                                points: vec![AutomationPoint {
+                                    beat: BeatTime::ZERO,
+                                    value: AutomationValue::new(0.5).unwrap(),
+                                    outgoing: AutomationInterpolation::Step,
+                                }],
+                            },
+                        ))
                         .unwrap();
                 }
             }
         }
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: p::MODE,
-                points: vec![
-                    AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(0.5).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                    AutomationPoint {
-                        beat: editor
-                            .project()
-                            .tempo_map()
-                            .frame_to_beat((FRAMES / 2) as u64)
-                            .unwrap(),
-                        value: AutomationValue::new(1.0).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: p::MODE,
+                    points: vec![
+                        AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.5).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                        AutomationPoint {
+                            beat: editor
+                                .project()
+                                .tempo_map()
+                                .frame_to_beat((FRAMES / 2) as u64)
+                                .unwrap(),
+                            value: AutomationValue::new(1.0).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         let automated = render(editor.project(), 13);
         assert!(

@@ -127,12 +127,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             fs::write(&path, &wav)?;
         }
-        let Created::Imported { asset, .. } = editor.execute(Command::ImportAudioTrack {
-            name: format!("source {index:03}"),
-            path: path.clone(),
-            sample_rate: RATE,
-            frames: source_frames as u64,
-        })?
+        let Created::Imported { asset, .. } =
+            editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: format!("source {index:03}"),
+                path: path.clone(),
+                sample_rate: RATE,
+                frames: source_frames as u64,
+            }))?
         else {
             return Err("unexpected import result".into());
         };

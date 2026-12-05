@@ -522,12 +522,14 @@ mod tests {
         use hex_project::{Command, Created, Editor, Project};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "take".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "take".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")

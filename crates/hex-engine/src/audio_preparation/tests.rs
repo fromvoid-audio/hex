@@ -8,9 +8,9 @@ fn group_tracks_admit_compilation_and_supported_native_preparation() {
     use hex_project::{Command, Created, Editor, Project, TrackSelectionIds};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "child".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -18,10 +18,10 @@ fn group_tracks_admit_compilation_and_supported_native_preparation() {
     assert!(validate_constructor_project(editor.project()).is_ok());
     assert!(crate::compile::project(editor.project(), &Default::default()).is_ok());
     editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[track]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap();
     assert!(validate_constructor_project(editor.project()).is_ok());
     assert!(crate::compile::project(editor.project(), &Default::default()).is_ok());
@@ -168,30 +168,36 @@ pub(super) fn fixture(clips: usize) -> (hex_project::Project, OwnedAudioInputs) 
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "audio".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "audio".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     for n in 0..clips {
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: n as u64 * 8,
@@ -199,7 +205,7 @@ pub(super) fn fixture(clips: usize) -> (hex_project::Project, OwnedAudioInputs) 
                 source_offset: 0,
                 source_length: 8,
                 looping: false,
-            })
+            }))
             .unwrap();
     }
     let source = OwnedAudioSource::try_resident(48_000, vec![[0.25; 2]; 8]);
@@ -365,7 +371,9 @@ fn grouped_origins_recover_original_bank_after_late_alias_failure_or_cancel() {
             .map(|clip| clip.id())
             .collect();
         let mut editor = Editor::new(project, 8).unwrap();
-        editor.execute(Command::GroupClips(ids)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+            .unwrap();
         let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();
         custody.fail_after = fail.then_some(0);
         let token = custody

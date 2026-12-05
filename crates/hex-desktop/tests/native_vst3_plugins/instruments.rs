@@ -48,38 +48,46 @@ fn hosted_instrument_replacement_keeps_the_sounding_predecessor_during_preparati
     );
     h.next();
     let (mut applied, _) = h.applied(0);
-    let track = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "replacement".into(),
-    }));
+    let track = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "replacement".into(),
+        },
+    )));
     let Some(Created::Track(track)) = track.created else {
         panic!("replacement track");
     };
     (applied, _) = h.applied(applied);
     let length = BeatTime::from_quarters(8).unwrap();
-    let clip = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length,
-    }));
+    let clip = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length,
+        },
+    )));
     let Some(Created::Clip(clip)) = clip.created else {
         panic!("held note clip");
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: length,
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: length,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
     )
     .unwrap();
-    let before = h.run(Request::Edit(Command::InsertInstrument { track, state }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertInstrument { track, state },
+    )));
     let instrument = before
         .state
         .project
@@ -303,29 +311,35 @@ fn running_hosted_replacement_releases_only_the_original_worker_after_install() 
         Some((word(1), word(2), word(3), word(4)))
     };
     let mut add_instrument = |h: &mut ResidentHarness, name: &str, velocity| {
-        let added = h.run(Request::Edit(Command::AddMidiTrack { name: name.into() }));
+        let added = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack { name: name.into() },
+        )));
         let Some(Created::Track(track)) = added.created else {
             panic!("instrument track")
         };
         (applied, _) = h.applied(applied);
         let length = BeatTime::from_quarters(16).unwrap();
-        let created = h.run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length,
-        }));
+        let created = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length,
+            },
+        )));
         let Some(Created::Clip(clip)) = created.created else {
             panic!("held note clip")
         };
         (applied, _) = h.applied(applied);
-        let note = h.run(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: length,
-            pitch: 60,
-            channel: 0,
-            velocity,
-        }));
+        let note = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: length,
+                pitch: 60,
+                channel: 0,
+                velocity,
+            },
+        )));
         (applied, _) = h.applied(applied);
         let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
         insertion.selection = selected.clone();
@@ -625,9 +639,11 @@ fn slow_native_instrument_exchange_reaches_the_session_log() {
     );
     assert!(harness.next().error.is_none());
     let (applied, _) = harness.applied(0);
-    let added = harness.run(Request::Edit(Command::AddMidiTrack {
-        name: "synth".into(),
-    }));
+    let added = harness.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
@@ -778,30 +794,36 @@ fn native_vst3_instrument_bounces_to_new_track_and_in_place() {
     );
     assert!(harness.next().error.is_none());
     let (applied, _) = harness.applied(0);
-    let added = harness.run(Request::Edit(Command::AddMidiTrack {
-        name: "synth".into(),
-    }));
+    let added = harness.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
     let (applied, _) = harness.applied(applied);
-    let clip = harness.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(1).unwrap(),
-    }));
+    let clip = harness.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(1).unwrap(),
+        },
+    )));
     let Some(Created::Clip(clip)) = clip.created else {
         panic!("midi clip")
     };
     let (applied, _) = harness.applied(applied);
-    let note = harness.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_ratio(1, 2).unwrap(),
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    let note = harness.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_ratio(1, 2).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     let (applied, _) = harness.applied(applied);
     let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
     insertion.selection = selected;
@@ -1143,11 +1165,13 @@ fn verify_saved_instrument_automation(
     .to_vec();
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: points.clone(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: points.clone(),
+            },
+        ))
         .unwrap();
     let files = Files::new();
     let path = files.0.join("instrument-automation.hex");
@@ -1223,11 +1247,13 @@ fn verify_saved_instrument_automation(
     );
     harness
         .service
-        .submit(Request::Edit(Command::SetLoopRegion {
-            start: 0,
-            end: 98_304,
-            enabled: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 98_304,
+                enabled: true,
+            },
+        )))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -1323,38 +1349,48 @@ fn second_vst3_instrument_sounds_during_the_same_playback() {
     let (mut applied, _) = harness.applied(0);
     let mut expected_output = None;
     let mut instruments = Vec::new();
-    harness.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: u64::from(rate) * 4,
-        enabled: true,
-    }));
+    harness.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: u64::from(rate) * 4,
+            enabled: true,
+        },
+    )));
     (applied, _) = harness.applied(applied);
     for (name, balance) in [("left", -1.0), ("right", 1.0)] {
-        let added = harness.run(Request::Edit(Command::AddMidiTrack { name: name.into() }));
+        let added = harness.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack { name: name.into() },
+        )));
         let Some(Created::Track(track)) = added.created else {
             panic!("midi track")
         };
         (applied, _) = harness.applied(applied);
-        harness.run(Request::Edit(Command::Balance { track, balance }));
+        harness.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::Balance { track, balance },
+        )));
         (applied, _) = harness.applied(applied);
         let length = BeatTime::from_quarters(8).unwrap();
-        let placed = harness.run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length,
-        }));
+        let placed = harness.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length,
+            },
+        )));
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("midi clip")
         };
         (applied, _) = harness.applied(applied);
-        let note = harness.run(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: length,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }));
+        let note = harness.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: length,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )));
         (applied, _) = harness.applied(applied);
         let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
         if let Some(bundle) = installed.as_ref() {
@@ -1926,9 +1962,11 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
     };
     assert!(harness.next().error.is_none());
     let (mut applied, _) = harness.applied(0);
-    let add = harness.run(Request::Edit(Command::AddMidiTrack {
-        name: "synth".into(),
-    }));
+    let add = harness.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        },
+    )));
     let Some(Created::Track(track)) = add.created else {
         panic!("midi track");
     };
@@ -1958,35 +1996,41 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
             BeatTime::from_ratio(1, 2).unwrap(),
         )
     };
-    let clip = harness.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: clip_length,
-    }));
+    let clip = harness.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: clip_length,
+        },
+    )));
     let Some(Created::Clip(clip)) = clip.created else {
         panic!("midi clip");
     };
     (applied, _) = harness.applied(applied);
-    let mut note = harness.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: note_duration,
-        pitch,
-        channel,
-        velocity: 112,
-    }));
+    let mut note = harness.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: note_duration,
+            pitch,
+            channel,
+            velocity: 112,
+        },
+    )));
     (applied, _) = harness.applied(applied);
     if automation_parameter.is_some() {
         // Pause releases held gates. A new onset proves the saved parameter
         // is still effective after resume.
-        note = harness.run(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_ratio(9, 8).unwrap(),
-            duration: BeatTime::from_quarters(2).unwrap(),
-            pitch,
-            channel,
-            velocity: 112,
-        }));
+        note = harness.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_ratio(9, 8).unwrap(),
+                duration: BeatTime::from_quarters(2).unwrap(),
+                pitch,
+                channel,
+                velocity: 112,
+            },
+        )));
         (applied, _) = harness.applied(applied);
     }
     let console = if shared_authoring || matches!(workflow, InstrumentWorkflow::ArrangementTempo) {
@@ -1999,16 +2043,18 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
             panic!("scene")
         };
         (applied, _) = harness.applied(applied);
-        let console = harness.run(Request::Edit(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "console notes".into(),
-            source_length: if matches!(workflow, InstrumentWorkflow::SessionLoop) {
-                BeatTime::from_ratio(1, 32).unwrap()
-            } else {
-                BeatTime::from_quarters(1).unwrap()
+        let console = harness.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "console notes".into(),
+                source_length: if matches!(workflow, InstrumentWorkflow::SessionLoop) {
+                    BeatTime::from_ratio(1, 32).unwrap()
+                } else {
+                    BeatTime::from_quarters(1).unwrap()
+                },
             },
-        }));
+        )));
         let Some(Created::SessionClip(console)) = console.created else {
             panic!("console clip")
         };
@@ -2024,18 +2070,20 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
             }));
             (applied, _) = harness.applied(applied);
         }
-        note = harness.run(Request::Edit(Command::AddMidiNote {
-            clip: console,
-            start: BeatTime::ZERO,
-            duration: if matches!(workflow, InstrumentWorkflow::SessionLoop) {
-                BeatTime::from_ratio(1, 64).unwrap()
-            } else {
-                BeatTime::from_quarters(1).unwrap()
+        note = harness.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: console,
+                start: BeatTime::ZERO,
+                duration: if matches!(workflow, InstrumentWorkflow::SessionLoop) {
+                    BeatTime::from_ratio(1, 64).unwrap()
+                } else {
+                    BeatTime::from_quarters(1).unwrap()
+                },
+                pitch: installed_pitch.unwrap_or(if controlled_fixture { 60 } else { 64 }),
+                channel,
+                velocity: 88,
             },
-            pitch: installed_pitch.unwrap_or(if controlled_fixture { 60 } else { 64 }),
-            channel,
-            velocity: 88,
-        }));
+        )));
         (applied, _) = harness.applied(applied);
         Some(console)
     };
@@ -2089,30 +2137,36 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
         InstrumentWorkflow::PacedFive | InstrumentWorkflow::PacedFiveHistory
     ) {
         for index in 1..5 {
-            let added = harness.run(Request::Edit(Command::AddMidiTrack {
-                name: format!("synth {index}"),
-            }));
+            let added = harness.run(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: format!("synth {index}"),
+                },
+            )));
             let Some(Created::Track(track)) = added.created else {
                 panic!("midi track");
             };
             (applied, _) = harness.applied(applied);
-            let placed = harness.run(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: clip_length,
-            }));
+            let placed = harness.run(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: clip_length,
+                },
+            )));
             let Some(Created::Clip(clip)) = placed.created else {
                 panic!("midi clip");
             };
             (applied, _) = harness.applied(applied);
-            let note = harness.run(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: note_duration,
-                pitch,
-                channel,
-                velocity: 112,
-            }));
+            let note = harness.run(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: note_duration,
+                    pitch,
+                    channel,
+                    velocity: 112,
+                },
+            )));
             (applied, _) = harness.applied(applied);
             let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
             insertion.selection = installed_selection(
@@ -2793,10 +2847,12 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
                 .unwrap()
                 .native_effect_source()
                 .unwrap();
-            harness.run(Request::Edit(Command::Balance {
-                track,
-                balance: -0.25,
-            }));
+            harness.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::Balance {
+                    track,
+                    balance: -0.25,
+                },
+            )));
             let (revision, _) = harness.applied(applied);
             let status = harness.audio.as_ref().unwrap().status().unwrap();
             let after = status.native_effect_source().unwrap();
@@ -3131,9 +3187,11 @@ fn verify_automated_arrangement_tempo_edit(
     let captured_from = status(harness).performance_frame.load(Acquire);
     harness
         .service
-        .submit(Request::Edit(Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+            },
+        )))
         .unwrap();
     let mut cut = None;
     let mut edited = None;
@@ -3244,9 +3302,11 @@ fn verify_arrangement_tempo_edit(
     }
     harness
         .service
-        .submit(Request::Edit(Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+            },
+        )))
         .unwrap();
     let mut cut = None;
     let mut edited = None;
@@ -4885,18 +4945,20 @@ fn verify_instrument_takeover(
         }
         let mut reference = hex_project::Editor::new(before.clone(), 8).unwrap();
         reference
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: values
-                    .into_iter()
-                    .map(|(beat, value)| AutomationPoint {
-                        beat,
-                        value: AutomationValue::new(value as f32).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    })
-                    .collect(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: values
+                        .into_iter()
+                        .map(|(beat, value)| AutomationPoint {
+                            beat,
+                            value: AutomationValue::new(value as f32).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        })
+                        .collect(),
+                },
+            ))
             .unwrap();
         let reference_path = files.0.join("independent-delivered-steps.hex");
         hex_storage::save_new(&reference_path, reference.project()).unwrap();
@@ -5282,30 +5344,36 @@ fn native_vst3_instrument_and_streamed_audio_export() {
         start: 0,
     });
     let (applied, _) = h.applied(applied);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "instrument".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "instrument".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
     let (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip")
     };
     let (applied, _) = h.applied(applied);
-    let note = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_ratio(1, 2).unwrap(),
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    let note = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_ratio(1, 2).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     let (applied, _) = h.applied(applied);
     let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
     insertion.selection = selected;
@@ -5588,47 +5656,57 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
     let effected = terminal(&mut h);
     assert!(effected.error.is_none(), "{:?}", effected.error);
     let (applied, _) = h.applied(applied);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "instrument".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "instrument".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
     let (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip")
     };
     let (applied, _) = h.applied(applied);
-    let mut note = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: if hosted_insert {
-            BeatTime::ONE
-        } else {
-            BeatTime::from_ratio(1, 2).unwrap()
+    let mut note = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: if hosted_insert {
+                BeatTime::ONE
+            } else {
+                BeatTime::from_ratio(1, 2).unwrap()
+            },
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
         },
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    )));
     let (mut applied, _) = h.applied(applied);
     let second_track = hosted_insert.then(|| {
-        let added = h.run(Request::Edit(Command::AddMidiTrack {
-            name: "second instrument".into(),
-        }));
+        let added = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "second instrument".into(),
+            },
+        )));
         let Some(Created::Track(track)) = added.created else {
             panic!("second MIDI track");
         };
         (applied, _) = h.applied(applied);
-        h.run(Request::Edit(Command::Balance {
-            track,
-            balance: 1.0,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::Balance {
+                track,
+                balance: 1.0,
+            },
+        )));
         (applied, _) = h.applied(applied);
         track
     });
@@ -5639,34 +5717,40 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
         } else {
             track
         };
-        let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::from_quarters(beat as u64).unwrap(),
-            length: BeatTime::from_quarters(PHRASE_QUARTERS as u64).unwrap(),
-        }));
+        let placed = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(beat as u64).unwrap(),
+                length: BeatTime::from_quarters(PHRASE_QUARTERS as u64).unwrap(),
+            },
+        )));
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("late midi clip");
         };
         (applied, _) = h.applied(applied);
         for (quarter, pitch) in [(0, pitch), (SECOND_NOTE_QUARTER as u64, pitch + 7)] {
-            note = h.run(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::from_quarters(quarter).unwrap(),
-                duration: BeatTime::from_ratio(1, 2).unwrap(),
-                pitch,
-                channel: 0,
-                velocity: 100,
-            }));
+            note = h.run(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_quarters(quarter).unwrap(),
+                    duration: BeatTime::from_ratio(1, 2).unwrap(),
+                    pitch,
+                    channel: 0,
+                    velocity: 100,
+                },
+            )));
             (applied, _) = h.applied(applied);
         }
     }
     let instrument_destination = if full_playthrough {
         // Leave the left channel as an independent streamed-source witness
         // even if the installed synth has a sub-audible residual on the right.
-        let balanced = h.run(Request::Edit(Command::Balance {
-            track,
-            balance: 1.0,
-        }));
+        let balanced = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::Balance {
+                track,
+                balance: 1.0,
+            },
+        )));
         (applied, _) = h.applied(applied);
         balanced
     } else {
@@ -5982,10 +6066,10 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
                 .load(Acquire);
             let muted = super::automation::edit_with_running_callback(
                 &mut h,
-                Request::Edit(Command::Mute {
+                Request::Edit(Command::from(hex_project::TrackCommand::Mute {
                     track: audio_track,
                     muted: true,
-                }),
+                })),
             );
             assert!(muted.error.is_none(), "mixed mute: {:?}", muted.error);
             (applied, _) = h.applied(applied);
@@ -6310,7 +6394,9 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
             assert_eq!(fs::read(path).unwrap(), fs::read(&saved_path).unwrap());
         }
     }
-    let muted = h.run(Request::Edit(Command::Mute { track, muted: true }));
+    let muted = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::Mute { track, muted: true },
+    )));
     h.applied(applied);
     let silent_instrument_path = scratch.join("muted-instrument.wav");
     let muted_queued = super::super::resident_sections::run_callback(
@@ -6563,10 +6649,12 @@ fn exercise_mixed_native_insert(
     ))
     .unwrap();
     h.service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        )))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     let next = loop {
@@ -6808,10 +6896,12 @@ fn exercise_mixed_limiter_consent(
     let offer = |h: &mut ResidentHarness| {
         let state = hex_engine::default_native_device_state(limiter).unwrap();
         h.service
-            .submit(Request::Edit(Command::InsertMainDevice {
-                before: None,
-                state,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            )))
             .unwrap();
         let staged = h.next();
         assert!(staged.error.is_none(), "mixed Limiter: {:?}", staged.error);
@@ -7154,11 +7244,11 @@ fn exercise_mixed_streamed_loop(
     let end = marker_end + 4096 + 17;
     let edited = super::automation::edit_with_running_callback(
         h,
-        Request::Edit(Command::SetLoopRegion {
+        Request::Edit(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start,
             end,
             enabled: true,
-        }),
+        })),
     );
     assert!(edited.error.is_none(), "mixed loop: {:?}", edited.error);
     let (revision, metadata) = h.applied(applied);

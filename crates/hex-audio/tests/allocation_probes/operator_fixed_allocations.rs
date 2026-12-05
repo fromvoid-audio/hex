@@ -19,12 +19,14 @@ use std::{
 fn fixed_and_velocity_operator_render_seek_and_shutdown_allocate_nothing_on_callback()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "fixed operator".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "fixed operator".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };
@@ -60,23 +62,26 @@ fn fixed_and_velocity_operator_render_seek_and_shutdown_allocate_nothing_on_call
             value,
         )?;
     }
-    editor.execute(Command::ReplaceDeviceState { device, state })?;
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))?;
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("clip missing".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 64,
-    })?;
+    }))?;
     let graph = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &BTreeMap::new(),
@@ -243,12 +248,14 @@ fn operator_modulation_with_volume(
     volume: bool,
 ) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "operator feedback allocation".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "operator feedback allocation".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };
@@ -330,51 +337,56 @@ fn operator_modulation_with_volume(
             )?;
         }
     }
-    editor.execute(Command::ReplaceDeviceState { device, state })?;
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))?;
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("clip missing".into());
     };
     let notes = if companion.is_some() { 64 } else { 1 };
     for index in 0..notes {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 4)?,
             pitch: if companion.is_some() { 40 + index } else { 60 },
             channel: 0,
             velocity: 100,
-        })?;
+        }))?;
     }
 
     if volume {
         use hex_project::{MidiClipGain, MidiClipVolume, MidiClipVolumePoint};
-        editor.execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: MidiClipVolume::new(
-                vec![
-                    MidiClipVolumePoint::linear(BeatTime::ZERO, MidiClipGain::new(0.25)?),
-                    MidiClipVolumePoint::linear(
-                        BeatTime::from_ratio(1, 8)?,
-                        MidiClipGain::new(0.75)?,
-                    ),
-                    MidiClipVolumePoint {
-                        beat: BeatTime::from_ratio(1, 4)?,
-                        incoming: MidiClipGain::new(0.5)?,
-                        value: MidiClipGain::new(1.5)?,
-                    },
-                ],
-                BeatTime::from_quarters(8)?,
-            )?,
-        })?;
-        editor.execute(Command::SetMidiClipGain {
+        editor.execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: MidiClipVolume::new(
+                    vec![
+                        MidiClipVolumePoint::linear(BeatTime::ZERO, MidiClipGain::new(0.25)?),
+                        MidiClipVolumePoint::linear(
+                            BeatTime::from_ratio(1, 8)?,
+                            MidiClipGain::new(0.75)?,
+                        ),
+                        MidiClipVolumePoint {
+                            beat: BeatTime::from_ratio(1, 4)?,
+                            incoming: MidiClipGain::new(0.5)?,
+                            value: MidiClipGain::new(1.5)?,
+                        },
+                    ],
+                    BeatTime::from_quarters(8)?,
+                )?,
+            },
+        ))?;
+        editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
             clip,
             gain: hex_project::ClipGain::new(24_000)?,
-        })?;
+        }))?;
     }
     let mut revision = Arc::new(PreparedRevision::prepare(
         editor.project(),
@@ -443,7 +455,9 @@ fn operator_modulation_with_volume(
             } else {
                 state
             };
-            editor.execute(Command::ReplaceDeviceState { device, state })?;
+            editor.execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))?;
             let next = Arc::new(PreparedRevision::prepare(
                 editor.project(),
                 &BTreeMap::new(),
@@ -517,12 +531,14 @@ fn operator_modulation_with_volume(
 fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<(), Box<dyn Error>>
 {
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "eq eight allocation".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "eq eight allocation".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };
@@ -545,30 +561,32 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
             value,
         )?;
     }
-    let Created::Device(eq8_device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    })?
+    let Created::Device(eq8_device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))?
     else {
         return Err("eq8 device missing".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("clip missing".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
 
     let table = Arc::new(SineTable::new());
     let mut revision = Arc::new(PreparedRevision::prepare(
@@ -694,10 +712,12 @@ fn registered_eq8_effect_callback_allocates_and_deallocates_nothing() -> Result<
             ParameterId::from_static(parameter),
             value,
         )?;
-        editor.execute(Command::ReplaceDeviceState {
-            device: eq8_device,
-            state,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: eq8_device,
+                state,
+            },
+        ))?;
         let next_revision = Arc::new(PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::new(),

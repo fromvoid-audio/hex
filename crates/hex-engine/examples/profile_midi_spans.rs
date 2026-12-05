@@ -9,26 +9,28 @@ use hex_project::{BeatTime, Command, Created, Editor, Project};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sample_rate = 48_000;
     let mut editor = Editor::new(Project::new(sample_rate)?, 8)?;
-    let track = match editor.execute(Command::AddMidiTrack {
+    let track = match editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
         name: "profile".into(),
-    })? {
+    }))? {
         Created::Track(track) => track,
         _ => return Err("expected instrument track".into()),
     };
-    editor.execute(Command::InsertInstrument {
-        track,
-        state: hex_project::default_instrument_state()?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?;
     let source_length = BeatTime::from_quarters(8)?;
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: source_length,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected midi clip".into()),
     };
-    editor.execute(Command::SetMidiClipSource {
+    editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         length: source_length,
         source_length,
@@ -36,17 +38,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         loop_start: BeatTime::ZERO,
         loop_end: source_length,
         looping: false,
-    })?;
+    }))?;
     let gate = BeatTime::from_quarters(4)?;
     for index in 0..64_u64 {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: gate,
             pitch: 24 + index as u8,
             channel: 0,
             velocity: 100,
-        })?;
+        }))?;
     }
     let project = editor.project();
     let timing = PreparedTempoMap::prepare(project.tempo_map().clone(), sample_rate)?;
@@ -145,11 +147,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Independent finite note scheduling verifies scaled accumulation into an
     // existing destination before timing the ongoing-source path.
-    editor.execute(Command::Gain { track, gain: 0.73 })?;
-    editor.execute(Command::Balance {
+    editor.execute(Command::from(hex_project::TrackCommand::Gain {
+        track,
+        gain: 0.73,
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::Balance {
         track,
         balance: 0.27,
-    })?;
+    }))?;
     let finite = compile::project(editor.project(), &std::collections::BTreeMap::new())?;
     let mix = PreparedTrackMix::new(0.73, 0.27, false)?;
     let context = MidiInstrumentRenderContext::new(BeatTime::ZERO, &timing, &table);

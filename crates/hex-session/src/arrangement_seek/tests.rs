@@ -653,35 +653,35 @@ fn history_mode_worker_reconstructs_mutable_pcm_and_preserves_request_identity()
             )
             .unwrap();
             let Created::Track(track) = session
-                .command(Command::InsertTrackWithDevice {
+                .command(Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                     name: "history fixture".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
                     state,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             let Created::Clip(clip) = session
-                .command(Command::PlaceMidiClip {
+                .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::from_quarters(4).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
             };
             session
-                .command(Command::AddMidiNote {
+                .command(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
             let graph = session.compile_prepared_revision(None).unwrap();
             assert!(graph.arrangement_seek_requires_preroll());

@@ -215,25 +215,31 @@ fn timeline_edits_on_a_streamed_clip_past_the_edit_domain_survive_history_and_re
         assert!(event.error.is_none(), "{:?}", event.error);
         event
     };
-    let trimmed = edit(hex_project::Command::TrimClipEdge {
-        clip,
-        edge: hex_project::TrimEdge::Right,
-        frame: 19_000_000,
-    });
+    let trimmed = edit(hex_project::Command::from(
+        hex_project::ClipCommand::TrimClipEdge {
+            clip,
+            edge: hex_project::TrimEdge::Right,
+            frame: 19_000_000,
+        },
+    ));
     assert_eq!(
         trimmed.state.project.clip(clip).unwrap().duration(),
         19_000_000
     );
-    let moved = edit(hex_project::Command::MoveClip {
-        clip,
-        track,
-        start: 48_000,
-    });
+    let moved = edit(hex_project::Command::from(
+        hex_project::ClipCommand::MoveClip {
+            clip,
+            track,
+            start: 48_000,
+        },
+    ));
     assert_eq!(moved.state.project.clip(clip).unwrap().start(), 48_000);
-    let split = edit(hex_project::Command::SplitClip {
-        clip,
-        frame: 10_000_000,
-    });
+    let split = edit(hex_project::Command::from(
+        hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 10_000_000,
+        },
+    ));
     let clips = split.state.project.tracks()[0].clips();
     assert_eq!(clips.len(), 2);
     assert_eq!(
@@ -278,11 +284,13 @@ fn long_plain_fixture() -> (Files, Service, Event, hex_project::ClipId) {
     assert!(imported.error.is_none(), "{:?}", imported.error);
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(hex_project::Command::SetClipFades {
-            clip,
-            fade_in: 0,
-            fade_out: 0,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        )))
         .unwrap();
     let imported = next(&service);
     assert!(imported.error.is_none(), "{:?}", imported.error);
@@ -299,10 +307,9 @@ fn long_plain_original_reopens_after_verified_pitch() {
     let saved_base = next(&service);
     assert!(saved_base.error.is_none(), "{:?}", saved_base.error);
     service
-        .submit(Request::Edit(hex_project::Command::SetAudioClipPitch {
-            clip,
-            cents: 100,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 100 },
+        )))
         .unwrap();
     let pitched = next(&service);
     assert!(pitched.error.is_none(), "{:?}", pitched.error);
@@ -344,10 +351,12 @@ fn long_plain_pitch_round_trips_after_stretch_undo() {
 
     let (files, service, imported, clip) = long_plain_fixture();
     service
-        .submit(Request::Edit(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        )))
         .unwrap();
     let refused = next(&service);
     let error = refused.error.as_deref().expect("musical timing refusal");
@@ -359,11 +368,13 @@ fn long_plain_pitch_round_trips_after_stretch_undo() {
     let before = imported.state.project.clip(clip).unwrap();
     let frame = 19_000_000;
     service
-        .submit(Request::Edit(Command::StretchAudioClipEdge {
-            clip,
-            edge: TrimEdge::Right,
-            frame,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::StretchAudioClipEdge {
+                clip,
+                edge: TrimEdge::Right,
+                frame,
+            },
+        )))
         .unwrap();
     let stretched = next(&service);
     assert!(stretched.error.is_none(), "{:?}", stretched.error);
@@ -396,10 +407,9 @@ fn long_plain_pitch_round_trips_after_stretch_undo() {
     assert_eq!(undone.state.project, imported.state.project);
 
     service
-        .submit(Request::Edit(Command::SetAudioClipPitch {
-            clip,
-            cents: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 100 },
+        )))
         .unwrap();
     let pitched = next(&service);
     assert!(pitched.error.is_none(), "{:?}", pitched.error);
@@ -476,9 +486,9 @@ fn long_plain_reverse_round_trips_while_other_transforms_refuse() {
     assert!(saved_base.error.is_none(), "{:?}", saved_base.error);
     let original_project_bytes = fs::read(&project_path).unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::ReverseClips(vec![
-            clip,
-        ])))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::ReverseClips(vec![clip]),
+        )))
         .unwrap();
     let reversed = next(&service);
     assert!(reversed.error.is_none(), "{:?}", reversed.error);
@@ -490,12 +500,15 @@ fn long_plain_reverse_round_trips_while_other_transforms_refuse() {
     );
     assert_eq!(streamed_frames(&reversed), 20_000_000);
     for command in [
-        hex_project::Command::SetAudioClipPitch { clip, cents: 100 },
-        hex_project::Command::SetClipFades {
+        hex_project::Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 100,
+        }),
+        hex_project::Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 10,
             fade_out: 10,
-        },
+        }),
     ] {
         service.submit(Request::Edit(command)).unwrap();
         let refused = next(&service);
@@ -578,11 +591,13 @@ fn long_repitch_edit_survives_history_and_reopen_without_resident_pcm() {
     assert!(imported.error.is_none(), "{:?}", imported.error);
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(hex_project::Command::SetClipFades {
-            clip,
-            fade_in: 0,
-            fade_out: 0,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        )))
         .unwrap();
     let neutral = next(&service);
     assert!(neutral.error.is_none(), "{:?}", neutral.error);
@@ -593,20 +608,21 @@ fn long_repitch_edit_survives_history_and_reopen_without_resident_pcm() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::SetAudioClipWarp {
-            clip,
-            settings: Some(warp),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(warp),
+            },
+        )))
         .unwrap();
     let warped = next(&service);
     assert!(warped.error.is_none(), "{:?}", warped.error);
     let expected = warped.state.project.snapshot();
     assert_eq!(streamed_frames(&warped), 20_000_000);
     service
-        .submit(Request::Edit(hex_project::Command::SetAudioClipPitch {
-            clip,
-            cents: 100,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 100 },
+        )))
         .unwrap();
     let refused = next(&service);
     assert!(refused.error.is_some());
@@ -622,10 +638,12 @@ fn long_repitch_edit_survives_history_and_reopen_without_resident_pcm() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::SetAudioClipWarp {
-            clip,
-            settings: Some(beats),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(beats),
+            },
+        )))
         .unwrap();
     let refused = next(&service);
     assert!(refused.error.is_some());

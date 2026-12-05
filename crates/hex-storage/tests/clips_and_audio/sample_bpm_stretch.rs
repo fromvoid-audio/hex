@@ -5,12 +5,12 @@ use hex_project::{
 fn fixture() -> (Editor, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "drums".into(),
             path: "original.wav".into(),
             sample_rate: 44_100,
             frames: 88_200,
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -26,10 +26,10 @@ fn fixture() -> (Editor, hex_project::ClipId) {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     (editor, clip)
 }
@@ -42,10 +42,12 @@ fn original_bpm_sets_musical_duration_and_survives_tempo_undo_and_reopen() {
     let (mut editor, clip) = fixture();
     let before = editor.project().clone();
     editor
-        .execute(Command::SetAudioClipSampleBpm {
-            clip,
-            tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSampleBpm {
+                clip,
+                tempo: Tempo::new(60_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     let sample = editor.project().clip(clip).unwrap();
     assert_eq!(
@@ -64,10 +66,10 @@ fn original_bpm_sets_musical_duration_and_survives_tempo_undo_and_reopen() {
     assert!(editor.redo());
     assert_eq!(*editor.project(), after);
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap().duration(), 58_800);
     assert_eq!(
@@ -88,43 +90,50 @@ fn both_stretch_edges_preserve_crop_source_phase_pitch_markers_and_one_history_s
     for edge in [TrimEdge::Left, TrimEdge::Right] {
         let (mut editor, clip) = fixture();
         editor
-            .execute(Command::SetAudioClipSampleBpm {
-                clip,
-                tempo: Tempo::DEFAULT,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipSampleBpm {
+                    clip,
+                    tempo: Tempo::DEFAULT,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetClipLooping {
+            .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
                 clip,
                 looping: true,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipSourcePhase { clip, phase: 137 })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 137 },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 700,
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 441,
                 fade_out: 882,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 22_050,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Right,
                 frame: 66_150,
-            })
+            }))
             .unwrap();
         let before = editor.project().clone();
         let original = before.clip(clip).unwrap();
@@ -132,7 +141,9 @@ fn both_stretch_edges_preserve_crop_source_phase_pitch_markers_and_one_history_s
         let preview =
             preview_audio_clip_stretch(original, edge, frame, before.tempo_map(), 88_200).unwrap();
         editor
-            .execute(Command::StretchAudioClipEdge { clip, edge, frame })
+            .execute(Command::from(
+                hex_project::ClipCommand::StretchAudioClipEdge { clip, edge, frame },
+            ))
             .unwrap();
         let stretched = editor.project().clip(clip).unwrap();
         assert_eq!(stretched, &preview);
@@ -190,27 +201,27 @@ fn both_stretch_edges_preserve_crop_source_phase_pitch_markers_and_one_history_s
 fn disabled_bpm_and_empty_stretches_refuse_atomically_without_losing_history() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     for command in [
-        Command::SetAudioClipSampleBpm {
+        Command::from(hex_project::ClipCommand::SetAudioClipSampleBpm {
             clip,
             tempo: Tempo::DEFAULT,
-        },
-        Command::StretchAudioClipEdge {
+        }),
+        Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: 0,
-        },
-        Command::StretchAudioClipEdge {
+        }),
+        Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 88_200,
-        },
+        }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(*editor.project(), before);
@@ -239,29 +250,35 @@ fn redeclaring_bpm_preserves_manual_stretch_factor_and_custom_marker_shape() {
         },
     );
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSampleBpm {
-            clip,
-            tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSampleBpm {
+                clip,
+                tempo: Tempo::new(60_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::StretchAudioClipEdge {
-            clip,
-            edge: TrimEdge::Right,
-            frame: 66_150,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::StretchAudioClipEdge {
+                clip,
+                edge: TrimEdge::Right,
+                frame: 66_150,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSampleBpm {
-            clip,
-            tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSampleBpm {
+                clip,
+                tempo: Tempo::new(90_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     let sample = editor.project().clip(clip).unwrap();
     assert_eq!(sample.duration(), 99_225);
@@ -280,10 +297,10 @@ fn redeclaring_bpm_preserves_manual_stretch_factor_and_custom_marker_shape() {
         "custom off-grid relative marker shape survives"
     );
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     roundtrip(&editor);
     assert_eq!(
@@ -305,16 +322,18 @@ fn redeclaring_bpm_preserves_manual_stretch_factor_and_custom_marker_shape() {
 fn source_bpm_uses_musical_extent_across_tempo_points_and_left_stretch_keeps_end() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: false,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: false,
+            },
+        ))
         .unwrap();
     let track = editor
         .project()
@@ -324,17 +343,17 @@ fn source_bpm_uses_musical_extent_across_tempo_points_and_left_stretch_keeps_end
         .unwrap()
         .id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 44_100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_raw(3 * BeatTime::ONE.raw()),
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -347,16 +366,18 @@ fn source_bpm_uses_musical_extent_across_tempo_points_and_left_stretch_keeps_end
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSampleBpm {
-            clip,
-            tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSampleBpm {
+                clip,
+                tempo: Tempo::new(60_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     let sample = editor.project().clip(clip).unwrap();
     assert_eq!(sample.start(), 44_100);
@@ -366,11 +387,13 @@ fn source_bpm_uses_musical_extent_across_tempo_points_and_left_stretch_keeps_end
         "two beats straddle120 and90BPM"
     );
     editor
-        .execute(Command::StretchAudioClipEdge {
-            clip,
-            edge: TrimEdge::Left,
-            frame: 22_050,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::StretchAudioClipEdge {
+                clip,
+                edge: TrimEdge::Left,
+                frame: 22_050,
+            },
+        ))
         .unwrap();
     let sample = editor.project().clip(clip).unwrap();
     assert_eq!(sample.start(), 22_050);

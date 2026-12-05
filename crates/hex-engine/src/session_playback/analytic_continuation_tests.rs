@@ -250,10 +250,12 @@ fn edited(project: &Project, gain: u8, law: u8, refusal: u8) -> Project {
     let device = project.tracks()[0].instrument().unwrap().id();
     let mut editor = Editor::new(project.clone(), 4).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: NativeDeviceState::new(TYPE, 1, vec![gain, law, refusal]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: NativeDeviceState::new(TYPE, 1, vec![gain, law, refusal]).unwrap(),
+            },
+        ))
         .unwrap();
     editor.project().clone()
 }

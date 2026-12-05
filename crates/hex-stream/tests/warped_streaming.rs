@@ -111,11 +111,11 @@ fn open_reader_and_plan(
     .unwrap();
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: wav.path.clone(),
             sample_rate: RATE,
             frames: wav.pcm.len() as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");

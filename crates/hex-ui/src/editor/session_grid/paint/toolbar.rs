@@ -57,14 +57,18 @@ impl EditorView {
                     if revision
                         .is_some_and(|revision| view.session_callback_current(revision, generation))
                     {
-                        view.enqueue(Request::Edit(Command::AddScene {
-                            name: format!(
-                                "scene {}",
-                                view.state
-                                    .as_ref()
-                                    .map_or(1, |state| state.project.scenes().len() + 1)
-                            ),
-                        }));
+                        view.enqueue(Request::Edit(Command::from(
+                            hex_project::ClipCommand::AddScene {
+                                name: format!(
+                                    "scene {}",
+                                    view.state.as_ref().map_or(1, |state| state
+                                        .project
+                                        .scenes()
+                                        .len()
+                                        + 1)
+                                ),
+                            },
+                        )));
                     }
                     cx.notify();
                 }),

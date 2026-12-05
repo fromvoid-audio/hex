@@ -367,17 +367,17 @@ impl MidiStroke {
             note.start.raw().saturating_add(note.duration.raw()) > self.context.clip_length
         });
         Ok(Some(if grows {
-            Command::EditMidiNotesWithSourceExtent {
+            Command::from(hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
                 clip: self.context.clip,
                 remove,
                 insert,
-            }
+            })
         } else {
-            Command::EditMidiNotes {
+            Command::from(hex_project::MidiCommand::EditMidiNotes {
                 clip: self.context.clip,
                 remove,
                 insert,
-            }
+            })
         }))
     }
 

@@ -88,35 +88,41 @@ fn prepare_playback(
 fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "keys".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi track");
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "s1".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "s1".into(),
+        }))
         .unwrap()
     else {
         panic!("expected scene");
     };
     let Created::Asset(asset_low) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "low-44k1.wav".into(),
-            sample_rate: 44_100,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "low-44k1.wav".into(),
+                sample_rate: 44_100,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected asset_low");
     };
     let Created::Asset(asset_high) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "high-96k.wav".into(),
-            sample_rate: 96_000,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "high-96k.wav".into(),
+                sample_rate: 96_000,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected asset_high");
@@ -165,10 +171,12 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
     };
     let native_state = authored.to_native_with_assets(refs.clone()).unwrap();
     let Created::Device(device_id) = editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: native_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: native_state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected device");
@@ -179,49 +187,51 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
     // - High zone pitch 72 (zone 1, 96 kHz, level 0.5 / 0.1) at beat 0..1/4
     // - Unmapped pitch 96 (outside all zones -> silence) at beat 0..1/4
     let Created::Clip(arr_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected arr clip");
     };
     for pitch in [48, 72, 96] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: arr_clip,
                 start: BeatTime::ZERO,
                 duration: beat_frac(1, 4),
                 pitch,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
 
     // Session clip on the same track triggering only high zone (pitch 72).
     let Created::SessionClip(sess_clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session-high".into(),
-            source_length: beat(1),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session-high".into(),
+                source_length: beat(1),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected session clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: sess_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 2),
             pitch: 72,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
 
     // Populate resident device assets (44.1 kHz & 96 kHz).
@@ -309,10 +319,12 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device_id,
-            state: patched.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device_id,
+                state: patched.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor
@@ -381,29 +393,33 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
     // Note 1 plays 0..1/64 (release 5 ms = 240 frames), Note 2 starts at 1/64 (steals Note 1!).
     let mut steal_editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(s_track) = steal_editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "mono-ms".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Asset(s_a1) = steal_editor
-        .execute(Command::ImportDeviceAsset {
-            path: "a1.wav".into(),
-            sample_rate: RATE,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "a1.wav".into(),
+                sample_rate: RATE,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("a1");
     };
     let Created::Asset(s_a2) = steal_editor
-        .execute(Command::ImportDeviceAsset {
-            path: "a2.wav".into(),
-            sample_rate: RATE,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "a2.wav".into(),
+                sample_rate: RATE,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("a2");
@@ -449,41 +465,43 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
     ])
     .unwrap();
     steal_editor
-        .execute(Command::InsertInstrument {
-            track: s_track,
-            state: mono_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: s_track,
+                state: mono_state,
+            },
+        ))
         .unwrap();
     let Created::Clip(s_clip) = steal_editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: s_track,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     // At 120 BPM, 1 beat = 24_000 frames; 1/64 beat = 375 frames.
     steal_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: s_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 64),
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     steal_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: s_clip,
             start: beat_frac(1, 64),
             duration: beat_frac(1, 4),
             pitch: 72,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let mut steal_store = ResidentDeviceAssets::default();
     insert_resident(&mut steal_store, s_a1, RATE, vec![[0.4, 0.4]; 4096]);
@@ -510,11 +528,13 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
     //    retained NativeSource) with independent NoteOff!
     let mut shared_editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Asset(sh_a) = shared_editor
-        .execute(Command::ImportDeviceAsset {
-            path: "shared-low.wav".into(),
-            sample_rate: RATE,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "shared-low.wav".into(),
+                sample_rate: RATE,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("sh_a");
@@ -541,74 +561,80 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
     }])
     .unwrap();
     let Created::NativeSource(source_id) = shared_editor
-        .execute(Command::CreateNativeSource {
-            name: "shared-ms".into(),
-            devices: vec![shared_state],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared-ms".into(),
+                devices: vec![shared_state],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source");
     };
     let Created::Track(ta) = shared_editor
-        .execute(Command::AddMidiTrack { name: "a".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "a".into(),
+        }))
         .unwrap()
     else {
         panic!("ta");
     };
     let Created::Track(tb) = shared_editor
-        .execute(Command::AddMidiTrack { name: "b".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "b".into(),
+        }))
         .unwrap()
     else {
         panic!("tb");
     };
     for t in [ta, tb] {
         shared_editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: t,
                 source: Some(source_id),
-            })
+            }))
             .unwrap();
     }
     let Created::Clip(ca) = shared_editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: ta,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("ca");
     };
     let Created::Clip(cb) = shared_editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: tb,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("cb");
     };
     shared_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: ca,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 4),
             pitch: 48,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     shared_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: cb,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 64), // ends at frame 375
             pitch: 48,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let mut shared_store = ResidentDeviceAssets::default();
     insert_resident(&mut shared_store, sh_a, RATE, vec![[0.25, -0.25]; 4096]);
@@ -635,31 +661,37 @@ fn multisample_arrangement_session_simultaneous_steal_refusal_history_and_stop()
 fn multisample_velocity_layers_shared_same_note_source_replacement_and_history() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Asset(a_soft) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "vel-soft-44k1.wav".into(),
-            sample_rate: 44_100,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "vel-soft-44k1.wav".into(),
+                sample_rate: 44_100,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("a_soft");
     };
     let Created::Asset(a_hard) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "vel-hard-96k.wav".into(),
-            sample_rate: 96_000,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "vel-hard-96k.wav".into(),
+                sample_rate: 96_000,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("a_hard");
     };
     let Created::Asset(a_replacement) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "vel-hard-alt-48k.wav".into(),
-            sample_rate: 48_000,
-            frames: 4096,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "vel-hard-alt-48k.wav".into(),
+                sample_rate: 48_000,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("a_replacement");
@@ -713,88 +745,90 @@ fn multisample_velocity_layers_shared_same_note_source_replacement_and_history()
     // the SAME pitch (60) simultaneously at different velocities (50 = soft, 100 = hard),
     // while a third note on track A at velocity 70 sits in the velocity gap -> silence!
     let Created::NativeSource(source_id) = editor
-        .execute(Command::CreateNativeSource {
-            name: "vel-ms".into(),
-            devices: vec![initial_state.clone()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "vel-ms".into(),
+                devices: vec![initial_state.clone()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source");
     };
     let Created::Track(ta) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "soft-in".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("ta");
     };
     let Created::Track(tb) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "hard-in".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("tb");
     };
     for t in [ta, tb] {
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: t,
                 source: Some(source_id),
-            })
+            }))
             .unwrap();
     }
     let Created::Clip(ca) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: ta,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("ca");
     };
     let Created::Clip(cb) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: tb,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("cb");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: ca,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 4),
             pitch: 60,
             channel: 0,
             velocity: 50, // soft layer (0.4 * 50/127)
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: ca,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 4),
             pitch: 64,
             channel: 0,
             velocity: 70, // velocity gap 61..=79 -> silence
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: cb,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 64), // releases at frame 375
             pitch: 60,
             channel: 0,
             velocity: 100, // hard layer (0.8 * 100/127)
-        })
+        }))
         .unwrap();
 
     let mut store = ResidentDeviceAssets::default();
@@ -843,10 +877,12 @@ fn multisample_velocity_layers_shared_same_note_source_replacement_and_history()
         ])
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device_id,
-            state: replaced_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device_id,
+                state: replaced_state.clone(),
+            },
+        ))
         .unwrap();
     // Refusal before a_replacement is resident in store preserves pb1!
     assert!(prepare_playback(editor.project(), &store).is_err());

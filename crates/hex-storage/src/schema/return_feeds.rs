@@ -159,7 +159,9 @@ mod tests {
         let mut owners = Vec::new();
         for _ in 0..2 {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: "bus".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "bus".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return")

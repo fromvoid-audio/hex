@@ -27,10 +27,10 @@ fn arrangement_elapsed_row_tracks_frames_above_beats_under_pan_and_zoom(cx: &mut
 
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     model
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(
         model
@@ -144,15 +144,17 @@ fn arrangement_audio_and_midi_share_timeline_surface_styling(cx: &mut TestAppCon
 fn loop_endpoints_exactly_at_viewport_edges_remain_painted(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = midi_canvas::creation_tests::fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
-            source_start: hex_project::BeatTime::ZERO,
-            loop_start: hex_project::BeatTime::from_quarters(2).unwrap(),
-            loop_end: hex_project::BeatTime::from_quarters(4).unwrap(),
-            looping: true,
-            length: hex_project::BeatTime::from_quarters(4).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                source_start: hex_project::BeatTime::ZERO,
+                loop_start: hex_project::BeatTime::from_quarters(2).unwrap(),
+                loop_end: hex_project::BeatTime::from_quarters(4).unwrap(),
+                looping: true,
+                length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
     });
     midi_canvas::creation_tests::pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());

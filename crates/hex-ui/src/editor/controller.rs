@@ -147,7 +147,7 @@ fn clear_rejected_scene_duplicate(
 ) {
     if matches!(
         request,
-        Request::Edit(hex_project::Command::DuplicateScene(_))
+        Request::Edit(cmd) if matches!(cmd.as_clip(), Some(hex_project::ClipCommand::DuplicateScene(_)))
     ) {
         *pending = None;
     }

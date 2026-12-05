@@ -6,55 +6,57 @@ use hex_session::Session;
 fn delay_canonical_track_return_edit_bypass_reorder_history_and_save_reopen() {
     let mut session = Session::new(48000, 32, 0).unwrap();
     let Created::Track(track) = session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "delay".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let state = default_native_device_state(DeviceTypeId::from_static("hex.delay")).unwrap();
     let Created::Device(first) = session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("delay")
     };
     let Created::Device(second) = session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("second")
     };
     let Created::ReturnTrack(bus) = session
-        .command(Command::AddReturnTrack {
+        .command(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "echoes".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     session
-        .command(Command::SetReturnSend {
+        .command(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let Created::Device(ret) = session
-        .command(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: state.clone(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("return delay")
@@ -103,25 +105,29 @@ fn delay_canonical_track_return_edit_bypass_reorder_history_and_save_reopen() {
             }
         }
         session
-            .command(Command::SetDeviceBypass {
+            .command(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
     }
     session
-        .command(Command::MoveDevice {
+        .command(Command::from(hex_project::DeviceCommand::MoveDevice {
             device: second,
             track,
             before: Some(first),
-        })
+        }))
         .unwrap();
     assert_eq!(
         session.project().track(track).unwrap().devices()[0].id(),
         second
     );
     let before = session.project().clone();
-    session.command(Command::RemoveDevice(first)).unwrap();
+    session
+        .command(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            first,
+        )))
+        .unwrap();
     assert!(session.project().device(first).is_none());
     assert!(session.undo());
     assert_eq!(session.project(), &before);

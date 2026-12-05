@@ -7,17 +7,21 @@ fn time_clipboard_is_worker_owned_cut_is_one_revision_and_open_clears_it() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "hybrid".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "hybrid".into(),
+            },
+        )))
         .expect("track");
     let track = next_event(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(4).expect("length"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).expect("length"),
+            },
+        )))
         .expect("clip");
     let placed = next_event(&service);
     let range = hex_project::TimeRange::new(vec![track], 24_000, 72_000).expect("range");
@@ -48,14 +52,14 @@ fn time_clipboard_is_worker_owned_cut_is_one_revision_and_open_clears_it() {
     let mut other =
         hex_project::Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
     other
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first".into(),
-        })
+        }))
         .expect("first");
     let missing = match other
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .expect("second")
     {
         Created::Track(id) => id,
@@ -144,12 +148,14 @@ fn builtin_fm4_state_edits_save_reopen_undo_redo_and_reject_cycles_atomically() 
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "fm4 persistence".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4 persistence".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .expect("add track");
     let track_event = next_event(&service);
     let track = track_event.state.project.tracks()[0].id();
@@ -290,9 +296,11 @@ fn utility_controls_survive_history_and_project_reopen() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "utility persistence".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "utility persistence".into(),
+            },
+        )))
         .expect("add track");
     let track = next_event(&service).state.project.tracks()[0].id();
     service
@@ -400,9 +408,11 @@ fn save_and_export_barriers_finalize_latest_parameter_value() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "gesture save".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gesture save".into(),
+            },
+        )))
         .expect("add track");
     let track = next_event(&service).state.project.tracks()[0].id();
     let type_id = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -423,7 +433,9 @@ fn save_and_export_barriers_finalize_latest_parameter_value() {
     let saved = next_event(&service);
     assert!(saved.error.is_none());
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let committed = next_event(&service);
     assert!(committed.state.unsaved && committed.error.is_none());
@@ -649,9 +661,9 @@ fn committed_save_warning_adopts_published_token_and_keeps_next_save_valid() {
         .expect("create project and capture token");
     let mut editor = hex_project::Editor::new(previous, 8).expect("editor");
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "published".into(),
-        })
+        }))
         .expect("edit project");
 
     let mut outcome =
@@ -737,9 +749,11 @@ fn save_as_onto_an_existing_project_replaces_it_and_binds_the_document() {
     let service = Service::new(48_000, 32, 8_000_000).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "replacing".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "replacing".into(),
+            },
+        )))
         .unwrap();
     let edited = next_event(&service);
 
@@ -777,17 +791,21 @@ fn prepared_midi_preview_tracks_edits_history_open_and_metadata_only_events() {
     assert!(initial.state.midi_preview.clips().is_empty());
 
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "keys".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "keys".into(),
+            },
+        )))
         .expect("add instrument track");
     let track = next_event(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
+            },
+        )))
         .expect("place clip");
     let placed = next_event(&service);
     assert!(placed.playback.is_some());
@@ -803,14 +821,16 @@ fn prepared_midi_preview_tracks_edits_history_open_and_metadata_only_events() {
     );
 
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::from_ratio(1, 4).expect("note gate"),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::from_ratio(1, 4).expect("note gate"),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("add note");
     let noted = next_event(&service);
     assert!(noted.playback.is_some());
@@ -853,15 +873,17 @@ fn prepared_midi_preview_tracks_edits_history_open_and_metadata_only_events() {
     );
 
     service
-        .submit(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: hex_project::BeatTime::from_raw(2),
-            source_start: hex_project::BeatTime::ZERO,
-            loop_start: hex_project::BeatTime::ZERO,
-            loop_end: hex_project::BeatTime::from_raw(1),
-            looping: true,
-            length: hex_project::BeatTime::from_raw(65_538),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: hex_project::BeatTime::from_raw(2),
+                source_start: hex_project::BeatTime::ZERO,
+                loop_start: hex_project::BeatTime::ZERO,
+                loop_end: hex_project::BeatTime::from_raw(1),
+                looping: true,
+                length: hex_project::BeatTime::from_raw(65_538),
+            },
+        )))
         .expect("submit refused loop edit");
     let refused = next_event(&service);
     assert!(refused.error.is_some());
@@ -921,24 +943,30 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
     let _ = next_event(&service);
 
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "keys".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "keys".into(),
+            },
+        )))
         .expect("add instrument track");
     let track = next_event(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "first".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "first".into(),
+            },
+        )))
         .expect("add scene");
     let scene = next_event(&service).state.project.scenes()[0].id();
     service
-        .submit(Request::Edit(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "cell".into(),
-            source_length: hex_project::BeatTime::from_quarters(4).expect("source"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "cell".into(),
+                source_length: hex_project::BeatTime::from_quarters(4).expect("source"),
+            },
+        )))
         .expect("create Session MIDI cell");
     let clip_event = next_event(&service);
     let clip = match clip_event.created.expect("created Session clip") {
@@ -965,14 +993,16 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
     );
 
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::from_quarters(1).expect("gate"),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::from_quarters(1).expect("gate"),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("add Session note");
     let noted = next_event(&service);
     let noted_artifact = Arc::clone(
@@ -1102,21 +1132,25 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
     );
 
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "dense".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "dense".into(),
+            },
+        )))
         .expect("add dense scene");
     let dense_scene = match next_event(&service).created.unwrap() {
         hex_project::Created::Scene(id) => id,
         result => panic!("unexpected scene result: {result:?}"),
     };
     service
-        .submit(Request::Edit(Command::CreateSessionMidiClip {
-            track,
-            scene: dense_scene,
-            name: "unlaunched dense cell".into(),
-            source_length: hex_project::BeatTime::from_quarters(4).expect("source"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene: dense_scene,
+                name: "unlaunched dense cell".into(),
+                source_length: hex_project::BeatTime::from_quarters(4).expect("source"),
+            },
+        )))
         .expect("create unlaunched cell");
     let dense_clip = match next_event(&service).created.unwrap() {
         hex_project::Created::SessionClip(id) => id,
@@ -1133,10 +1167,12 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
         })
         .collect();
     service
-        .submit(Request::Edit(Command::AddMidiNotes {
-            clip: dense_clip,
-            notes,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNotes {
+                clip: dense_clip,
+                notes,
+            },
+        )))
         .expect("add admitted dense source");
     let dense = next_event(&service);
     assert!(dense.error.is_none());
@@ -1154,9 +1190,11 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
         64
     );
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "redo branch".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "redo branch".into(),
+            },
+        )))
         .expect("create redo branch");
     let _ = next_event(&service);
     service.submit(Request::Undo).expect("undo scene branch");
@@ -1172,14 +1210,16 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
     let prior_revision = dense_before_refusal.state.revision;
     let prior_project = dense_before_refusal.state.project.as_ref().clone();
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip: dense_clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::from_quarters(1).expect("gate"),
-            pitch: 64,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: dense_clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::from_quarters(1).expect("gate"),
+                pitch: 64,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("submit over-dense edit");
     let refused = next_event(&service);
     assert!(refused.error.is_some());
@@ -1210,30 +1250,32 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
     let mut invalid_editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let invalid_track = match invalid_editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "invalid".into(),
-        })
+        }))
         .unwrap()
     {
         hex_project::Created::Track(id) => id,
         _ => panic!("track result"),
     };
     let invalid_scene = match invalid_editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "invalid".into(),
-        })
+        }))
         .unwrap()
     {
         hex_project::Created::Scene(id) => id,
         _ => panic!("scene result"),
     };
     let invalid_clip = match invalid_editor
-        .execute(Command::CreateSessionMidiClip {
-            track: invalid_track,
-            scene: invalid_scene,
-            name: "too many voices".into(),
-            source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: invalid_track,
+                scene: invalid_scene,
+                name: "too many voices".into(),
+                source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     {
         hex_project::Created::SessionClip(id) => id,
@@ -1241,14 +1283,14 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
     };
     for pitch in 0..65_u8 {
         invalid_editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: invalid_clip,
                 start: hex_project::BeatTime::ZERO,
                 duration: hex_project::BeatTime::from_quarters(1).unwrap(),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     hex_storage::save_new(&invalid_path, invalid_editor.project()).expect("save invalid fixture");

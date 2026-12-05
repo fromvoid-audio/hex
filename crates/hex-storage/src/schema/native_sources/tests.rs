@@ -15,11 +15,13 @@ fn larger_unbound_vst3_instrument_round_trips_without_group_mutes() {
     let state = authority.approve_processing_on_control(state).unwrap();
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
     editor
-        .execute(Command::CreateNativeSource {
-            name: "unbound instrument".into(),
-            devices: vec![state.clone()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unbound instrument".into(),
+                devices: vec![state.clone()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap();
     let project = editor.project();
     let saved = encode(project).unwrap();
@@ -58,11 +60,13 @@ fn with_v1_conversions(project: &Project) -> Project {
 fn fixture() -> Project {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "Original Sample.wav".into(),
-            sample_rate: 44100,
-            frames: 16,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "Original Sample.wav".into(),
+                sample_rate: 44100,
+                frames: 16,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
@@ -78,11 +82,13 @@ fn fixture() -> Project {
         asset: DeviceAssetKey::new(asset.value()).unwrap(),
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "Preserved Source".into(),
-            devices: vec![instrument.clone(), instrument.clone()],
-            instrument_index: 1,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "Preserved Source".into(),
+                devices: vec![instrument.clone(), instrument.clone()],
+                instrument_index: 1,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -96,34 +102,38 @@ fn fixture() -> Project {
         .unwrap()
         .id();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceComparison {
-            device,
-            state: instrument.clone(),
-            comparison: Some(hex_project::DeviceComparison::new(
-                hex_project::DeviceVariant::B,
-                instrument.with_asset_references(vec![reference]).unwrap(),
-            )),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceComparison {
+                device,
+                state: instrument.clone(),
+                comparison: Some(hex_project::DeviceComparison::new(
+                    hex_project::DeviceVariant::B,
+                    instrument.with_asset_references(vec![reference]).unwrap(),
+                )),
+            },
+        ))
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "existing track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let instrument = editor
         .project()
@@ -133,23 +143,23 @@ fn fixture() -> Project {
         .unwrap()
         .id();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: Some(instrument),
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "unbound track".into(),
-        })
+        }))
         .unwrap();
     editor.project().clone()
 }
@@ -747,10 +757,12 @@ fn saved_unassigned_source_reopens_without_history_and_failed_publication_preser
     assert!(!editor.can_undo(), "retention must not rely on history");
     let source = editor.project().native_sources()[0].id();
     editor
-        .execute(Command::RenameNativeSource {
-            source,
-            name: "Changed".into(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RenameNativeSource {
+                source,
+                name: "Changed".into(),
+            },
+        ))
         .unwrap();
     assert!(save_new(&path, editor.project()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -767,16 +779,18 @@ fn saved_unassigned_source_reopens_without_history_and_failed_publication_preser
     let second = editor.project().tracks()[1].id();
     let shared = editor.project().track(first).unwrap().source_id().unwrap();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: second,
             source: Some(shared),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source: shared,
-            track: Some(second),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source: shared,
+                track: Some(second),
+            },
+        ))
         .unwrap();
     let after = editor.project().clone();
     assert!(editor.undo());

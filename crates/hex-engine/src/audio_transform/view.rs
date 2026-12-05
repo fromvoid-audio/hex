@@ -1197,37 +1197,47 @@ mod directed_preview_root_tests {
     fn directed_ordinary_clip_prepares_forward_root_before_first_repeat() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 1 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 1,
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 0,
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 2,
-            })
+            }))
             .unwrap();
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         assert!(
             editor
                 .project()

@@ -5,9 +5,9 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
     let mut session = Session::new(48_000, 32, 0).unwrap();
     let (Created::Track(track), _) = session
         .command_prepared_revision(
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "test".into(),
-            },
+            }),
             None,
         )
         .unwrap()
@@ -18,11 +18,11 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
         hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq8")).unwrap();
     let (Created::Device(device), prepared) = session
         .command_prepared_revision(
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             None,
         )
         .unwrap()
@@ -260,10 +260,10 @@ fn snapshot_save_finalization_rebases_latest_unrelated_state() {
     );
     let (_, unrelated) = session
         .command_prepared_revision(
-            Command::SetDeviceBypass {
+            Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            },
+            }),
             Some(&prepared),
         )
         .unwrap();
@@ -396,7 +396,10 @@ fn snapshot_removed_owner_and_rapid_reversal_do_not_commit_stale_values() {
     );
     assert_eq!(session.project(), &original);
     let (_, removed) = session
-        .command_prepared_revision(Command::RemoveDevice(device), Some(&prepared))
+        .command_prepared_revision(
+            Command::from(hex_project::DeviceCommand::RemoveDevice(device)),
+            Some(&prepared),
+        )
         .unwrap();
     assert!(machine.rebase(&mut session, Some(&removed), 1).is_some());
     assert!(machine.snapshot().is_none());
@@ -463,12 +466,12 @@ fn actual_harmonic_stroke_is_one_history_edit_and_hidden_partials_survive_reopen
     let mut session = Session::new(48000, 32, 0).unwrap();
     let (Created::Track(track), prepared) = session
         .command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "harmonics".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            },
+            }),
             None,
         )
         .unwrap()
@@ -489,7 +492,7 @@ fn actual_harmonic_stroke_is_one_history_edit_and_hidden_partials_survive_reopen
     .unwrap();
     let (_, prepared) = session
         .command_prepared_revision(
-            Command::ReplaceDeviceState { device, state },
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
             Some(&prepared),
         )
         .unwrap();
@@ -554,7 +557,10 @@ fn actual_harmonic_stroke_is_one_history_edit_and_hidden_partials_survive_reopen
     )
     .unwrap();
     session
-        .command_prepared_revision(Command::ReplaceDeviceState { device, state }, None)
+        .command_prepared_revision(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            None,
+        )
         .unwrap();
     let reopened = hex_storage::decode(&hex_storage::encode(session.project()).unwrap()).unwrap();
     assert_eq!(&reopened, session.project());

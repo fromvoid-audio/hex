@@ -242,12 +242,12 @@ fn make_confirmation_offer(lifetime: Duration) -> (Service, DeviceInsertConfirma
     )
     .unwrap();
     service
-        .submit(hex_session::service::Request::Edit(
-            Command::InsertMainDevice {
+        .submit(hex_session::service::Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
             },
-        ))
+        )))
         .unwrap();
     let _pending = next_event(&service);
     let receipt = {

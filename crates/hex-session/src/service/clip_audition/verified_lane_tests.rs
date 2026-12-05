@@ -62,9 +62,9 @@ fn verified_lane_coalesces_and_delivers_exact_terminals_without_editing() {
     );
     let event = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "destination".into(),
-        }),
+        })),
     );
     let source = Arc::clone(event.state.canonical_audio_source.as_ref().unwrap());
     let before = Arc::clone(&event.state.project);
@@ -270,18 +270,18 @@ fn verified_lane_rejects_stale_sources_and_unsupported_graphs() {
     assert_eq!(sink.seen[1], Seen::Cancel(target.identity()));
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "midi".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let midi = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        }),
+        })),
     );
     let source = Arc::clone(midi.state.canonical_audio_source.as_ref().unwrap());
     sink.canonical = Arc::clone(&source);
@@ -335,14 +335,14 @@ fn comparison_authoring_uses_the_current_project_and_exact_source() {
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     let inserted = run(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        }),
+        })),
     );
     let device = inserted.state.project.tracks()[0].devices()[0].id();
     let source = Arc::clone(inserted.state.canonical_audio_source.as_ref().unwrap());

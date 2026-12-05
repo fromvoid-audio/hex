@@ -20,24 +20,24 @@ fn pressure_case(queued_play: bool) {
     for name in ["current", "candidate"] {
         let Created::Track(track) = f
             .editor
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack { name: name.into() }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = f
             .editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: format!("{name}.wav").into(),
                 sample_rate: 48_000,
                 frames: 12288,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         f.editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -45,28 +45,28 @@ fn pressure_case(queued_play: bool) {
                 source_offset: 0,
                 source_length: 12288,
                 looping: false,
-            })
+            }))
             .unwrap();
         ids.push((track, asset));
     }
     f.editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: ids[1].0,
             muted: true,
-        })
+        }))
         .unwrap();
     let current = f.editor.project().clone();
     f.editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: ids[0].0,
             muted: true,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: ids[1].0,
             muted: false,
-        })
+        }))
         .unwrap();
     let successor = f.editor.project().clone();
     let wav_a =

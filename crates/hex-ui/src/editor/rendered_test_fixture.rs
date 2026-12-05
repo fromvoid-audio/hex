@@ -19,20 +19,20 @@ pub(super) fn audio_project() -> (
         clip,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio source".into(),
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .expect("import")
     else {
         panic!("import result")
     };
     let Created::Track(target) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .expect("target track")
     else {
         panic!("track result")

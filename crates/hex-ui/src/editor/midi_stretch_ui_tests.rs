@@ -394,11 +394,13 @@ fn midi_shift_stretch_pending_receipt_ignores_earlier_ack_and_retires_real_worke
         // Both events are consumed individually to verify exact FIFO custody.
         let drag = v.midi_editor.active_trim_drag.as_ref().unwrap().clone();
         let state = v.state.as_ref().unwrap();
-        let request = Request::Edit(Command::StretchMidiClipEdge {
-            clip,
-            edge: TrimEdge::Right,
-            beat: BeatTime::from_raw(candidate.start().raw() + candidate.length().raw()),
-        });
+        let request = Request::Edit(Command::from(
+            hex_project::MidiCommand::StretchMidiClipEdge {
+                clip,
+                edge: TrimEdge::Right,
+                beat: BeatTime::from_raw(candidate.start().raw() + candidate.length().raw()),
+            },
+        ));
         v.interaction.pending_trim = Some(super::PendingTrim {
             replayed: false,
             generation: v.project_generation,
@@ -412,7 +414,9 @@ fn midi_shift_stretch_pending_receipt_ignores_earlier_ack_and_retires_real_worke
                 prospective: super::MidiEdgePreview::Stretch(candidate),
             },
         });
-        assert!(v.enqueue(Request::Edit(Command::RemoveMidiClip(clip))));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::RemoveMidiClip(clip)
+        ))));
         assert!(
             v.interaction
                 .pending_trim

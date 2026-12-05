@@ -20,10 +20,10 @@ impl EditorView {
         }
         let command = match command.clip_scope() {
             ClipCommandScope::Property { clip, edit } if selected.contains(&clip) => {
-                Command::EditClips {
+                Command::from(hex_project::ClipCommand::EditClips {
                     clips: selected,
                     edit,
-                }
+                })
             }
             ClipCommandScope::Geometry { clip } if selected.contains(&clip) => {
                 return Err(Invalid(
@@ -40,14 +40,17 @@ impl EditorView {
             ClipCommandScope::Explicit => match command {
                 // A property control names its focused member; freeze the full
                 // selection here, once, before the request can be queued.
-                Command::EditClips { clips, edit }
-                    if clips.len() == 1 && selected.contains(&clips[0]) =>
-                {
-                    Command::EditClips {
-                        clips: selected,
-                        edit,
+                Command::Clip(clip_cmd) => match *clip_cmd {
+                    hex_project::ClipCommand::EditClips { clips, edit }
+                        if clips.len() == 1 && selected.contains(&clips[0]) =>
+                    {
+                        Command::from(hex_project::ClipCommand::EditClips {
+                            clips: selected,
+                            edit,
+                        })
                     }
-                }
+                    other => Command::from(other),
+                },
                 other => other,
             },
             // Source points/notes name identities and coordinates in one source.

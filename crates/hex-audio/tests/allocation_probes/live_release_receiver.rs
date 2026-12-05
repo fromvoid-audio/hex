@@ -55,19 +55,21 @@ fn loaded_sampler_host_trim_and_power_fade_have_zero_callback_allocations() {
 fn check(key_up: &str, block: usize, host_output: bool) {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 32).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "memory/release.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "memory/release.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset");
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -92,7 +94,9 @@ fn check(key_up: &str, block: usize, host_output: bool) {
         }])
         .unwrap();
     editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     let device = editor
         .project()
@@ -110,68 +114,70 @@ fn check(key_up: &str, block: usize, host_output: bool) {
         let next = editor.project().next_identity();
         let source = ModulationSourceId::new(next).unwrap();
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: DeviceModulation::new(
-                    vec![Modulator {
-                        id: source,
-                        enabled: true,
-                        color: Default::default(),
-                        state: hex_devices::modulation::macro_value::Settings { value: 1.0 }
-                            .encode()
-                            .unwrap(),
-                    }],
-                    vec![DeviceModulationRoute {
-                        id: ModulationRouteId::new(next + 1).unwrap(),
-                        source,
-                        output: ModulationOutputId::MAIN,
-                        destination: ModulationDestination::Device {
-                            device_type: hex_devices::sampler::state::TYPE_ID,
-                            target: DeviceAutomationTarget::HostOutputGain,
-                            vst3_class: None,
-                        },
-                        amount: ModulationAmount::new(-6.0 / 84.0).unwrap(),
-                        range: ModulationRange::default(),
-                        enabled: true,
-                    }],
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: DeviceModulation::new(
+                        vec![Modulator {
+                            id: source,
+                            enabled: true,
+                            color: Default::default(),
+                            state: hex_devices::modulation::macro_value::Settings { value: 1.0 }
+                                .encode()
+                                .unwrap(),
+                        }],
+                        vec![DeviceModulationRoute {
+                            id: ModulationRouteId::new(next + 1).unwrap(),
+                            source,
+                            output: ModulationOutputId::MAIN,
+                            destination: ModulationDestination::Device {
+                                device_type: hex_devices::sampler::state::TYPE_ID,
+                                target: DeviceAutomationTarget::HostOutputGain,
+                                vst3_class: None,
+                            },
+                            amount: ModulationAmount::new(-6.0 / 84.0).unwrap(),
+                            range: ModulationRange::default(),
+                            enabled: true,
+                        }],
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
     }
     let Created::Track(unrelated) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "unrelated".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("unrelated");
     };
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: unrelated,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     let Created::Clip(other_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: unrelated,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: other_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 67,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let mut store = ResidentDeviceAssets::default();
     store
@@ -217,10 +223,10 @@ fn check(key_up: &str, block: usize, host_output: bool) {
     };
     let mut dry_editor = Editor::new(editor.project().clone(), 2).unwrap();
     dry_editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let mut dry = make(dry_editor.project(), None);
     dry.apply(PlaybackCommand::Play);
@@ -280,10 +286,10 @@ fn check(key_up: &str, block: usize, host_output: bool) {
 
     const FADE: usize = 40;
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off_revision = control
         .publish_with_policy_and_context_generation(
@@ -334,10 +340,10 @@ fn check(key_up: &str, block: usize, host_output: bool) {
     control.reclaim();
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: false,
-        })
+        }))
         .unwrap();
     let reference = Arc::new(ComputerKeyboardInput::default());
     let mut oracle = make(editor.project(), Some(&reference));

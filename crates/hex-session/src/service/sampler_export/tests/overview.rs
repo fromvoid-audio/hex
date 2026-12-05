@@ -54,7 +54,10 @@ fn actual_worker_old_view_survives_new_open_remains_charged_until_last_reference
     );
     let content = overview.content();
     let retained = Arc::clone(&loaded.state);
-    let changed = edit(&service, Command::Gain { track, gain: 0.5 });
+    let changed = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
+    );
     assert!(
         changed
             .state

@@ -276,21 +276,21 @@ mod tests {
     fn alias_fixture(gain: i32, active: bool) -> Project {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { track, clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         editor
-            .execute(Command::SetTrackColor {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track,
                 color: hex_project::ElementColor::Red,
-            })
+            }))
             .unwrap();
         for operation in [
             AudioEventEdit::SetGain {
@@ -303,11 +303,16 @@ mod tests {
             },
         ] {
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::DuplicateAliasClips(vec![clip]))
+            .execute(Command::from(
+                hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+            ))
             .unwrap();
         editor.project().clone()
     }

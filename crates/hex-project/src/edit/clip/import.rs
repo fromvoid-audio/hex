@@ -1,6 +1,6 @@
 //! Audio-import batch preparation, asset registration, relinking, and removal.
 use super::geometry::interval_valid;
-use crate::edit::{Command, Created, insert_track_before};
+use crate::edit::{ClipCommand, Command, Created, insert_track_before};
 use crate::{
     Asset, AssetId, Clip, ClipFade, ClipId, IDENTITY_CONVERSION, Invalid, MAX_ASSETS, Project,
     Track, TrackId, converted_frame_count, validate_conversion_metadata,
@@ -26,8 +26,11 @@ impl Project {
             .try_reserve_exact(count)
             .map_err(|_| Invalid("could not reserve imported owners"))?;
         for command in commands {
-            let (track, start, asset, playback_frames) = match command {
-                Command::ImportPreparedAudioTrackAt {
+            let Command::Clip(clip_cmd) = command else {
+                return Err(Invalid("unsupported arrangement audio import command"));
+            };
+            let (track, start, asset, playback_frames) = match *clip_cmd {
+                ClipCommand::ImportPreparedAudioTrackAt {
                     name,
                     before_track,
                     start,
@@ -51,7 +54,7 @@ impl Project {
                     )?;
                     (track, start, asset, playback_frames)
                 }
-                Command::ImportPreparedAudioClip {
+                ClipCommand::ImportPreparedAudioClip {
                     track,
                     start,
                     path,
@@ -60,7 +63,7 @@ impl Project {
                     playback_frames,
                     conversion_version,
                 }
-                | Command::ImportPreparedAudioClipWithOverwrite {
+                | ClipCommand::ImportPreparedAudioClipWithOverwrite {
                     track,
                     start,
                     path,
@@ -79,7 +82,7 @@ impl Project {
                     )?;
                     (track, start, asset, playback_frames)
                 }
-                Command::ImportExistingAudio { asset, placement } => {
+                ClipCommand::ImportExistingAudio { asset, placement } => {
                     let playback_frames = self.existing_import_frames(asset)?;
                     let (track, start) = match placement {
                         crate::ExistingAudioPlacement::NewTrack {
@@ -270,30 +273,30 @@ impl Project {
 
     pub(super) fn apply_import_or_asset_command(
         &mut self,
-        command: Command,
+        command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
-            Command::ImportAudioTrack {
+            ClipCommand::ImportAudioTrack {
                 name,
                 path,
                 sample_rate,
                 frames,
-            } => self.apply(Command::ImportPreparedAudioTrack {
+            } => self.apply(Command::from(ClipCommand::ImportPreparedAudioTrack {
                 name,
                 path,
                 source_sample_rate: sample_rate,
                 source_frames: frames,
                 playback_frames: frames,
                 conversion_version: IDENTITY_CONVERSION,
-            }),
-            Command::ImportPreparedAudioTrack {
+            })),
+            ClipCommand::ImportPreparedAudioTrack {
                 name,
                 path,
                 source_sample_rate,
                 source_frames,
                 playback_frames,
                 conversion_version,
-            } => self.apply(Command::ImportPreparedAudioTrackAt {
+            } => self.apply(Command::from(ClipCommand::ImportPreparedAudioTrackAt {
                 name,
                 before_track: None,
                 start: 0,
@@ -302,8 +305,8 @@ impl Project {
                 source_frames,
                 playback_frames,
                 conversion_version,
-            }),
-            Command::ImportPreparedAudioTrackAt {
+            })),
+            ClipCommand::ImportPreparedAudioTrackAt {
                 name,
                 before_track,
                 start,
@@ -328,7 +331,7 @@ impl Project {
                     playback_frames,
                     conversion_version,
                 )?;
-                let clip = match self.apply(Command::PlaceClip {
+                let clip = match self.apply(Command::from(ClipCommand::PlaceClip {
                     track,
                     asset,
                     start,
@@ -336,13 +339,13 @@ impl Project {
                     source_offset: 0,
                     source_length: playback_frames,
                     looping: false,
-                })? {
+                }))? {
                     Created::Clip(id) => id,
                     _ => return Err(Invalid("audio import did not create its clip")),
                 };
                 Ok(Created::Imported { track, asset, clip })
             }
-            Command::ImportPreparedAudioClip {
+            ClipCommand::ImportPreparedAudioClip {
                 track,
                 start,
                 path,
@@ -366,7 +369,7 @@ impl Project {
                     playback_frames,
                     conversion_version,
                 )?;
-                let clip = match self.apply(Command::PlaceClip {
+                let clip = match self.apply(Command::from(ClipCommand::PlaceClip {
                     track,
                     asset,
                     start,
@@ -374,13 +377,13 @@ impl Project {
                     source_offset: 0,
                     source_length: playback_frames,
                     looping: false,
-                })? {
+                }))? {
                     Created::Clip(id) => id,
                     _ => return Err(Invalid("audio import did not create its clip")),
                 };
                 Ok(Created::Imported { track, asset, clip })
             }
-            Command::ImportPreparedAudioClipWithOverwrite {
+            ClipCommand::ImportPreparedAudioClipWithOverwrite {
                 track,
                 start,
                 path,
@@ -388,7 +391,7 @@ impl Project {
                 source_frames,
                 playback_frames,
                 conversion_version,
-            } => self.apply(Command::ImportPreparedAudioClip {
+            } => self.apply(Command::from(ClipCommand::ImportPreparedAudioClip {
                 track,
                 start,
                 path,
@@ -396,8 +399,8 @@ impl Project {
                 source_frames,
                 playback_frames,
                 conversion_version,
-            }),
-            Command::ImportPreparedSessionAudioClip {
+            })),
+            ClipCommand::ImportPreparedSessionAudioClip {
                 track,
                 scene,
                 name,
@@ -423,19 +426,19 @@ impl Project {
                     playback_frames,
                     conversion_version,
                 )?;
-                self.apply(Command::CreateSessionAudioClip {
+                self.apply(Command::from(ClipCommand::CreateSessionAudioClip {
                     track,
                     scene,
                     name,
                     asset,
                     source_start,
                     source_end,
-                })
+                }))
             }
-            Command::ImportExistingAudio { asset, placement } => {
+            ClipCommand::ImportExistingAudio { asset, placement } => {
                 self.apply_existing_audio_import(asset, placement)
             }
-            Command::AddAsset {
+            ClipCommand::AddAsset {
                 path,
                 sample_rate,
                 frames,
@@ -449,7 +452,7 @@ impl Project {
                 self.add_prepared_asset(path, sample_rate, frames, frames, IDENTITY_CONVERSION)
                     .map(Created::Asset)
             }
-            Command::RelinkAssets(relinks) => {
+            ClipCommand::RelinkAssets(relinks) => {
                 if relinks.is_empty() || relinks.len() > crate::MAX_ASSETS {
                     return Err(Invalid(
                         "relink needs between one and the asset limit of files",
@@ -482,7 +485,7 @@ impl Project {
                 }
                 Ok(Created::None)
             }
-            Command::RemoveAsset(id) => {
+            ClipCommand::RemoveAsset(id) => {
                 if self.device_uses_asset(id) {
                     return Err(Invalid("media is still referenced by a device"));
                 }

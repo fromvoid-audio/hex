@@ -23,7 +23,7 @@ fn copied_event_waveform_uses_the_forward_root_of_a_reversed_clip(cx: &mut TestA
     );
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::ReverseClips(vec![clip])
+            hex_project::Command::from(hex_project::ClipCommand::ReverseClips(vec![clip]))
         )));
     });
     pump(&editor, &mut visual);
@@ -492,11 +492,13 @@ fn cropped_frame_source_keeps_camera_and_clip_window_when_moved_beyond_its_right
             .duration()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::TrimClipEdge {
-            clip,
-            edge: TrimEdge::Left,
-            frame: duration / 4
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::TrimClipEdge {
+                clip,
+                edge: TrimEdge::Left,
+                frame: duration / 4
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let before = editor.update(&mut visual, |v, cx| {
@@ -839,14 +841,16 @@ fn finite_frame_drag_preserves_the_cycle_markers_and_root_waveform(cx: &mut Test
         AudioEventEdit::Split { at: duration / 8 },
     );
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::CycleRange {
-                start: duration / 4,
-                end: duration * 3 / 4,
-                looping: true,
-            },
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::CycleRange {
+                    start: duration / 4,
+                    end: duration * 3 / 4,
+                    looping: true,
+                },
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let before = editor.update(&mut visual, |v, cx| {
@@ -939,17 +943,21 @@ fn warped_drag_through_ack(cx: &mut TestAppContext, scoped: bool) {
         .unwrap()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-            clip,
-            settings: Some(settings)
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings)
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetTempoPoint {
-            beat: BeatTime::from_quarters(1).unwrap(),
-            tempo: Tempo::new(160_000_000).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTempoPoint {
+                beat: BeatTime::from_quarters(1).unwrap(),
+                tempo: Tempo::new(160_000_000).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (root, duration) = editor.read_with(&visual, |v, _| {
@@ -977,10 +985,9 @@ fn warped_drag_through_ack(cx: &mut TestAppContext, scoped: bool) {
             },
         ] {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::ResizeAudioClipView {
-                    clip,
-                    operation
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView { clip, operation }
+                ))));
             });
             pump(&editor, &mut visual);
         }

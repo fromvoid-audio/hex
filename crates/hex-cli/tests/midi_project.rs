@@ -34,44 +34,46 @@ fn saved_mixed_project_preserves_midi_and_renders_audible_mix() {
     let audio_clips = original.tracks()[0].clips().to_vec();
     let mut editor = Editor::new(original, 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "Original-MiXeD instrument".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "Original-MiXeD instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected instrument track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi clip");
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 60,
             channel: 15,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected note");
     };
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(2).unwrap(),
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let expected = editor.project().clone();
     hex_storage::save_new(fixture.0.join("mixed.hex"), &expected).unwrap();
@@ -121,7 +123,9 @@ fn saved_mixed_project_preserves_midi_and_renders_audible_mix() {
 
     // A MIDI-only saved project must also export, including its release tail.
     editor
-        .execute(Command::RemoveTrack(expected.tracks()[0].id()))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            expected.tracks()[0].id(),
+        )))
         .unwrap();
     hex_storage::save_new(fixture.0.join("midi.hex"), editor.project()).unwrap();
     let output = fixture.run(&["render-project", "midi.hex", "midi.wav"]);
@@ -146,27 +150,31 @@ fn saved_mixed_project_preserves_midi_and_renders_audible_mix() {
     assert!(midi_frames[82_400..].iter().all(|frame| *frame == [0.0; 2]));
     // Compare content, not just successful export or two shared-render hashes:
     // early notes must survive interval-tree medians starting in the future.
-    editor.execute(Command::RemoveMidiClip(clip)).unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            clip,
+        )))
+        .unwrap();
     let Created::Clip(separated) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(8).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip expected")
     };
     for (index, pitch) in [60, 64, 67, 72].into_iter().enumerate() {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: separated,
                 start: BeatTime::from_quarters(index as u64 * 2).unwrap(),
                 duration: BeatTime::ONE,
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     hex_storage::save_new(fixture.0.join("four.hex"), editor.project()).unwrap();

@@ -18,14 +18,16 @@ fn overdrive_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing()
     for owner in 0..3 {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "overdrive automation".into(),
-                path: "overdrive-automation.wav".into(),
-                source_sample_rate: RATE,
-                source_frames: FRAMES as u64,
-                playback_frames: FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "overdrive automation".into(),
+                    path: "overdrive-automation.wav".into(),
+                    source_sample_rate: RATE,
+                    source_frames: FRAMES as u64,
+                    playback_frames: FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("audio track");
@@ -38,36 +40,36 @@ fn overdrive_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing()
             )
             .unwrap();
         let command = match owner {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
-            1 => Command::InsertMainDevice {
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
             _ => {
                 let Created::ReturnTrack(return_track) = editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return");
                 };
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track,
                         return_track,
                         gain: 1.0,
-                    })
+                    }))
                     .unwrap();
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track,
                     before: None,
                     state,
-                }
+                })
             }
         };
         let Created::Device(device) = editor.execute(command).unwrap() else {
@@ -85,31 +87,35 @@ fn overdrive_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing()
         };
         let wet = render_static(editor.project());
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: D
-                    .patch_parameter(&base, p::DRY_WET, ParameterValue::Float(0.0))
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: D
+                        .patch_parameter(&base, p::DRY_WET, ParameterValue::Float(0.0))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         let dry_output = render_static(editor.project());
         assert!(editor.undo());
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: p::DRY_WET,
-                points: [
-                    (0, 0.0, Shape::Step),
-                    (1, 0.5, Shape::Linear),
-                    (2, 1.0, Shape::Step),
-                ]
-                .map(|(beat, value, outgoing)| AutomationPoint {
-                    beat: BeatTime::from_quarters(beat).unwrap(),
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing,
-                })
-                .to_vec(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: p::DRY_WET,
+                    points: [
+                        (0, 0.0, Shape::Step),
+                        (1, 0.5, Shape::Linear),
+                        (2, 1.0, Shape::Step),
+                    ]
+                    .map(|(beat, value, outgoing)| AutomationPoint {
+                        beat: BeatTime::from_quarters(beat).unwrap(),
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing,
+                    })
+                    .to_vec(),
+                },
+            ))
             .unwrap();
         let expected = render_static(editor.project());
         let mut mix = 1.0_f64;
@@ -160,20 +166,26 @@ fn overdrive_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing()
             .patch_parameter(&base, p::DRY_WET, ParameterValue::Float(0.0))
             .unwrap();
         editor
-            .execute(Command::ManualDeviceEdit {
-                device,
-                state: manual_state,
-                targets: vec![hex_lattice_contract::DeviceAutomationTarget::Parameter(
-                    p::DRY_WET,
-                )],
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ManualDeviceEdit {
+                    device,
+                    state: manual_state,
+                    targets: vec![hex_lattice_contract::DeviceAutomationTarget::Parameter(
+                        p::DRY_WET,
+                    )],
+                },
+            ))
             .unwrap();
         assert_eq!(
             render_static(editor.project()),
             dry_output,
             "manual read uses the canonical base"
         );
-        editor.execute(Command::ReenableDeviceAutomation).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReenableDeviceAutomation,
+            ))
+            .unwrap();
         let reenabled = render_static(editor.project());
         for (a, b) in reenabled[64..].iter().zip(&expected[64..]) {
             for channel in 0..2 {
@@ -184,11 +196,11 @@ fn overdrive_mix_step_linear_owner_paths_seek_and_loop_keep_the_same_smoothing()
         assert!(editor.undo()); // manual value/read selection
         assert_eq!(render_static(editor.project()), expected);
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 4000,
                 end: 8000,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let revision = Arc::new(
             PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)

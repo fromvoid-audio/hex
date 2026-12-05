@@ -7,12 +7,12 @@ fn editor(capacity: usize) -> Editor {
 }
 
 fn import_command(name: &str, path: &str, rate: u32, frames: u64) -> Command {
-    Command::ImportAudioTrack {
+    Command::from(hex_project::ClipCommand::ImportAudioTrack {
         name: name.into(),
         path: PathBuf::from(path),
         sample_rate: rate,
         frames,
-    }
+    })
 }
 
 #[test]
@@ -77,47 +77,49 @@ fn import_creates_complete_audio_track_as_one_undo_step() {
 fn prepared_import_adds_audio_to_an_existing_midi_track_in_one_history_step() {
     let mut editor = editor(8);
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "hybrid".into(),
-        })
+        }))
         .expect("hybrid track")
     {
         Created::Track(track) => track,
         other => panic!("unexpected track: {other:?}"),
     };
     let midi_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .expect("midi clip")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("midi note");
     let before = editor.project().clone();
 
     let result = editor
-        .execute(Command::ImportPreparedAudioClip {
-            track,
-            start: 24_000,
-            path: PathBuf::from("Samples/Audio.wav"),
-            source_sample_rate: 48_000,
-            source_frames: 16,
-            playback_frames: 16,
-            conversion_version: 0,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioClip {
+                track,
+                start: 24_000,
+                path: PathBuf::from("Samples/Audio.wav"),
+                source_sample_rate: 48_000,
+                source_frames: 16,
+                playback_frames: 16,
+                conversion_version: 0,
+            },
+        ))
         .expect("import on existing hybrid track");
     let Created::Imported {
         track: imported_track,
@@ -150,14 +152,16 @@ fn prepared_import_adds_audio_to_an_existing_midi_track_in_one_history_step() {
 fn prepared_import_keeps_source_and_project_frame_domains_in_one_history_step() {
     let mut editor = editor(8);
     let created = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "converted".into(),
-            path: "Media/Source-44100.wav".into(),
-            source_sample_rate: 44_100,
-            source_frames: 44_100,
-            playback_frames: 48_000,
-            conversion_version: 1,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "converted".into(),
+                path: "Media/Source-44100.wav".into(),
+                source_sample_rate: 44_100,
+                source_frames: 44_100,
+                playback_frames: 48_000,
+                conversion_version: 1,
+            },
+        ))
         .expect("valid conversion metadata");
     let Created::Imported { asset, clip, .. } = created else {
         panic!("unexpected import result: {created:?}");
@@ -187,7 +191,9 @@ fn prepared_track_drop_inserts_at_stable_anchor_with_clip_start_and_one_history_
     let mut tracks = Vec::new();
     for name in ["first", "middle", "last"] {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
             .expect("create track")
         else {
             panic!("expected track");
@@ -196,16 +202,18 @@ fn prepared_track_drop_inserts_at_stable_anchor_with_clip_start_and_one_history_
     }
     let before = editor.project().clone();
     let result = editor
-        .execute(Command::ImportPreparedAudioTrackAt {
-            name: "inserted sample".into(),
-            before_track: Some(tracks[1]),
-            start: 12_345,
-            path: PathBuf::from("samples/Drop.WAV"),
-            source_sample_rate: 48_000,
-            source_frames: 480,
-            playback_frames: 480,
-            conversion_version: 0,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "inserted sample".into(),
+                before_track: Some(tracks[1]),
+                start: 12_345,
+                path: PathBuf::from("samples/Drop.WAV"),
+                source_sample_rate: 48_000,
+                source_frames: 480,
+                playback_frames: 480,
+                conversion_version: 0,
+            },
+        ))
         .expect("insert track and import");
     let Created::Imported { track, asset, clip } = result else {
         panic!("expected atomic imported result");
@@ -232,36 +240,40 @@ fn prepared_track_drop_inserts_at_stable_anchor_with_clip_start_and_one_history_
 fn prepared_track_drop_appends_and_invalid_anchor_or_overflow_is_atomic() {
     let mut editor = editor(8);
     let Created::Track(anchor) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "anchor".into(),
-        })
+        }))
         .expect("anchor track")
     else {
         panic!("expected anchor");
     };
     let Created::Track(stale_anchor) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "temporary".into(),
-        })
+        }))
         .expect("temporary track")
     else {
         panic!("expected temporary track");
     };
     editor
-        .execute(Command::RemoveTrack(stale_anchor))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            stale_anchor,
+        )))
         .expect("remove temporary track");
     let before = editor.project().clone();
     let can_undo_before = editor.can_undo();
     let can_redo_before = editor.can_redo();
-    let make = |before_track, start| Command::ImportPreparedAudioTrackAt {
-        name: "sample".into(),
-        before_track,
-        start,
-        path: PathBuf::from("source.wav"),
-        source_sample_rate: 48_000,
-        source_frames: 1,
-        playback_frames: 1,
-        conversion_version: 0,
+    let make = |before_track, start| {
+        Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+            name: "sample".into(),
+            before_track,
+            start,
+            path: PathBuf::from("source.wav"),
+            source_sample_rate: 48_000,
+            source_frames: 1,
+            playback_frames: 1,
+            conversion_version: 0,
+        })
     };
     assert!(editor.execute(make(Some(stale_anchor), 0)).is_err());
     assert!(editor.execute(make(None, u64::MAX)).is_err());
@@ -286,36 +298,36 @@ fn prepared_track_drop_appends_and_invalid_anchor_or_overflow_is_atomic() {
 fn moving_audio_clip_to_new_hybrid_track_preserves_identity_and_is_one_undo_step() {
     let mut editor = editor(8);
     let source = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .expect("source")
     {
         Created::Track(track) => track,
         other => panic!("unexpected source: {other:?}"),
     };
     let anchor = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "anchor".into(),
-        })
+        }))
         .expect("anchor")
     {
         Created::Track(track) => track,
         other => panic!("unexpected anchor: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Source/Pad.wav".into(),
             sample_rate: 48_000,
             frames: 256,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => asset,
         other => panic!("unexpected asset: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: source,
             asset,
             start: 32,
@@ -323,30 +335,32 @@ fn moving_audio_clip_to_new_hybrid_track_preserves_identity_and_is_one_undo_step
             source_offset: 16,
             source_length: 96,
             looping: true,
-        })
+        }))
         .expect("clip")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip: {other:?}"),
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 8,
             fade_out: 12,
-        })
+        }))
         .expect("clip fades");
     let original = editor.project().clone();
     let original_clip = original.clip(clip).expect("original clip").clone();
 
     let Created::Track(inserted) = editor
-        .execute(Command::MoveClipToNewTrack {
-            initial_gain: None,
-            clip,
-            name: "track 3".into(),
-            before_track: Some(anchor),
-            start: 80,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::MoveClipToNewTrack {
+                initial_gain: None,
+                clip,
+                name: "track 3".into(),
+                before_track: Some(anchor),
+                start: 80,
+            },
+        ))
         .expect("move to inserted track")
     else {
         panic!("inserted track expected")
@@ -393,39 +407,41 @@ fn moving_audio_clip_to_new_hybrid_track_preserves_identity_and_is_one_undo_step
 fn failed_audio_clip_insert_move_preserves_ids_order_and_redo() {
     let mut editor = editor(8);
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .expect("source")
     {
         Created::Track(track) => track,
         other => panic!("unexpected source: {other:?}"),
     };
     let missing_anchor = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "anchor".into(),
-        })
+        }))
         .expect("anchor")
     {
         Created::Track(track) => track,
         other => panic!("unexpected anchor: {other:?}"),
     };
     editor
-        .execute(Command::RemoveTrack(missing_anchor))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            missing_anchor,
+        )))
         .expect("remove anchor");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => asset,
         other => panic!("unexpected asset: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -433,26 +449,28 @@ fn failed_audio_clip_insert_move_preserves_ids_order_and_redo() {
             source_offset: 0,
             source_length: 16,
             looping: false,
-        })
+        }))
         .expect("clip")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip: {other:?}"),
     };
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "redo branch".into(),
-        })
+        }))
         .expect("redo branch");
     editor.undo();
     let before = editor.project().clone();
-    let invalid = editor.execute(Command::MoveClipToNewTrack {
-        initial_gain: None,
-        clip,
-        name: "new".into(),
-        before_track: Some(missing_anchor),
-        start: 1,
-    });
+    let invalid = editor.execute(Command::from(
+        hex_project::ClipCommand::MoveClipToNewTrack {
+            initial_gain: None,
+            clip,
+            name: "new".into(),
+            before_track: Some(missing_anchor),
+            start: 1,
+        },
+    ));
     assert!(invalid.is_err());
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
@@ -462,36 +480,36 @@ fn failed_audio_clip_insert_move_preserves_ids_order_and_redo() {
 fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_history() {
     let mut editor = editor(12);
     let target = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .expect("target track")
     {
         Created::Track(track) => track,
         other => panic!("unexpected target: {other:?}"),
     };
     let source = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .expect("source track")
     {
         Created::Track(track) => track,
         other => panic!("unexpected source: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Audio/overwrite.wav".into(),
             sample_rate: 48_000,
             frames: 256,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => asset,
         other => panic!("unexpected asset: {other:?}"),
     };
     let victim = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: target,
             asset,
             start: 10,
@@ -499,21 +517,21 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
             source_offset: 0,
             source_length: 20,
             looping: true,
-        })
+        }))
         .expect("looping victim")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected victim: {other:?}"),
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: victim,
             fade_in: 20,
             fade_out: 30,
-        })
+        }))
         .expect("victim fades");
     let incoming = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: source,
             asset,
             start: 40,
@@ -521,7 +539,7 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
             source_offset: 100,
             source_length: 20,
             looping: false,
-        })
+        }))
         .expect("incoming clip")
     {
         Created::Clip(clip) => clip,
@@ -530,11 +548,13 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
     let before = editor.project().clone();
 
     editor
-        .execute(Command::MoveClipWithOverwrite {
-            clip: incoming,
-            track: target,
-            start: 40,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::MoveClipWithOverwrite {
+                clip: incoming,
+                track: target,
+                start: 40,
+            },
+        ))
         .expect("overwrite destination");
     let result = editor.project();
     let target_clips = result.track(target).expect("target").clips();
@@ -575,11 +595,13 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
     let same_position = editor.project().snapshot();
     let can_undo = editor.can_undo();
     editor
-        .execute(Command::MoveClipWithOverwrite {
-            clip: incoming,
-            track: target,
-            start: 40,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::MoveClipWithOverwrite {
+                clip: incoming,
+                track: target,
+                start: 40,
+            },
+        ))
         .expect("same-position drop");
     assert_eq!(editor.project().snapshot(), same_position);
     assert_eq!(
@@ -602,14 +624,16 @@ fn prepared_import_rejects_bad_counts_versions_and_same_rate_conversion_atomical
         let before = editor.project().clone();
         assert!(
             editor
-                .execute(Command::ImportPreparedAudioTrack {
-                    name: "invalid".into(),
-                    path: "source.wav".into(),
-                    source_sample_rate: source_rate,
-                    source_frames,
-                    playback_frames,
-                    conversion_version: version,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ImportPreparedAudioTrack {
+                        name: "invalid".into(),
+                        path: "source.wav".into(),
+                        source_sample_rate: source_rate,
+                        source_frames,
+                        playback_frames,
+                        conversion_version: version,
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -621,16 +645,19 @@ fn prepared_import_rejects_bad_counts_versions_and_same_rate_conversion_atomical
 fn invalid_imports_are_atomic_and_keep_redo_branch() {
     let mut editor = editor(8);
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "existing".into(),
-        })
+        }))
         .expect("add initial track")
     {
         Created::Track(id) => id,
         result => panic!("unexpected creation result: {result:?}"),
     };
     editor
-        .execute(Command::Gain { track, gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .expect("change gain");
     assert!(editor.undo());
     let before = editor.project().clone();
@@ -656,9 +683,9 @@ fn failed_capacity_check_is_atomic_and_does_not_erase_redo() {
     let mut last_track = None;
     for index in 0..MAX_TRACKS {
         let result = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("fill track capacity");
         if let Created::Track(id) = result {
             last_track = Some(id);
@@ -666,7 +693,10 @@ fn failed_capacity_check_is_atomic_and_does_not_erase_redo() {
     }
     let track = last_track.expect("at least one track");
     editor
-        .execute(Command::Gain { track, gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .expect("change gain");
     assert!(editor.undo());
     let before = editor.project().clone();
@@ -683,16 +713,18 @@ fn failed_capacity_check_is_atomic_and_does_not_erase_redo() {
     );
     assert!(
         editor
-            .execute(Command::ImportPreparedAudioTrackAt {
-                name: "overflow".into(),
-                before_track: Some(track),
-                start: 0,
-                path: "Samples/Overflow.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 100,
-                playback_frames: 100,
-                conversion_version: 0,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                    name: "overflow".into(),
+                    before_track: Some(track),
+                    start: 0,
+                    path: "Samples/Overflow.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 100,
+                    playback_frames: 100,
+                    conversion_version: 0,
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -728,21 +760,23 @@ fn beats_import_is_visible_before_one_prepare_and_refusal_preserves_redo_and_ids
     use hex_project::{AudioImportWarp, WarpMode};
     let mut editor = editor(8);
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "existing".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
-    let commands = [24_000, 12_000].map(|frames| Command::ImportPreparedAudioTrackAt {
-        name: "sample".into(),
-        before_track: None,
-        start: 0,
-        path: PathBuf::from(format!("{frames}.wav")),
-        source_sample_rate: 48_000,
-        source_frames: frames,
-        playback_frames: frames,
-        conversion_version: 0,
+    let commands = [24_000, 12_000].map(|frames| {
+        Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+            name: "sample".into(),
+            before_track: None,
+            start: 0,
+            path: PathBuf::from(format!("{frames}.wav")),
+            source_sample_rate: 48_000,
+            source_frames: frames,
+            playback_frames: frames,
+            conversion_version: 0,
+        })
     });
     let mut calls = 0;
     let result = editor.execute_audio_imports_with_warp_prepared(
@@ -792,11 +826,13 @@ fn new_device_imports_record_sinc_v2_or_identity_conversion() {
         (48_000, hex_project::IDENTITY_CONVERSION),
     ] {
         let Created::Asset(asset) = editor
-            .execute(Command::ImportDeviceAsset {
-                path: PathBuf::from(format!("Media/device-{rate}.wav")),
-                sample_rate: rate,
-                frames: 4_410,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAsset {
+                    path: PathBuf::from(format!("Media/device-{rate}.wav")),
+                    sample_rate: rate,
+                    frames: 4_410,
+                },
+            ))
             .expect("device asset")
         else {
             panic!("asset")

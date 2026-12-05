@@ -139,15 +139,19 @@ fn each_single_file_destination_binds_the_new_complete_source() {
         let service = Service::new(48_000, 8, 8_000_000).unwrap();
         next_event(&service);
         service
-            .submit(Request::Edit(hex_project::Command::AddTrack {
-                name: "target".into(),
-            }))
+            .submit(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "target".into(),
+                },
+            )))
             .unwrap();
         let track = next_event(&service).state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(hex_project::Command::AddScene {
-                name: "scene".into(),
-            }))
+            .submit(Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "scene".into(),
+                },
+            )))
             .unwrap();
         let scene = next_event(&service).state.project.scenes()[0].id();
         let request = match destination {

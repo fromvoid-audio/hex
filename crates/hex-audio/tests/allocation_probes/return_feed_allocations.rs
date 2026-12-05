@@ -41,14 +41,16 @@ fn gain_automation_feed_render_observation_handoff_and_retirement_have_no_callba
 fn assert_callback(automation: bool) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: 2048,
-            playback_frames: 2048,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 2048,
+                playback_frames: 2048,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
@@ -56,7 +58,9 @@ fn assert_callback(automation: bool) {
     let mut returns = Vec::new();
     for _ in 0..2 {
         let Created::ReturnTrack(id) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -72,47 +76,56 @@ fn assert_callback(automation: bool) {
         )
         .unwrap();
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: id,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: id,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: returns[1],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: returns[1],
             destination: returns[0],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     if automation {
-        editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
         editor
-            .execute(Command::ReplaceTrackGainEnvelope {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track,
-                points: vec![
-                    hex_project::GainPoint {
-                        incoming_gain: None,
-                        beat: hex_project::BeatTime::ZERO,
-                        gain: 0.5,
-                        outgoing: hex_project::GainInterpolation::Linear,
-                    },
-                    hex_project::GainPoint {
-                        incoming_gain: None,
-                        beat: hex_project::BeatTime::ONE,
-                        gain: 1.0,
-                        outgoing: hex_project::GainInterpolation::Step,
-                    },
-                ],
-            })
+                gain: 0.0,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![
+                        hex_project::GainPoint {
+                            incoming_gain: None,
+                            beat: hex_project::BeatTime::ZERO,
+                            gain: 0.5,
+                            outgoing: hex_project::GainInterpolation::Linear,
+                        },
+                        hex_project::GainPoint {
+                            incoming_gain: None,
+                            beat: hex_project::BeatTime::ONE,
+                            gain: 1.0,
+                            outgoing: hex_project::GainInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
     }
     let media = BTreeMap::from([(asset, Audio::new(48000, vec![[0.25, -0.5]; 2048]).unwrap())]);
@@ -161,23 +174,25 @@ fn assert_callback(automation: bool) {
             .all(|(_, meter)| meter.sample().is_some())
     );
     editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: returns[1],
             destination: returns[0],
             gain: 0.25,
-        })
+        }))
         .unwrap();
     if automation {
         editor
-            .execute(Command::UpsertTrackGainPoint {
-                track,
-                point: hex_project::GainPoint {
-                    incoming_gain: None,
-                    beat: hex_project::BeatTime::ZERO,
-                    gain: 0.25,
-                    outgoing: hex_project::GainInterpolation::Linear,
+            .execute(Command::from(
+                hex_project::AutomationCommand::UpsertTrackGainPoint {
+                    track,
+                    point: hex_project::GainPoint {
+                        incoming_gain: None,
+                        beat: hex_project::BeatTime::ZERO,
+                        gain: 0.25,
+                        outgoing: hex_project::GainInterpolation::Linear,
+                    },
                 },
-            })
+            ))
             .unwrap();
     }
     let next = Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());

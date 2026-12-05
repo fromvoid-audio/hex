@@ -51,31 +51,35 @@ pub fn preview(project: &Project, edit: Edit) -> Result<Preview, Invalid> {
             section,
             edge,
             boundary,
-        } => Command::ResizeArrangementSectionMarker {
-            section,
-            edge,
-            boundary,
-        },
+        } => Command::from(
+            hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                section,
+                edge,
+                boundary,
+            },
+        ),
         Edit::Content {
             section,
             edge,
             boundary,
-        } => Command::ResizeArrangementSectionEdge {
+        } => Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section,
             edge,
             boundary,
-        },
+        }),
         Edit::Shared {
             left,
             right,
             boundary,
             marker_only,
-        } => Command::ResizeArrangementSectionBoundary {
-            left,
-            right,
-            boundary,
-            marker_only,
-        },
+        } => Command::from(
+            hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                left,
+                right,
+                boundary,
+                marker_only,
+            },
+        ),
     };
     let geometry = project.preview_arrangement_section_edit(&command)?;
     Ok(Preview { command, geometry })
@@ -95,12 +99,14 @@ mod tests {
         let mut ids = Vec::new();
         for (start, end) in [(0, 4), (4, 8)] {
             let Created::ArrangementSection(id) = editor
-                .execute(Command::AddArrangementSection {
-                    name: format!("section {start}"),
-                    color: ElementColor::Cyan,
-                    start: beat(start),
-                    end: beat(end),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: format!("section {start}"),
+                        color: ElementColor::Cyan,
+                        start: beat(start),
+                        end: beat(end),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("fixture must create a section");
@@ -138,9 +144,9 @@ mod tests {
             };
             let result = preview(editor.project(), edit).unwrap();
             assert!(if marker_only {
-                matches!(result.command, Command::ResizeArrangementSectionMarker { section, edge: TrimEdge::Left, boundary } if section == ids[1] && boundary == beat(5))
+                matches!(result.command.as_section(), Some(hex_project::SectionCommand::ResizeArrangementSectionMarker { section, edge: TrimEdge::Left, boundary }) if *section == ids[1] && *boundary == beat(5))
             } else {
-                matches!(result.command, Command::ResizeArrangementSectionEdge { section, edge: TrimEdge::Left, boundary } if section == ids[1] && boundary == beat(5))
+                matches!(result.command.as_section(), Some(hex_project::SectionCommand::ResizeArrangementSectionEdge { section, edge: TrimEdge::Left, boundary }) if *section == ids[1] && *boundary == beat(5))
             });
             assert_eq!(editor.project().snapshot(), before);
             commit_and_compare(&mut editor, result);
@@ -163,9 +169,9 @@ mod tests {
             )
             .unwrap();
             assert!(
-                matches!(result.command, Command::ResizeArrangementSectionBoundary {
+                matches!(result.command.as_section(), Some(hex_project::SectionCommand::ResizeArrangementSectionBoundary {
                 left, right, boundary, marker_only: mode,
-            } if left == ids[0] && right == ids[1] && boundary == beat(5) && mode == marker_only)
+            }) if *left == ids[0] && *right == ids[1] && *boundary == beat(5) && *mode == marker_only)
             );
             assert_eq!(editor.project().snapshot(), before);
             commit_and_compare(&mut editor, result);

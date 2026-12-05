@@ -94,10 +94,10 @@ impl EditorView {
         if self.activation_gesture_blocked() {
             self.error = Some("finish the current edit before changing activation".into());
         } else {
-            if let Command::EditClips {
+            if let Some(hex_project::ClipCommand::EditClips {
                 clips,
                 edit: ClipEdit::Active { active },
-            } = &command
+            }) = command.as_clip()
             {
                 self.interaction.pending_clip_activation = Some(PendingClipActivation {
                     clips: clips.iter().copied().collect(),
@@ -126,10 +126,13 @@ impl EditorView {
     }
 
     pub(super) fn clip_activation_matches(&self, request: &Request) -> bool {
-        let Request::Edit(Command::EditClips {
+        let Request::Edit(cmd) = request else {
+            return false;
+        };
+        let Some(hex_project::ClipCommand::EditClips {
             clips,
             edit: ClipEdit::Active { active },
-        }) = request
+        }) = cmd.as_clip()
         else {
             return false;
         };
@@ -233,11 +236,13 @@ impl EditorView {
             if !remaining.is_empty() {
                 return Err("selected midi note no longer exists".into());
             }
-            return Ok(Some(Command::SetMidiNotesActive {
-                clip,
-                notes: selected.to_vec(),
-                active: !any_active,
-            }));
+            return Ok(Some(Command::from(
+                hex_project::MidiCommand::SetMidiNotesActive {
+                    clip,
+                    notes: selected.to_vec(),
+                    active: !any_active,
+                },
+            )));
         }
         if let Some(target) = self.focused_header_target(window) {
             return match target {
@@ -251,7 +256,9 @@ impl EditorView {
                     } else {
                         let tracks = hex_project::TrackSelectionIds::new(&tracks)
                             .map_err(|error| error.to_string())?;
-                        Ok(Some(Command::ToggleTracksMute(tracks)))
+                        Ok(Some(Command::from(
+                            hex_project::TrackCommand::ToggleTracksMute(tracks),
+                        )))
                     }
                 }
                 Target::Return(return_track) => state
@@ -261,10 +268,10 @@ impl EditorView {
                     .find(|track| track.id() == return_track)
                     .filter(|_| self.session_grid.focused_return == Some(return_track))
                     .map(|track| {
-                        Some(Command::ReturnMute {
+                        Some(Command::from(hex_project::TrackCommand::ReturnMute {
                             return_track,
                             muted: !track.muted(),
-                        })
+                        }))
                     })
                     .ok_or_else(|| "focused return selection changed".into()),
             };
@@ -286,9 +293,11 @@ impl EditorView {
                         .project
                         .time_range_has_active_clips(&range)
                         .map(|active| {
-                            active.map(|any_active| Command::SetTimeRangeActive {
-                                range,
-                                active: !any_active,
+                            active.map(|any_active| {
+                                Command::from(hex_project::ClipCommand::SetTimeRangeActive {
+                                    range,
+                                    active: !any_active,
+                                })
                             })
                         })
                         .map_err(|error| error.to_string());
@@ -328,12 +337,14 @@ impl EditorView {
                 if !remaining.is_empty() {
                     return Err("selected clip no longer exists".into());
                 }
-                Ok((!clips.is_empty()).then_some(Command::EditClips {
-                    clips,
-                    edit: ClipEdit::Active {
-                        active: !any_active,
+                Ok((!clips.is_empty()).then_some(Command::from(
+                    hex_project::ClipCommand::EditClips {
+                        clips,
+                        edit: ClipEdit::Active {
+                            active: !any_active,
+                        },
                     },
-                }))
+                )))
             }
             EditorMode::Session => {
                 let Some((track, scene)) = self.session_grid.selected_cell else {
@@ -353,10 +364,12 @@ impl EditorView {
                     .project
                     .clip_active(clip)
                     .ok_or("selected session clip no longer exists")?;
-                Ok(Some(Command::SetClipActive {
-                    clip,
-                    active: !active,
-                }))
+                Ok(Some(Command::from(
+                    hex_project::ClipCommand::SetClipActive {
+                        clip,
+                        active: !active,
+                    },
+                )))
             }
         }
     }

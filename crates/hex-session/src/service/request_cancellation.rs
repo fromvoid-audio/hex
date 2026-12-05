@@ -245,9 +245,9 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "fixture".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -266,13 +266,15 @@ mod tests {
         sender.set_device_defaults_directory(PathBuf::from("/second"));
         sender.submit(fresh()).unwrap();
         sender
-            .submit(Request::Edit(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            )))
             .unwrap();
         assert!(receiver.recv().unwrap().native_device_defaults.is_none());
         assert_eq!(

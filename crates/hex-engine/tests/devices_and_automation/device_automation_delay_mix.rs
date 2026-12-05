@@ -15,14 +15,16 @@ fn delay_mix_all_owners_follow_the_native_ramp_and_seek_reset() {
     for owner in 0..3 {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "delay mix".into(),
-                path: "delay-mix.wav".into(),
-                source_sample_rate: RATE,
-                source_frames: FRAMES as u64,
-                playback_frames: FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "delay mix".into(),
+                    path: "delay-mix.wav".into(),
+                    source_sample_rate: RATE,
+                    source_frames: FRAMES as u64,
+                    playback_frames: FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -44,36 +46,36 @@ fn delay_mix_all_owners_follow_the_native_ramp_and_seek_reset() {
             state = D.patch_parameter(&state, id, value).unwrap();
         }
         let command = match owner {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
-            1 => Command::InsertMainDevice {
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
             _ => {
                 let Created::ReturnTrack(return_track) = editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return")
                 };
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track,
                         return_track,
                         gain: 1.0,
-                    })
+                    }))
                     .unwrap();
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track,
                     before: None,
                     state,
-                }
+                })
             }
         };
         let Created::Device(device) = editor.execute(command).unwrap() else {
@@ -99,15 +101,17 @@ fn delay_mix_all_owners_follow_the_native_ramp_and_seek_reset() {
         let before = render(editor.project(), 13);
         for (parameter, value) in [(p::FEEDBACK, 0.8 / 0.95), (p::DRY_WET, 0.2)] {
             editor
-                .execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
         }
         let out = render(editor.project(), 13);
@@ -127,15 +131,17 @@ fn delay_mix_all_owners_follow_the_native_ramp_and_seek_reset() {
         let mut previous = out.clone();
         for (parameter, value) in [(p::FREQUENCY, 0.8), (p::WIDTH, 0.1)] {
             editor
-                .execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
             let next = render(editor.project(), 13);
             assert!(
@@ -158,15 +164,17 @@ fn delay_mix_all_owners_follow_the_native_ramp_and_seek_reset() {
             (p::LFO_MORPH, 0.9),
         ] {
             editor
-                .execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
         }
         let lfo = render(editor.project(), 13);
@@ -188,15 +196,17 @@ fn delay_mix_all_owners_follow_the_native_ramp_and_seek_reset() {
             (p::LINK, 0.0),
         ] {
             editor
-                .execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
         }
         let timed = render(editor.project(), 13);
@@ -216,15 +226,17 @@ fn delay_mix_all_owners_follow_the_native_ramp_and_seek_reset() {
             (p::EQUAL_LOUDNESS, 1.0),
         ] {
             editor
-                .execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
         }
         let switched = render(editor.project(), 13);

@@ -5,9 +5,11 @@ fn saturator_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "saturator".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "saturator".into(),
+            },
+        )))
         .expect("track");
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.expect("track result") else {
@@ -29,20 +31,24 @@ fn saturator_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
         .state()
         .clone();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "saturator return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "saturator return".into(),
+            },
+        )))
         .expect("return track");
     let event = receive_service_event(&service);
     let Created::ReturnTrack(return_track) = event.created.expect("return result") else {
         panic!("return track")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .expect("return saturator");
     let state = receive_service_event(&service).state;
     let return_device = state.project.return_tracks()[0].devices()[0].id();
@@ -187,11 +193,11 @@ fn saturator_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
     .expect("state");
     let mut controller = Editor::new(project, 8).expect("editor");
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: original.clone(),
-        })
+        }))
         .expect("device");
     let device = controller.project().track(track).expect("track").devices()[0].id();
     let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
@@ -261,13 +267,15 @@ fn saturator_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
 fn removing_return_saturator_retires_preview_without_changing_owner(cx: &mut TestAppContext) {
     let (service, _, track, return_track, device, _) = actor_return_utility_fixture();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: hex_engine::default_native_device_state(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.saturator"),
-            )
-            .expect("saturator"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.saturator"),
+                )
+                .expect("saturator"),
+            },
+        )))
         .expect("replace utility");
     let state = receive_service_event(&service).state;
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -281,7 +289,9 @@ fn removing_return_saturator_retires_preview_without_changing_owner(cx: &mut Tes
         assert!(saturator_panel::cached_curve(view, device).is_some());
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device)
+        ))));
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.pending_requests.is_empty()

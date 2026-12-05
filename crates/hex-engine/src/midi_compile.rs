@@ -1149,33 +1149,37 @@ mod onset_provenance_tests {
     fn controller_events_follow_the_shifted_directed_window_and_repeat() {
         let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "cc".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "cc".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(7),
                 length: beat(4),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::SetMidiExpressionLane {
-                clip,
-                kind: hex_project::MidiLaneKind::ControlChange(1),
-                points: [1, 3]
-                    .map(|i| hex_project::MidiLanePoint {
-                        beat: beat(i),
-                        channel: 2,
-                        value: i as i16,
-                    })
-                    .into(),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiExpressionLane {
+                    clip,
+                    kind: hex_project::MidiLaneKind::ControlChange(1),
+                    points: [1, 3]
+                        .map(|i| hex_project::MidiLanePoint {
+                            beat: beat(i),
+                            channel: 2,
+                            value: i as i16,
+                        })
+                        .into(),
+                },
+            ))
             .unwrap();
         for (reversed, looping, expected) in [
             (false, false, &[32_000][..]),
@@ -1219,37 +1223,45 @@ mod onset_provenance_tests {
     fn reversed_controller_ties_stay_in_played_order_on_the_last_frame() {
         let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "cc".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "cc".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(7),
                 length: beat(1),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::SetMidiExpressionLane {
-                clip,
-                kind: hex_project::MidiLaneKind::PitchBend,
-                points: [0, 1]
-                    .map(|tick| hex_project::MidiLanePoint {
-                        beat: BeatTime::from_raw(tick),
-                        channel: 3,
-                        value: tick as i16,
-                    })
-                    .into(),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiExpressionLane {
+                    clip,
+                    kind: hex_project::MidiLaneKind::PitchBend,
+                    points: [0, 1]
+                        .map(|tick| hex_project::MidiLanePoint {
+                            beat: BeatTime::from_raw(tick),
+                            channel: 3,
+                            value: tick as i16,
+                        })
+                        .into(),
+                },
+            ))
             .unwrap();
         for (reversed, frame, values) in [(false, 28_000, [0, 1]), (true, 31_999, [1, 0])] {
             if reversed {
-                editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+                editor
+                    .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                        clip,
+                    ])))
+                    .unwrap();
             }
             let project = editor.project();
             let events =
@@ -1268,25 +1280,25 @@ mod onset_provenance_tests {
         for (placement, reversed) in [(0, false), (7, false), (0, true), (7, true)] {
             let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
             let Created::Track(track) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "origin".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: beat(placement),
                     length: beat(4),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
             };
             editor
-                .execute(Command::SetMidiClipSource {
+                .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                     clip,
                     source_length: beat(10),
                     source_start: beat(0),
@@ -1294,18 +1306,18 @@ mod onset_provenance_tests {
                     loop_end: beat(10),
                     looping: false,
                     length: beat(4),
-                })
+                }))
                 .unwrap();
             for (start, duration, pitch) in [(1, 3, 60), (2, 2, 67), (4, 4, 72), (4, 2, 74)] {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: beat(start),
                         duration: beat(duration),
                         pitch,
                         channel: 0,
                         velocity: 90,
-                    })
+                    }))
                     .unwrap();
             }
             let mut snapshot = editor.project().snapshot();

@@ -8,56 +8,58 @@ fn group_fixture() -> (
 ) {
     let (mut editor, first, mut media) = fixture(true);
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: first,
             millidb: -3_500,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: first,
             cents: 137,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip: first,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 65_536,
-                },
-                SourceGainPoint {
-                    frame: 3_000,
-                    gain_q16: 32_768,
-                },
-                SourceGainPoint {
-                    frame: 8_000,
-                    gain_q16: 65_536,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip: first,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 65_536,
+                    },
+                    SourceGainPoint {
+                        frame: 3_000,
+                        gain_q16: 32_768,
+                    },
+                    SourceGainPoint {
+                        frame: 8_000,
+                        gain_q16: 65_536,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: first,
             operation: hex_project::AudioEventEdit::Delete {
                 start: 1_100,
                 end: 2_100,
             },
-        })
+        }))
         .unwrap();
     let Created::Imported {
         clip: second,
         asset,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "second".into(),
             path: "second.wav".into(),
             sample_rate: 16_000,
             frames: 6_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -154,27 +156,34 @@ fn retained_event_gain_matches_edit_before_group_and_undo() {
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let gain = hex_project::ClipGain::new(-6000).unwrap();
     reference
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: ids[0],
             operation: hex_project::AudioEventEdit::SetGain { event: 1, gain },
-        })
+        }))
         .unwrap();
-    reference.execute(Command::GroupClips(ids.clone())).unwrap();
+    reference
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(
+            ids.clone(),
+        )))
+        .unwrap();
     let expected = render(&prepare(&reference, &media, &context), 0, 16000, 127);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     let baseline = render(&prepare(&editor, &media, &context), 0, 16000, 127);
     let source = editor.project().clip(group).unwrap().audio_events().events[0].source;
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::SetRetainedGain {
                 sources: vec![source],
                 event: 1,
                 gain,
             },
-        })
+        }))
         .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 16000, 257),
@@ -194,17 +203,20 @@ fn retained_source_event_can_be_reactivated_without_losing_processing() {
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let expected = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: ids[0],
             operation: hex_project::AudioEventEdit::SetActive {
                 events: vec![1],
                 active: false,
             },
-        })
+        }))
         .unwrap();
     let muted = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
     assert_ne!(muted, expected);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     assert_eq!(
@@ -213,14 +225,14 @@ fn retained_source_event_can_be_reactivated_without_losing_processing() {
     );
     let source = editor.project().clip(group).unwrap().audio_events().events[0].source;
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::SetRetainedActive {
                 source,
                 events: vec![1],
                 active: true,
             },
-        })
+        }))
         .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 16_000, 257),
@@ -237,27 +249,32 @@ fn retained_source_event_can_be_reactivated_without_losing_processing() {
 fn repeated_nested_group_preserves_pcm_and_reactivates_inner_event() {
     let (mut editor, ids, mut media) = group_fixture();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: ids[1],
             active: false,
-        })
+        }))
         .unwrap();
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: group,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 20_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: group,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 20_000,
+                },
             },
-        })
+        ))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: group,
             millidb: -2_300,
-        })
+        }))
         .unwrap();
     let inner_event = editor
         .project()
@@ -272,12 +289,12 @@ fn repeated_nested_group_preserves_pcm_and_reactivates_inner_event() {
     let Created::Imported {
         clip: third, asset, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "third".into(),
             path: "third.wav".into(),
             sample_rate: 16_000,
             frames: 2_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -295,19 +312,21 @@ fn repeated_nested_group_preserves_pcm_and_reactivates_inner_event() {
     let context = isolated(32 * 1024 * 1024, 16 * 1024 * 1024, 32);
     let muted = render(&prepare(&editor, &media, &context), 0, 27_000, 127);
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::SetActive {
                 events: vec![inner_event],
                 active: true,
             },
-        })
+        }))
         .unwrap();
     let active = render(&prepare(&editor, &media, &context), 0, 27_000, 257);
     assert_ne!(active, muted);
     assert!(editor.undo());
     let Created::Clip(outer) = editor
-        .execute(Command::GroupClips(vec![group, third]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            group, third,
+        ])))
         .unwrap()
     else {
         panic!("regroup")
@@ -329,14 +348,14 @@ fn repeated_nested_group_preserves_pcm_and_reactivates_inner_event() {
         .unwrap()
         .id;
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: outer,
             operation: hex_project::AudioEventEdit::SetRetainedPathActive {
                 sources: vec![source],
                 events: vec![inner_event],
                 active: true,
             },
-        })
+        }))
         .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 27_000, 127),
@@ -349,9 +368,9 @@ fn repeated_nested_group_preserves_pcm_and_reactivates_inner_event() {
     );
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::GroupTimeRange(
+        .execute(Command::from(hex_project::ClipCommand::GroupTimeRange(
             hex_project::TimeRange::new(vec![track], 1_000, 25_000).unwrap(),
-        ))
+        )))
         .unwrap();
     for block in [64, 257] {
         assert_eq!(
@@ -364,14 +383,21 @@ fn repeated_nested_group_preserves_pcm_and_reactivates_inner_event() {
 #[test]
 fn directed_nested_group_preserves_pcm_and_undo() {
     let (mut editor, ids, media) = group_fixture();
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
-    editor.execute(Command::ReverseClips(vec![group])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            group,
+        ])))
+        .unwrap();
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().clip(group).unwrap().asset();
     let Created::Clip(third) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 17_000,
@@ -379,7 +405,7 @@ fn directed_nested_group_preserves_pcm_and_undo() {
             source_offset: 0,
             source_length: 1_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("third")
@@ -387,7 +413,9 @@ fn directed_nested_group_preserves_pcm_and_undo() {
     let context = isolated(32 * 1024 * 1024, 16 * 1024 * 1024, 32);
     let expected = render(&prepare(&editor, &media, &context), 0, 19_000, 127);
     let Created::Clip(parent) = editor
-        .execute(Command::GroupClips(vec![group, third]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            group, third,
+        ])))
         .unwrap()
     else {
         panic!("nested group")
@@ -414,14 +442,17 @@ fn mixed_group_preserves_silence_and_reactivation_restores_original_audio() {
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let active = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: ids[1],
             active: false,
-        })
+        }))
         .unwrap();
     let muted = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
     assert_ne!(active, muted);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     assert_eq!(
@@ -439,13 +470,13 @@ fn mixed_group_preserves_silence_and_reactivation_restores_original_audio() {
         .unwrap()
         .id;
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::SetActive {
                 events: vec![event],
                 active: true,
             },
-        })
+        }))
         .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 16_000, 64),
@@ -464,7 +495,10 @@ fn grouped_sources_preserve_exact_pcm_gaps_gains_fades_loops_offsets_and_undo() 
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let before = prepare(&editor, &media, &context);
     let expected = render(&before, 0, 16_000, 127);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     let after = prepare(&editor, &media, &context);
@@ -509,17 +543,17 @@ fn grouped_sources_preserve_exact_pcm_gaps_gains_fades_loops_offsets_and_undo() 
         expected
     );
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: group,
             fade_in: 1_500,
             fade_out: 2_100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: group,
             millidb: -2_000,
-        })
+        }))
         .unwrap();
     let fade = hex_project::ClipFade::new(15_000, 0, 1_500, 2_100).unwrap();
     let gain = hex_project::ClipGain::new(-2_000).unwrap().linear();
@@ -573,14 +607,17 @@ fn grouped_event_moves_outer_crops_and_repeat_use_retained_source_coordinates() 
     let (mut editor, ids, media) = group_fixture();
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let original = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::Split { at: 1_000 },
-        })
+        }))
         .unwrap();
     let moved = editor
         .project()
@@ -593,31 +630,31 @@ fn grouped_event_moves_outer_crops_and_repeat_use_retained_source_coordinates() 
         .unwrap()
         .id;
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::Trim {
                 event: moved,
                 start: 1_200,
                 end: 3_000,
             },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::Move {
                 event: moved,
                 start: 7_100,
             },
-        })
+        }))
         .unwrap();
     let edited = render(&prepare(&editor, &media, &context), 0, 16_000, 257);
     assert_eq!(&edited[7_100..8_900], &original[1_200..3_000]);
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: group,
             frame: 5_500,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -626,14 +663,18 @@ fn grouped_event_moves_outer_crops_and_repeat_use_retained_source_coordinates() 
         render(&prepare(&editor, &media, &context), 0, 16_000, 71),
         edited
     );
-    editor.execute(Command::RemoveClip(right)).unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: group,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 12_100,
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(right)))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: group,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 12_100,
+                },
             },
-        })
+        ))
         .unwrap();
     let repeated = render(&prepare(&editor, &media, &context), 0, 13_000, 257);
     for index in 0..12_100 {
@@ -648,15 +689,18 @@ fn grouped_preparation_refusal_keeps_history_and_pending_pcm_atomic() {
     let context = isolated(1_024, 1_024, 4);
     assert!(
         editor
-            .execute_prepared(Command::GroupClips(ids.clone()), |candidate| {
-                crate::PreparedRevision::prepare_with_audio_transforms(
-                    candidate,
-                    &media,
-                    Arc::new(crate::SineTable::new()),
-                    None,
-                    &context,
-                )
-            })
+            .execute_prepared(
+                Command::from(hex_project::ClipCommand::GroupClips(ids.clone())),
+                |candidate| {
+                    crate::PreparedRevision::prepare_with_audio_transforms(
+                        candidate,
+                        &media,
+                        Arc::new(crate::SineTable::new()),
+                        None,
+                        &context,
+                    )
+                }
+            )
             .is_err()
     );
     assert_eq!(*editor.project(), before);
@@ -666,15 +710,18 @@ fn grouped_preparation_refusal_keeps_history_and_pending_pcm_atomic() {
     context.cancel_after_polls.set(Some(8));
     assert!(
         editor
-            .execute_prepared(Command::GroupClips(ids), |candidate| {
-                crate::PreparedRevision::prepare_with_audio_transforms(
-                    candidate,
-                    &media,
-                    Arc::new(crate::SineTable::new()),
-                    None,
-                    &context,
-                )
-            })
+            .execute_prepared(
+                Command::from(hex_project::ClipCommand::GroupClips(ids)),
+                |candidate| {
+                    crate::PreparedRevision::prepare_with_audio_transforms(
+                        candidate,
+                        &media,
+                        Arc::new(crate::SineTable::new()),
+                        None,
+                        &context,
+                    )
+                }
+            )
             .is_err()
     );
     assert_eq!(*editor.project(), before);
@@ -693,20 +740,23 @@ fn grouped_warped_sources_keep_captured_tempo_and_resident_source_requirement() 
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: first,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
             tempo: Tempo::new(150_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let expected = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     assert_eq!(
@@ -714,10 +764,10 @@ fn grouped_warped_sources_keep_captured_tempo_and_resident_source_requirement() 
         expected
     );
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let prepared = prepare(&editor, &media, &context);
     assert_eq!(render(&prepared, 0, 16_000, 311), expected);
@@ -758,10 +808,10 @@ fn grouped_warped_sources_keep_captured_tempo_and_resident_source_requirement() 
     assert!(
         editor
             .execute_prepared(
-                Command::EditAudioEvents {
+                Command::from(hex_project::ClipCommand::EditAudioEvents {
                     clip: group,
                     operation: hex_project::AudioEventEdit::Split { at: 997 }
-                },
+                }),
                 |candidate| crate::compile::project_with_prepared_audio_sources(
                     candidate, &streamed, 1
                 )
@@ -785,21 +835,24 @@ fn grouped_event_marker_move_changes_only_the_selected_retained_read() {
     .unwrap();
     assert!(settings.insert_marker(3_000).unwrap());
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: first,
             settings: Some(settings.clone()),
-        })
+        }))
         .unwrap();
     let mut independent = Editor::new(editor.project().clone(), 32).unwrap();
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group");
     };
     let split = 4_000usize;
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: AudioEventEdit::Split { at: split as u64 },
-        })
+        }))
         .unwrap();
     let events = editor.project().clip(group).unwrap().audio_events();
     assert_eq!(events.events[0].source, events.events[1].source);
@@ -813,20 +866,20 @@ fn grouped_event_marker_move_changes_only_the_selected_retained_read() {
             .unwrap()
     );
     independent
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: first,
             settings: Some(settings.clone()),
-        })
+        }))
         .unwrap();
     let independent = render(&prepare(&independent, &media, &context), 0, 16_000, 311);
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: AudioEventEdit::SetRetainedWarp {
                 event: events.events[0].id,
                 settings,
             },
-        })
+        }))
         .unwrap();
     let revision = prepare(&editor, &media, &context);
     let changed = render(&revision, 0, 16_000, 127);
@@ -870,7 +923,10 @@ fn repeated_retained_sources_fit_the_work_limit_and_keep_independent_event_reads
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let original_audio = render(&prepare(&reference, &media, &context), 11_000, 4_000, 127);
 
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group");
     };
     let mut snapshot = editor.project().snapshot();
@@ -922,7 +978,10 @@ fn grouped_aggregate_source_work_is_admitted_before_pcm_allocation() {
         .clip(ids[1])
         .unwrap()
         .clone();
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     let mut snapshot = editor.project().snapshot();
@@ -966,7 +1025,9 @@ fn grouped_finite_source_placements_keep_processed_root_crops_and_phase() {
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let expected = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
-    editor.execute(Command::GroupClips(ids)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 16_000, 257),
         expected
@@ -978,15 +1039,20 @@ fn grouped_audio_event_range_preserves_remainders_holes_pcm_and_one_history_edge
     let (mut editor, ids, media) = group_fixture();
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let expected = render(&prepare(&editor, &media, &context), 0, 16_000, 127);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     let Created::Clip(center) = editor
-        .execute(Command::GroupAudioEventRange {
-            clip: group,
-            start: 1_000,
-            end: 13_000,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::GroupAudioEventRange {
+                clip: group,
+                start: 1_000,
+                end: 13_000,
+            },
+        ))
         .unwrap()
     else {
         panic!("group event range")
@@ -1036,32 +1102,39 @@ fn grouped_finite_preview_keeps_complete_composite_root_and_separate_placement_c
     let (mut editor, ids, mut media) = group_fixture();
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
     let expected = render(&prepare(&editor, &media, &context), 0, 15_000, 127);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     let Created::Clip(tail) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: group,
             frame: 5_500,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
     };
-    editor.execute(Command::RemoveClip(tail)).unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: group,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 12_100,
-            },
-        })
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(tail)))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: group,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 12_100,
+                },
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: group,
             millidb: -6_000,
-        })
+        }))
         .unwrap();
     let mut resolved = std::collections::BTreeSet::new();
     let root = context
@@ -1128,20 +1201,26 @@ fn grouping_directed_children_retains_their_captured_processing_clock() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: first,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(ids.clone())).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(
+            ids.clone(),
+        )))
+        .unwrap();
     let context = AudioTransformPreparation::default();
     let expected = render(&prepare(&editor, &media, &context), 0, 16000, 127);
-    editor.execute(Command::GroupClips(ids)).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(180_000_000).unwrap(),
-        })
+        }))
         .unwrap();
 
     assert_eq!(
@@ -1153,19 +1232,26 @@ fn grouping_directed_children_retains_their_captured_processing_clock() {
 fn reversing_a_group_reflects_composite_pcm_but_keeps_destination_fades_forward() {
     let (mut editor, ids, media) = group_fixture();
     let context = AudioTransformPreparation::default();
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group");
     };
     let duration = editor.project().clip(group).unwrap().duration() as usize;
     let forward = render(&prepare(&editor, &media, &context), 0, duration, 127);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: group,
             fade_in: 101,
             fade_out: 179,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![group])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            group,
+        ])))
+        .unwrap();
     let expected: Vec<_> = forward
         .iter()
         .rev()
@@ -1190,7 +1276,7 @@ fn grouped_child_and_event_fades_keep_source_phase_through_move_and_history() {
     let child = ids[0];
     let event = editor.project().clip(child).unwrap().audio_events().events[0];
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: child,
             operation: hex_project::AudioEventEdit::SetFade {
                 event: event.id,
@@ -1202,11 +1288,14 @@ fn grouped_child_and_event_fades_keep_source_phase_through_move_and_history() {
                     .unwrap(),
                 ),
             },
-        })
+        }))
         .unwrap();
     let context = AudioTransformPreparation::default();
     let before = render(&prepare(&editor, &media, &context), 0, 15_000, 127);
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group")
     };
     assert_eq!(
@@ -1221,13 +1310,13 @@ fn grouped_child_and_event_fades_keep_source_phase_through_move_and_history() {
     )
     .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::SetFade {
                 event: first.id,
                 fade: Some(fade),
             },
-        })
+        }))
         .unwrap();
     let mut expected = before.clone();
     for (i, frame) in expected.iter_mut().take(length).enumerate() {
@@ -1242,13 +1331,13 @@ fn grouped_child_and_event_fades_keep_source_phase_through_move_and_history() {
         assert_eq!(render(&faded, 0, 15_000, block), expected);
     }
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: group,
             operation: hex_project::AudioEventEdit::Move {
                 event: first.id,
                 start: 1_000,
             },
-        })
+        }))
         .unwrap();
     let mut moved = expected.clone();
     moved[..length + 1_000].fill([0.0; 2]);
@@ -1272,7 +1361,10 @@ fn grouped_child_and_event_fades_keep_source_phase_through_move_and_history() {
 #[test]
 fn thousand_group_instances_share_one_rendered_sample_and_keep_history_pcm() {
     let (mut editor, ids, media) = group_fixture();
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group");
     };
     let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
@@ -1283,11 +1375,13 @@ fn thousand_group_instances_share_one_rendered_sample_and_keep_history_pcm() {
     let track = editor.project().tracks()[0].id();
     let clipboard = Arc::new(editor.project().capture_clips(&[group]).unwrap());
     // Check a real paste before constructing the large population.
-    let paste = |index: u64| Command::PasteClips {
-        clipboard: Arc::clone(&clipboard),
-        track,
-        frame: index * 15_000,
-        insert: false,
+    let paste = |index: u64| {
+        Command::from(hex_project::ClipCommand::PasteClips {
+            clipboard: Arc::clone(&clipboard),
+            track,
+            frame: index * 15_000,
+            insert: false,
+        })
     };
     editor.execute(paste(1)).unwrap();
     let first = prepare(&editor, &media, &context);
@@ -1349,7 +1443,10 @@ fn thousand_group_instances_share_one_rendered_sample_and_keep_history_pcm() {
 #[test]
 fn split_and_copied_repeating_group_pieces_share_one_composite_root() {
     let (mut editor, ids, media) = group_fixture();
-    let Created::Clip(group) = editor.execute(Command::GroupClips(ids)).unwrap() else {
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
         panic!("group");
     };
     let mut snapshot = editor.project().snapshot();
@@ -1380,10 +1477,10 @@ fn split_and_copied_repeating_group_pieces_share_one_composite_root() {
     let retained = context.retained_pcm_bytes();
     assert!(retained < 40_000 * std::mem::size_of::<crate::Frame>());
     let Created::Clip(tail) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: group,
             frame: start + 23_456,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -1392,12 +1489,12 @@ fn split_and_copied_repeating_group_pieces_share_one_composite_root() {
     let clipboard = Arc::new(editor.project().capture_clips(&[tail]).unwrap());
     for copy in 0..8 {
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(hex_project::ClipCommand::PasteClips {
                 clipboard: Arc::clone(&clipboard),
                 track,
                 frame: start + 40_000 + copy * 16_544,
                 insert: false,
-            })
+            }))
             .unwrap();
     }
     let copied = prepare(&editor, &media, &context);
@@ -1431,7 +1528,10 @@ fn distant_events_do_not_increase_finite_once_playback_pcm_budget() {
             },
         ] {
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         let first = editor
@@ -1441,14 +1541,16 @@ fn distant_events_do_not_increase_finite_once_playback_pcm_budget() {
             .audio_event_root()
             .view_start;
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: hex_project::AudioViewResizeOperation::CycleRange {
-                    start: first,
-                    end: first + 4_000,
-                    looping: false,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::CycleRange {
+                        start: first,
+                        end: first + 4_000,
+                        looping: false,
+                    },
                 },
-            })
+            ))
             .unwrap();
         let context = isolated(128 * 1024, 0, 0);
         let prepared = prepare(&editor, &media, &context);
@@ -1469,10 +1571,10 @@ fn distant_events_do_not_increase_finite_once_playback_pcm_budget() {
         let start = placed.audio_event_root().view_start as i64 - 100;
         let fade = placed.audio_event_root().domain.fade;
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Place { event: 1, start },
-            })
+            }))
             .unwrap();
         drop(prepared);
         let prepared = prepare(&editor, &media, &context);
@@ -1505,7 +1607,10 @@ fn sparse_one_shot_keeps_occupied_pcm_and_reads_both_sides_of_its_gate() {
             },
         ] {
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         let context = isolated(128 * 1024, 0, 0);
@@ -1528,11 +1633,11 @@ fn sparse_one_shot_keeps_occupied_pcm_and_reads_both_sides_of_its_gate() {
         drop(accepted);
 
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Right,
                 frame: destination as u64 + 1_000,
-            })
+            }))
             .unwrap();
         let accepted = prepare(&editor, &media, &context);
         let source = media.values().next().unwrap();
@@ -1564,7 +1669,9 @@ fn sparse_one_shot_keeps_occupied_pcm_and_reads_both_sides_of_its_gate() {
 #[test]
 fn grouped_transforms_charge_each_distinct_source_once() {
     let (mut editor, ids, media) = group_fixture();
-    editor.execute(Command::GroupClips(ids)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(ids)))
+        .unwrap();
     let context = AudioTransformPreparation {
         source_limit: 112_000,
         ..isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16)
@@ -1592,20 +1699,20 @@ fn grouped_streamed_sources_compile_bit_exact_from_bounded_windows_and_reject_in
     // leaf roots all exercise bounded window offset mapping.
     let split_at = editor.project().clip(first).unwrap().start() + 1_200;
     let Created::Clip(right_cut) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: first,
             frame: split_at,
-        })
+        }))
         .unwrap()
     else {
         panic!("split");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: first,
             fade_in: 120,
             fade_out: 180,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(right_cut).unwrap(),
@@ -1614,26 +1721,34 @@ fn grouped_streamed_sources_compile_bit_exact_from_bounded_windows_and_reject_in
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: right_cut,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![second])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            second,
+        ])))
+        .unwrap();
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(vec![first, right_cut, second]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            first, right_cut, second,
+        ])))
         .unwrap()
     else {
         panic!("group");
     };
     // Also exercise directed/placement preview root with bounded windows.
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: group,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 18_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: group,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 18_000,
+                },
             },
-        })
+        ))
         .unwrap();
 
     let resident_ctx = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
@@ -1767,42 +1882,45 @@ fn grouped_streamed_sources_compile_bit_exact_from_bounded_windows_and_reject_in
 fn streamed_clip_audio_events_pitch_and_placement_compile_from_scoped_window_and_refuse_without() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "stem".into(),
             path: "stem.wav".into(),
             sample_rate: 48_000,
             frames: 20_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
     };
     let Created::Clip(slice) = editor
-        .execute(Command::SplitClip { clip, frame: 4_000 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 4_000,
+        }))
         .unwrap()
     else {
         panic!("first split");
     };
     let Created::Clip(tail) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: slice,
             frame: 8_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("second split");
     };
     editor
-        .execute(Command::EditClips {
+        .execute(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![clip, tail],
             edit: hex_project::ClipEdit::Delete,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: slice,
             operation: hex_project::AudioEventEdit::Split { at: 2_000 },
-        })
+        }))
         .unwrap();
     let event_ids: Vec<_> = editor
         .project()
@@ -1815,27 +1933,29 @@ fn streamed_clip_audio_events_pitch_and_placement_compile_from_scoped_window_and
         .collect();
     assert_eq!(event_ids.len(), 2);
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: slice,
             operation: hex_project::AudioEventEdit::SetGain {
                 event: event_ids[1],
                 gain: hex_project::ClipGain::new(-6_000).unwrap(),
             },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: slice,
             cents: 300,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: slice,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 12_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: slice,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 12_000,
+                },
             },
-        })
+        ))
         .unwrap();
 
     assert!(

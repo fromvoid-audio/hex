@@ -298,10 +298,12 @@ fn closed_delay_graph_budget_refuses_before_allocating_any_ring() {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
         for _ in 0..3 {
             editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: state.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state.clone(),
+                    },
+                ))
                 .unwrap();
         }
         let registry = hex_devices::native_registry().unwrap();

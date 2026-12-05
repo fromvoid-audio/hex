@@ -147,17 +147,19 @@ mod tests {
     fn captured_resource_free_gates_and_handoff_occurrence_share_global_cue_identity() {
         let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "cue".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "cue".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: beat(16),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -165,14 +167,14 @@ mod tests {
         let mut notes = Vec::new();
         for (start, duration, pitch) in [(BeatTime::ZERO, beat(12), 60), (beat(10), beat(1), 64)] {
             let Created::Note(note) = editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration,
                     pitch,
                     channel: 0,
                     velocity: 93,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("note")

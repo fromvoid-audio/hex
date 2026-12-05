@@ -82,11 +82,11 @@ pub fn drop_preview(
             if target.id() == source {
                 return Ok(None);
             }
-            let command = Command::ReplaceArrangementSection {
+            let command = Command::from(hex_project::SectionCommand::ReplaceArrangementSection {
                 source,
                 target: target.id(),
                 copy,
-            };
+            });
             let geometry = Geometry::Splice(project.preview_arrangement_section_edit(&command)?);
             return Ok(Some(Preview {
                 command,
@@ -103,18 +103,22 @@ pub fn drop_preview(
     else {
         return Ok(None);
     };
-    let at = match &preview.command {
-        Command::AppendArrangementSectionCopy { start, .. }
-        | Command::MoveArrangementSectionBeyondEnd { start, .. } => *start,
-        Command::ReorderSectionBefore { before, .. } => project
+    let at = match preview.command.as_section() {
+        Some(
+            hex_project::SectionCommand::AppendArrangementSectionCopy { start, .. }
+            | hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { start, .. },
+        ) => *start,
+        Some(hex_project::SectionCommand::ReorderSectionBefore { before, .. }) => project
             .arrangement_section(*before)
             .ok_or(Invalid("section drop target disappeared"))?
             .start(),
-        Command::ReorderSectionAfter { after, .. } => project
+        Some(hex_project::SectionCommand::ReorderSectionAfter { after, .. }) => project
             .arrangement_section(*after)
             .ok_or(Invalid("section drop target disappeared"))?
             .end(),
-        Command::DuplicateArrangementSectionAt { target, after, .. } => {
+        Some(hex_project::SectionCommand::DuplicateArrangementSectionAt {
+            target, after, ..
+        }) => {
             let target = project
                 .arrangement_section(*target)
                 .ok_or(Invalid("section drop target disappeared"))?;
@@ -149,19 +153,21 @@ pub fn drag_preview(
     let (name, color) =
         gap_appearance.get_or_insert_with(|| crate::section_appearance::new_marker(project));
     let command = if copy {
-        Command::AppendArrangementSectionCopy {
+        Command::from(hex_project::SectionCommand::AppendArrangementSectionCopy {
             section: source,
             start,
             gap_name: name.clone(),
             gap_color: *color,
-        }
+        })
     } else {
-        Command::MoveArrangementSectionBeyondEnd {
-            section: source,
-            start,
-            gap_name: name.clone(),
-            gap_color: *color,
-        }
+        Command::from(
+            hex_project::SectionCommand::MoveArrangementSectionBeyondEnd {
+                section: source,
+                start,
+                gap_name: name.clone(),
+                gap_color: *color,
+            },
+        )
     };
     let geometry = Geometry::Splice(project.preview_arrangement_section_edit(&command)?);
     Ok(Some(Preview {
@@ -183,11 +189,11 @@ pub fn preview(
         return Ok(None);
     };
     if copy {
-        let command = Command::DuplicateArrangementSectionAt {
+        let command = Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section: source,
             target,
             after,
-        };
+        });
         let geometry = Geometry::Splice(project.preview_arrangement_section_edit(&command)?);
         return Ok(Some(Preview {
             command,
@@ -197,18 +203,18 @@ pub fn preview(
     }
     let (command, geometry) = if after {
         (
-            Command::ReorderSectionAfter {
+            Command::from(hex_project::SectionCommand::ReorderSectionAfter {
                 section: source,
                 after: target,
-            },
+            }),
             project.preview_section_reorder_after(source, target)?,
         )
     } else {
         (
-            Command::ReorderSectionBefore {
+            Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                 section: source,
                 before: target,
-            },
+            }),
             project.preview_section_reorder(source, target)?,
         )
     };
@@ -263,12 +269,14 @@ mod tests {
         let mut ids = Vec::new();
         for (start, end) in [(0, 4), (8, 12), (16, 20)] {
             let Created::ArrangementSection(id) = editor
-                .execute(Command::AddArrangementSection {
-                    name: format!("section {}", ids.len() + 1),
-                    color: ElementColor::Cyan,
-                    start: beat(start),
-                    end: beat(end),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: format!("section {}", ids.len() + 1),
+                        color: ElementColor::Cyan,
+                        start: beat(start),
+                        end: beat(end),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("fixture must create a section");
@@ -292,11 +300,9 @@ mod tests {
         let preview = preview(editor.project(), ids[0], beat(16), false)
             .unwrap()
             .unwrap();
-        assert!(matches!(
-            preview.command,
-            Command::ReorderSectionBefore { section, before }
-                if section == ids[0] && before == ids[2]
-        ));
+        assert!(
+            matches!(preview.command.as_section(), Some(hex_project::SectionCommand::ReorderSectionBefore { section, before }) if *section == ids[0] && *before == ids[2])
+        );
         let expected = geometry(preview.sections());
         let tempo = preview.tempo_map().clone();
         assert_eq!(editor.project().snapshot(), original);
@@ -317,11 +323,9 @@ mod tests {
         let preview = preview(editor.project(), ids[0], beat(1), true)
             .unwrap()
             .unwrap();
-        assert!(matches!(
-            preview.command,
-            Command::DuplicateArrangementSectionAt { section, target, after: false }
-                if section == ids[0] && target == ids[0]
-        ));
+        assert!(
+            matches!(preview.command.as_section(), Some(hex_project::SectionCommand::DuplicateArrangementSectionAt { section, target, after: false }) if *section == ids[0] && *target == ids[0])
+        );
         let expected = geometry(preview.sections());
         assert_eq!(editor.project().snapshot(), original);
         editor.execute(preview.command).unwrap();
@@ -335,12 +339,14 @@ mod tests {
         let mut first = None;
         for (start, end) in [(0, 4), (4, 8)] {
             let Created::ArrangementSection(id) = editor
-                .execute(Command::AddArrangementSection {
-                    name: format!("section {start}"),
-                    color: ElementColor::Cyan,
-                    start: beat(start),
-                    end: beat(end),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: format!("section {start}"),
+                        color: ElementColor::Cyan,
+                        start: beat(start),
+                        end: beat(end),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("fixture must create a section");
@@ -366,7 +372,9 @@ mod tests {
             Some((ids[1], true))
         );
         editor
-            .execute(Command::RemoveArrangementSection(ids[0]))
+            .execute(Command::from(
+                hex_project::SectionCommand::RemoveArrangementSection(ids[0]),
+            ))
             .unwrap();
         assert!(preview(editor.project(), ids[0], beat(12), false).is_err());
     }
@@ -387,8 +395,7 @@ mod tests {
         .unwrap();
         let chosen = appearance.clone().unwrap();
         assert!(
-            matches!(&copy.command, Command::AppendArrangementSectionCopy { start, gap_name, gap_color, .. }
-            if *start == beat(24) && (gap_name, gap_color) == (&chosen.0, &chosen.1))
+            matches!(copy.command.as_section(), Some(hex_project::SectionCommand::AppendArrangementSectionCopy { start, gap_name, gap_color, .. }) if *start == beat(24) && (gap_name, gap_color) == (&chosen.0, &chosen.1))
         );
         let moved = drag_preview(
             editor.project(),
@@ -402,8 +409,7 @@ mod tests {
         .unwrap();
         assert_eq!(appearance, Some(chosen.clone()));
         assert!(
-            matches!(&moved.command, Command::MoveArrangementSectionBeyondEnd { start, gap_name, gap_color, .. }
-            if *start == beat(26) && (gap_name, gap_color) == (&chosen.0, &chosen.1))
+            matches!(moved.command.as_section(), Some(hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { start, gap_name, gap_color, .. }) if *start == beat(26) && (gap_name, gap_color) == (&chosen.0, &chosen.1))
         );
         assert_eq!(editor.project().snapshot(), before);
         let expected = geometry(moved.sections());
@@ -452,7 +458,10 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(matches!(edge.command, Command::ReorderSectionAfter { .. }));
+        assert!(matches!(
+            (edge.command).as_section(),
+            Some(hex_project::SectionCommand::ReorderSectionAfter { .. })
+        ));
         assert!(
             appearance.is_none(),
             "snapping to the end keeps the edge law"
@@ -499,7 +508,7 @@ mod tests {
             .unwrap()
             .unwrap();
             assert!(
-                matches!(body.command,Command::ReplaceArrangementSection { source,target,copy:mode } if source==ids[0] && target==ids[1] && mode==copy)
+                matches!(body.command.as_section(), Some(hex_project::SectionCommand::ReplaceArrangementSection { source, target, copy: mode }) if *source == ids[0] && *target == ids[1] && *mode == copy)
             );
             assert_eq!(
                 body.feedback(),

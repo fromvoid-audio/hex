@@ -54,7 +54,9 @@ fn enable(source: &Project) -> Project {
             .unwrap();
     }
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     editor.project().clone()
 }
@@ -85,7 +87,9 @@ fn modulation(source: Project, kind: u8) -> Project {
         }
     }
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     editor.project().clone()
 }
@@ -354,7 +358,9 @@ fn operator_filter_does_not_import_an_active_analytic_enable_continuation() {
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     let changed = Arc::new(
         PreparedRevision::prepare(
@@ -391,10 +397,12 @@ fn operator_filter_does_not_import_an_active_analytic_enable_continuation() {
             )
             .unwrap();
         bad_editor
-            .execute(Command::ReplaceDeviceState {
-                device: bad_device,
-                state: bad_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: bad_device,
+                    state: bad_state,
+                },
+            ))
             .unwrap();
         Arc::new(
             PreparedRevision::prepare(

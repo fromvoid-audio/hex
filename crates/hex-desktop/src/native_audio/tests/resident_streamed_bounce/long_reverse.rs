@@ -97,7 +97,9 @@ fn render_resident(path: &Path, start: u64) -> Vec<hex_engine::Frame> {
         panic!("resident fixture must have a clip");
     };
     let (_, project) = session
-        .command_prepared(Command::ReverseClips(vec![clip]))
+        .command_prepared(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
         .unwrap();
     let mut playback = hex_engine::playback::Playback::new(project);
     playback.apply(PlaybackCommand::PlayFrom(start));
@@ -146,7 +148,9 @@ fn render_streamed(path: &Path, start: u64, output: Output) -> Vec<hex_engine::F
     let AudioSourceBinding::VerifiedFile(original) = &context.sources()[&asset] else {
         panic!("long source must remain file-backed");
     };
-    let reversed = h.run(Request::Edit(Command::ReverseClips(vec![clip.id()])));
+    let reversed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::ReverseClips(vec![clip.id()]),
+    )));
     let source = reversed.state.canonical_audio_source.as_ref().unwrap();
     let AudioSourceBinding::VerifiedFile(file) = &source.sources()[&asset] else {
         panic!("reversed clip must remain file-backed");

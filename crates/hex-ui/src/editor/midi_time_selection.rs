@@ -182,13 +182,13 @@ impl EditorView {
             return true;
         }
         self.cancel_midi_note_gesture();
-        self.enqueue(Request::Edit(
-            hex_project::Command::DuplicateMidiSourceRange {
+        self.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::MidiCommand::DuplicateMidiSourceRange {
                 clip: s.clip,
                 start: BeatTime::from_raw(s.start),
                 end: BeatTime::from_raw(s.end),
             },
-        ));
+        )));
         true
     }
     pub(super) fn begin_midi_time_selection(

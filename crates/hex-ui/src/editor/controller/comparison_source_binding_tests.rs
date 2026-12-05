@@ -17,12 +17,14 @@ fn comparison_exact_source_maps_verified_observations_without_status_oscillation
     };
     receive();
     service
-        .submit(Request::Edit(hex_project::Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let initial = receive();
     let device = initial.state.project.tracks()[0].instrument().unwrap();
@@ -113,10 +115,12 @@ fn comparison_exact_source_maps_verified_observations_without_status_oscillation
         (false, None)
     );
     service
-        .submit(Request::Edit(hex_project::Command::Mute {
-            track: initial.state.project.tracks()[0].id(),
-            muted: true,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::Mute {
+                track: initial.state.project.tracks()[0].id(),
+                muted: true,
+            },
+        )))
         .unwrap();
     let audio = receive();
     status.canonical_revision(ProjectRevision {

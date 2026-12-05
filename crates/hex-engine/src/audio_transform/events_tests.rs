@@ -21,14 +21,15 @@ fn split_warp_renders_only_the_edited_half_under_both_project_tempos() {
     .unwrap();
     assert!(warp.insert_marker(2_000).unwrap());
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp.clone()),
-        })
+        }))
         .unwrap();
     let root = editor.project().clip(clip).unwrap().audio_event_root();
     let split = root.domain.clock.length() / 2;
-    let command = |operation| Command::EditAudioEvents { clip, operation };
+    let command =
+        |operation| Command::from(hex_project::ClipCommand::EditAudioEvents { clip, operation });
     editor
         .execute(command(AudioEventEdit::Split { at: split }))
         .unwrap();
@@ -55,20 +56,20 @@ fn split_warp_renders_only_the_edited_half_under_both_project_tempos() {
     let mut original = Editor::new(before.clone(), 8).unwrap();
     let mut independent = Editor::new(before, 8).unwrap();
     independent
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(moved),
-        })
+        }))
         .unwrap();
     let context = AudioTransformPreparation::default();
     for tempo in [None, Some(Tempo::new(180_000_000).unwrap())] {
         if let Some(tempo) = tempo {
             for target in [&mut original, &mut independent, &mut editor] {
                 target
-                    .execute(Command::SetTempoPoint {
+                    .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                         beat: BeatTime::from_raw(split / 2),
                         tempo,
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -141,21 +142,23 @@ fn signed_musical_destinations_read_original_warped_pcm_across_a_tempo_seam() {
     for warped in [false, true] {
         let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 16_000,
                 frames: 8_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")
         };
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         if warped {
             let project = editor.project();
@@ -166,17 +169,17 @@ fn signed_musical_destinations_read_original_warped_pcm_across_a_tempo_seam() {
             )
             .unwrap();
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_raw(half),
                 tempo: Tempo::new(240_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let tempo = project.tempo_map();
@@ -289,20 +292,20 @@ fn canonical_musical_moves_preserve_the_gate_and_original_source_across_tempo_ed
         let (mut editor, clip, media) = fixture(false);
         let track = editor.project().tracks()[0].id();
         for command in [
-            Command::SetClipFades {
+            Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            },
-            Command::MoveClip {
+            }),
+            Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 16_000,
-            },
-            Command::SetAudioClipMusical {
+            }),
+            Command::from(hex_project::ClipCommand::SetAudioClipMusical {
                 clip,
                 enabled: true,
-            },
+            }),
         ] {
             editor.execute(command).unwrap();
         }
@@ -315,24 +318,24 @@ fn canonical_musical_moves_preserve_the_gate_and_original_source_across_tempo_ed
             )
             .unwrap();
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                })
+                }))
                 .unwrap();
         }
         let seam = BeatTime::from_raw(2 * BeatTime::ONE.raw() + half);
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: seam,
                 tempo: Tempo::new(240_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: half },
-            })
+            }))
             .unwrap();
         let original = editor.project().clone();
         let baseline = render(
@@ -352,13 +355,13 @@ fn canonical_musical_moves_preserve_the_gate_and_original_source_across_tempo_ed
             ((3 * half) as i64, 24_000, 26_000, 2, TrimEdge::Right),
         ] {
             editor
-                .execute(Command::EditAudioEvents {
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                     clip,
                     operation: AudioEventEdit::Place {
                         event: 1,
                         start: destination,
                     },
-                })
+                }))
                 .unwrap();
             let placed = editor.project().clone();
             let c = placed.clip(clip).unwrap();
@@ -383,10 +386,10 @@ fn canonical_musical_moves_preserve_the_gate_and_original_source_across_tempo_ed
                     .all(|sample| *sample == [0.0; 2])
             );
             assert_eq!(&rendered[20_000..22_000], &baseline[20_000..22_000]);
-            let change = Command::SetTempoPoint {
+            let change = Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: seam,
                 tempo: Tempo::new(160_000_000).unwrap(),
-            };
+            });
             let mut reference = Editor::new(original.clone(), 8).unwrap();
             reference.execute(change.clone()).unwrap();
             editor.execute(change).unwrap();
@@ -416,11 +419,11 @@ fn canonical_musical_moves_preserve_the_gate_and_original_source_across_tempo_ed
             assert_eq!(editor.project(), &placed);
             let frame = if edge == TrimEdge::Left { from } else { to };
             editor
-                .execute(Command::TrimClipEdge {
+                .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip,
                     edge,
                     frame: frame as u64,
-                })
+                }))
                 .unwrap();
             let revealed = render(
                 &prepare(&editor, &media, &AudioTransformPreparation::default()),
@@ -454,17 +457,17 @@ fn unwarped_event_gain_borrows_source_without_scratch_allocation() {
     );
     // Split into two events so compilation materializes via events::compose.
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 4_000 },
-        })
+        }))
         .unwrap();
     let gain = ClipGain::new(-6_000).unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetGain { event: 1, gain },
-        })
+        }))
         .unwrap();
     let clip_ref = editor.project().clip(clip).unwrap();
     let output_bytes = clip_ref.duration() as usize * std::mem::size_of::<Frame>();
@@ -525,10 +528,10 @@ fn uniform_event_gain_and_mute_compile_without_derived_pcm_or_resident_requireme
 
     let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip,
             millidb: 4_126,
-        })
+        }))
         .unwrap();
     let baseline = render(
         &prepare(&editor, &media, &AudioTransformPreparation::default()),
@@ -538,13 +541,13 @@ fn uniform_event_gain_and_mute_compile_without_derived_pcm_or_resident_requireme
     );
     let event_gain = ClipGain::new(-6_000).unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetGain {
                 event: 1,
                 gain: event_gain,
             },
-        })
+        }))
         .unwrap();
     let clip_ref = editor.project().clip(clip).unwrap();
     assert!(
@@ -604,13 +607,13 @@ fn uniform_event_gain_and_mute_compile_without_derived_pcm_or_resident_requireme
 
     // Muting the only event compiles directly to None (silence) with zero PCM.
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetActive {
                 events: vec![1],
                 active: false,
             },
-        })
+        }))
         .unwrap();
     let muted_ref = editor.project().clip(clip).unwrap();
     let muted_asset = editor.project().asset(muted_ref.asset()).unwrap();
@@ -638,10 +641,10 @@ fn uniform_event_gain_and_mute_compile_without_derived_pcm_or_resident_requireme
     // split events still require resident source preparation.
     assert!(editor.undo());
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 4_000 },
-        })
+        }))
         .unwrap();
     assert!(AudioTransformPreparation::clip_requires_resident_source(
         editor.project().clip(clip).unwrap()
@@ -696,16 +699,18 @@ fn uniform_event_gain_with_outer_and_legacy_frame_fades_stay_streamed_without_pc
 
     // 1. EditAudioEvents(SetGain) -> SetClipFadeEnvelope (Outer frame fade)
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetGain {
                 event: 1,
                 gain: event_gain,
             },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     let clip_ref = editor.project().clip(clip).unwrap();
     assert_eq!(
@@ -774,16 +779,18 @@ fn uniform_event_gain_with_outer_and_legacy_frame_fades_stay_streamed_without_pc
     // 2. Fade first (plain clip) -> EditAudioEvents(SetGain) (LegacyRoot frame fade)
     let (mut fade_first, clip2, _) = fixture_at(16_000, 8_000, 0, 0, false);
     fade_first
-        .execute(Command::SetClipFadeEnvelope { clip: clip2, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip: clip2, fade },
+        ))
         .unwrap();
     fade_first
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: clip2,
             operation: AudioEventEdit::SetGain {
                 event: 1,
                 gain: event_gain,
             },
-        })
+        }))
         .unwrap();
     let clip2_ref = fade_first.project().clip(clip2).unwrap();
     assert_eq!(
@@ -798,11 +805,11 @@ fn uniform_event_gain_with_outer_and_legacy_frame_fades_stay_streamed_without_pc
 
     // 3. Cropped LegacyRoot frame fade (view_start > fade_start) stays streamed and matches exact segment.
     fade_first
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: clip2,
             edge: hex_project::TrimEdge::Left,
             frame: 500,
-        })
+        }))
         .unwrap();
     let trimmed = fade_first.project().clip(clip2).unwrap();
     assert!(!AudioTransformPreparation::clip_requires_resident_source(
@@ -843,31 +850,33 @@ fn uniform_event_gain_with_outer_and_legacy_frame_fades_stay_streamed_without_pc
         let hex_project::Created::Imported {
             clip: stem_clip, ..
         } = multi_editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: name.into(),
                 sample_rate: 44_100,
                 frames: stem_frames,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         multi_editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: stem_clip,
                 operation: AudioEventEdit::SetGain {
                     event: 1,
                     gain: event_gain,
                 },
-            })
+            }))
             .unwrap();
         let stem_fade = ClipFade::new(stem_frames, 0, 44_100, 88_200).unwrap();
         multi_editor
-            .execute(Command::SetClipFadeEnvelope {
-                clip: stem_clip,
-                fade: stem_fade,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip: stem_clip,
+                    fade: stem_fade,
+                },
+            ))
             .unwrap();
         assert!(
             !AudioTransformPreparation::clip_requires_resident_source(
@@ -879,10 +888,12 @@ fn uniform_event_gain_with_outer_and_legacy_frame_fades_stay_streamed_without_pc
 
     // 5. Musical-clock fade still requires resident preparation.
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     assert!(
         AudioTransformPreparation::clip_requires_resident_source(

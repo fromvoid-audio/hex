@@ -185,10 +185,13 @@ impl EditorView {
                 audio_events: self.pending_audio_events_matches(request),
                 clip_loop: self.pending_clip_loop_matches(request),
                 bypass: match request {
-                    Request::Edit(hex_project::Command::ToggleDeviceBypass { device })
-                        if self.pending_bypass_matches(request) =>
-                    {
-                        Some(*device)
+                    Request::Edit(cmd) if self.pending_bypass_matches(request) => {
+                        match cmd.as_device() {
+                            Some(hex_project::DeviceCommand::ToggleDeviceBypass { device }) => {
+                                Some(*device)
+                            }
+                            _ => None,
+                        }
                     }
                     _ => None,
                 },
@@ -309,9 +312,9 @@ impl EditorView {
             self.clip_loop_submitted();
         }
         if let Some(device) = kinds.bypass {
-            self.bypass_submitted(&Request::Edit(hex_project::Command::ToggleDeviceBypass {
-                device,
-            }));
+            self.bypass_submitted(&Request::Edit(hex_project::Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )));
         }
         if kinds.mixer_edit {
             self.mixer_edit_submitted();

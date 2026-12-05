@@ -190,21 +190,25 @@ mod tests {
         let mut editor = Editor::new(project, 16).unwrap();
         let source = editor.project().tracks()[0].id();
         let Created::Track(destination) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "receiver".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "receiver".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::RemoveInstrument { track: destination })
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track: destination },
+            ))
             .unwrap();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: source,
                 before: None,
                 state: crate::default_native_device_state_for_class(
@@ -212,7 +216,7 @@ mod tests {
                     crate::DeviceTypeId::from_static("hex.limiter"),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         let mut feed_source = RoutingOwner::Track(source);
         let mut feed_destination = destination;
@@ -224,10 +228,10 @@ mod tests {
                 FeedTopology::Flat | FeedTopology::ReturnSource => Vec::new(),
             };
             let Created::Track(group) = editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: hex_project::TrackSelectionIds::new(&grouped).unwrap(),
                     name: "group".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group")
@@ -240,39 +244,41 @@ mod tests {
         }
         if topology == FeedTopology::ReturnSource {
             let Created::ReturnTrack(bus) = editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track: source,
                     return_track: bus,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::InsertReturnDevice {
-                    return_track: bus,
-                    before: None,
-                    state: crate::default_native_device_state_for_class(
-                        crate::NativeDeviceClass::Effect,
-                        crate::DeviceTypeId::from_static("hex.limiter"),
-                    )
-                    .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: bus,
+                        before: None,
+                        state: crate::default_native_device_state_for_class(
+                            crate::NativeDeviceClass::Effect,
+                            crate::DeviceTypeId::from_static("hex.limiter"),
+                        )
+                        .unwrap(),
+                    },
+                ))
                 .unwrap();
             feed_source = RoutingOwner::Return(bus);
         }
         editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                 source: feed_source,
                 destination: feed_destination,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let registry = hex_devices::native_registry().unwrap();
         let quote = crate::AudioCandidateReservationQuote::for_project_with_effect_registry(
@@ -380,9 +386,9 @@ mod tests {
 
         let mut with_return = Editor::new(editor.project().clone(), 8).unwrap();
         with_return
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap();
         assert!(
             crate::AudioCandidateReservationQuote::for_project_with_effect_registry(
@@ -482,32 +488,38 @@ mod tests {
                     .unwrap();
                 if main {
                     editor
-                        .execute(Command::InsertMainDevice {
-                            before: None,
-                            state,
-                        })
+                        .execute(Command::from(
+                            hex_project::DeviceCommand::InsertMainDevice {
+                                before: None,
+                                state,
+                            },
+                        ))
                         .unwrap();
                 } else {
                     let Created::ReturnTrack(id) = editor
-                        .execute(Command::AddReturnTrack { name: "bus".into() })
+                        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                            name: "bus".into(),
+                        }))
                         .unwrap()
                     else {
                         panic!("return")
                     };
                     let track = editor.project().tracks()[0].id();
                     editor
-                        .execute(Command::SetReturnSend {
+                        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                             track,
                             return_track: id,
                             gain: 1.0,
-                        })
+                        }))
                         .unwrap();
                     editor
-                        .execute(Command::InsertReturnDevice {
-                            return_track: id,
-                            before: None,
-                            state,
-                        })
+                        .execute(Command::from(
+                            hex_project::DeviceCommand::InsertReturnDevice {
+                                return_track: id,
+                                before: None,
+                                state,
+                            },
+                        ))
                         .unwrap();
                 }
                 let build = |project: &hex_project::Project, generation| {

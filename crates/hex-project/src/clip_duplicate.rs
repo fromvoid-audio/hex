@@ -180,23 +180,27 @@ mod tests {
     fn duplicating_midi_clip_places_copy_at_original_end() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(original) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(1).unwrap(),
                 length: BeatTime::from_quarters(3).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         let Created::Clips { first: copy_id, .. } = editor
-            .execute(Command::DuplicateClips(vec![original]))
+            .execute(Command::from(crate::ClipCommand::DuplicateClips(vec![
+                original,
+            ])))
             .unwrap()
         else {
             panic!("copies")

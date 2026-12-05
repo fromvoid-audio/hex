@@ -420,11 +420,13 @@ fn device_header_backspace_repeat_does_not_delete_a_selected_clip_or_another_dev
     cx.update(super::super::super::bind_editor_keys);
     let (service, _, track, device, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Clip(clip) = event.created.unwrap() else {
@@ -518,9 +520,11 @@ fn device_backspace_keeps_eq_graph_removal_local(cx: &mut TestAppContext) {
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "eq keyboard".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "eq keyboard".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(track) = receive_service_event(&service).created.unwrap() else {
         panic!("track")
@@ -691,10 +695,12 @@ fn refused_device_delete_key(cx: &mut TestAppContext, key: &str) {
     // Dispatch before leaving this window update so its completion cannot drain first.
     visual.update(|window, cx| {
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-                track,
-                name: "completed while key held".into(),
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track,
+                    name: "completed while key held".into(),
+                }
+            ))));
             assert!(view.worker_requests_pending > 0);
         });
         window.dispatch_input(
@@ -900,10 +906,12 @@ fn refused_release_respects_new_focus(cx: &mut TestAppContext, text: bool) {
     visual.simulate_click(point, Modifiers::default());
     visual.update(|window, cx| {
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-                track,
-                name: "release focus guard".into(),
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track,
+                    name: "release focus guard".into(),
+                }
+            ))))
         });
         window.dispatch_input(
             gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -1035,11 +1043,13 @@ fn device_slash_toggles_focused_effect_and_instrument_with_history_and_save(
     cx.update(super::super::super::bind_editor_keys);
     let (service, _, track, effect, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Clip(clip) = event.created.unwrap() else {
@@ -1071,10 +1081,10 @@ fn device_slash_toggles_focused_effect_and_instrument_with_history_and_save(
             let actual = &view.state.as_ref().unwrap().project;
             let mut expected = Editor::new((*original).clone(), 8).unwrap();
             expected
-                .execute(Command::SetDeviceBypass {
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                     device,
                     bypassed: true,
-                })
+                }))
                 .unwrap();
             assert_eq!(
                 actual.as_ref(),
@@ -1143,13 +1153,15 @@ fn device_slash_uses_return_and_main_owner_without_changing_track_or_chain(
     cx.update(super::super::super::bind_editor_keys);
     let (service, _, track, return_id, return_device, _) = actor_return_utility_fixture();
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-            )
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let main_device = state.project.main_devices()[0].id();
@@ -1181,10 +1193,10 @@ fn device_slash_uses_return_and_main_owner_without_changing_track_or_chain(
             let project = &view.state.as_ref().unwrap().project;
             let mut expected = Editor::new((*original).clone(), 8).unwrap();
             expected
-                .execute(Command::SetDeviceBypass {
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                     device,
                     bypassed: true,
-                })
+                }))
                 .unwrap();
             assert_eq!(project.as_ref(), expected.project());
             assert_eq!(view.device_panel.owner, Some(owner));
@@ -1297,12 +1309,12 @@ fn device_slash_refuses_retired_hidden_pending_and_unselected_card_handlers(
                 let state = view.state.as_ref().unwrap();
                 let mut changed = Editor::new((*state.project).clone(), 8).unwrap();
                 let command = if refusal == 8 {
-                    Command::RemoveDevice(device)
+                    Command::from(hex_project::DeviceCommand::RemoveDevice(device))
                 } else {
-                    Command::ReplaceDeviceState {
+                    Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device,
                         state: hex_engine::eq::EqState::default().encode().unwrap(),
-                    }
+                    })
                 };
                 changed.execute(command).unwrap();
                 view.state = Some(Arc::new(ViewState {

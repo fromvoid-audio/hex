@@ -90,13 +90,13 @@ pub(super) fn command(current: &Project, target: &Project) -> Option<Command> {
     if !fixed_entry(direct, old.id(), group) {
         return None;
     }
-    Some(Command::ReparentTracks {
+    Some(Command::from(hex_project::TrackCommand::ReparentTracks {
         tracks: TrackSelectionIds::new(&[old.id()]).ok()?,
         destination: TrackDestination {
             parent_group: new.parent_group(),
             before,
         },
-    })
+    }))
 }
 
 pub(super) fn stage(
@@ -122,49 +122,49 @@ mod tests {
     fn fixture() -> (Editor, TrackId, TrackId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(child) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "existing child".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("child");
         };
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[child]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group");
         };
         let Created::Imported { track: leaf, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "leaf".into(),
                 path: "leaf.wav".into(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio leaf");
         };
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "following root".into(),
-            })
+            }))
             .unwrap();
         (editor, leaf, group)
     }
 
     fn entry(leaf: TrackId, group: TrackId) -> Command {
-        Command::ReparentTracks {
+        Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             destination: TrackDestination {
                 parent_group: Some(group),
                 before: None,
             },
-        }
+        })
     }
 
     #[test]
@@ -180,9 +180,9 @@ mod tests {
         editor.execute(entry(leaf, group)).unwrap();
         let grouped = editor.project().clone();
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "later allocation".into(),
-            })
+            }))
             .unwrap();
         assert!(editor.undo());
         for (redo, parent, raw) in [(false, None, &direct), (true, Some(group), &grouped)] {
@@ -216,10 +216,10 @@ mod tests {
             .execute_many_prepared(
                 vec![
                     entry(leaf, group),
-                    Command::Gain {
+                    Command::from(hex_project::TrackCommand::Gain {
                         track: leaf,
                         gain: 0.5,
-                    },
+                    }),
                 ],
                 |_, _| Ok::<_, Invalid>(()),
             )
@@ -232,10 +232,10 @@ mod tests {
         assert_eq!(editor.project(), &direct);
         assert!(command(&direct, &direct).is_none());
         editor
-            .execute(Command::MoveTracksBefore {
+            .execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
                 tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
                 before: Some(group),
-            })
+            }))
             .unwrap();
         assert!(editor.inspect_history(false, command).flatten().is_none());
     }
@@ -249,10 +249,10 @@ mod tests {
         assert!(!fixed_exit(editor.project(), leaf, Some(leaf)));
         assert!(!fixed_exit(editor.project(), leaf, None));
         editor
-            .execute(Command::MoveTracksBefore {
+            .execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
                 tracks: TrackSelectionIds::new(&[following]).unwrap(),
                 before: Some(group),
-            })
+            }))
             .unwrap();
         assert!(fixed_exit(editor.project(), leaf, None));
 
@@ -262,13 +262,13 @@ mod tests {
             Some(group)
         );
         editor
-            .execute(Command::ReparentTracks {
+            .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
                 tracks: TrackSelectionIds::new(&[child]).unwrap(),
                 destination: TrackDestination {
                     parent_group: None,
                     before: Some(group),
                 },
-            })
+            }))
             .unwrap();
         assert!(fixed_exit(editor.project(), leaf, None));
     }
@@ -278,22 +278,22 @@ mod tests {
         let (mut editor, leaf, group) = fixture();
         let sibling = editor.project().tracks()[1].id();
         editor
-            .execute(Command::ReparentTracks {
+            .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
                 tracks: TrackSelectionIds::new(&[sibling]).unwrap(),
                 destination: TrackDestination {
                     parent_group: None,
                     before: Some(group),
                 },
-            })
+            }))
             .unwrap();
         assert!(fixed_entry(editor.project(), leaf, group));
 
         let mut routed = Editor::new(editor.project().clone(), 8).unwrap();
         routed
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[sibling]).unwrap(),
                 name: "other group".into(),
-            })
+            }))
             .unwrap();
         assert!(!fixed_entry(routed.project(), leaf, group));
         routed.execute(entry(leaf, group)).unwrap();

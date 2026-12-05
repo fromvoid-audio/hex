@@ -730,9 +730,11 @@ mod tests {
         let mut model = hex_project::Editor::new(project, 32).unwrap();
         for index in 0..16 {
             model
-                .execute(hex_project::Command::AddReturnTrack {
-                    name: format!("bus {index}"),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::AddReturnTrack {
+                        name: format!("bus {index}"),
+                    },
+                ))
                 .unwrap();
         }
         let ids: Vec<_> = model
@@ -906,7 +908,9 @@ mod tests {
         let (project, first, _, _) = audio_project();
         let mut model = hex_project::Editor::new(project, 8).unwrap();
         let hex_project::Created::Scene(scene) = model
-            .execute(hex_project::Command::AddScene { name: "one".into() })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddScene { name: "one".into() },
+            ))
             .unwrap()
         else {
             panic!("scene result")

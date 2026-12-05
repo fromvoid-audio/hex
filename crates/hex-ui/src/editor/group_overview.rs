@@ -160,28 +160,28 @@ mod tests {
         edit(
             &mut visual,
             &view,
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: ids[0],
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(8).unwrap(),
-            },
+            }),
         );
         edit(
             &mut visual,
             &view,
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: ids[1],
                 start: BeatTime::ONE,
                 length: BeatTime::from_quarters(2).unwrap(),
-            },
+            }),
         );
         edit(
             &mut visual,
             &view,
-            Command::GroupTracks {
+            Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&ids).unwrap(),
                 name: "rhythm".into(),
-            },
+            }),
         );
         let (group, color, clips, original) = view.read_with(&visual, |v, _| {
             let project = &v.state.as_ref().unwrap().project;
@@ -274,7 +274,11 @@ mod tests {
             }
         }
         for clip in clips {
-            edit(&mut visual, &view, Command::RemoveMidiClip(clip));
+            edit(
+                &mut visual,
+                &view,
+                Command::from(hex_project::MidiCommand::RemoveMidiClip(clip)),
+            );
         }
         visual.run_until_parked();
         let fill_color: gpui::Background = rgb(color).into();

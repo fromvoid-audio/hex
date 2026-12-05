@@ -60,10 +60,11 @@ impl AudioImportOptions {
             && count > 1
         {
             let mut projected = hex_project::Editor::new(project.clone(), 1)?;
-            let Created::Track(track) = projected.execute(Command::InsertTrack {
-                name: "imported audio".into(),
-                before_track,
-            })?
+            let Created::Track(track) =
+                projected.execute(Command::from(hex_project::TrackCommand::InsertTrack {
+                    name: "imported audio".into(),
+                    before_track,
+                }))?
             else {
                 return Err(SessionError::Invalid(
                     "audio import could not resolve new track",
@@ -200,7 +201,9 @@ impl Session {
                 }
             }
         };
-        commands.push(Command::ImportExistingAudio { asset, placement });
+        commands.push(Command::from(
+            hex_project::ClipCommand::ImportExistingAudio { asset, placement },
+        ));
         let media = self.media_bank();
         let waveforms = std::cell::RefCell::new(self.audio_clip_waveforms()?);
         let table = self.sine_table();
@@ -403,7 +406,9 @@ impl Session {
                         }
                     }
                 };
-                commands.push(Command::ImportExistingAudio { asset, placement });
+                commands.push(Command::from(
+                    hex_project::ClipCommand::ImportExistingAudio { asset, placement },
+                ));
                 if matches!(following, AudioBatchDestination::Track { .. }) {
                     cursor = cursor
                         .checked_add(frames)
@@ -453,7 +458,7 @@ impl Session {
                 AudioBatchDestination::Console(_) => {
                     let cell = console_cell
                         .ok_or(SessionError::Invalid("console import target missing"))?;
-                    Command::ImportPreparedSessionAudioClip {
+                    Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
                         track: cell.track,
                         scene: cell.scene,
                         name: crate::imported_clip_name(&member.path),
@@ -464,10 +469,10 @@ impl Session {
                         conversion_version: member.conversion_version,
                         source_start: 0,
                         source_end: frames,
-                    }
+                    })
                 }
                 AudioBatchDestination::Track { track, .. } if !options.overwrite => {
-                    Command::ImportPreparedAudioClip {
+                    Command::from(hex_project::ClipCommand::ImportPreparedAudioClip {
                         track,
                         start: cursor,
                         path: member.path,
@@ -475,10 +480,10 @@ impl Session {
                         source_frames: member.source_frames,
                         playback_frames: frames,
                         conversion_version: member.conversion_version,
-                    }
+                    })
                 }
-                AudioBatchDestination::Track { track, .. } => {
-                    Command::ImportPreparedAudioClipWithOverwrite {
+                AudioBatchDestination::Track { track, .. } => Command::from(
+                    hex_project::ClipCommand::ImportPreparedAudioClipWithOverwrite {
                         track,
                         start: cursor,
                         path: member.path,
@@ -486,10 +491,10 @@ impl Session {
                         source_frames: member.source_frames,
                         playback_frames: frames,
                         conversion_version: member.conversion_version,
-                    }
-                }
+                    },
+                ),
                 AudioBatchDestination::NewTracks { before_track, .. } => {
-                    Command::ImportPreparedAudioTrackAt {
+                    Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                         name: "imported audio".into(),
                         before_track,
                         start: cursor,
@@ -498,7 +503,7 @@ impl Session {
                         source_frames: member.source_frames,
                         playback_frames: frames,
                         conversion_version: member.conversion_version,
-                    }
+                    })
                 }
             });
             if matches!(following, AudioBatchDestination::Track { .. }) {

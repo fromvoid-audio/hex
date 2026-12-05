@@ -81,11 +81,7 @@ fn keyboard_paste_uses_exact_cursor_from_header_or_lower_body_through_exact_ack(
                 .pending
                 .as_ref()
                 .expect("typed section paste pending");
-            assert!(matches!(
-                pending.command,
-                Command::PasteArrangementSection { at, .. }
-                    if at == BeatTime::from_quarters(cursor).unwrap()
-            ));
+            assert!(matches!((pending.command).as_section(), Some(hex_project::SectionCommand::PasteArrangementSection { at, .. }) if at == BeatTime::from_quarters(cursor).unwrap()));
             let copy_index = pending
                 .display
                 .markers
@@ -196,10 +192,7 @@ fn cut_commits_on_ack_pastes_repeatedly_and_survives_unrelated_edits(cx: &mut Te
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         let pending = view.sections.pending.as_ref().expect("pending cut");
-        assert!(matches!(
-            pending.command,
-            Command::DeleteArrangementSection(id) if id == ids[0]
-        ));
+        assert!(matches!((pending.command).as_section(), Some(hex_project::SectionCommand::DeleteArrangementSection(id)) if id == ids[0]));
         assert!(
             view.sections.clipboard.is_none(),
             "clipboard commits only after canonical deletion succeeds"
@@ -222,10 +215,12 @@ fn cut_commits_on_ack_pastes_repeatedly_and_survives_unrelated_edits(cx: &mut Te
 
     // Unrelated edit does not invalidate the captured section clipboard.
     let edited = editor.update(&mut visual, |view, _| {
-        view.section_metadata(Command::RenameArrangementSection {
-            section: ids[1],
-            name: "renamed".into(),
-        });
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::RenameArrangementSection {
+                section: ids[1],
+                name: "renamed".into(),
+            },
+        ));
         next(&view.service)
     });
     assert!(edited.error.is_none(), "{:?}", edited.error);
@@ -399,9 +394,11 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
 
     // Adding a track and placing a 5-beat MIDI clip auto-creates section 1 sized to 2 bars (8 beats).
     editor.update(&mut visual, |view, _| {
-        view.enqueue(Request::Edit(Command::AddTrack {
-            name: "synth".into(),
-        }));
+        view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "synth".into(),
+            },
+        )));
     });
     acknowledge(&editor, &mut visual);
     let track = editor.read_with(&visual, |view, _| {
@@ -410,11 +407,13 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
         project.tracks()[0].id()
     });
     editor.update(&mut visual, |view, _| {
-        view.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(5).unwrap(),
-        }));
+        view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(5).unwrap(),
+            },
+        )));
     });
     acknowledge(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {

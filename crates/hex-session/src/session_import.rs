@@ -110,7 +110,7 @@ impl Session {
         let staged_asset = prepared.audio.clone();
         let sine_table = self.sine_table();
         let (result, (asset_id, revision)) = self.editor.execute_prepared(
-            Command::ImportPreparedAudioTrackAt {
+            Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                 name: "imported audio".into(),
                 before_track,
                 start,
@@ -119,7 +119,7 @@ impl Session {
                 source_frames: prepared.source_frames,
                 playback_frames: frames,
                 conversion_version: prepared.conversion_version,
-            },
+            }),
             |candidate| {
                 let mut added_assets = candidate
                     .assets()
@@ -291,23 +291,25 @@ impl Session {
             .collect::<Vec<_>>();
         let (created, (asset_id, revision)) = self.editor.execute_prepared(
             if let Some(clip) = bounce {
-                Command::ConvertMidiClipToAudio {
+                Command::from(hex_project::ClipCommand::ConvertMidiClipToAudio {
                     clip,
                     path: prepared.path,
                     frames,
-                }
+                })
             } else if overwrite {
-                Command::ImportPreparedAudioClipWithOverwrite {
-                    track,
-                    start,
-                    path: prepared.path,
-                    source_sample_rate: prepared.source_sample_rate,
-                    source_frames: prepared.source_frames,
-                    playback_frames: frames,
-                    conversion_version: prepared.conversion_version,
-                }
+                Command::from(
+                    hex_project::ClipCommand::ImportPreparedAudioClipWithOverwrite {
+                        track,
+                        start,
+                        path: prepared.path,
+                        source_sample_rate: prepared.source_sample_rate,
+                        source_frames: prepared.source_frames,
+                        playback_frames: frames,
+                        conversion_version: prepared.conversion_version,
+                    },
+                )
             } else {
-                Command::ImportPreparedAudioClip {
+                Command::from(hex_project::ClipCommand::ImportPreparedAudioClip {
                     track,
                     start,
                     path: prepared.path,
@@ -315,7 +317,7 @@ impl Session {
                     source_frames: prepared.source_frames,
                     playback_frames: frames,
                     conversion_version: prepared.conversion_version,
-                }
+                })
             },
             |candidate| {
                 let mut added = candidate
@@ -430,7 +432,7 @@ impl Session {
         let source_end = u64::try_from(prepared.audio.frames().len())
             .map_err(|_| SessionError::Invalid("prepared frame count exceeds project range"))?;
         let (result, (asset_id, revision)) = self.editor.execute_prepared(
-            Command::ImportPreparedSessionAudioClip {
+            Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
                 track,
                 scene,
                 name: imported_clip_name(&prepared.path),
@@ -441,7 +443,7 @@ impl Session {
                 conversion_version: prepared.conversion_version,
                 source_start: 0,
                 source_end,
-            },
+            }),
             |candidate| {
                 let mut added_assets = candidate
                     .assets()

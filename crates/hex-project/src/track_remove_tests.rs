@@ -2,12 +2,12 @@
 use crate::{BeatTime, Command, Created, Editor, Project, RoutingOwner, TrackId};
 fn track(editor: &mut Editor, name: &str) -> TrackId {
     let Created::Track(id) = editor
-        .execute(Command::InsertTrackWithDevice {
+        .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
             name: name.into(),
             before_track: None,
             slot: crate::TrackDeviceSlot::Instrument,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -21,60 +21,62 @@ fn remove_tracks_preserves_survivors_cleans_references_and_undo_restores_everyth
     let b = track(&mut editor, "second");
     let survivor = track(&mut editor, "survivor");
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: a,
             start: BeatTime::ONE,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(a),
             destination: survivor,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(crate::RoutingCommand::SetMidiSource {
             source: Some(b),
             destination: survivor,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CreateSessionMidiClip {
+        .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
             track: b,
             scene,
             name: "session".into(),
             source_length: BeatTime::ONE,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     assert!(
         !before.track(a).unwrap().devices().is_empty()
             || before.track(a).unwrap().instrument().is_some()
     );
-    editor.execute(Command::RemoveTracks(vec![b, a])).unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTracks(vec![b, a])))
+        .unwrap();
     let after = editor.project().clone();
     assert_eq!(after.tracks().len(), 1);
     assert_eq!(after.track(survivor), before.track(survivor));
@@ -101,7 +103,11 @@ fn remove_tracks_invalid_selection_is_atomic_and_preserves_redo() {
         vec![a, stale],
         vec![a; crate::MAX_TRACKS + 1],
     ] {
-        assert!(editor.execute(Command::RemoveTracks(ids)).is_err());
+        assert!(
+            editor
+                .execute(Command::from(crate::TrackCommand::RemoveTracks(ids)))
+                .is_err()
+        );
         assert_eq!(editor.project(), &before);
         assert!(editor.can_redo());
     }

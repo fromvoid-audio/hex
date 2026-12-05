@@ -9,31 +9,33 @@ use std::collections::BTreeMap;
 fn fixture() -> (Editor, ClipId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "prefix".into(),
             path: "prefix.wav".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
-    e.execute(Command::MoveClip {
+    e.execute(Command::from(hex_project::ClipCommand::MoveClip {
         clip,
         track,
         start: 4000,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetClipFadeEnvelope {
-        clip,
-        fade: ClipFade::new(128, 0, 13, 17).unwrap(),
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetClipFadeEnvelope {
+            clip,
+            fade: ClipFade::new(128, 0, 13, 17).unwrap(),
+        },
+    ))
     .unwrap();
-    e.execute(Command::SetAudioClipGain {
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
         clip,
         millidb: -6000,
-    })
+    }))
     .unwrap();
     (e, clip)
 }
@@ -54,7 +56,9 @@ fn placed_once_and_repeat_extend_with_their_own_source_laws() {
             },
         ] {
             editor
-                .execute(Command::ResizeAudioClipView { clip, operation })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+                ))
                 .unwrap();
         }
         let old = editor.project().clip(clip).unwrap();
@@ -65,20 +69,20 @@ fn placed_once_and_repeat_extend_with_their_own_source_laws() {
         let original = render(&editor, 64);
         if !looping {
             editor
-                .execute(Command::TrimClipEdge {
+                .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip,
                     edge: TrimEdge::Left,
                     frame: origin as u64,
-                })
+                }))
                 .unwrap();
         }
         let rewound = render(&editor, 64);
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 3501,
-            })
+            }))
             .unwrap();
         for block in [7, 64] {
             let extended = render(&editor, block);
@@ -150,42 +154,44 @@ fn prefix_preserves_plain_and_edited_pcm_and_rewinds_available_media_first() {
     for case in 0..7 {
         let (mut e, clip) = fixture();
         if case == 1 {
-            e.execute(Command::TrimClip {
+            e.execute(Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: 4000,
                 duration: 64,
                 source_offset: 32,
                 source_length: 64,
-            })
+            }))
             .unwrap();
             // Existing source rewind remains the reference before padding.
-            e.execute(Command::TrimClipEdge {
+            e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 3968,
-            })
+            }))
             .unwrap();
         } else if case == 2 {
-            e.execute(Command::SetAudioClipSourceGain {
-                clip,
-                points: vec![
-                    SourceGainPoint {
-                        frame: 0,
-                        gain_q16: 32768,
-                    },
-                    SourceGainPoint {
-                        frame: 128,
-                        gain_q16: 65536,
-                    },
-                ],
-            })
+            e.execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipSourceGain {
+                    clip,
+                    points: vec![
+                        SourceGainPoint {
+                            frame: 0,
+                            gain_q16: 32768,
+                        },
+                        SourceGainPoint {
+                            frame: 128,
+                            gain_q16: 65536,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
-            e.execute(Command::EditAudioEvents {
+            e.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 64 },
-            })
+            }))
             .unwrap();
-            e.execute(Command::EditAudioEvents {
+            e.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetFade {
                     event: 2,
@@ -194,43 +200,46 @@ fn prefix_preserves_plain_and_edited_pcm_and_rewinds_available_media_first() {
                             .unwrap(),
                     ),
                 },
-            })
+            }))
             .unwrap();
-            e.execute(Command::EditAudioEvents {
+            e.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Move {
                     event: 2,
                     start: 48,
                 },
-            })
+            }))
             .unwrap();
-            e.execute(Command::TrimClipEdge {
+            e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 4020,
-            })
+            }))
             .unwrap();
         }
         if case == 6 {
-            e.execute(Command::EditAudioEvents {
+            e.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 64 },
-            })
+            }))
             .unwrap();
-            e.execute(Command::EditAudioEvents {
+            e.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Place {
                     event: 2,
                     start: 160,
                 },
-            })
+            }))
             .unwrap();
             assert!(e.project().clip(clip).unwrap().has_retained_audio_roots());
         }
         if (3..6).contains(&case) {
             let cents = [137, -4800, 4800][case - 3];
-            e.execute(Command::SetAudioClipPitch { clip, cents })
-                .unwrap();
+            e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents,
+            }))
+            .unwrap();
         }
         let old = e.project().clip(clip).unwrap();
         let compare_from = if case == 2 { old.start() as usize } else { 0 };
@@ -240,11 +249,11 @@ fn prefix_preserves_plain_and_edited_pcm_and_rewinds_available_media_first() {
         // not silence the first available samples in our reference.
         let expected = if case <= 1 {
             let mut dry = Editor::new(e.project().clone(), 1).unwrap();
-            dry.execute(Command::SetClipFades {
+            dry.execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
             let mut pcm = render(&dry, 4500);
             let duration = old.start() + old.duration() - 3500;
@@ -257,11 +266,11 @@ fn prefix_preserves_plain_and_edited_pcm_and_rewinds_available_media_first() {
         } else {
             render(&e, 4500)
         };
-        e.execute(Command::TrimClipEdge {
+        e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 3500,
-        })
+        }))
         .unwrap();
         for block in [1, 7, 64, 512] {
             let actual = render(&e, block);
@@ -290,17 +299,19 @@ fn cropped_musical_once_reveals_retained_pcm_before_adding_silence() {
     for warped in [false, true] {
         let (mut editor, clip) = fixture();
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         let seam = editor.project().tempo_map().frame_to_beat(4048).unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: seam,
                 tempo: Tempo::new(160_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         if warped {
             let warp = hex_project::default_audio_warp(
@@ -310,21 +321,21 @@ fn cropped_musical_once_reveals_retained_pcm_before_adding_silence() {
             )
             .unwrap();
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(warp),
-                })
+                }))
                 .unwrap();
         }
         let initial = editor.project().clip(clip).unwrap();
         let end = initial.start() + initial.duration();
         let initial_pcm = render(&editor, 64);
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 4024,
-            })
+            }))
             .unwrap();
         let cropped = editor.project().clone();
         let before = cropped.clip(clip).unwrap();
@@ -332,11 +343,11 @@ fn cropped_musical_once_reveals_retained_pcm_before_adding_silence() {
             .preview_edge_trim_with_tempo(TrimEdge::Left, 3750, 128, cropped.tempo_map())
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 3750,
-            })
+            }))
             .unwrap();
         let changed = editor.project();
         assert_eq!(changed.clip(clip), Some(&preview));
@@ -357,20 +368,22 @@ fn cropped_musical_once_reveals_retained_pcm_before_adding_silence() {
         assert_eq!(editor.project(), &extended);
         if !warped {
             editor
-                .execute(Command::SetAudioClipMusical {
-                    clip,
-                    enabled: false,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetAudioClipMusical {
+                        clip,
+                        enabled: false,
+                    },
+                ))
                 .unwrap();
             assert_eq!(render(&editor, 7), initial_pcm);
         }
         for (frame, expected_start) in [(3800, 4000), (3700, 4000), (4000, 4000), (4024, 4024)] {
             editor
-                .execute(Command::TrimClipEdge {
+                .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip,
                     edge: TrimEdge::Left,
                     frame,
-                })
+                }))
                 .unwrap();
             let project = editor.project();
             let view =

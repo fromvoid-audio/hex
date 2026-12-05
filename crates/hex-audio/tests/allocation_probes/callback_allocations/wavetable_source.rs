@@ -44,21 +44,25 @@ fn resident_wavetable_source_renders_with_zero_callback_allocations_and_control_
     let slot = DeviceAssetSlot::new(1).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset_a) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "wavetable-a.wav".into(),
-            sample_rate: 48_000,
-            frames: 512,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "wavetable-a.wav".into(),
+                sample_rate: 48_000,
+                frames: 512,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset a")
     };
     let Created::Asset(asset_b) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "wavetable-b.wav".into(),
-            sample_rate: 48_000,
-            frames: 512,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "wavetable-b.wav".into(),
+                sample_rate: 48_000,
+                frames: 512,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset b")
@@ -184,19 +188,21 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
 
     let mut editor = Editor::new(migrated_prior, 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "wavetable".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "wt-inst.wav".into(),
-            sample_rate: 48_000,
-            frames: 512,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "wt-inst.wav".into(),
+                sample_rate: 48_000,
+                frames: 512,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset");
@@ -218,30 +224,32 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
     })
     .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_raw(1_u64 << 32),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(1_u64 << 30),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
 
     // 2. Save and reopen via hex-storage; verify exact type, payload, and asset reference.

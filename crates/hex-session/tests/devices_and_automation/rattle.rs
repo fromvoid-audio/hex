@@ -13,20 +13,20 @@ const DRIVE: ParameterId = ParameterId::from_static(1);
 fn rattle_drive_edit_automation_history_and_save_reopen() {
     let mut session = Session::new(48_000, 32, 0).unwrap();
     let Created::Track(track) = session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "drums".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let state = default_native_device_state(DeviceTypeId::from_static("hex.rattle")).unwrap();
     let Created::Device(device) = session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("rattle")
@@ -43,22 +43,24 @@ fn rattle_drive_edit_automation_history_and_save_reopen() {
     assert_eq!(session.project(), &edited);
 
     session
-        .command(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: DRIVE,
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.0).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: BeatTime::from_quarters(4).unwrap(),
-                    value: AutomationValue::new(1.0).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-            ],
-        })
+        .command(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: DRIVE,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.0).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::from_quarters(4).unwrap(),
+                        value: AutomationValue::new(1.0).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     assert_eq!(
         session.project().device(device).unwrap().automation().len(),

@@ -30,26 +30,32 @@ pub(crate) fn exercise(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "receipt pressure".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "receipt pressure".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let track = event.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let clip = event.state.project.track(track).unwrap().midi_clips()[0].id();
     service
-        .submit(Request::Edit(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let (sender, receiver) = mpsc::channel();
@@ -233,9 +239,11 @@ pub(crate) fn exercise(
             assert_eq!(note.end_frame, note.start_frame + 1);
             assert_eq!((note.pitch, note.velocity), (60, 100));
         }
-        assert!(!view.enqueue(Request::Edit(Command::AddMidiTrack {
-            name: "blocked while take is retained".into(),
-        })));
+        assert!(!view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "blocked while take is retained".into(),
+            }
+        ))));
         assert_eq!(view.state.as_ref().unwrap().revision, revision);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         assert!(view.audio.as_ref().unwrap().control.midi_target().is_none());

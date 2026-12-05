@@ -12,17 +12,21 @@ fn selected_clip_duplicate_uses_cached_audio_and_one_history_step_and_refuses_st
     assert!(imported.error.is_none(), "{:?}", imported.error);
     let audio = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "midi".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "midi".into(),
+            },
+        )))
         .unwrap();
     let track = next_event(&service).state.project.tracks()[1].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(1).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(1).unwrap(),
+            },
+        )))
         .unwrap();
     let before = next_event(&service);
     let midi = before.state.project.track(track).unwrap().midi_clips()[0].id();
@@ -289,25 +293,31 @@ fn grouping_requests_refuse_stale_generation_or_revision_without_history_changes
         let service = Service::new(48_000, 32, 8_000_000).expect("service");
         next_event(&service);
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "midi".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "midi".into(),
+                },
+            )))
             .unwrap();
         let track = next_event(&service).state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::ZERO,
-                length: hex_project::BeatTime::ONE,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::ZERO,
+                    length: hex_project::BeatTime::ONE,
+                },
+            )))
             .unwrap();
         next_event(&service);
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::from_quarters(2).unwrap(),
-                length: hex_project::BeatTime::ONE,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::from_quarters(2).unwrap(),
+                    length: hex_project::BeatTime::ONE,
+                },
+            )))
             .unwrap();
         let before = next_event(&service);
         let clips = before.state.project.tracks()[0]
@@ -398,17 +408,21 @@ fn selected_clip_duplicate_early_native_refusal_is_a_terminal_without_legacy_fla
     .unwrap();
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "midi".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "midi".into(),
+            },
+        )))
         .unwrap();
     let track = next_event(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(1).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(1).unwrap(),
+            },
+        )))
         .unwrap();
     let before = next_event(&service);
     let clip = before.state.project.tracks()[0].midi_clips()[0].id();

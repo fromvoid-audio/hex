@@ -156,129 +156,139 @@ mod tests {
             .default_state(hex_devices::SINE_INSTRUMENT_TYPE_ID)
             .unwrap();
         let Created::Track(track_a) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "track a".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: sine_state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "track a".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: sine_state.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track a")
         };
         let Created::Track(track_b) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "track b".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: sine_state,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "track b".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: sine_state,
+                },
+            ))
             .unwrap()
         else {
             panic!("track b")
         };
         let Created::Clip(arr_clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: track_a,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("arr clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: arr_clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(4).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
 
         let Created::Scene(scene_1) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene 1".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene 1")
         };
         let Created::Scene(scene_2) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene 2".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene 2")
         };
 
         let Created::SessionClip(clip_a1) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track: track_a,
-                scene: scene_1,
-                name: "a1".into(),
-                source_length: BeatTime::from_quarters(1).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: track_a,
+                    scene: scene_1,
+                    name: "a1".into(),
+                    source_length: BeatTime::from_quarters(1).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip a1")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clip_a1,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 pitch: 72,
                 channel: 0,
                 velocity: 110,
-            })
+            }))
             .unwrap();
 
         let Created::SessionClip(clip_b1) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track: track_b,
-                scene: scene_1,
-                name: "b1".into(),
-                source_length: BeatTime::from_quarters(1).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: track_b,
+                    scene: scene_1,
+                    name: "b1".into(),
+                    source_length: BeatTime::from_quarters(1).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip b1")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clip_b1,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 pitch: 67,
                 channel: 0,
                 velocity: 110,
-            })
+            }))
             .unwrap();
 
         let Created::SessionClip(clip_a2) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track: track_a,
-                scene: scene_2,
-                name: "a2".into(),
-                source_length: BeatTime::from_quarters(1).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: track_a,
+                    scene: scene_2,
+                    name: "a2".into(),
+                    source_length: BeatTime::from_quarters(1).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip a2")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clip_a2,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 pitch: 76,
                 channel: 0,
                 velocity: 110,
-            })
+            }))
             .unwrap();
 
         (
@@ -434,11 +444,11 @@ mod tests {
             build_two_track_session();
         let mut editor = Editor::new(project, 4).unwrap();
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 4000,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let project = editor.project().clone();
         let rev = Arc::new(

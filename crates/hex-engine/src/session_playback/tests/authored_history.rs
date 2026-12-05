@@ -57,17 +57,21 @@ fn make_alias_unique_and_undo_preserve_held_voice_history_and_note_off() {
                 };
                 let original = clip.id();
                 editor
-                    .execute(Command::DuplicateSessionCell {
-                        track,
-                        scene,
-                        alias: true,
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::DuplicateSessionCell {
+                            track,
+                            scene,
+                            alias: true,
+                        },
+                    ))
                     .unwrap();
                 original
             } else {
                 let original = editor.project().tracks()[0].midi_clips()[0].id();
                 editor
-                    .execute(Command::DuplicateAliasClips(vec![original]))
+                    .execute(Command::from(
+                        hex_project::ClipCommand::DuplicateAliasClips(vec![original]),
+                    ))
                     .unwrap();
                 original
             };
@@ -76,7 +80,9 @@ fn make_alias_unique_and_undo_preserve_held_voice_history_and_note_off() {
             warm(&mut active, selected_session);
             warm(&mut reference, selected_session);
             editor
-                .execute(Command::MakeClipsUnique(vec![original]))
+                .execute(Command::from(hex_project::ClipCommand::MakeClipsUnique(
+                    vec![original],
+                )))
                 .unwrap();
             let mut unique = ordinary_mutable_playback(editor.project(), registry);
             unique.try_inherit_state_from(&mut active).unwrap();
@@ -345,47 +351,49 @@ fn section_duplicate_undo_restores_prefix_without_chasing_a_past_gate() {
                 if shared {
                     let source = editor.project().tracks()[0].source_id().unwrap();
                     let Created::Track(peer) = editor
-                        .execute(Command::AddMidiTrack {
+                        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                             name: "peer".into(),
-                        })
+                        }))
                         .unwrap()
                     else {
                         panic!("peer")
                     };
                     editor
-                        .execute(Command::BindTrackSource {
+                        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                             track: peer,
                             source: Some(source),
-                        })
+                        }))
                         .unwrap();
                     let Created::Clip(clip) = editor
-                        .execute(Command::PlaceMidiClip {
+                        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                             track: peer,
                             start: BeatTime::ZERO,
                             length: BeatTime::from_quarters(8).unwrap(),
-                        })
+                        }))
                         .unwrap()
                     else {
                         panic!("clip")
                     };
                     editor
-                        .execute(Command::AddMidiNote {
+                        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                             clip,
                             start: BeatTime::ZERO,
                             duration: BeatTime::from_quarters(8).unwrap(),
                             pitch: 67,
                             channel: 0,
                             velocity: 100,
-                        })
+                        }))
                         .unwrap();
                 }
                 let Created::ArrangementSection(section) = editor
-                    .execute(Command::AddArrangementSection {
-                        name: "intro".into(),
-                        color: hex_project::ElementColor::Cyan,
-                        start: BeatTime::ZERO,
-                        end: BeatTime::from_quarters(2).unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::SectionCommand::AddArrangementSection {
+                            name: "intro".into(),
+                            color: hex_project::ElementColor::Cyan,
+                            start: BeatTime::ZERO,
+                            end: BeatTime::from_quarters(2).unwrap(),
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("section")
@@ -395,7 +403,9 @@ fn section_duplicate_undo_restores_prefix_without_chasing_a_past_gate() {
                 old.apply(SessionPlaybackCommand::Play).unwrap();
                 old.render(&mut [[0.0; 2]; 64]).unwrap();
                 editor
-                    .execute(Command::DuplicateArrangementSection(section))
+                    .execute(Command::from(
+                        hex_project::SectionCommand::DuplicateArrangementSection(section),
+                    ))
                     .unwrap();
                 let mut shortened = ordinary_mutable_playback(editor.project(), registry);
                 shortened.try_inherit_state_from(&mut old).unwrap();
@@ -483,34 +493,38 @@ fn live_section_midi_guard_distinguishes_prefixes_from_relocation_and_exposed_on
             let mut editor = Editor::new(base, 16).unwrap();
             if later_note {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::from_quarters(3).unwrap(),
                         duration: BeatTime::from_quarters(1).unwrap(),
                         pitch: 64,
                         channel: 0,
                         velocity: 100,
-                    })
+                    }))
                     .unwrap();
             }
             let Created::ArrangementSection(intro) = editor
-                .execute(Command::AddArrangementSection {
-                    name: "intro".into(),
-                    color: hex_project::ElementColor::Cyan,
-                    start: BeatTime::ZERO,
-                    end: BeatTime::from_quarters(2).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "intro".into(),
+                        color: hex_project::ElementColor::Cyan,
+                        start: BeatTime::ZERO,
+                        end: BeatTime::from_quarters(2).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("section")
             };
             let Created::ArrangementSection(chorus) = editor
-                .execute(Command::AddArrangementSection {
-                    name: "chorus".into(),
-                    color: hex_project::ElementColor::Rose,
-                    start: BeatTime::from_quarters(4).unwrap(),
-                    end: BeatTime::from_quarters(7).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "chorus".into(),
+                        color: hex_project::ElementColor::Rose,
+                        start: BeatTime::from_quarters(4).unwrap(),
+                        end: BeatTime::from_quarters(7).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("section")
@@ -528,10 +542,12 @@ fn live_section_midi_guard_distinguishes_prefixes_from_relocation_and_exposed_on
                     .section_midi_relocation_requires_stop(&full.revision)
             );
             editor
-                .execute(Command::RenameArrangementSection {
-                    section: intro,
-                    name: "renamed".into(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::RenameArrangementSection {
+                        section: intro,
+                        name: "renamed".into(),
+                    },
+                ))
                 .unwrap();
             let metadata = ordinary_mutable_playback(editor.project(), registry);
             assert!(
@@ -540,7 +556,9 @@ fn live_section_midi_guard_distinguishes_prefixes_from_relocation_and_exposed_on
                     .section_midi_relocation_requires_stop(&metadata.revision)
             );
             editor
-                .execute(Command::DuplicateArrangementSection(intro))
+                .execute(Command::from(
+                    hex_project::SectionCommand::DuplicateArrangementSection(intro),
+                ))
                 .unwrap();
             let prefix = ordinary_mutable_playback(editor.project(), registry);
             assert!(
@@ -556,10 +574,12 @@ fn live_section_midi_guard_distinguishes_prefixes_from_relocation_and_exposed_on
             );
             assert!(editor.undo());
             editor
-                .execute(Command::ReorderSectionAfter {
-                    section: intro,
-                    after: chorus,
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::ReorderSectionAfter {
+                        section: intro,
+                        after: chorus,
+                    },
+                ))
                 .unwrap();
             let moved = ordinary_mutable_playback(editor.project(), registry);
             assert!(

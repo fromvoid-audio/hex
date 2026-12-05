@@ -73,7 +73,9 @@ impl Fixture {
     }
     fn edit(&self, name: &str) -> Event {
         self.service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .unwrap();
         next(&self.service)
     }
@@ -149,17 +151,21 @@ fn wait_for_recovery_failure(service: &Service) -> Event {
 fn prepare_paste(service: &Service, path: &Path) -> hex_project::TrackId {
     next(service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let track = next(service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .unwrap();
     let original = next(service);
     let clip = original.state.project.track(track).unwrap().midi_clips()[0].id();

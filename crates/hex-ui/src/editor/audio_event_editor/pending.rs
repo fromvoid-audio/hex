@@ -115,7 +115,9 @@ impl EditorView {
             waveform: None,
             fade_handle,
         });
-        if !self.enqueue(Request::Edit(Command::EditAudioEvents { clip, operation })) {
+        if !self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::EditAudioEvents { clip, operation },
+        ))) {
             self.retire_pending_audio_events();
         }
     }
@@ -129,8 +131,9 @@ impl EditorView {
         else {
             return false;
         };
-        matches!(request, Request::Edit(Command::EditAudioEvents { clip, operation })
-            if *clip == p.owner.0 && *operation == p.operation)
+        matches!(request, Request::Edit(cmd)
+            if matches!(cmd.as_clip(), Some(hex_project::ClipCommand::EditAudioEvents { clip, operation })
+                if *clip == p.owner.0 && *operation == p.operation))
     }
     pub(in crate::editor) fn audio_events_submitted(&mut self) {
         if let Some(p) = &mut self.audio_detail.event.pending {

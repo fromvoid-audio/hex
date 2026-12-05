@@ -53,10 +53,12 @@ impl EditorView {
                         source.name(),
                         gain,
                         format!("return-feed-{}-{}", id.value(), destination.value()),
-                        move |gain| Command::SetReturnFeed {
-                            source: id,
-                            destination,
-                            gain,
+                        move |gain| {
+                            Command::from(hex_project::RoutingCommand::SetReturnFeed {
+                                source: id,
+                                destination,
+                                gain,
+                            })
                         },
                         cx,
                     ));
@@ -137,10 +139,12 @@ impl EditorView {
                 name,
                 gain,
                 format!("audio-feed-{key}-{}", destination_id.value()),
-                move |gain| Command::SetAudioFeed {
-                    source: owner,
-                    destination: destination_id,
-                    gain,
+                move |gain| {
+                    Command::from(hex_project::RoutingCommand::SetAudioFeed {
+                        source: owner,
+                        destination: destination_id,
+                        gain,
+                    })
                 },
                 cx,
             ));
@@ -181,10 +185,10 @@ impl EditorView {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         device_panel::enqueue_return_edit(
                             view,
-                            Command::SetMidiSource {
+                            Command::from(hex_project::RoutingCommand::SetMidiSource {
                                 destination: destination_id,
                                 source,
-                            },
+                            }),
                             cx,
                         );
                         cx.notify();
@@ -280,13 +284,15 @@ mod tests {
         let mut tracks = Vec::new();
         for name in ["source", "destination"] {
             let Created::Track(track) = editor
-                .execute(Command::InsertTrackWithDevice {
-                    name: name.into(),
-                    before_track: None,
-                    slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
-                })
+                .execute(Command::from(
+                    hex_project::TrackCommand::InsertTrackWithDevice {
+                        name: name.into(),
+                        before_track: None,
+                        slot: hex_project::TrackDeviceSlot::Instrument,
+                        state: hex_project::default_instrument_state()
+                            .expect("fixture instrument state"),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("track")
@@ -295,17 +301,17 @@ mod tests {
         }
         let (source, destination) = (tracks[0], tracks[1]);
         editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                 source: RoutingOwner::Track(source),
                 destination,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetMidiSource {
+            .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
                 destination,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let (handle, entity) = super::super::clip_drag_ui_test::editor_window(
             cx,

@@ -7,60 +7,60 @@ use crate::{
 fn fixture() -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "prefix".into(),
             path: "prefix.wav".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(crate::ClipCommand::MoveClip {
             clip,
             track,
             start: 4000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope {
+        .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
             clip,
             fade: ClipFade::new(128, 0, 13, 17).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFlavor {
+        .execute(Command::from(crate::ClipCommand::SetClipFlavor {
             clip,
             flavor: ClipFlavor::Accent,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipGain {
             clip,
             millidb: -6000,
-        })
+        }))
         .unwrap();
     (editor, clip)
 }
 fn trim(editor: &mut Editor, clip: ClipId, frame: u64) -> Result<Created, crate::Invalid> {
-    editor.execute(Command::TrimClipEdge {
+    editor.execute(Command::from(crate::ClipCommand::TrimClipEdge {
         clip,
         edge: TrimEdge::Left,
         frame,
-    })
+    }))
 }
 
 #[test]
 fn silent_prefix_keeps_media_fade_and_metadata_with_repeatable_history() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(crate::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let original = editor.project().clip(clip).unwrap().clone();
@@ -154,10 +154,10 @@ fn silent_prefix_keeps_media_fade_and_metadata_with_repeatable_history() {
 fn cropped_frame_events_keep_source_reads_and_identity_when_the_root_gains_silence() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 64 },
-        })
+        }))
         .unwrap();
     trim(&mut editor, clip, 4020).unwrap();
     let old = editor.project().clip(clip).unwrap().clone();
@@ -190,7 +190,10 @@ fn once_placement_rewinds_hidden_media_before_adding_silence() {
         },
     ] {
         editor
-            .execute(Command::ResizeAudioClipView { clip, operation })
+            .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation,
+            }))
             .unwrap();
     }
     let before = editor.project().snapshot();
@@ -225,7 +228,9 @@ fn once_placement_rewinds_hidden_media_before_adding_silence() {
 #[test]
 fn directed_view_refuses_pre_root_extension_without_changing_its_read_program() {
     let (mut editor, clip) = fixture();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::ReverseClips(vec![clip])))
+        .unwrap();
     let before = editor.project().snapshot();
     assert!(trim(&mut editor, clip, 3500).is_err());
     assert_eq!(editor.project().snapshot(), before);
@@ -236,21 +241,21 @@ fn oversized_prefix_refuses_atomically_and_plain_loop_rewind_keeps_its_law() {
     let (mut editor, clip) = fixture();
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(crate::ClipCommand::MoveClip {
             clip,
             track,
             start: u64::MAX - 128,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     assert!(trim(&mut editor, clip, 0).is_err());
     assert_eq!(editor.project().snapshot(), before);
     assert!(editor.undo());
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(crate::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     let phase = editor.project().clip(clip).unwrap().source_phase();
     trim(&mut editor, clip, 3500).unwrap();

@@ -13,40 +13,42 @@ use std::{
 fn streamed_session_only() -> Arc<PreparedRevision> {
     let mut editor = Editor::new(CanonicalProject::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "test.wav".into(),
             sample_rate: 48_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "one shot".into(),
-            asset,
-            source_start: 4093,
-            source_end: 8192,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "one shot".into(),
+                asset,
+                source_start: 4093,
+                source_end: 8192,
+            },
+        ))
         .unwrap();
     let metadata = StreamedSourceMetadata::new(
         StreamSourceKey::new(77, asset),

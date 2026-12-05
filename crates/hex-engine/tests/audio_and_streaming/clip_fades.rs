@@ -25,27 +25,27 @@ fn fixture_with(
 ) -> (hex_engine::Project, ClipFade) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 13,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -53,22 +53,24 @@ fn fixture_with(
             source_offset: 1,
             source_length: if looping { 3 } else { 11 },
             looping,
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 6,
             fade_out: 5,
-        })
+        }))
         .unwrap();
     if let Some(fade) = envelope {
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
     }
     let fade = editor.project().clip(clip).unwrap().fade();
@@ -76,28 +78,28 @@ fn fixture_with(
         [] => {}
         [frame] => {
             editor
-                .execute(Command::SplitClip {
+                .execute(Command::from(hex_project::ClipCommand::SplitClip {
                     clip,
                     frame: *frame,
-                })
+                }))
                 .unwrap();
         }
         [start, end] => {
             editor
-                .execute(Command::SplitTimeRange {
+                .execute(Command::from(hex_project::ClipCommand::SplitTimeRange {
                     range: hex_project::TimeRange::new(vec![track], *start, *end).unwrap(),
-                })
+                }))
                 .unwrap();
             assert_eq!(editor.project().track(track).unwrap().clips().len(), 3);
         }
         _ => panic!("unsupported fixture cuts"),
     }
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: loop_region.0,
             end: loop_region.1,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut pcm_frames = vec![[0.0, 0.0]; 13];
     for (frame, sample) in pcm_frames[1..].iter_mut().zip(SOURCE) {
@@ -393,24 +395,29 @@ fn shaped_fades_render_the_authored_curve_silence_and_seek_in_both_players() {
 fn transformed_musical_shaped_fades_keep_pcm_through_splits_and_tempo_changes() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "fade".into(),
             path: "sound.wav".into(),
             sample_rate: 48_000,
             frames: 4800,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 100,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let fade = ClipFade::new(4800, 0, 1800, 1600)
         .unwrap()
@@ -419,13 +426,15 @@ fn transformed_musical_shaped_fades_keep_pcm_through_splits_and_tempo_changes() 
         .with_curve_positions(250, 750)
         .unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: hex_project::BeatTime::ZERO,
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.5; 2]; 4800]).unwrap())]);
     let whole = compile::project(editor.project(), &media).unwrap();
@@ -437,11 +446,11 @@ fn transformed_musical_shaped_fades_keep_pcm_through_splits_and_tempo_changes() 
     assert!(original[2000][0] > 0.1);
 
     let mut dry = Editor::new(editor.project().clone(), 1).unwrap();
-    dry.execute(Command::SetClipFades {
+    dry.execute(Command::from(hex_project::ClipCommand::SetClipFades {
         clip,
         fade_in: 0,
         fade_out: 0,
-    })
+    }))
     .unwrap();
     let source = compile::project(dry.project(), &media).unwrap();
     let mut dry_renderer = Renderer::new(&source);
@@ -470,7 +479,10 @@ fn transformed_musical_shaped_fades_keep_pcm_through_splits_and_tempo_changes() 
         *frame = frame.map(|sample| sample * gain);
     }
     editor
-        .execute(Command::SplitClip { clip, frame: 2400 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 2400,
+        }))
         .unwrap();
     let split = compile::project(editor.project(), &media).unwrap();
     let mut renderer = Renderer::new(&split);
@@ -490,49 +502,55 @@ fn resized_lower_handles_render_trimmed_source_and_fade_in_playback_across_block
     for musical_loop in [false, true] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "resize".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 14,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         editor
-            .execute(Command::TrimClip {
+            .execute(Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: 0,
                 duration: 12,
                 source_offset: 1,
                 source_length: if musical_loop { 3 } else { 12 },
-            })
+            }))
             .unwrap();
         if musical_loop {
             editor
-                .execute(Command::SetClipLooping {
+                .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
                     clip,
                     looping: true,
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::SetAudioClipMusical {
-                    clip,
-                    enabled: true,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetAudioClipMusical {
+                        clip,
+                        enabled: true,
+                    },
+                ))
                 .unwrap();
         }
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 6,
                 fade_out: 5,
-            })
+            }))
             .unwrap();
         for (edge, frame) in [(TrimEdge::Left, 2), (TrimEdge::Right, 10)] {
             editor
-                .execute(Command::TrimClipFadeEdge { clip, edge, frame })
+                .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
+                    clip,
+                    edge,
+                    frame,
+                }))
                 .unwrap();
         }
         let media = BTreeMap::from([(
@@ -614,21 +632,23 @@ fn two_axis_fades_render_independent_anchor_gains_in_both_players() {
 fn new_selection_fades_render_the_s_curve_in_both_directions() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "constant.wav".into(),
             sample_rate: 48_000,
             frames: 202,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
     };
     for (start, end) in [(0, 101), (101, 202)] {
         editor
-            .execute(Command::CreateArrangementFades {
-                range: hex_project::TimeRange::new(vec![track], start, end).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateArrangementFades {
+                    range: hex_project::TimeRange::new(vec![track], start, end).unwrap(),
+                },
+            ))
             .unwrap();
     }
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[1.0, -1.0]; 202]).unwrap())]);

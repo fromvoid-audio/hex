@@ -1050,7 +1050,9 @@ mod graph_capture_tests {
         let service = Service::new(48_000, 16, 8_000_000).unwrap();
         let _ = receive_service_event(&service);
         service
-            .submit(Request::Edit(Command::AddTrack { name: "eq".into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: "eq".into() },
+            )))
             .unwrap();
         let Created::Track(track) = receive_service_event(&service).created.unwrap() else {
             panic!("expected created track");

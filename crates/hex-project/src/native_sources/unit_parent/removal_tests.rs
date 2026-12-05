@@ -4,21 +4,21 @@ use crate::{Command, Created, DeviceId, Editor, Invalid, Project};
 fn source_effect_subtrees_remove_in_one_prepared_history_step_without_losing_media() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(crate::ClipCommand::AddAsset {
             path: "inactive.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "source".into(),
             devices: vec![crate::default_instrument_state().unwrap(); 6],
             instrument_index: 2,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -49,14 +49,16 @@ fn source_effect_subtrees_remove_in_one_prepared_history_step_without_losing_med
     ] {
         let mut editor = Editor::new(project.clone(), 8).unwrap();
         let before = editor.project().snapshot();
-        let refused: Result<_, Invalid> = editor
-            .execute_prepared(Command::RemoveDevice(selected), |_| {
-                Err::<(), _>(Invalid("prepare refused"))
-            });
+        let refused: Result<_, Invalid> = editor.execute_prepared(
+            Command::from(crate::DeviceCommand::RemoveDevice(selected)),
+            |_| Err::<(), _>(Invalid("prepare refused")),
+        );
         assert_eq!(refused.unwrap_err(), Invalid("prepare refused"));
         assert_eq!(editor.project().snapshot(), before);
         assert!(!editor.can_undo());
-        editor.execute(Command::RemoveDevice(selected)).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveDevice(selected)))
+            .unwrap();
         let current = editor.project().native_source(source).unwrap();
         assert_eq!(
             current.devices().map(crate::Device::id).collect::<Vec<_>>(),
@@ -81,11 +83,17 @@ fn source_effect_subtrees_remove_in_one_prepared_history_step_without_losing_med
         assert!(!editor.can_undo());
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), after);
-        assert!(editor.execute(Command::RemoveDevice(selected)).is_err());
+        assert!(
+            editor
+                .execute(Command::from(crate::DeviceCommand::RemoveDevice(selected)))
+                .is_err()
+        );
         assert_eq!(editor.project().snapshot(), after);
         let mut media = Editor::new(editor.project().clone(), 8).unwrap();
         assert_eq!(
-            media.execute(Command::RemoveAsset(asset)).is_err(),
+            media
+                .execute(Command::from(crate::ClipCommand::RemoveAsset(asset)))
+                .is_err(),
             media_retained
         );
         assert_eq!(
@@ -99,11 +107,11 @@ fn source_effect_subtrees_remove_in_one_prepared_history_step_without_losing_med
 fn source_instrument_and_missing_device_removal_refuse_without_losing_redo() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "source".into(),
             devices: vec![crate::default_instrument_state().unwrap()],
             instrument_index: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -115,20 +123,28 @@ fn source_instrument_and_missing_device_removal_refuse_without_losing_redo() {
         .instrument()
         .id();
     editor
-        .execute(Command::RenameNativeSource {
+        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
             source,
             name: "temporary".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     for device in [instrument, DeviceId(999_999)] {
-        assert!(editor.execute(Command::RemoveDevice(device)).is_err());
+        assert!(
+            editor
+                .execute(Command::from(crate::DeviceCommand::RemoveDevice(device)))
+                .is_err()
+        );
         assert_eq!(editor.project().snapshot(), before);
         assert!(editor.can_redo());
     }
     assert!(editor.redo());
-    editor.execute(Command::RemoveNativeSource(source)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            source,
+        )))
+        .unwrap();
     assert!(editor.project().native_source(source).is_none());
     assert!(editor.undo());
     assert_eq!(

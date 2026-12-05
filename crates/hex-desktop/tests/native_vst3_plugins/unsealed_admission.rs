@@ -311,11 +311,12 @@ pub(super) fn hold_verified_eq_preview(files: &Files) -> HeldVerifiedEq {
     let imported = h.run(Request::Import(files.wav(48_000, 131_072)));
     let track = imported.state.project.tracks()[0].id();
     h.applied(h.context.unwrap());
-    let inserted = h.run_verified_device_insert(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::eq::EqState::default().encode().unwrap(),
-    });
+    let inserted =
+        h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::eq::EqState::default().encode().unwrap(),
+        }));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("fixture EQ")
     };

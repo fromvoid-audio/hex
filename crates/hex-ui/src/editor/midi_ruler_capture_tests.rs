@@ -46,8 +46,8 @@ struct Fixture {
 fn open(cx: &mut TestAppContext, handle: Handle) -> Fixture {
     let (mut visual, editor, environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(hex_project::Command::SetMidiClipSource {
+        assert!(v.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
                 source_start: hex_project::BeatTime::ZERO,
@@ -55,8 +55,8 @@ fn open(cx: &mut TestAppContext, handle: Handle) -> Fixture {
                 loop_end: hex_project::BeatTime::from_quarters(3).unwrap(),
                 looping: handle != Handle::Start,
                 length: hex_project::BeatTime::from_quarters(4).unwrap(),
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let actions = Rc::new(Cell::new(0));

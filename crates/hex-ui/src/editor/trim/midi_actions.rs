@@ -161,22 +161,22 @@ impl EditorView {
         }
         let stretch = drag.stretch_modifier.get();
         let request = Request::Edit(if let Some(kind) = midi_loop_kind(drag) {
-            Command::ResizeMidiClipView {
+            Command::from(hex_project::MidiCommand::ResizeMidiClipView {
                 clip: drag.clip.id(),
                 operation: kind.midi_operation(beat),
-            }
+            })
         } else if stretch {
-            Command::StretchMidiClipEdge {
+            Command::from(hex_project::MidiCommand::StretchMidiClipEdge {
                 clip: drag.clip.id(),
                 edge: drag.edge,
                 beat,
-            }
+            })
         } else {
-            Command::TrimMidiClipEdge {
+            Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip: drag.clip.id(),
                 edge: drag.edge,
                 beat,
-            }
+            })
         });
         let Some(command) = ResizeCommand::from_request(&request) else {
             return;
@@ -464,22 +464,22 @@ impl EditorView {
         }
         let stretch = drag.stretch_modifier.get();
         let request = Request::Edit(if let Some(kind) = effective_loop_kind(drag) {
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: drag.clip.id(),
                 operation: kind.audio_operation(frame),
-            }
+            })
         } else if stretch {
-            Command::StretchAudioClipEdge {
+            Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
                 clip: drag.clip.id(),
                 edge: drag.edge,
                 frame,
-            }
+            })
         } else {
-            Command::TrimClipEdge {
+            Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip: drag.clip.id(),
                 edge: drag.edge,
                 frame,
-            }
+            })
         });
         let Some(command) = ResizeCommand::from_request(&request) else {
             return;

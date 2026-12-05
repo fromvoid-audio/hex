@@ -9,12 +9,12 @@ use std::{collections::BTreeMap, sync::Arc};
 fn timed_transport_render_does_not_allocate_or_free() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -67,26 +67,26 @@ fn timed_transport_render_does_not_allocate_or_free() {
 fn timed_node_observation_does_not_allocate_or_free() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25; 2]; 1024]).unwrap())]);
     let revision = Arc::new(
@@ -132,12 +132,12 @@ fn timed_node_observation_does_not_allocate_or_free() {
 fn timed_project_observation_does_not_allocate_or_free() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")

@@ -28,18 +28,18 @@ pub(super) fn clip_fixture(
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "track".into(),
             path: "trim.wav".into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .expect("import")
     else {
         panic!("import result")
     };
     let Created::Clip(id) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 100,
@@ -47,7 +47,7 @@ pub(super) fn clip_fixture(
             source_offset: 20,
             source_length: 100,
             looping: false,
-        })
+        }))
         .expect("place clip")
     else {
         panic!("clip result")

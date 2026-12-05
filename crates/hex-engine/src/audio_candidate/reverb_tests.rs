@@ -12,12 +12,12 @@ fn reverb_public_quote_covers_each_real_ring_allocation_and_versioned_state_migr
     for legacy in [false, true] {
         let mut edit = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
         let Created::Imported { track, asset, .. } = edit
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "room".into(),
                 path: "original.wav".into(),
                 sample_rate: 48000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
@@ -37,31 +37,33 @@ fn reverb_public_quote_covers_each_real_ring_allocation_and_versioned_state_migr
                 .default_state()
                 .unwrap()
         };
-        edit.execute(Command::InsertDevice {
+        edit.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap();
         let Created::ReturnTrack(bus) = edit
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "room return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
         };
-        edit.execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state,
-        })
+        edit.execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
-        edit.execute(Command::SetReturnSend {
+        edit.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 0.4,
-        })
+        }))
         .unwrap();
         AudioCandidateEffects::with_host_definitions(&[], |effects| {
             let quote = effects.quote(edit.project(), 1).unwrap();
@@ -132,23 +134,23 @@ fn reverb_modulation_follows_host_samples_in_the_96_khz_room() {
     const FRAMES: usize = 1_409;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "room".into(),
             path: "room.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let state = room.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect fixture");
@@ -178,15 +180,17 @@ fn reverb_modulation_follows_host_samples_in_the_96_khz_room() {
     );
 
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Parameter(p::DRY_WET),
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Parameter(p::DRY_WET),
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
@@ -234,18 +238,22 @@ fn reverb_modulation_follows_host_samples_in_the_96_khz_room() {
     }
     let mut unsupported = Editor::new(project.clone(), 1).unwrap();
     unsupported
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank(p::PREDELAY),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank(p::PREDELAY),
+            },
+        ))
         .unwrap();
     assert!(crate::compile::project(unsupported.project(), &media).is_err());
 
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank(p::DRY_WET),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank(p::DRY_WET),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(project.device(device).unwrap().state(), &state);

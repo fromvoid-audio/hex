@@ -155,19 +155,26 @@ fn gain_fixture() -> (Control, Callback, crate::gain_recording::Target) {
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "touch".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "touch".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
-    editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.0,
+        }))
+        .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare_for_gain_recording(
             editor.project(),

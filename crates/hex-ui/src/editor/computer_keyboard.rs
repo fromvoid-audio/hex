@@ -533,22 +533,24 @@ mod tests {
         }
         let mut authored = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = authored
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "keys".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         authored
-            .execute(Command::InsertInstrument {
-                track,
-                state: hex_engine::default_native_device_state_for_class(
-                    hex_engine::NativeDeviceClass::Instrument,
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: hex_engine::default_native_device_state_for_class(
+                        hex_engine::NativeDeviceClass::Instrument,
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         let original = authored.project().clone();
         let sampler = hex_engine::default_native_device_state_for_class(
@@ -557,25 +559,31 @@ mod tests {
         )
         .unwrap();
         authored
-            .execute(Command::RemoveInstrument { track })
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
             .unwrap();
         authored
-            .execute(Command::InsertInstrument {
-                track,
-                state: sampler,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: sampler,
+                },
+            ))
             .unwrap();
         let replacement = authored.project().clone();
         let device = replacement.track(track).unwrap().instrument().unwrap().id();
         authored
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let bypassed = authored.project().clone();
         authored
-            .execute(Command::RemoveInstrument { track })
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
             .unwrap();
         let removed = authored.project().clone();
         let (_, editor) =
@@ -704,12 +712,14 @@ mod tests {
         }
         let mut authored = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = authored
-            .execute(Command::InsertTrackWithDevice {
-                name: "keys".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");

@@ -91,10 +91,10 @@ fn save_new_current_new_open_reconstructs_original_content_state_tuning_and_actu
         let expected_state = loop_envelope_state(device.state());
         let changed = edit(
             &service,
-            Command::ReplaceDeviceState {
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                 device: device.id(),
                 state: expected_state.clone(),
-            },
+            }),
         );
         assert!(changed.error.is_none(), "{:?}", changed.error);
         let mut scale = hex_tuning::ProjectTuning::default().scale();
@@ -103,7 +103,14 @@ fn save_new_current_new_open_reconstructs_original_content_state_tuning_and_actu
             .unwrap();
         let tuning =
             hex_tuning::ProjectTuning::new(true, scale, hex_tuning::Audition::default()).unwrap();
-        assert!(edit(&service, Command::SetTuning(tuning)).error.is_none());
+        assert!(
+            edit(
+                &service,
+                Command::from(hex_project::TrackCommand::SetTuning(tuning))
+            )
+            .error
+            .is_none()
+        );
         service
             .submit(Request::ImportDeviceAsset {
                 path: unassigned.source.clone(),
@@ -692,10 +699,10 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
     assert!(expected.iter().any(|f| *f != [0; 2]));
     let unlinked = edit(
         &service,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        },
+        }),
     );
     assert!(unlinked.error.is_none(), "{:?}", unlinked.error);
     assert_eq!(
@@ -710,7 +717,10 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
         export_pcm(&service, files.source.with_file_name("unlinked.wav")),
         vec![[0; 2]; 8]
     );
-    let removed = edit(&service, Command::RemoveTrack(track));
+    let removed = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::RemoveTrack(track)),
+    );
     assert!(removed.error.is_none(), "{:?}", removed.error);
     assert_eq!(
         removed
@@ -742,19 +752,19 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
     );
     let new_track = edit(
         &service,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "reuse".into(),
-        },
+        }),
     );
     let Some(Created::Track(new_track)) = new_track.created else {
         panic!("new track")
     };
     let rebound = edit(
         &service,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: new_track,
             source: Some(source),
-        },
+        }),
     );
     assert!(rebound.error.is_none(), "{:?}", rebound.error);
     expected_definition.receiver = Some(new_track.value());
@@ -788,11 +798,11 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
     );
     let placed = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: new_track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
@@ -800,14 +810,14 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
     assert!(
         edit(
             &service,
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: hex_project::BeatTime::ZERO,
                 duration: hex_project::BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127
-            }
+            })
         )
         .error
         .is_none()
@@ -817,7 +827,9 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
         expected
     );
     service
-        .submit(Request::Edit(Command::RemoveNativeSource(source)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source),
+        )))
         .unwrap();
     let refused = event(&service);
     assert!(refused.error.is_some(), "bound source removal must refuse");

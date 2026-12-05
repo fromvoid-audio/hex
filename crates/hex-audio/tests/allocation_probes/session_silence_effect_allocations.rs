@@ -14,43 +14,45 @@ use std::{collections::BTreeMap, sync::Arc};
 fn stopped_session_audio_drains_live_filter_without_callback_allocation_or_drop() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/silence.wav".into(),
             sample_rate: 48_000,
             frames: 32,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         _ => panic!("asset expected"),
     };
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track expected"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "one shot".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene expected"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "original".into(),
-            asset,
-            source_start: 0,
-            source_end: 32,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "original".into(),
+                asset,
+                source_start: 0,
+                source_end: 32,
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
@@ -64,11 +66,11 @@ fn stopped_session_audio_drains_live_filter_without_callback_allocation_or_drop(
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.3, -0.1]; 32]).unwrap())]);
     let revision = Arc::new(
@@ -157,40 +159,42 @@ fn stopped_session_audio_drains_live_filter_without_callback_allocation_or_drop(
 fn session_release_handoff_rejects_replacement_audio_without_callback_allocation() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/release.wav".into(),
             sample_rate: 48_000,
             frames: 32,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset expected")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track expected")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene expected")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "clip".into(),
-            asset,
-            source_start: 0,
-            source_end: 32,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "clip".into(),
+                asset,
+                source_start: 0,
+                source_end: 32,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip expected")

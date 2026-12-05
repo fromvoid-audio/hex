@@ -130,12 +130,12 @@ mod tests {
     fn fixture(edited: bool, position: u16) -> Project {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "Case Preserved".into(),
                 path: "Original/Source.WAV".into(),
                 sample_rate: 48_000,
                 frames: 1001,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
@@ -149,11 +149,16 @@ mod tests {
             .with_curve_positions(position, 1000 - position)
             .unwrap();
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         if edited {
             editor
-                .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                    clip,
+                    cents: 137,
+                }))
                 .unwrap();
         }
         editor.project().clone()
@@ -252,18 +257,21 @@ mod tests {
     fn authored_outer_fade_preserves_curve_positions_in_schema122() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "Case Preserved".into(),
                 path: "Original/Source.WAV".into(),
                 sample_rate: 48_000,
                 frames: 1001,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 137,
+            }))
             .unwrap();
         let fade = ClipFade::new(1001, 0, 401, 301)
             .unwrap()
@@ -272,7 +280,9 @@ mod tests {
             .with_curve_positions(250, 750)
             .unwrap();
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         let project = editor.project();
         assert_eq!(

@@ -6,61 +6,61 @@ fn check_window_history(console: bool) {
     let beat = |n| BeatTime::from_quarters(n).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let command = if console {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(crate::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
-        Command::CreateSessionMidiClip {
+        Command::from(crate::ClipCommand::CreateSessionMidiClip {
             track,
             scene,
             name: "clip".into(),
             source_length: beat(4),
-        }
+        })
     } else {
-        Command::PlaceMidiClip {
+        Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(4),
-        }
+        })
     };
     let clip = match editor.execute(command).unwrap() {
         Created::Clip(clip) | Created::SessionClip(clip) => clip,
         other => panic!("unexpected clip result: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: beat(2),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let content = Arc::clone(&editor.project().midi_source(clip).unwrap().content);
     let command = if console {
-        Command::SetSessionMidiClipSource {
+        Command::from(crate::ClipCommand::SetSessionMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: beat(1),
             loop_start: beat(1),
             loop_end: beat(4),
             looping: true,
-        }
+        })
     } else {
-        Command::SetMidiClipSource {
+        Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: beat(1),
@@ -68,7 +68,7 @@ fn check_window_history(console: bool) {
             loop_end: beat(4),
             looping: true,
             length: beat(4),
-        }
+        })
     };
     editor.execute(command).unwrap();
     let source = editor.project().midi_source(clip).unwrap();
@@ -79,14 +79,14 @@ fn check_window_history(console: bool) {
     assert_eq!(source.source_start(), beat(1));
     assert!(source.looping());
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: beat(3),
             duration: beat(1),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let source = editor.project().midi_source(clip).unwrap();
     assert!(!Arc::ptr_eq(&content, &source.content));

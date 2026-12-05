@@ -47,11 +47,13 @@ fn native_vst3_effect_chain_bounces_streamed_audio_with_compensated_pcm_and_hist
     let (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let trimmed = h.run(Request::Edit(Command::TrimClipEdge {
-        clip,
-        edge: TrimEdge::Right,
-        frame: 1_024,
-    }));
+    let trimmed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::TrimClipEdge {
+            clip,
+            edge: TrimEdge::Right,
+            frame: 1_024,
+        },
+    )));
     assert!(trimmed.error.is_none(), "{:?}", trimmed.error);
     let (mut applied, _) = h.applied(applied);
     let mut source = trimmed;

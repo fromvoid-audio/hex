@@ -9,7 +9,9 @@ fn beat(quarters: u64) -> BeatTime {
 
 fn track(editor: &mut Editor, name: &str) -> hex_project::TrackId {
     match editor
-        .execute(Command::AddTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
         .expect("add track")
     {
         Created::Track(id) => id,
@@ -24,11 +26,11 @@ fn midi_clip(
     length: BeatTime,
 ) -> ClipId {
     match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start,
             length,
-        })
+        }))
         .expect("place midi clip")
     {
         Created::Clip(id) => id,
@@ -45,7 +47,7 @@ fn audio_clip(
     source_offset: u64,
 ) -> ClipId {
     match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start,
@@ -53,7 +55,7 @@ fn audio_clip(
             source_offset,
             source_length: duration,
             looping: true,
-        })
+        }))
         .expect("place audio clip")
     {
         Created::Clip(id) => id,
@@ -137,17 +139,17 @@ fn midi_group_duplicate_uses_exact_beat_extent_across_tempo_changes_and_one_hist
     let first = midi_clip(&mut editor, first_track, beat(1), beat(2));
     let second = midi_clip(&mut editor, second_track, beat(6), beat(2));
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: first,
             start: beat(1),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 91,
-        })
+        }))
         .expect("first note");
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: second,
             source_length: beat(2),
             source_start: beat(0),
@@ -155,28 +157,30 @@ fn midi_group_duplicate_uses_exact_beat_extent_across_tempo_changes_and_one_hist
             loop_end: beat(2),
             looping: true,
             length: beat(2),
-        })
+        }))
         .expect("loop second clip");
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: second,
             start: beat(0),
             duration: beat(1),
             pitch: 67,
             channel: 2,
             velocity: 103,
-        })
+        }))
         .expect("second note");
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(4),
             tempo: Tempo::new(60_000_000).expect("tempo"),
-        })
+        }))
         .expect("tempo point");
 
     let before = editor.project().snapshot();
     editor
-        .execute(Command::DuplicateClips(vec![second, first]))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClips(
+            vec![second, first],
+        )))
         .expect("duplicate selected clips");
     let after = editor.project().snapshot();
     let copies = created_clip_ids(&before, &after);
@@ -229,7 +233,9 @@ fn one_raw_tick_midi_extent_duplicates_without_frame_round_trip() {
     let before = editor.project().snapshot();
 
     editor
-        .execute(Command::DuplicateClips(vec![original]))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClips(
+            vec![original],
+        )))
         .expect("positive sub-frame selection has a duplicate");
 
     let after = editor.project().snapshot();
@@ -248,11 +254,11 @@ fn mixed_group_duplicate_keeps_gaps_and_source_metadata_while_overwriting_only_c
     let audio_track = track(&mut editor, "audio");
     let midi_track = track(&mut editor, "midi");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("original.wav"),
             sample_rate: 48_000,
             frames: 400_000,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
@@ -261,11 +267,11 @@ fn mixed_group_duplicate_keeps_gaps_and_source_metadata_while_overwriting_only_c
     let audio_a = audio_clip(&mut editor, audio_track, asset, 0, 1_000, 31_000);
     let audio_b = audio_clip(&mut editor, audio_track, asset, 2_000, 1_000, 35_000);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: audio_a,
             fade_in: 175,
             fade_out: 225,
-        })
+        }))
         .expect("set non-default fades");
     let fade = editor
         .project()
@@ -277,14 +283,16 @@ fn mixed_group_duplicate_keeps_gaps_and_source_metadata_while_overwriting_only_c
         .with_curve_positions(250, 700)
         .unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope {
-            clip: audio_a,
-            fade,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip: audio_a,
+                fade,
+            },
+        ))
         .expect("retain two-axis fade shape");
     let midi = midi_clip(&mut editor, midi_track, beat(4), beat(1));
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: midi,
             source_length: beat(2),
             source_start: beat(0),
@@ -292,17 +300,17 @@ fn mixed_group_duplicate_keeps_gaps_and_source_metadata_while_overwriting_only_c
             loop_end: beat(2),
             looping: true,
             length: beat(1),
-        })
+        }))
         .expect("loop midi source");
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi,
             start: beat(1),
             duration: beat(1),
             pitch: 73,
             channel: 1,
             velocity: 88,
-        })
+        }))
         .expect("author midi event");
 
     // At 120 BPM the MIDI end is frame 120,000, so the audio anchor's copy
@@ -318,7 +326,9 @@ fn mixed_group_duplicate_keeps_gaps_and_source_metadata_while_overwriting_only_c
     let original_gap_fill = audio_snapshot(&before, gap_fill.value()).clone();
 
     editor
-        .execute(Command::DuplicateClips(vec![audio_a, midi, audio_b]))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClips(
+            vec![audio_a, midi, audio_b],
+        )))
         .expect("duplicate mixed selection");
     let after = editor.project().snapshot();
     let copies = created_clip_ids(&before, &after);
@@ -384,23 +394,25 @@ fn invalid_selection_and_failed_preparation_preserve_project_and_redo() {
     let track = track(&mut editor, "midi");
     let clip = midi_clip(&mut editor, track, beat(0), beat(2));
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note");
     let stale = midi_clip(&mut editor, track, beat(4), beat(1));
     editor
-        .execute(Command::RemoveMidiClip(stale))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            stale,
+        )))
         .expect("remove stale id");
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(90_000_000).expect("tempo"),
-        })
+        }))
         .expect("history edit");
     assert!(editor.undo());
     let before = editor.project().clone();
@@ -408,23 +420,27 @@ fn invalid_selection_and_failed_preparation_preserve_project_and_redo() {
 
     assert!(
         editor
-            .execute(Command::DuplicateClips(vec![clip, stale]))
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClips(
+                vec![clip, stale]
+            )))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::DuplicateClips(vec![clip, clip]))
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClips(
+                vec![clip, clip]
+            )))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
 
-    let result: Result<_, Invalid> = editor
-        .execute_prepared(Command::DuplicateClips(vec![clip]), |_| {
-            Err::<(), _>(Invalid("injected preparation refusal"))
-        });
+    let result: Result<_, Invalid> = editor.execute_prepared(
+        Command::from(hex_project::ClipCommand::DuplicateClips(vec![clip])),
+        |_| Err::<(), _>(Invalid("injected preparation refusal")),
+    );
     assert!(result.is_err());
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
@@ -436,11 +452,11 @@ fn mixed_duplicate_never_trims_an_original_at_a_fractional_frame_midi_end() {
     let audio_track = track(&mut editor, "audio");
     let midi_track = track(&mut editor, "midi");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "one-frame.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
@@ -451,7 +467,9 @@ fn mixed_duplicate_never_trims_an_original_at_a_fractional_frame_midi_end() {
     let midi = midi_clip(&mut editor, midi_track, BeatTime::ZERO, end);
     let before = editor.project().snapshot();
     editor
-        .execute(Command::DuplicateClips(vec![audio, midi]))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClips(
+            vec![audio, midi],
+        )))
         .unwrap();
     let after = editor.project().snapshot();
     assert_eq!(
@@ -482,7 +500,7 @@ fn selected_duplicate_retains_one_shot_boundary_for_midi_and_mixed_groups() {
         let midi_track = track(&mut editor, "one shot");
         let midi = midi_clip(&mut editor, midi_track, BeatTime::ZERO, beat(20));
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip: midi,
                 source_length: beat(12),
                 source_start: beat(2),
@@ -490,17 +508,17 @@ fn selected_duplicate_retains_one_shot_boundary_for_midi_and_mixed_groups() {
                 loop_end: beat(6),
                 looping: false,
                 length: beat(20),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: midi,
                 start: beat(10),
                 duration: beat(1),
                 pitch: 60,
                 channel: 0,
                 velocity: 90,
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         let TrackContentSnapshot::Hybrid { midi_clips, .. } = &mut snapshot.tracks[0].content
@@ -513,11 +531,11 @@ fn selected_duplicate_retains_one_shot_boundary_for_midi_and_mixed_groups() {
         if mixed {
             let row = track(&mut editor, "audio");
             let Created::Asset(asset) = editor
-                .execute(Command::AddAsset {
+                .execute(Command::from(hex_project::ClipCommand::AddAsset {
                     path: "one-frame.wav".into(),
                     sample_rate: 48_000,
                     frames: 1,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio asset");
@@ -525,7 +543,9 @@ fn selected_duplicate_retains_one_shot_boundary_for_midi_and_mixed_groups() {
             ids.push(audio_clip(&mut editor, row, asset, 0, 1, 0));
         }
         let original = editor.project().midi_clip(midi).unwrap().clone();
-        editor.execute(Command::DuplicateClips(ids)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClips(ids)))
+            .unwrap();
         assert_eq!(editor.project().midi_clip(midi), Some(&original));
         let copied = editor
             .project()

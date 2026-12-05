@@ -3,22 +3,27 @@ use crate::{Editor, MidiNoteInsert};
 fn fixture() -> (Editor, TrackId, SceneId, ClipId) {
     let mut p = Project::new(48000).unwrap();
     let Created::Track(track) = p
-        .apply(Command::AddTrack {
+        .apply(Command::from(crate::TrackCommand::AddTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
-    let Created::Scene(scene) = p.apply(Command::AddScene { name: "one".into() }).unwrap() else {
+    let Created::Scene(scene) = p
+        .apply(Command::from(crate::ClipCommand::AddScene {
+            name: "one".into(),
+        }))
+        .unwrap()
+    else {
         panic!("scene")
     };
     let Created::Clip(clip) = p
-        .apply(Command::PlaceMidiClip {
+        .apply(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_raw(4 << 32),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -60,21 +65,25 @@ fn clip_gain_is_independent_of_curve_and_has_valid_history() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
+        .execute(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
             clip,
             volume: curve.clone(),
-        })
+        }))
         .unwrap();
     let gain = crate::ClipGain::new(-6_000).unwrap();
-    cycle(&mut editor, Command::SetMidiClipGain { clip, gain }, true);
+    cycle(
+        &mut editor,
+        Command::from(crate::MidiCommand::SetMidiClipGain { clip, gain }),
+        true,
+    );
     let volume = editor.project().midi_clip_volume(clip).unwrap();
     assert_eq!(volume.points(), curve.points());
     assert_eq!(volume.clip_gain(), gain);
     editor
-        .execute(Command::ReplaceMidiClipVolume {
+        .execute(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
             clip,
             volume: crate::MidiClipVolume::default(),
-        })
+        }))
         .unwrap();
     let volume = editor.project().midi_clip_volume(clip).unwrap();
     assert!(volume.points().is_empty());
@@ -137,26 +146,26 @@ fn midi_history_plain_and_prepared_edges_follow_one_global_order() {
         let (mut e, track, scene, clip) = fixture();
         cycle(
             &mut e,
-            Command::AddMidiNotes {
+            Command::from(crate::MidiCommand::AddMidiNotes {
                 clip,
                 notes: vec![note(60), note(64)],
-            },
+            }),
             prepared,
         );
         cycle(
             &mut e,
-            Command::AddMidiNote {
+            Command::from(crate::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 72,
                 channel: 0,
                 velocity: 127,
-            },
+            }),
             prepared,
         );
         let c = e.project().midi_clip(clip).unwrap();
-        let source_command = Command::SetMidiClipSource {
+        let source_command = Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             source_length: c.source_length(),
             source_start: c.source_start(),
@@ -164,54 +173,71 @@ fn midi_history_plain_and_prepared_edges_follow_one_global_order() {
             loop_end: c.loop_end(),
             looping: c.looping(),
             length: BeatTime::from_raw(5 << 32),
-        };
+        });
         cycle(&mut e, source_command, prepared);
         let first = e.project().midi_source(clip).unwrap().notes()[0].id();
         cycle(
             &mut e,
-            Command::UpdateMidiNote {
+            Command::from(crate::MidiCommand::UpdateMidiNote {
                 note: first,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw(1 << 32),
                 pitch: 72,
                 channel: 0,
                 velocity: 99,
-            },
+            }),
             prepared,
         );
         cycle(
             &mut e,
-            Command::EditMidiNotes {
+            Command::from(crate::MidiCommand::EditMidiNotes {
                 clip,
                 remove: vec![first],
                 insert: vec![note(67)],
-            },
+            }),
             prepared,
         );
         cycle(
             &mut e,
-            Command::CopyArrangementMidiToSession {
+            Command::from(crate::ClipCommand::CopyArrangementMidiToSession {
                 source: clip,
                 scene,
-            },
+            }),
             prepared,
         );
-        cycle(&mut e, Command::ClearSessionCell { track, scene }, prepared);
         cycle(
             &mut e,
-            Command::CreateSessionMidiClip {
+            Command::from(crate::ClipCommand::ClearSessionCell { track, scene }),
+            prepared,
+        );
+        cycle(
+            &mut e,
+            Command::from(crate::ClipCommand::CreateSessionMidiClip {
                 track,
                 scene,
                 name: "cell".into(),
                 source_length: BeatTime::from_raw(4 << 32),
-            },
+            }),
             prepared,
         );
-        cycle(&mut e, Command::DuplicateMidiClip(clip), prepared);
-        cycle(&mut e, Command::RemoveMidiClip(clip), prepared);
-        cycle(&mut e, Command::AddScene { name: "two".into() }, prepared);
+        cycle(
+            &mut e,
+            Command::from(crate::MidiCommand::DuplicateMidiClip(clip)),
+            prepared,
+        );
+        cycle(
+            &mut e,
+            Command::from(crate::MidiCommand::RemoveMidiClip(clip)),
+            prepared,
+        );
+        cycle(
+            &mut e,
+            Command::from(crate::ClipCommand::AddScene { name: "two".into() }),
+            prepared,
+        );
         // An unrelated adjacent edge is never skipped in favor of old MIDI.
-        e.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+        e.execute(Command::from(crate::TrackCommand::MasterGain { gain: 0.5 }))
+            .unwrap();
         assert!(e.next_midi_history_effect(false).is_none());
         assert!(e.undo());
         assert!(e.next_midi_history_effect(false).is_some());
@@ -222,10 +248,10 @@ fn midi_history_plain_and_prepared_edges_follow_one_global_order() {
 #[test]
 fn midi_history_refusal_preserves_stacks_origins_and_redo() {
     let (mut e, _, _, clip) = fixture();
-    e.execute(Command::AddMidiNotes {
+    e.execute(Command::from(crate::MidiCommand::AddMidiNotes {
         clip,
         notes: vec![note(60)],
-    })
+    }))
     .unwrap();
     let effect = e.next_midi_history_effect(false).unwrap();
     let current = e.project().clone();
@@ -243,10 +269,10 @@ fn midi_history_refusal_preserves_stacks_origins_and_redo() {
     let before = e.project().clone();
     assert!(
         e.execute_midi_prepared_transition(
-            Command::AddMidiNotes {
+            Command::from(crate::MidiCommand::AddMidiNotes {
                 clip,
                 notes: vec![note(72)]
-            },
+            }),
             |_, _| Err::<(), _>(Invalid("sealed refusal"))
         )
         .is_err()
@@ -255,7 +281,7 @@ fn midi_history_refusal_preserves_stacks_origins_and_redo() {
     assert!(e.next_midi_history_effect(true).is_some());
     assert!(
         e.execute_midi_prepared_transition::<(), Invalid>(
-            Command::MasterGain { gain: 0.25 },
+            Command::from(crate::TrackCommand::MasterGain { gain: 0.25 }),
             |_, _| panic!("unsupported before prepare")
         )
         .is_err()
@@ -264,10 +290,10 @@ fn midi_history_refusal_preserves_stacks_origins_and_redo() {
     e.redo();
     // Even a singleton batch has no single-command origin.
     e.execute_many_prepared(
-        vec![Command::AddMidiNotes {
+        vec![Command::from(crate::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(67)],
-        }],
+        })],
         |_, _| Ok::<_, Invalid>(()),
     )
     .unwrap();
@@ -277,10 +303,10 @@ fn midi_history_refusal_preserves_stacks_origins_and_redo() {
 fn midi_history_scope_rejects_other_state_and_overlapping_paint_before_prepare() {
     let (mut e, track, _, clip) = fixture();
     let old = e.project().clone();
-    e.execute(Command::AddMidiNotes {
+    e.execute(Command::from(crate::MidiCommand::AddMidiNotes {
         clip,
         notes: vec![note(60)],
-    })
+    }))
     .unwrap();
     let effect = e.next_midi_history_effect(false).unwrap();
     let mut target = e.project().clone();
@@ -295,11 +321,11 @@ fn midi_history_scope_rejects_other_state_and_overlapping_paint_before_prepare()
     let before = e.project().clone();
     assert!(
         e.execute_midi_prepared_transition::<(), Invalid>(
-            Command::PlaceMidiClipWithOverwrite {
+            Command::from(crate::MidiCommand::PlaceMidiClipWithOverwrite {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_raw(1 << 32)
-            },
+            }),
             |_, _| panic!("overlap before prepare")
         )
         .is_err()
@@ -307,27 +333,28 @@ fn midi_history_scope_rejects_other_state_and_overlapping_paint_before_prepare()
     assert_eq!(e.project(), &before);
     cycle(
         &mut e,
-        Command::PlaceMidiClipWithOverwrite {
+        Command::from(crate::MidiCommand::PlaceMidiClipWithOverwrite {
             track,
             start: BeatTime::from_raw(8 << 32),
             length: BeatTime::from_raw(1 << 32),
-        },
+        }),
         true,
     );
 }
 #[test]
 fn midi_noop_preflight_is_borrowed_validated_and_preserves_redo() {
     let (mut e, _, _, clip) = fixture();
-    e.execute(Command::AddMidiNotes {
+    e.execute(Command::from(crate::MidiCommand::AddMidiNotes {
         clip,
         notes: vec![note(60)],
-    })
+    }))
     .unwrap();
     let n = e.project().midi_source(clip).unwrap().notes()[0].clone();
-    e.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    e.execute(Command::from(crate::TrackCommand::MasterGain { gain: 0.5 }))
+        .unwrap();
     assert!(e.undo());
     assert!(e.can_redo());
-    let mut command = Command::UpdateMidiNotes {
+    let mut command = Command::from(crate::MidiCommand::UpdateMidiNotes {
         clip,
         notes: vec![crate::MidiNoteUpdate {
             note: n.id,
@@ -337,7 +364,7 @@ fn midi_noop_preflight_is_borrowed_validated_and_preserves_redo() {
             channel: n.channel,
             velocity: n.velocity,
         }],
-    };
+    });
     assert!(!command.prepare_sampler_midi_edit(e.project()).unwrap());
     let changed = e.project().clone();
     e.execute_midi_prepared_transition::<_, Invalid>(command, |_, _| Ok(()))
@@ -346,10 +373,10 @@ fn midi_noop_preflight_is_borrowed_validated_and_preserves_redo() {
     assert!(e.can_redo());
     let before = e.project().clone();
     assert!(
-        Command::UpdateMidiNotes {
+        Command::from(crate::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![]
-        }
+        })
         .prepare_sampler_midi_edit(&before)
         .is_err()
     );
@@ -363,12 +390,12 @@ fn source_extent_note_edit_has_one_closed_history_edge_for_arrange_and_console()
         let (mut editor, track, scene, mut clip) = fixture();
         if console {
             let Created::SessionClip(id) = editor
-                .execute(Command::CreateSessionMidiClip {
+                .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
                     track,
                     scene,
                     name: "extent".into(),
                     source_length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("console");
@@ -378,10 +405,12 @@ fn source_extent_note_edit_has_one_closed_history_edge_for_arrange_and_console()
         let before = editor.project().clone();
         let mut inserted = note(60);
         inserted.start = BeatTime::from_quarters(5).unwrap();
-        let command = || Command::EditMidiNotesWithSourceExtent {
-            clip,
-            remove: Vec::new(),
-            insert: vec![inserted],
+        let command = || {
+            Command::from(crate::MidiCommand::EditMidiNotesWithSourceExtent {
+                clip,
+                remove: Vec::new(),
+                insert: vec![inserted],
+            })
         };
         cycle(&mut editor, command(), true);
         let changed = editor.project().clone();
@@ -424,19 +453,21 @@ fn source_extent_note_edit_refusals_preserve_source_ids_history_and_strict_comma
     inserted.start = BeatTime::from_quarters(5).unwrap();
     assert!(
         editor
-            .execute(Command::AddMidiNotes {
+            .execute(Command::from(crate::MidiCommand::AddMidiNotes {
                 clip,
                 notes: vec![inserted]
-            })
+            }))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::EditMidiNotesWithSourceExtent {
-                clip,
-                remove: vec![NoteId(u64::MAX)],
-                insert: vec![inserted],
-            })
+            .execute(Command::from(
+                crate::MidiCommand::EditMidiNotesWithSourceExtent {
+                    clip,
+                    remove: vec![NoteId(u64::MAX)],
+                    insert: vec![inserted],
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &original);
@@ -447,11 +478,13 @@ fn source_extent_note_edit_refusals_preserve_source_ids_history_and_strict_comma
         bad.pitch = pitch;
         assert!(
             editor
-                .execute(Command::EditMidiNotesWithSourceExtent {
-                    clip,
-                    remove: Vec::new(),
-                    insert: vec![bad]
-                })
+                .execute(Command::from(
+                    crate::MidiCommand::EditMidiNotesWithSourceExtent {
+                        clip,
+                        remove: Vec::new(),
+                        insert: vec![bad]
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project(), &original);
@@ -459,11 +492,11 @@ fn source_extent_note_edit_refusals_preserve_source_ids_history_and_strict_comma
     assert!(
         editor
             .execute_validated::<Invalid>(
-                Command::EditMidiNotesWithSourceExtent {
+                Command::from(crate::MidiCommand::EditMidiNotesWithSourceExtent {
                     clip,
                     remove: Vec::new(),
                     insert: vec![inserted]
-                },
+                }),
                 |_| Err(Invalid("prepare refused"))
             )
             .is_err()
@@ -478,12 +511,12 @@ fn stable_note_extent_update_has_a_closed_prepared_history_edge() {
         let (mut editor, track, scene, mut clip) = fixture();
         if console {
             let Created::SessionClip(id) = editor
-                .execute(Command::CreateSessionMidiClip {
+                .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
                     track,
                     scene,
                     name: "extent update".into(),
                     source_length: BeatTime::from_quarters(4).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("console")
@@ -491,14 +524,14 @@ fn stable_note_extent_update_has_a_closed_prepared_history_edge() {
             clip = id;
         }
         let Created::Note(id) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("note")
@@ -506,7 +539,7 @@ fn stable_note_extent_update_has_a_closed_prepared_history_edge() {
         let before = editor.project().clone();
         cycle(
             &mut editor,
-            Command::UpdateMidiNotesWithSourceExtent {
+            Command::from(crate::MidiCommand::UpdateMidiNotesWithSourceExtent {
                 clip,
                 notes: vec![crate::MidiNoteUpdate {
                     note: id,
@@ -516,7 +549,7 @@ fn stable_note_extent_update_has_a_closed_prepared_history_edge() {
                     channel: 0,
                     velocity: 100,
                 }],
-            },
+            }),
             true,
         );
         let changed = editor.project().clone();

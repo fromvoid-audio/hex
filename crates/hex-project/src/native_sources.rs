@@ -8,8 +8,10 @@
 //! mutations replace the registry and binding views together. A source can
 //! contribute to many tracks, while one explicitly selected contributor
 //! receives its audio. Duplicating a track makes an independent source instance.
+#[cfg(test)]
+use crate::Command;
 use crate::{
-    Command, Created, Device, DeviceId, DeviceSnapshot, Invalid, Project, SourceId, TrackId,
+    Created, Device, DeviceCommand, DeviceId, DeviceSnapshot, Invalid, Project, SourceId, TrackId,
 };
 use std::{ops::Deref, sync::Arc};
 
@@ -512,9 +514,9 @@ impl Project {
     }
 }
 
-pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, Invalid> {
+pub(crate) fn apply(project: &mut Project, command: DeviceCommand) -> Result<Created, Invalid> {
     match command {
-        Command::CreateNativeSource {
+        DeviceCommand::CreateNativeSource {
             name,
             devices,
             instrument_index,
@@ -560,7 +562,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             )?);
             Ok(Created::NativeSource(id))
         }
-        Command::RenameNativeSource { source, name } => {
+        DeviceCommand::RenameNativeSource { source, name } => {
             crate::edit::name_valid(&name)?;
             project.edit_native_source(source, |definition| {
                 definition.name = name;
@@ -568,15 +570,15 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             })?;
             Ok(Created::None)
         }
-        Command::BindTrackSource { track, source } => {
+        DeviceCommand::BindTrackSource { track, source } => {
             project.bind_track_source(track, source)?;
             Ok(Created::None)
         }
-        Command::SetNativeSourceReceiver { source, track } => {
+        DeviceCommand::SetNativeSourceReceiver { source, track } => {
             project.set_native_source_receiver(source, track)?;
             Ok(Created::None)
         }
-        Command::RemoveNativeSource(source) => {
+        DeviceCommand::RemoveNativeSource(source) => {
             if project
                 .tracks()
                 .iter()

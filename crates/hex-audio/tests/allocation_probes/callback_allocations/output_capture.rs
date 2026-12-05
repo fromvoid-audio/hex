@@ -22,52 +22,56 @@ fn zero(info: AllocationInfo) {
 
 fn source() -> Result<(Project, TrackId, hex_project::ReturnId), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "capture".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "capture".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(id) => id,
         _ => return Err("track expected".into()),
     };
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(4)?,
-    })? {
+    }))? {
         Created::Clip(id) => id,
         _ => return Err("clip expected".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_raw(1 << 26),
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     let instrument = editor
         .project()
         .track(track)
         .and_then(|track| track.instrument())
         .ok_or("instrument expected")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
-    let bus = match editor.execute(Command::AddReturnTrack {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
+    let bus = match editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
         name: "capture return".into(),
-    })? {
+    }))? {
         Created::ReturnTrack(id) => id,
         _ => return Err("return expected".into()),
     };
-    editor.execute(Command::SetReturnSend {
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: bus,
         gain: 0.5,
-    })?;
+    }))?;
     let mut snapshot = editor.project().snapshot();
     snapshot.tracks[0]
         .devices
@@ -190,8 +194,10 @@ fn actual_deleted_instrument_effect_and_return_tails_capture_without_callback_dr
     previous.apply(SessionPlaybackCommand::Play)?;
     previous.render(&mut [[0.0; 2]; 128])?;
     let mut editor = Editor::new(project, 4)?;
-    editor.execute(Command::RemoveTrack(track))?;
-    editor.execute(Command::RemoveReturnTrack(bus))?;
+    editor.execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))?;
+    editor.execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+        bus,
+    )))?;
     let mut candidate = SessionPlayback::new(prepare(editor.project())?)?;
     candidate.try_inherit_state_from(&mut previous)?;
     let mut carried = SessionPlayback::new(prepare(editor.project())?)?;
@@ -292,10 +298,12 @@ fn run_eq8_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     ] {
         state = EQ8_DEFINITION.patch_parameter(&state, id, value)?;
     }
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: state.clone(),
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: state.clone(),
+        },
+    ))?;
     let (mut control, mut callback) = prepared::channel(RATE)?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
@@ -308,14 +316,16 @@ fn run_eq8_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     let mut output = [[0.0; 2]; 512];
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().any(|v| v.abs() > 1e-6));
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: EQ8_DEFINITION.patch_parameter(
-            &state,
-            parameter::MODE,
-            ParameterValue::Choice(2),
-        )?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: EQ8_DEFINITION.patch_parameter(
+                &state,
+                parameter::MODE,
+                ParameterValue::Choice(2),
+            )?,
+        },
+    ))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -325,14 +335,16 @@ fn run_eq8_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     let mut small = [[0.0; 2]; 64];
     measured_block(&mut callback, &mut small);
     assert_eq!(control.reclaim(), 1, "first switch admitted");
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: EQ8_DEFINITION.patch_parameter(
-            &state,
-            parameter::MODE,
-            ParameterValue::Choice(1),
-        )?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: EQ8_DEFINITION.patch_parameter(
+                &state,
+                parameter::MODE,
+                ParameterValue::Choice(1),
+            )?,
+        },
+    ))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -379,10 +391,12 @@ fn run_flexible_eq_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     settings.add(Node::new(NodeId::new(1)?, 1_000.0, 12.0, 0)?)?;
     settings.add(Node::new(NodeId::new(2)?, 1_000.0, -6.0, 3)?)?;
     settings.add(Node::new(NodeId::new(3)?, 3_000.0, 6.0, 0)?)?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: settings.encode()?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: settings.encode()?,
+        },
+    ))?;
     let (mut control, mut callback) = prepared::channel(RATE)?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
@@ -400,10 +414,12 @@ fn run_flexible_eq_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     settings.mode = 2;
     settings.remove(NodeId::new(1)?)?;
     settings.remove(NodeId::new(3)?)?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: settings.encode()?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: settings.encode()?,
+        },
+    ))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -414,10 +430,12 @@ fn run_flexible_eq_mode_switch_probe() -> Result<(), Box<dyn Error>> {
     measured_block(&mut callback, &mut small);
     assert_eq!(control.reclaim(), 1, "first switch admitted");
     settings.mode = 1;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: settings.encode()?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: settings.encode()?,
+        },
+    ))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -467,35 +485,41 @@ fn run_direct_saturator_edit_probe(
     let mut editor = Editor::new(project, 16)?;
     let device = editor.project().track(track).ok_or("track")?.devices()[0].id();
     let state = SATURATOR_DEFINITION.default_state()?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: state.clone(),
-    })?;
-    if wet_automated {
-        editor.execute(Command::ReplaceDeviceAutomation {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
             device,
-            parameter: ParameterId::new(3)?,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.75)?,
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })?;
+            state: state.clone(),
+        },
+    ))?;
+    if wet_automated {
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::new(3)?,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.75)?,
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))?;
     }
     if retained_gains {
         for (parameter, normalized) in [
             (parameter::DRIVE, 42.0 / 72.0),
             (parameter::OUTPUT, 33.0 / 42.0),
         ] {
-            editor.execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(normalized)?,
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })?;
+            editor.execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(normalized)?,
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))?;
         }
     }
     let revision = prepare(editor.project())?;
@@ -519,19 +543,23 @@ fn run_direct_saturator_edit_probe(
         ParameterValue::Float(-6.0),
     )?;
     if retained_gains {
-        editor.execute(Command::ManualDeviceEdit {
-            device,
-            state: edited,
-            targets: vec![
-                hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter::DRIVE),
-                hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter::OUTPUT),
-            ],
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ManualDeviceEdit {
+                device,
+                state: edited,
+                targets: vec![
+                    hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter::DRIVE),
+                    hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter::OUTPUT),
+                ],
+            },
+        ))?;
     } else {
-        editor.execute(Command::ReplaceDeviceState {
-            device,
-            state: edited,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: edited,
+            },
+        ))?;
     }
     let edited_revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(
@@ -549,11 +577,13 @@ fn run_direct_saturator_edit_probe(
     );
     if retained_gains {
         for parameter in [parameter::DRIVE, parameter::OUTPUT] {
-            editor.execute(Command::SetDeviceAutomationReadSelection {
-                device,
-                target: hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter),
-                selection: hex_project::AutomationReadSelection::Authored,
-            })?;
+            editor.execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device,
+                    target: hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter),
+                    selection: hex_project::AutomationReadSelection::Authored,
+                },
+            ))?;
         }
         let resumed_revision = control
             .publish(Playback::try_from_prepared_with_session(prepare(
@@ -591,10 +621,12 @@ fn run_direct_utility_edit_probe() -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(project, 16)?;
     let device = editor.project().track(track).ok_or("track")?.devices()[0].id();
     let state = UTILITY_DEFINITION.default_state()?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: state.clone(),
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: state.clone(),
+        },
+    ))?;
     let (mut control, mut callback) = prepared::channel(RATE)?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
@@ -607,14 +639,16 @@ fn run_direct_utility_edit_probe() -> Result<(), Box<dyn Error>> {
     let mut output = [[0.0; 2]; 512];
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().any(|v| v.abs() > 1e-6));
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: UTILITY_DEFINITION.patch_parameter(
-            &state,
-            parameter::GAIN,
-            ParameterValue::Float(0.25),
-        )?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: UTILITY_DEFINITION.patch_parameter(
+                &state,
+                parameter::GAIN,
+                ParameterValue::Float(0.25),
+            )?,
+        },
+    ))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -681,14 +715,16 @@ fn run_instrument_suffix_matrix_probe() -> Result<(), Box<dyn Error>> {
     let mut output = [[0.0; 2]; 256];
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().any(|v| v.abs() > 1e-6));
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: UTILITY_DEFINITION.patch_parameter(
-            &state,
-            parameter::GAIN,
-            ParameterValue::Float(0.25),
-        )?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: UTILITY_DEFINITION.patch_parameter(
+                &state,
+                parameter::GAIN,
+                ParameterValue::Float(0.25),
+            )?,
+        },
+    ))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -757,14 +793,14 @@ fn run_automated_native_allocation_probe(family: AutomatedFamily) -> Result<(), 
     let (project, track, bus) = source()?;
     let mut editor = Editor::new(project, 16)?;
     let clip = editor.project().track(track).ok_or("track")?.midi_clips()[0].id();
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::ONE,
         pitch: 67,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     let devices = [
         editor.project().track(track).ok_or("track")?.devices()[0].id(),
         editor
@@ -825,25 +861,29 @@ fn run_automated_native_allocation_probe(family: AutomatedFamily) -> Result<(), 
             ),
         };
         if let Some(state) = state {
-            editor.execute(Command::ReplaceDeviceState { device, state })?;
+            editor.execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))?;
         }
         for &(parameter, start, end) in controls {
-            editor.execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: ParameterId::new(parameter)?,
-                points: vec![
-                    AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(start)?,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    AutomationPoint {
-                        beat: BeatTime::from_raw(1 << 26),
-                        value: AutomationValue::new(end)?,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })?;
+            editor.execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: ParameterId::new(parameter)?,
+                    points: vec![
+                        AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(start)?,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        AutomationPoint {
+                            beat: BeatTime::from_raw(1 << 26),
+                            value: AutomationValue::new(end)?,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))?;
         }
     }
     for device in devices {
@@ -851,22 +891,24 @@ fn run_automated_native_allocation_probe(family: AutomatedFamily) -> Result<(), 
             hex_project::DeviceAutomationTarget::HostInputGain,
             hex_project::DeviceAutomationTarget::HostOutputGain,
         ] {
-            editor.execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![
-                    AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(0.65)?,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    AutomationPoint {
-                        beat: BeatTime::from_raw(1 << 26),
-                        value: AutomationValue::new(0.75)?,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })?;
+            editor.execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![
+                        AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.65)?,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        AutomationPoint {
+                            beat: BeatTime::from_raw(1 << 26),
+                            value: AutomationValue::new(0.75)?,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))?;
         }
     }
     let revision = prepare(editor.project())?;
@@ -910,15 +952,17 @@ fn run_automated_native_allocation_probe(family: AutomatedFamily) -> Result<(), 
         .map_err(|_| "play")?;
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().any(|v| v.abs() > 1e-6));
-    editor.execute(Command::ReplaceDeviceAutomation {
-        device: devices[0],
-        parameter: ParameterId::new(1)?,
-        points: vec![AutomationPoint {
-            beat: BeatTime::ZERO,
-            value: AutomationValue::new(0.02)?,
-            outgoing: AutomationInterpolation::Step,
-        }],
-    })?;
+    editor.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+            device: devices[0],
+            parameter: ParameterId::new(1)?,
+            points: vec![AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(0.02)?,
+                outgoing: AutomationInterpolation::Step,
+            }],
+        },
+    ))?;
     let replacement = prepare(editor.project())?;
     control
         .publish(Playback::try_from_prepared_with_session(replacement)?)
@@ -940,9 +984,10 @@ fn indexed_capture_with_tracks_and_return_never_allocates_on_render() -> Result<
     let mut editor = Editor::new(project, 1)?;
     let mut ids = vec![OutputCaptureId::Return(bus), OutputCaptureId::Track(track)];
     for _ in 0..96 {
-        let Created::Track(id) = editor.execute(Command::AddTrack {
-            name: "extra".into(),
-        })?
+        let Created::Track(id) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "extra".into(),
+            }))?
         else {
             return Err("track expected".into());
         };

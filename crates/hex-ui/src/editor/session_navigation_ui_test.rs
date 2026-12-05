@@ -16,43 +16,53 @@ fn fixture() -> (
     let mut editor =
         Editor::new(Project::new(48_000).expect("test project"), 4).expect("test editor");
     let Created::Track(first_track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "one".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "one".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("first instrument")
     else {
         panic!("first track")
     };
     let Created::Track(second_track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "two".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "two".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("second instrument")
     else {
         panic!("second track")
     };
     let Created::Scene(first_scene) = editor
-        .execute(Command::AddScene { name: "one".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "one".into(),
+        }))
         .expect("first scene")
     else {
         panic!("first scene")
     };
     editor
-        .execute(Command::CreateSessionMidiClip {
-            track: first_track,
-            scene: first_scene,
-            name: "pattern".into(),
-            source_length: BeatTime::from_quarters(4).expect("valid length"),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: first_track,
+                scene: first_scene,
+                name: "pattern".into(),
+                source_length: BeatTime::from_quarters(4).expect("valid length"),
+            },
+        ))
         .expect("session midi clip");
     let Created::Scene(second_scene) = editor
-        .execute(Command::AddScene { name: "two".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "two".into(),
+        }))
         .expect("second scene")
     else {
         panic!("second scene")
@@ -274,9 +284,9 @@ fn session_cell_delete_and_undo_respect_piano_focus(cx: &mut TestAppContext) {
         cx,
         handle,
         &editor,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        },
+        }),
     );
     let track = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.tracks()[0].id()
@@ -285,9 +295,9 @@ fn session_cell_delete_and_undo_respect_piano_focus(cx: &mut TestAppContext) {
         cx,
         handle,
         &editor,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        },
+        }),
     );
     let scene = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.scenes()[0].id()
@@ -296,12 +306,12 @@ fn session_cell_delete_and_undo_respect_piano_focus(cx: &mut TestAppContext) {
         cx,
         handle,
         &editor,
-        Command::CreateSessionMidiClip {
+        Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
             track,
             scene,
             name: "pattern".into(),
             source_length: BeatTime::from_quarters(4).unwrap(),
-        },
+        }),
     );
     let original = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.snapshot()
@@ -416,9 +426,9 @@ fn session_scene_duplicate_and_reorder_keys_use_worker_edits(cx: &mut TestAppCon
         cx,
         handle,
         &editor,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        },
+        }),
     );
     let track = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.tracks()[0].id()
@@ -427,9 +437,9 @@ fn session_scene_duplicate_and_reorder_keys_use_worker_edits(cx: &mut TestAppCon
         cx,
         handle,
         &editor,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "first".into(),
-        },
+        }),
     );
     let first_scene = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.scenes()[0].id()
@@ -438,9 +448,9 @@ fn session_scene_duplicate_and_reorder_keys_use_worker_edits(cx: &mut TestAppCon
         cx,
         handle,
         &editor,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "second".into(),
-        },
+        }),
     );
     let second_scene = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.scenes()[1].id()
@@ -449,12 +459,12 @@ fn session_scene_duplicate_and_reorder_keys_use_worker_edits(cx: &mut TestAppCon
         cx,
         handle,
         &editor,
-        Command::CreateSessionMidiClip {
+        Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
             track,
             scene: first_scene,
             name: "source".into(),
             source_length: BeatTime::from_quarters(4).expect("valid source length"),
-        },
+        }),
     );
     editor.update(cx, |view, _| view.select_session_scene(first_scene));
 
@@ -539,9 +549,9 @@ fn scene_creation_completion_does_not_change_arrangement_selection(cx: &mut Test
         cx,
         handle,
         &editor,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        },
+        }),
     );
     let track = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.tracks()[0].id()
@@ -550,9 +560,9 @@ fn scene_creation_completion_does_not_change_arrangement_selection(cx: &mut Test
         cx,
         handle,
         &editor,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "first".into(),
-        },
+        }),
     );
     let first_scene = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.scenes()[0].id()
@@ -588,9 +598,9 @@ fn duplicate_completion_preserves_a_newer_session_selection(cx: &mut TestAppCont
         cx,
         handle,
         &editor,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "first".into(),
-        },
+        }),
     );
     let source = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.scenes()[0].id()
@@ -599,9 +609,9 @@ fn duplicate_completion_preserves_a_newer_session_selection(cx: &mut TestAppCont
         cx,
         handle,
         &editor,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "second".into(),
-        },
+        }),
     );
     let newer_selection = editor.read_with(cx, |view, _| {
         view.state.as_ref().unwrap().project.scenes()[1].id()
@@ -650,9 +660,9 @@ fn failed_scene_duplicate_clears_its_pending_selection_intent(cx: &mut TestAppCo
         cx,
         handle,
         &editor,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "later".into(),
-        },
+        }),
     );
     editor.read_with(cx, |view, _| {
         let later = view.state.as_ref().unwrap().project.scenes()[0].id();
@@ -785,9 +795,11 @@ fn returning_to_session_copies_the_latest_arrangement_audio_selection(cx: &mut T
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddScene {
-            name: "destination".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "destination".into(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (track, scene) = editor.read_with(&visual, |view, _| {

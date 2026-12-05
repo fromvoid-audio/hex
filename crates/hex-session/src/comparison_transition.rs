@@ -39,7 +39,10 @@ impl Session {
         previous: Option<&Arc<hex_engine::PreparedRevision>>,
     ) -> Result<(Created, ComparisonTransition<()>), SessionError> {
         // The worker uses this entry only after typed owner/slot/barrier checks.
-        if !matches!(command, Command::CompareDevice { .. }) {
+        if !matches!(
+            (command).as_device(),
+            Some(hex_project::DeviceCommand::CompareDevice { .. })
+        ) {
             return Err(SessionError::Invalid("comparison command required"));
         }
         // Split the existing editor out only as a borrow; never replace its history.

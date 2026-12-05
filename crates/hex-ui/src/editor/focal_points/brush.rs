@@ -49,26 +49,27 @@ impl SubmittedBrushCommand {
                     end,
                     mark_type,
                 },
-                Request::Edit(Command::ToggleTrackFocalRange {
+                Request::Edit(cmd),
+            ) => matches!(
+                cmd.as_track(),
+                Some(hex_project::TrackCommand::ToggleTrackFocalRange {
                     tracks: req_tracks,
                     start: req_start,
                     end: req_end,
                     mark_type: req_mark_type,
-                }),
-            ) => {
-                tracks == req_tracks
+                }) if tracks == req_tracks
                     && start == req_start
                     && end == req_end
                     && mark_type == req_mark_type
-            }
-            (
-                Self::Erase { track, start, end },
-                Request::Edit(Command::RemoveTrackFocalRange {
+            ),
+            (Self::Erase { track, start, end }, Request::Edit(cmd)) => matches!(
+                cmd.as_track(),
+                Some(hex_project::TrackCommand::RemoveTrackFocalRange {
                     track: req_track,
                     start: req_start,
                     end: req_end,
-                }),
-            ) => track == req_track && start == req_start && end == req_end,
+                }) if track == req_track && start == req_start && end == req_end
+            ),
             _ => false,
         }
     }
@@ -545,12 +546,14 @@ impl EditorView {
                 stroke.receipt = Some(Receipt::new(stroke.generation));
                 stroke.submitted = Some(submitted);
                 self.focal_delete.brush_stroke = Some(stroke);
-                self.enqueue(Request::Edit(Command::ToggleTrackFocalRange {
-                    tracks,
-                    start,
-                    end,
-                    mark_type,
-                }));
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::ToggleTrackFocalRange {
+                        tracks,
+                        start,
+                        end,
+                        mark_type,
+                    },
+                )));
             }
             BrushPreview::Erase { tracks, start, end } => {
                 if let Some(&last_track) = tracks.last() {
@@ -563,11 +566,9 @@ impl EditorView {
                     stroke.submitted = Some(submitted);
                     self.focal_delete.brush_stroke = Some(stroke);
                     for track in tracks {
-                        self.enqueue(Request::Edit(Command::RemoveTrackFocalRange {
-                            track,
-                            start,
-                            end,
-                        }));
+                        self.enqueue(Request::Edit(Command::from(
+                            hex_project::TrackCommand::RemoveTrackFocalRange { track, start, end },
+                        )));
                     }
                 }
             }

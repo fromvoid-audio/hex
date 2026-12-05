@@ -446,17 +446,19 @@ mod tests {
     fn preview_loop_resize_enables_repeat_and_rejects_zero_end() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip_id) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -485,38 +487,40 @@ mod tests {
         let b = |quarters: u64| BeatTime::from_quarters(quarters).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip_id) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: b(4),
                 length: b(1),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip: clip_id,
                 start: BeatTime::from_ratio(1, 4).unwrap(),
                 duration: BeatTime::from_ratio(1, 4).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         // Extending an unlooped clip in Arrangement past its source aligns scope_range.
         editor
-            .execute(Command::TrimMidiClipEdge {
+            .execute(Command::from(crate::MidiCommand::TrimMidiClipEdge {
                 clip: clip_id,
                 edge: crate::TrimEdge::Right,
                 beat: b(8),
-            })
+            }))
             .unwrap();
         let clip = editor.project().midi_clip(clip_id).unwrap();
         assert_eq!(clip.length(), b(4));
@@ -526,11 +530,11 @@ mod tests {
 
         // Left-trimming inward advances playback_offset and shifts the unlooped scope window.
         editor
-            .execute(Command::TrimMidiClipEdge {
+            .execute(Command::from(crate::MidiCommand::TrimMidiClipEdge {
                 clip: clip_id,
                 edge: crate::TrimEdge::Left,
                 beat: b(5),
-            })
+            }))
             .unwrap();
         let clip = editor.project().midi_clip(clip_id).unwrap();
         assert_eq!(clip.scope_range(), Some((b(1), b(4))));
@@ -538,14 +542,14 @@ mod tests {
         // Scope edit with looping off moves Arrangement bounds and keeps authored note song beats.
         let before_scope = editor.project().snapshot();
         editor
-            .execute(Command::ResizeMidiClipView {
+            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
                 clip: clip_id,
                 operation: MidiViewResizeOperation::ScopeRange {
                     start: b(0),
                     end: b(6),
                     looping: false,
                 },
-            })
+            }))
             .unwrap();
         let widened = editor.project().midi_clip(clip_id).unwrap();
         assert_eq!((widened.start(), widened.length()), (b(4), b(6)));
@@ -560,14 +564,14 @@ mod tests {
 
         // Toggling looping on without changing scope keeps Arrangement bounds and loops 0..6b.
         editor
-            .execute(Command::ResizeMidiClipView {
+            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
                 clip: clip_id,
                 operation: MidiViewResizeOperation::ScopeRange {
                     start: b(0),
                     end: b(6),
                     looping: true,
                 },
-            })
+            }))
             .unwrap();
         let looped = editor.project().midi_clip(clip_id).unwrap();
         assert!(looped.looping());
@@ -576,14 +580,14 @@ mod tests {
 
         // Editing scope while already looping keeps Arrangement bounds fixed.
         editor
-            .execute(Command::ResizeMidiClipView {
+            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
                 clip: clip_id,
                 operation: MidiViewResizeOperation::ScopeRange {
                     start: b(1),
                     end: b(3),
                     looping: true,
                 },
-            })
+            }))
             .unwrap();
         let narrowed = editor.project().midi_clip(clip_id).unwrap();
         assert_eq!((narrowed.start(), narrowed.length()), (b(4), b(6)));
@@ -595,14 +599,14 @@ mod tests {
 
         // Moving an unlooped scope before song start is refused cleanly.
         editor
-            .execute(Command::ResizeMidiClipView {
+            .execute(Command::from(crate::MidiCommand::ResizeMidiClipView {
                 clip: clip_id,
                 operation: MidiViewResizeOperation::ScopeRange {
                     start: b(1),
                     end: b(3),
                     looping: false,
                 },
-            })
+            }))
             .unwrap();
         assert!(
             editor

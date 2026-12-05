@@ -114,33 +114,39 @@ fn fixture_with_streamed_source_at_rate(
     };
     let (event, track, clip) = if midi {
         service
-            .submit(Request::Edit(Command::AddMidiTrack {
-                name: "midi".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "midi".into(),
+                },
+            )))
             .unwrap();
         let event = next(&service);
         let track = event.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::from_raw(4 << 32),
-                length: BeatTime::from_raw(4 << 32),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::from_raw(4 << 32),
+                    length: BeatTime::from_raw(4 << 32),
+                },
+            )))
             .unwrap();
         let event = next(&service);
         let Created::Clip(clip) = event.created.unwrap() else {
             panic!("clip")
         };
         service
-            .submit(Request::Edit(Command::SetMidiClipSource {
-                clip,
-                source_length: BeatTime::from_raw(4 << 32),
-                source_start: BeatTime::ZERO,
-                loop_start: BeatTime::ZERO,
-                loop_end: BeatTime::from_raw(4 << 32),
-                looping: true,
-                length: BeatTime::from_raw(4 << 32),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::SetMidiClipSource {
+                    clip,
+                    source_length: BeatTime::from_raw(4 << 32),
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::from_raw(4 << 32),
+                    looping: true,
+                    length: BeatTime::from_raw(4 << 32),
+                },
+            )))
             .unwrap();
         (next(&service), track, clip)
     } else {
@@ -155,18 +161,22 @@ fn fixture_with_streamed_source_at_rate(
         let track = event.state.project.tracks()[0].id();
         let clip = event.state.project.tracks()[0].clips()[0].id();
         service
-            .submit(Request::Edit(Command::MoveClip {
-                clip,
-                track,
-                start: u64::from(sample_rate) * 2,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::MoveClip {
+                    clip,
+                    track,
+                    start: u64::from(sample_rate) * 2,
+                },
+            )))
             .unwrap();
         next(&service);
         service
-            .submit(Request::Edit(Command::SetClipLooping {
-                clip,
-                looping: true,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipLooping {
+                    clip,
+                    looping: true,
+                },
+            )))
             .unwrap();
         (next(&service), track, clip)
     };
@@ -427,10 +437,12 @@ fn resize_left_pan_stops_at_zero_and_nonloop_audio_source_limit_stops_right_pan(
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     editor.update(&mut visual, |v, cx| {
-        assert!(v.enqueue(Request::Edit(Command::SetClipLooping {
-            clip,
-            looping: false
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipLooping {
+                clip,
+                looping: false
+            }
+        ))));
         v.viewport = None;
         cx.notify();
     });
@@ -577,7 +589,9 @@ fn check_retired_pan_then_growth(cx: &mut TestAppContext, stale: bool) {
             // A real independent edit changes the canonical revision while the
             // pointer gesture is still held. Its subsequent tick must retire it.
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::Gain { track, gain: 0.75 })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::Gain { track, gain: 0.75 }
+                ))));
             });
             pump(&editor, &mut visual);
             held_tick(&editor, &mut visual, now + Duration::from_millis(100));
@@ -601,11 +615,13 @@ fn check_retired_pan_then_growth(cx: &mut TestAppContext, stale: bool) {
             v.viewport
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::from_quarters(48).unwrap(),
-                length: BeatTime::from_quarters(4).unwrap(),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::from_quarters(48).unwrap(),
+                    length: BeatTime::from_quarters(4).unwrap(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
@@ -912,11 +928,13 @@ fn check_actual_terminal_then_growth(cx: &mut TestAppContext, midi: bool, refuse
         visible
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::from_quarters(512).unwrap(),
-            length: BeatTime::from_quarters(4).unwrap()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(512).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v,_| {
@@ -1017,18 +1035,22 @@ fn check_partial_clamped_pan(cx: &mut TestAppContext, midi: bool) {
     visual.update(|window, _| window.activate_window());
     if !midi {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetClipLooping {
-                clip,
-                looping: false
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipLooping {
+                    clip,
+                    looping: false
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::TrimClipEdge {
-                clip,
-                edge: hex_project::TrimEdge::Right,
-                frame: 186_000
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::TrimClipEdge {
+                    clip,
+                    edge: hex_project::TrimEdge::Right,
+                    frame: 186_000
+                }
+            ))));
         });
         pump(&editor, &mut visual);
     }
@@ -1168,10 +1190,12 @@ fn audio_event_outside_release_only_owns_focus_during_its_actual_gesture(cx: &mu
     visual.simulate_click(header.center(), Modifiers::default());
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetClipLooping {
-            clip,
-            looping: false
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipLooping {
+                clip,
+                looping: false
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let body = visual
@@ -1277,10 +1301,12 @@ fn check_edge_pan_after_original_handle_leaves_view(
                 .unwrap()
             });
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                    clip,
-                    settings: Some(settings)
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipWarp {
+                        clip,
+                        settings: Some(settings)
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
         }

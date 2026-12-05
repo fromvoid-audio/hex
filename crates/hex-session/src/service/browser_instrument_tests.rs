@@ -212,16 +212,19 @@ fn existing_track_drops_rename_automatic_names_with_instruments_only() {
         )
         .unwrap();
         if class == Effect {
-            assert!(matches!(command, Command::InsertDevice { .. }));
+            assert!(matches!(
+                (command).as_device(),
+                Some(hex_project::DeviceCommand::InsertDevice { .. })
+            ));
         }
         editor.execute(command).unwrap();
         let track = editor.project().track(track).unwrap();
         assert_eq!(track.gain(), 1.0);
         (track.name().to_owned(), track.name_is_automatic())
     };
-    let Ok(hex_project::Created::Track(default)) =
-        editor.execute(Command::InsertDefaultTrack { before_track: None })
-    else {
+    let Ok(hex_project::Created::Track(default)) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertDefaultTrack { before_track: None },
+    )) else {
         panic!("default track")
     };
     assert_eq!(
@@ -236,9 +239,11 @@ fn existing_track_drops_rename_automatic_names_with_instruments_only() {
         drop(&mut editor, default, Instrument, "hex.instrument.sine"),
         ("sine".into(), true)
     );
-    let Ok(hex_project::Created::Track(custom)) = editor.execute(Command::AddTrack {
-        name: "track 2".into(),
-    }) else {
+    let Ok(hex_project::Created::Track(custom)) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "track 2".into(),
+        }))
+    else {
         panic!("custom track")
     };
     assert_eq!(

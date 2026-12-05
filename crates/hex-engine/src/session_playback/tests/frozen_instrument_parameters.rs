@@ -8,14 +8,16 @@ fn fixture() -> (Editor, hex_project::TrackId, hex_project::DeviceId) {
 fn fixture_at_rate(rate: u32) -> (Editor, hex_project::TrackId, hex_project::DeviceId) {
     let mut editor = Editor::new(Project::new(rate).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "frozen fm4".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_devices::fm4::device::FM4_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "frozen fm4".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_devices::fm4::device::FM4_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -28,34 +30,36 @@ fn fixture_at_rate(rate: u32) -> (Editor, hex_project::TrackId, hex_project::Dev
         .unwrap()
         .id();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 120,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(29),
-            points: vec![
-                point(BeatTime::ZERO, 0.75),
-                point(BeatTime::from_raw(BeatTime::ONE.raw() / 128), 0.9),
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(29),
+                points: vec![
+                    point(BeatTime::ZERO, 0.75),
+                    point(BeatTime::from_raw(BeatTime::ONE.raw() / 128), 0.9),
+                ],
+            },
+        ))
         .unwrap();
     (editor, track, device)
 }
@@ -117,11 +121,13 @@ fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision()
                     }
                     let mut oracle_editor = Editor::new(editor.project().clone(), 16).unwrap();
                     oracle_editor
-                        .execute(Command::ReplaceDeviceAutomation {
-                            device,
-                            parameter: ParameterId::from_static(29),
-                            points: vec![point(BeatTime::ZERO, 0.9)],
-                        })
+                        .execute(Command::from(
+                            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                                device,
+                                parameter: ParameterId::from_static(29),
+                                points: vec![point(BeatTime::ZERO, 0.9)],
+                            },
+                        ))
                         .unwrap();
                     let mut oracle = playback(&oracle_editor);
                     oracle.try_inherit_state_from(&mut reference).unwrap();
@@ -132,13 +138,15 @@ fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision()
                         old.apply(SessionPlaybackCommand::Pause).unwrap();
                     }
                     if removed {
-                        editor.execute(Command::RemoveTrack(track)).unwrap();
+                        editor
+                            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+                            .unwrap();
                     } else {
                         editor
-                            .execute(Command::SetDeviceBypass {
+                            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                                 device,
                                 bypassed: true,
-                            })
+                            }))
                             .unwrap();
                     }
                     let mut actual = playback(&editor);
@@ -247,47 +255,51 @@ fn exercise_modulated_fm4_release(output_trim: bool) {
         DeviceAutomationTarget::Parameter(carrier)
     };
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: carrier,
-            points: vec![point(BeatTime::ZERO, 0.75)],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: carrier,
+                points: vec![point(BeatTime::ZERO, 0.75)],
+            },
+        ))
         .unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: source,
-                    color: Default::default(),
-                    enabled: true,
-                    state: Settings {
-                        rate: Rate::Hertz(1000.0),
-                        phase: 0.0,
-                        waveform: Waveform::Square,
-                    }
-                    .encode()
-                    .unwrap(),
-                }],
-                vec![DeviceModulationRoute {
-                    id: ModulationRouteId::new(next + 1).unwrap(),
-                    source,
-                    output: ModulationOutputId::MAIN,
-                    destination: ModulationDestination::Device {
-                        device_type: FM4_TYPE_ID,
-                        target,
-                        vst3_class: None,
-                    },
-                    amount: ModulationAmount::new(if output_trim { 6.0 / 84.0 } else { 0.125 })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: source,
+                        color: Default::default(),
+                        enabled: true,
+                        state: Settings {
+                            rate: Rate::Hertz(1000.0),
+                            phase: 0.0,
+                            waveform: Waveform::Square,
+                        }
+                        .encode()
                         .unwrap(),
-                    range: ModulationRange::default(),
-                    enabled: true,
-                }],
-            )
-            .unwrap(),
-        })
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: ModulationRouteId::new(next + 1).unwrap(),
+                        source,
+                        output: ModulationOutputId::MAIN,
+                        destination: ModulationDestination::Device {
+                            device_type: FM4_TYPE_ID,
+                            target,
+                            vst3_class: None,
+                        },
+                        amount: ModulationAmount::new(if output_trim { 6.0 / 84.0 } else { 0.125 })
+                            .unwrap(),
+                        range: ModulationRange::default(),
+                        enabled: true,
+                    }],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let mut old = playback(&editor);
     if output_trim {
@@ -305,7 +317,9 @@ fn exercise_modulated_fm4_release(output_trim: bool) {
     } else {
         render(&mut old, DETACH as usize, 13)
     };
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let mut detached = playback(&editor);
     detached.try_inherit_state_from(&mut old).unwrap();
 
@@ -358,10 +372,10 @@ fn second_capture_refusal_preserves_both_donor_voices_and_retry() {
         .spawn(|| {
             let (mut editor, track, _) = fixture();
             editor
-                .execute(Command::DuplicateTracks {
+                .execute(Command::from(hex_project::TrackCommand::DuplicateTracks {
                     tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                     without_clips: false,
-                })
+                }))
                 .unwrap();
             let mut old = playback(&editor);
             let mut reference = playback(&editor);
@@ -376,7 +390,9 @@ fn second_capture_refusal_preserves_both_donor_voices_and_retry() {
                 .map(|track| track.id())
                 .collect();
             for track in tracks {
-                editor.execute(Command::RemoveTrack(track)).unwrap();
+                editor
+                    .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+                    .unwrap();
             }
             let mut candidate = playback(&editor);
             crate::mutable_instrument::frozen_parameters::with_capture_failure(1, || {
@@ -439,14 +455,14 @@ fn profile_four_carrier_playing_and_detached_release_cost() {
                                     hex_lattice_contract::ParameterValue::Float(2.0*normalized-1.0),
                                 ).unwrap();
                             }
-                            editor.execute(Command::ReplaceDeviceState { device, state }).unwrap();
+                            editor.execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state })).unwrap();
                             let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
                             for index in 1..voices {
-                                editor.execute(Command::AddMidiNote {
+                                editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                                     clip, start: BeatTime::ZERO,
                                     duration: BeatTime::from_quarters(4).unwrap(),
                                     pitch: 60 + index as u8, channel: 0, velocity: 120,
-                                }).unwrap();
+                                })).unwrap();
                             }
                             for (index, id) in (29..=32).enumerate() {
                                 let points = if curves {
@@ -463,9 +479,9 @@ fn profile_four_carrier_playing_and_detached_release_cost() {
                                         },
                                     ]
                                 } else { vec![] };
-                                editor.execute(Command::ReplaceDeviceAutomation {
+                                editor.execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomation {
                                     device, parameter: ParameterId::from_static(id), points,
-                                }).unwrap();
+                                })).unwrap();
                             }
                             let mut runtime = playback(&editor);
                             runtime.apply(SessionPlaybackCommand::Play).unwrap();
@@ -473,7 +489,7 @@ fn profile_four_carrier_playing_and_detached_release_cost() {
                             for _ in 0..8 { runtime.render(&mut output).unwrap(); }
                             for detached in [false, true] {
                                 if detached {
-                                    editor.execute(Command::SetDeviceBypass { device, bypassed: true }).unwrap();
+                                    editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass { device, bypassed: true })).unwrap();
                                     let mut tail = playback(&editor);
                                     tail.try_inherit_state_from(&mut runtime).unwrap();
                                     runtime = tail;
@@ -513,55 +529,57 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
             let (mut editor, track, device) = fixture();
             let source = editor.project().track(track).unwrap().source_id().unwrap();
             let Created::Track(contributor) = editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "contributor".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             editor
-                .execute(Command::BindTrackSource {
+                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track: contributor,
                     source: Some(source),
-                })
+                }))
                 .unwrap();
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track: contributor,
                     start: BeatTime::ZERO,
                     length: BeatTime::from_quarters(4).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::from_quarters(4).unwrap(),
                     pitch: 67,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
             for (track, db) in [(track, -6000), (contributor, -12000)] {
                 let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
                 editor
-                    .execute(Command::SetMidiClipGain {
+                    .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
                         clip,
                         gain: hex_project::ClipGain::new(db).unwrap(),
-                    })
+                    }))
                     .unwrap();
             }
             for (id, value) in (29..=32).zip([0.75, 0.625, 0.375, 0.25]) {
                 editor
-                    .execute(Command::ReplaceDeviceAutomation {
-                        device,
-                        parameter: ParameterId::from_static(id),
-                        points: vec![point(BeatTime::ZERO, value)],
-                    })
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                            device,
+                            parameter: ParameterId::from_static(id),
+                            points: vec![point(BeatTime::ZERO, value)],
+                        },
+                    ))
                     .unwrap();
             }
             let original_base = editor.project().device(device).unwrap().state().clone();
@@ -581,18 +599,22 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
                 )
                 .unwrap();
                 oracle_editor
-                    .execute(Command::ReplaceDeviceAutomation {
-                        device,
-                        parameter: ParameterId::from_static(id),
-                        points: vec![],
-                    })
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                            device,
+                            parameter: ParameterId::from_static(id),
+                            points: vec![],
+                        },
+                    ))
                     .unwrap();
             }
             oracle_editor
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: state.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: state.clone(),
+                    },
+                ))
                 .unwrap();
             let mut actual = playback(&editor);
             let mut expected = playback(&oracle_editor);
@@ -621,18 +643,22 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
             );
             for id in 29..=32 {
                 editor
-                    .execute(Command::ReplaceDeviceAutomation {
-                        device,
-                        parameter: ParameterId::from_static(id),
-                        points: vec![],
-                    })
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                            device,
+                            parameter: ParameterId::from_static(id),
+                            points: vec![],
+                        },
+                    ))
                     .unwrap();
             }
             oracle_editor
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: original_base,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: original_base,
+                    },
+                ))
                 .unwrap();
             let adopt = |editor: &Editor, old: &mut SessionPlayback| {
                 let mut next = playback(editor);
@@ -646,7 +672,9 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
                 assert!(editor.undo());
             }
             oracle_editor
-                .execute(Command::ReplaceDeviceState { device, state })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))
                 .unwrap();
             adopt(&editor, &mut actual);
             adopt(&oracle_editor, &mut expected);
@@ -667,11 +695,11 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
             assert_signal_eq(render(&mut actual, 257, 7), render(&mut expected, 257, 257));
             for editor in [&mut editor, &mut oracle_editor] {
                 editor
-                    .execute(Command::SetLoopRegion {
+                    .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                         start: 0,
                         end: 8000,
                         enabled: true,
-                    })
+                    }))
                     .unwrap();
             }
             let mut actual = playback(&editor);
@@ -688,16 +716,18 @@ fn four_carrier_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() 
             let mut session_ids = Vec::new();
             for editor in [&mut editor, &mut oracle_editor] {
                 let Created::Scene(scene) = editor
-                    .execute(Command::AddScene {
+                    .execute(Command::from(hex_project::ClipCommand::AddScene {
                         name: "carrier session".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("scene")
                 };
                 let source = editor.project().track(track).unwrap().midi_clips()[0].id();
                 let Created::SessionClip(clip) = editor
-                    .execute(Command::CopyArrangementMidiToSession { source, scene })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::CopyArrangementMidiToSession { source, scene },
+                    ))
                     .unwrap()
                 else {
                     panic!("session clip")

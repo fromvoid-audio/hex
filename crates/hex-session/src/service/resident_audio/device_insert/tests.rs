@@ -388,10 +388,12 @@ fn insert_utility(service: &Service) -> Event {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        )))
         .unwrap();
     let pending = receive(service);
     assert!(!pending.request_complete);
@@ -534,9 +536,11 @@ fn catalog_proposal_keeps_selection_and_the_exact_terminal_for_each_entry_point(
     ] {
         let (service, fixture, _) = service();
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "existing".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "existing".into(),
+                },
+            )))
             .unwrap();
         let mut original = receive(&service);
         let track = original.state.project.tracks()[0].id();
@@ -547,7 +551,9 @@ fn catalog_proposal_keeps_selection_and_the_exact_terminal_for_each_entry_point(
             )
             .unwrap();
             service
-                .submit(Request::Edit(Command::InsertInstrument { track, state }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument { track, state },
+                )))
                 .unwrap();
             let seeded = receive(&service);
             assert!(!seeded.request_complete && seeded.error.is_none());
@@ -730,9 +736,11 @@ fn catalog_proposal_keeps_selection_and_the_exact_terminal_for_each_entry_point(
 fn browser_device_insertions_wait_for_the_exact_install_receipt() {
     let (service, fixture, _) = service();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "audio".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "audio".into(),
+            },
+        )))
         .unwrap();
     let original = receive(&service);
     let track = original.state.project.tracks()[0].id();
@@ -860,10 +868,11 @@ fn native_moves_wait_for_the_exact_audio_receipt_and_preserve_noops() {
         receive(&service)
     };
     let add_track = |name: &str| {
-        let Created::Track(track) = run(Request::Edit(Command::AddTrack { name: name.into() }))
-            .created
-            .unwrap()
-        else {
+        let Created::Track(track) = run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: name.into() },
+        )))
+        .created
+        .unwrap() else {
             panic!("track");
         };
         track
@@ -994,7 +1003,9 @@ fn assert_native_move_history(layout: NativeMoveLayout) {
         receive(&service)
     };
     let add_track = |name: &str| {
-        let added = run(Request::Edit(Command::AddTrack { name: name.into() }));
+        let added = run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: name.into() },
+        )));
         let Created::Track(track) = added.created.unwrap() else {
             panic!("track");
         };
@@ -1132,15 +1143,15 @@ fn assert_native_move_history(layout: NativeMoveLayout) {
     compound
         .execute_many_prepared(
             vec![
-                Command::MoveTrackDevices {
+                Command::from(hex_project::DeviceCommand::MoveTrackDevices {
                     source,
                     destination,
                     selected: hex_project::DeviceSelectionIds::new(&[device]).unwrap(),
-                },
-                Command::Gain {
+                }),
+                Command::from(hex_project::TrackCommand::Gain {
                     track: destination,
                     gain: 0.5,
-                },
+                }),
             ],
             |_, _| Ok::<_, hex_project::Invalid>(()),
         )
@@ -1483,10 +1494,12 @@ fn read_only_observations_do_not_cancel_pending_or_confirmed_device_insert() {
         )
         .unwrap();
         service
-            .submit(Request::Edit(Command::InsertMainDevice {
-                before: None,
-                state,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            )))
             .unwrap();
         let pending = receive(&service);
         assert!(!pending.request_complete);
@@ -1636,9 +1649,11 @@ fn read_only_observations_do_not_cancel_pending_or_confirmed_device_insert() {
     refused.state.store(REFUSED, Ordering::Release);
     let offer = receive(&service).device_insert_confirmation.unwrap();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "after".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "after".into(),
+            },
+        )))
         .unwrap();
     let cancelled = receive(&service);
     assert_eq!(
@@ -1668,18 +1683,22 @@ fn undo_of_powered_off_main_and_return_vst3_routes_through_power_on_preparation(
         let (service, fixture, _) = service();
         let device = if on_return {
             service
-                .submit(Request::Edit(Command::AddReturnTrack { name: "fx".into() }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddReturnTrack { name: "fx".into() },
+                )))
                 .unwrap();
             let bus = match receive(&service).created {
                 Some(Created::ReturnTrack(bus)) => bus,
                 other => panic!("expected return track, got {other:?}"),
             };
             service
-                .submit(Request::Edit(Command::InsertReturnDevice {
-                    return_track: bus,
-                    before: None,
-                    state: vst3.clone(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: bus,
+                        before: None,
+                        state: vst3.clone(),
+                    },
+                )))
                 .unwrap();
             let event = receive(&service);
             let event = if event.request_complete {
@@ -1693,10 +1712,12 @@ fn undo_of_powered_off_main_and_return_vst3_routes_through_power_on_preparation(
             }
         } else {
             service
-                .submit(Request::Edit(Command::InsertMainDevice {
-                    before: None,
-                    state: vst3.clone(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: vst3.clone(),
+                    },
+                )))
                 .unwrap();
             let event = receive(&service);
             let event = if event.request_complete {
@@ -1714,10 +1735,12 @@ fn undo_of_powered_off_main_and_return_vst3_routes_through_power_on_preparation(
 
         // Power off the sole Main/Return VST3.
         service
-            .submit(Request::Edit(Command::SetDeviceBypass {
-                device,
-                bypassed: true,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::SetDeviceBypass {
+                    device,
+                    bypassed: true,
+                },
+            )))
             .unwrap();
         let off = receive(&service);
         let off = if off.request_complete {
@@ -1792,10 +1815,12 @@ fn save_requests_defer_during_pending_device_insert_while_a_gesture_is_active() 
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: utility.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility.clone(),
+            },
+        )))
         .unwrap();
     let first_pending = receive(&service);
     assert!(!first_pending.request_complete);
@@ -1849,10 +1874,12 @@ fn save_requests_defer_during_pending_device_insert_while_a_gesture_is_active() 
 
     // Stage a second device insert while the device_gesture is STILL active.
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: utility,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility,
+            },
+        )))
         .unwrap();
     let pending_insert = receive(&service);
     assert!(!pending_insert.request_complete);
@@ -1897,9 +1924,9 @@ fn save_requests_defer_during_pending_device_insert_while_a_gesture_is_active() 
 fn hosted_membership_operation_detects_same_id_vst3_native_replacement() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
@@ -1917,11 +1944,11 @@ fn hosted_membership_operation_detects_same_id_vst3_native_replacement() {
     })
     .unwrap();
     let hex_project::Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: vst3,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected vst3 device");
@@ -1932,10 +1959,12 @@ fn hosted_membership_operation_detects_same_id_vst3_native_replacement() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: native_utility,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: native_utility,
+            },
+        ))
         .unwrap();
     let with_native = editor.project().clone();
     assert_eq!(
@@ -2111,9 +2140,11 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
         last
     };
 
-    let added = run(Request::Edit(Command::AddTrack {
-        name: "vst3 track".into(),
-    }));
+    let added = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "vst3 track".into(),
+        },
+    )));
     let track = added.state.project.tracks()[0].id();
     let vst3_state = hex_plugin_state::encode(hex_plugin_state::State {
         identity: hex_plugin_state::Identity {
@@ -2127,20 +2158,24 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
         controller: None,
     })
     .unwrap();
-    let inserted_vst3 = run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: vst3_state,
-    }));
+    let inserted_vst3 = run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: vst3_state,
+        },
+    )));
     let vst3_device = inserted_vst3.state.project.track(track).unwrap().devices()[0].id();
-    let inserted_native = run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state(
-            hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-        )
-        .unwrap(),
-    }));
+    let inserted_native = run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+            )
+            .unwrap(),
+        },
+    )));
     let native_device = inserted_native
         .state
         .project
@@ -2151,9 +2186,11 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
     assert!(prepare_calls.load(Ordering::Acquire) > 0);
 
     // 1. Request::Edit paths (bypass, track gain, mute, add track) succeed in VerifiedStreaming + VST3.
-    let bypassed = run(Request::Edit(Command::ToggleDeviceBypass {
-        device: vst3_device,
-    }));
+    let bypassed = run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass {
+            device: vst3_device,
+        },
+    )));
     assert!(
         bypassed
             .state
@@ -2162,10 +2199,12 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
             .unwrap()
             .bypassed()
     );
-    let unbypassed = run(Request::Edit(Command::SetDeviceBypass {
-        device: vst3_device,
-        bypassed: false,
-    }));
+    let unbypassed = run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::SetDeviceBypass {
+            device: vst3_device,
+            bypassed: false,
+        },
+    )));
     assert!(
         !unbypassed
             .state
@@ -2174,13 +2213,19 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
             .unwrap()
             .bypassed()
     );
-    let gained = run(Request::Edit(Command::Gain { track, gain: 0.75 }));
+    let gained = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::Gain { track, gain: 0.75 },
+    )));
     assert!((gained.state.project.track(track).unwrap().gain() - 0.75).abs() < 1e-6);
-    let muted = run(Request::Edit(Command::ToggleMute(track)));
+    let muted = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleMute(track),
+    )));
     assert!(muted.state.project.track(track).unwrap().muted());
-    let extra = run(Request::Edit(Command::AddTrack {
-        name: "second".into(),
-    }));
+    let extra = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "second".into(),
+        },
+    )));
     assert_eq!(extra.state.project.tracks().len(), 2);
 
     // 2. Request::DeviceGesture (native device parameter + track gain + barrier finalize) succeeds.
@@ -2248,7 +2293,9 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
             value: hex_lattice_contract::ParameterValue::Float(0.5),
         },
     ));
-    let rebased = run(Request::Edit(Command::ToggleMute(track)));
+    let rebased = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleMute(track),
+    )));
     assert!(rebased.active_device_gesture.is_some());
     let undone_gesture = run(Request::Undo);
     assert!(undone_gesture.active_device_gesture.is_none());
@@ -2375,7 +2422,9 @@ fn verified_streaming_with_vst3_supports_edit_compare_gesture_and_replacement_un
 fn resident_track_switches_wait_for_the_prior_audio_publication_in_fifo_order() {
     let (service, fixture, _) = service();
     service
-        .submit(Request::Edit(Command::AddTrack { name: "mix".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "mix".into() },
+        )))
         .unwrap();
     let added = receive(&service);
     let track = added.state.project.tracks()[0].id();
@@ -2387,13 +2436,17 @@ fn resident_track_switches_wait_for_the_prior_audio_publication_in_fifo_order() 
         audio.active.unwrap()
     };
     service
-        .submit(Request::Edit(Command::ToggleSolo {
-            track,
-            exclusive: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: true,
+            },
+        )))
         .unwrap();
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     // The audio owner keeps the predecessor pending through admission and a
     // subsequent poll. Only the test releases it, independent of callback cadence.
@@ -2438,9 +2491,11 @@ fn resident_device_graph_edits_and_history_defer_while_publication_is_pending() 
     // readiness is Pending instead of failing with "playback publication already pending".
     let (service, fixture, _) = service();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let added = receive(&service);
     let track_id = added.state.project.tracks()[0].id();
@@ -2547,11 +2602,15 @@ fn resident_device_graph_edits_and_history_defer_while_publication_is_pending() 
                 before: None,
             },
         },
-        Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: utility_state.clone(),
-        }),
-        Request::Edit(Command::RemoveDevice(device)),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility_state.clone(),
+            },
+        )),
+        Request::Edit(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        ))),
         Request::Undo,
         Request::Redo,
         Request::RestorePlayback { generation: 1 },
@@ -2576,10 +2635,12 @@ fn resident_device_graph_edits_and_history_defer_while_publication_is_pending() 
     // Staged Edit (InsertMainDevice) also defers while Pending and commits once Applied.
     fixture.lock().unwrap().pending_publication = true;
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: utility_state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility_state,
+            },
+        )))
         .unwrap();
     std::thread::sleep(Duration::from_millis(15));
     assert!(
@@ -2652,53 +2713,59 @@ fn resident_no_output_allows_native_inserts_and_main_vst3_bypass_offline() {
         event
     };
 
-    let e = run_offline(Request::Edit(Command::AddTrack {
-        name: "audio".into(),
-    }));
+    let e = run_offline(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "audio".into(),
+        },
+    )));
     let track = e.state.project.tracks()[0].id();
-    let e = run_offline(Request::Edit(Command::AddMidiTrack {
-        name: "midi".into(),
-    }));
+    let e = run_offline(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "midi".into(),
+        },
+    )));
     let midi = e.state.project.tracks()[1].id();
-    let e = run_offline(Request::Edit(Command::AddReturnTrack {
-        name: "return".into(),
-    }));
+    let e = run_offline(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddReturnTrack {
+            name: "return".into(),
+        },
+    )));
     let bus = e.state.project.return_tracks()[0].id();
 
     // Direct predicate checks under NoOutput.
     {
         let mut sink = Arc::clone(&fixture);
         for command in [
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: utility_state.clone(),
-            },
-            Command::InsertInstrument {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: midi,
                 state: sine_state.clone(),
-            },
-            Command::LoadInstrument {
+            }),
+            Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track: midi,
                 replacing: None,
                 state: sine_state.clone(),
                 device_name: "sine".into(),
-            },
-            Command::InsertMainDevice {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: utility_state.clone(),
-            },
-            Command::InsertReturnDevice {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state: utility_state.clone(),
-            },
-            Command::InsertDefaultTrackWithDevice {
+            }),
+            Command::from(hex_project::TrackCommand::InsertDefaultTrackWithDevice {
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Effect,
                 state: utility_state.clone(),
                 device_name: "utility".into(),
-            },
+            }),
         ] {
             assert!(
                 !should_stage_resident_graph_edit(&e.state.project, &command, &mut sink),
@@ -2726,35 +2793,41 @@ fn resident_no_output_allows_native_inserts_and_main_vst3_bypass_offline() {
     });
     assert_eq!(e.state.project.track(track).unwrap().devices().len(), 2);
 
-    let e = run_offline(Request::Edit(Command::InsertInstrument {
-        track: midi,
-        state: sine_state,
-    }));
+    let e = run_offline(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track: midi,
+            state: sine_state,
+        },
+    )));
     assert!(e.state.project.track(midi).unwrap().instrument().is_some());
 
-    let e = run_offline(Request::Edit(Command::InsertReturnDevice {
-        return_track: bus,
-        before: None,
-        state: utility_state.clone(),
-    }));
+    let e = run_offline(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus,
+            before: None,
+            state: utility_state.clone(),
+        },
+    )));
     assert_eq!(e.state.project.return_tracks()[0].devices().len(), 1);
 
     // Insert sole enabled Main VST3 offline, then toggle its bypass offline
     // (must NOT fail with "running power off is unavailable for this source").
-    let e = run_offline(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: vst3_state,
-    }));
+    let e = run_offline(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: vst3_state,
+        },
+    )));
     let main_vst3 = e.state.project.main_devices()[0].id();
     assert!(!e.state.project.device(main_vst3).unwrap().bypassed());
     assert!(!stages_main_power_off(
         &e.state.project,
-        &Command::ToggleDeviceBypass { device: main_vst3 },
+        &Command::from(hex_project::DeviceCommand::ToggleDeviceBypass { device: main_vst3 }),
         &mut Arc::clone(&fixture),
     ));
-    let bypassed = run_offline(Request::Edit(Command::ToggleDeviceBypass {
-        device: main_vst3,
-    }));
+    let bypassed = run_offline(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device: main_vst3 },
+    )));
     assert!(bypassed.state.project.device(main_vst3).unwrap().bypassed());
 
     // InsertEffectBusDevice on Main also succeeds offline under NoOutput.
@@ -2802,40 +2875,48 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
 
     // 1. Create MIDI track + clip + note in the Arrangement.
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "vst3-keys".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "vst3-keys".into(),
+            },
+        )))
         .unwrap();
     let added = receive(&service);
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let clip_evt = receive(&service);
     let clip = clip_evt.state.project.track(track).unwrap().midi_clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::from_quarters(2).unwrap(),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_quarters(2).unwrap(),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .unwrap();
     let note_evt = receive(&service);
     assert!(note_evt.request_complete && note_evt.error.is_none());
 
     // 2. Seamless VST3 instrument insert: waits for exact install receipt before committing.
     service
-        .submit(Request::Edit(Command::InsertInstrument {
-            track,
-            state: inst_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: inst_state.clone(),
+            },
+        )))
         .unwrap();
     let inst_pending = receive(&service);
     assert!(!inst_pending.request_complete);
@@ -2893,11 +2974,13 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
     // 3. Confirmation-required VST3 effect insert on same track -> Cancel preserves predecessor.
     let offer_fx = |service: &Service, fixture: &Mutex<Fixture>| -> DeviceInsertConfirmation {
         service
-            .submit(Request::Edit(Command::InsertDevice {
-                track,
-                before: None,
-                state: fx_state.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: fx_state.clone(),
+                },
+            )))
             .unwrap();
         let pending = receive(service);
         assert!(!pending.request_complete);
@@ -3132,18 +3215,22 @@ fn multi_device_vst3_removal_undo_and_redo_stage_with_device_insert_receipt() {
     let fx_state = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![2]).unwrap();
 
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "vst3-multi".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "vst3-multi".into(),
+            },
+        )))
         .unwrap();
     let added = receive(&service);
     let track = added.state.project.tracks()[0].id();
 
     service
-        .submit(Request::Edit(Command::InsertInstrument {
-            track,
-            state: inst_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: inst_state.clone(),
+            },
+        )))
         .unwrap();
     assert!(!receive(&service).request_complete);
     let with_inst = install_candidate(&service, &fixture);
@@ -3157,11 +3244,13 @@ fn multi_device_vst3_removal_undo_and_redo_stage_with_device_insert_receipt() {
         .id();
 
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: fx_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: fx_state.clone(),
+            },
+        )))
         .unwrap();
     assert!(!receive(&service).request_complete);
     let with_both = install_candidate(&service, &fixture);
@@ -3170,10 +3259,12 @@ fn multi_device_vst3_removal_undo_and_redo_stage_with_device_insert_receipt() {
     // Remove instrument + effect together as one multi-device Command::RemoveDevices edit.
     let selected = DeviceSelectionIds::new(&[inst_id, fx_id]).unwrap();
     service
-        .submit(Request::Edit(Command::RemoveDevices {
-            owner: DeviceChainOwner::Track(track),
-            selected,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevices {
+                owner: DeviceChainOwner::Track(track),
+                selected,
+            },
+        )))
         .unwrap();
     let remove_pending = receive(&service);
     assert!(

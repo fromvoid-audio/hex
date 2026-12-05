@@ -10,12 +10,15 @@ fn fixture() -> (Editor, [TrackId; 3], ClipId, ClipId) {
     let mut tracks = Vec::new();
     for _ in 0..3 {
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "track".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "track".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -23,9 +26,9 @@ fn fixture() -> (Editor, [TrackId; 3], ClipId, ClipId) {
         tracks.push(track);
     }
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
@@ -33,25 +36,27 @@ fn fixture() -> (Editor, [TrackId; 3], ClipId, ClipId) {
     let mut clips = Vec::new();
     for (track, pitch) in [(tracks[0], 60), (tracks[1], 84)] {
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "clip".into(),
-                source_length: beat(4),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "clip".into(),
+                    source_length: beat(4),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: beat(1),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         clips.push(clip);
     }
@@ -82,14 +87,14 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
     let (mut editor, [source, a, b], source_clip, hidden_local) = fixture();
     for pitch in [85, 86] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: hidden_local,
                 start: BeatTime::ZERO,
                 duration: beat(1),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     let table = Arc::new(SineTable::new());
@@ -98,19 +103,21 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
     let expected = pcm(&reference, reference.midi_clip(source_clip).unwrap());
     assert!(expected.iter().any(|frame| frame[0] != 0.0));
     editor
-        .execute(Command::RemoveInstrument { track: source })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: source },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: a,
             source: Some(source),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: b,
             source: Some(a),
-        })
+        }))
         .unwrap();
     let prepared =
         PreparedSessionInventory::prepare(editor.project(), Arc::clone(&table), None).unwrap();
@@ -246,10 +253,10 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
             .instrument_template()
     ));
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: a,
             source: None,
-        })
+        }))
         .unwrap();
     let restored =
         PreparedSessionInventory::prepare(editor.project(), table, Some(&reused)).unwrap();
@@ -278,10 +285,10 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
 fn routed_session_fanout_admits_exact_weighted_note_limit_before_reserving_templates() {
     let (mut editor, [source, a, _b], _, _) = fixture();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: a,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     // Remove destination-local notes: the weighted cost is two copies of root notes.

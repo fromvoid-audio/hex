@@ -78,11 +78,13 @@ fn fixture_at_rate(
     let clip = event.state.project.tracks()[0].clips()[0].id();
     let track = event.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::MoveClip {
-            clip,
-            track,
-            start: u64::from(sample_rate) * 2,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::MoveClip {
+                clip,
+                track,
+                start: u64::from(sample_rate) * 2,
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -127,14 +129,14 @@ fn retained_audio_trim_paints_fade_at_the_new_edge_through_ack(cx: &mut TestAppC
     let (_files, handle, editor, clip) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     for edit in [
-        Command::EditAudioEvents {
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: hex_project::AudioEventEdit::Split { at: 48_000 },
-        },
-        Command::SetClipFadeEnvelope {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
             clip,
             fade: hex_project::ClipFade::new(96_000, 0, 8_000, 12_000).unwrap(),
-        },
+        }),
     ] {
         editor.update(&mut visual, |view, _| {
             assert!(view.enqueue(Request::Edit(edit)))
@@ -328,9 +330,11 @@ fn check_midi_release(cx: &mut TestAppContext, browser_child: Option<&'static st
         let (_files, handle, editor, _) = fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddTrack {
-                name: "midi release".into()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "midi release".into()
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let track = editor.read_with(&visual, |v, _| {
@@ -338,11 +342,13 @@ fn check_midi_release(cx: &mut TestAppContext, browser_child: Option<&'static st
         });
         // Keep the real worker's created ID rather than fabricating a UI-only clip.
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ONE,
-                length: BeatTime::from_quarters(4).unwrap(),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ONE,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let clip = editor.read_with(&visual, |v, _| {
@@ -356,14 +362,16 @@ fn check_midi_release(cx: &mut TestAppContext, browser_child: Option<&'static st
                 .id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ONE,
-                duration: BeatTime::ONE,
-                pitch: 60,
-                channel: 0,
-                velocity: 100,
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ONE,
+                    duration: BeatTime::ONE,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let (before, original) = editor.read_with(&visual, |v, _| {
@@ -549,11 +557,13 @@ fn install_pending_audio(v: &mut EditorView, clip: ClipId) -> Request {
         asset_frames,
     )
     .unwrap();
-    let request = Request::Edit(Command::StretchAudioClipEdge {
-        clip,
-        edge: TrimEdge::Right,
-        frame,
-    });
+    let request = Request::Edit(Command::from(
+        hex_project::ClipCommand::StretchAudioClipEdge {
+            clip,
+            edge: TrimEdge::Right,
+            frame,
+        },
+    ));
     v.interaction.pending_trim = Some(super::PendingTrim {
         replayed: false,
         generation: v.project_generation,
@@ -583,11 +593,11 @@ fn released_resize_survives_earlier_completion_until_project_replacement(cx: &mu
     // consume them before the intermediate frame has completed.
     let (replacement, terminal) = editor.update(&mut visual, |v, cx| {
         let resize = install_pending_audio(v, clip);
-        assert!(v.enqueue(Request::Edit(Command::SetLoopRegion {
+        assert!(v.enqueue(Request::Edit(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 12_000,
             end: 36_000,
             enabled: true,
-        })));
+        }))));
         assert!(v.enqueue(Request::NewWithAudioMode {
             mode: hex_session::DocumentAudioMode::Resident,
             reservation: None,
@@ -679,13 +689,13 @@ fn pending_resize_correlates_real_fifo_acceptance_failure_and_deferred_submissio
         editor.update(&mut visual, |v, _| {
             let request = install_pending_audio(v, clip);
             let earlier = if fail_resize {
-                Command::RemoveClip(clip)
+                Command::from(hex_project::ClipCommand::RemoveClip(clip))
             } else {
-                Command::SetLoopRegion {
+                Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 12_000,
                     end: 36_000,
                     enabled: true,
-                }
+                })
             };
             assert!(v.enqueue(Request::Edit(earlier)));
             assert!(
@@ -1054,9 +1064,11 @@ fn browser_resize_stationary_command_preview_and_release_use_the_last_timeline_p
 fn review_midi_clip(editor: &Entity<EditorView>, visual: &mut VisualTestContext) -> ClipId {
     use hex_project::BeatTime;
     editor.update(&mut *visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "review midi source".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "review midi source".into()
+            }
+        ))))
     });
     pump(editor, visual);
     let track = editor.read_with(&*visual, |v, _| {
@@ -1070,11 +1082,13 @@ fn review_midi_clip(editor: &Entity<EditorView>, visual: &mut VisualTestContext)
             .id()
     });
     editor.update(&mut *visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ONE,
-            length: BeatTime::from_quarters(4).unwrap(),
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ONE,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))))
     });
     pump(editor, visual);
     let clip = editor.read_with(&*visual, |v, _| {
@@ -1088,14 +1102,16 @@ fn review_midi_clip(editor: &Entity<EditorView>, visual: &mut VisualTestContext)
             .id()
     });
     editor.update(&mut *visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+        ))))
     });
     pump(editor, visual);
     clip
@@ -1148,17 +1164,21 @@ fn captured_release_cases(
             .unwrap()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                clip,
-                settings: Some(settings)
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(settings)
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "other release target".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "other release target".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let (before, other, other_before) = editor.read_with(&visual, |v, _| {
@@ -1616,10 +1636,12 @@ fn audit_fast_mouseup(cx: &mut TestAppContext, stretch: bool, midi: bool, enable
                 .unwrap()
             });
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                    clip,
-                    settings: Some(settings),
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipWarp {
+                        clip,
+                        settings: Some(settings),
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
         }
@@ -1827,9 +1849,11 @@ fn check_resize_lane_paint(
             audio
         };
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddTrack {
-                name: "paint other track".into()
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "paint other track".into()
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         visual.run_until_parked();
@@ -2125,17 +2149,21 @@ fn check_focus_cancel_paint(cx: &mut TestAppContext, midi: bool, stretch: bool, 
             .unwrap()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                clip,
-                settings: Some(settings)
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(settings)
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "focus probe other".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "focus probe other".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let track = editor.read_with(&visual, |v, _| {

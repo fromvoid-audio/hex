@@ -102,18 +102,22 @@ pub(super) fn fixture_with_bounce_media(
     let event = next(&service);
     let audio = event.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "midi".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let midi_track = event.state.project.tracks()[1].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track: midi_track,
-            start: BeatTime::from_raw(3 << 32),
-            length: BeatTime::from_raw(2 << 32),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: midi_track,
+                start: BeatTime::from_raw(3 << 32),
+                length: BeatTime::from_raw(2 << 32),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let Created::Clip(midi) = event.created.unwrap() else {
@@ -421,9 +425,9 @@ fn l_time_bounds_win_including_reverse_and_main_proxy_with_stale_refusal(cx: &mu
             hex_project::Editor::new(v.state.as_ref().unwrap().project.as_ref().clone(), 4)
                 .unwrap();
         let Created::Track(stale) = history
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "absent".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -561,7 +565,12 @@ fn w_focus_empty_stale_pending_and_musical_keyboard_guards(cx: &mut TestAppConte
         let mut history =
             hex_project::Editor::new(v.state.as_ref().unwrap().project.as_ref().clone(), 4)
                 .unwrap();
-        let Created::Clip(stale) = history.execute(Command::DuplicateClip(audio)).unwrap() else {
+        let Created::Clip(stale) = history
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+                audio,
+            )))
+            .unwrap()
+        else {
             panic!("clip")
         };
         v.selected_clip = Some(stale);
@@ -599,10 +608,12 @@ fn l_midi_end_uses_absolute_beat_endpoint_across_tempo_change(cx: &mut TestAppCo
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetTempoPoint {
-            beat: BeatTime::from_raw(4 << 32),
-            tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTempoPoint {
+                beat: BeatTime::from_raw(4 << 32),
+                tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     click(&mut visual, midi, false);
@@ -632,11 +643,13 @@ fn selection_loop_uses_all_three_clip_ids_and_nonprimary_outer_bounds_with_one_u
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
         let track = v.state.as_ref().unwrap().project.tracks()[0].id();
-        assert!(v.enqueue(Request::Edit(Command::CopyClipTo {
-            clip: audio,
-            track,
-            start: 144_000
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyClipTo {
+                clip: audio,
+                track,
+                start: 144_000
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let extra = editor.read_with(&visual, |v, _| {
@@ -653,7 +666,9 @@ fn selection_loop_uses_all_three_clip_ids_and_nonprimary_outer_bounds_with_one_u
         [audio, extra, midi],
     ] {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::ClearLoopRegion)));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ClearLoopRegion
+            ))));
         });
         pump(&editor, &mut visual);
         for (index, id) in order.into_iter().enumerate() {
@@ -740,9 +755,9 @@ fn selection_loop_time_selection_precedes_clip_and_protects_stale_and_owned_focu
             hex_project::Editor::new(v.state.as_ref().unwrap().project.as_ref().clone(), 4)
                 .unwrap();
         let Created::Track(stale) = history
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "absent".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -760,7 +775,12 @@ fn selection_loop_time_selection_precedes_clip_and_protects_stale_and_owned_focu
         let mut history =
             hex_project::Editor::new(v.state.as_ref().unwrap().project.as_ref().clone(), 4)
                 .unwrap();
-        let Created::Clip(stale) = history.execute(Command::DuplicateClip(audio)).unwrap() else {
+        let Created::Clip(stale) = history
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+                audio,
+            )))
+            .unwrap()
+        else {
             panic!("clip")
         };
         v.selected_clip = Some(stale);
@@ -893,21 +913,23 @@ fn loop_review_session_cell_selection_is_not_a_stale_arrangement_selection(
     let (handle, editor, _, midi, _files) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "loop review".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "loop review".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: midi,
                 scene
-            }))
-        );
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (session_id, track) = editor.read_with(&visual, |v, _| {
@@ -1303,7 +1325,7 @@ fn section_loop_fixture(
             assert!(v.enqueue(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision,
-                command: Command::RemoveArrangementSection(id),
+                command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(id)),
             }));
         });
         pump(&editor, &mut visual);
@@ -1314,12 +1336,12 @@ fn section_loop_fixture(
             assert!(v.enqueue(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: format!("section {start}"),
                     color: hex_project::ElementColor::Cyan,
                     start: BeatTime::from_quarters(start).unwrap(),
                     end: BeatTime::from_quarters(end).unwrap(),
-                },
+                }),
             }));
         });
         pump(&editor, &mut visual);
@@ -1560,11 +1582,13 @@ fn command_l_toggles_active_loop_preserves_bounds_and_keeps_selection_play_origi
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: 24_000,
-            end: 48_000,
-            enabled: false
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 24_000,
+                end: 48_000,
+                enabled: false
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
@@ -1725,7 +1749,9 @@ fn command_l_toggles_active_loop_preserves_bounds_and_keeps_selection_play_origi
     editor.read_with(&visual, |view, _| assert!(view.pending_requests.is_empty()));
     editor.update(&mut visual, |view, _| {
         view.worker_requests_pending = 0;
-        assert!(view.enqueue(Request::Edit(Command::ClearLoopRegion)));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ClearLoopRegion
+        ))));
     });
     pump(&editor, &mut visual);
     let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
@@ -1736,11 +1762,13 @@ fn command_l_toggles_active_loop_preserves_bounds_and_keeps_selection_play_origi
         assert_eq!(view.state.as_ref().unwrap().revision, revision);
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: 72_000,
-            end: 36_000,
-            enabled: true
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 72_000,
+                end: 36_000,
+                enabled: true
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
@@ -1761,11 +1789,13 @@ fn enabling_the_loop_retires_a_point_cursor_until_a_new_click(cx: &mut TestAppCo
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: 24_000,
-            end: 48_000,
-            enabled: false
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 24_000,
+                end: 48_000,
+                enabled: false
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let track = editor.read_with(&visual, |view, _| {
@@ -1858,7 +1888,9 @@ fn enabling_the_loop_retires_a_point_cursor_until_a_new_click(cx: &mut TestAppCo
     });
 
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ClearLoopRegion)))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ClearLoopRegion
+        ))))
     });
     pump(&editor, &mut visual);
     visual.simulate_keystrokes("cmd-l");
@@ -1875,11 +1907,13 @@ fn enabling_the_loop_retires_a_point_cursor_until_a_new_click(cx: &mut TestAppCo
     // A cursor inside the selected clip outranks the clip start; once a loop
     // enable retires it, the loop start (not the clip start) owns Play.
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: 24_000,
-            end: 48_000,
-            enabled: false
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 24_000,
+                end: 48_000,
+                enabled: false
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
@@ -1907,11 +1941,13 @@ fn new_selection_loop_takes_play_start_only_after_ack_and_later_cursor_wins(
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: 24_000,
-            end: 36_000,
-            enabled: true
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 24_000,
+                end: 36_000,
+                enabled: true
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     click(&mut visual, audio, false);

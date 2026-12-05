@@ -12,9 +12,11 @@ fn unavailable_plugin_insertion_preserves_project_history_and_ordinary_output() 
     let initial = h.next();
     assert!(initial.error.is_none());
     let (applied, _) = h.applied(0);
-    let before = h.run(Request::Edit(hex_project::Command::AddTrack {
-        name: "ordinary".into(),
-    }));
+    let before = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "ordinary".into(),
+        },
+    )));
     let (applied, _) = h.applied(applied);
     let track = before.state.project.tracks()[0].id();
     let source = before.state.canonical_audio_source.as_ref().unwrap();
@@ -90,10 +92,12 @@ fn unavailable_foreign_graph_refuses_open_without_rewriting_opaque_project() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(hex_project::Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let path = files.0.join("opaque.hex");
     hex_storage::save_new(&path, editor.project()).unwrap();

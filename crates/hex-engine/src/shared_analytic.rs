@@ -795,17 +795,17 @@ mod tests {
         use hex_project::{Command, Created, Editor};
         let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
         let Created::Track(first) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "first".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("first")
         };
         let Created::Track(second) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "second".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("second")
@@ -813,17 +813,19 @@ mod tests {
         let registry = hex_devices::native_instrument_registry().unwrap();
         let state = crate::operator_legacy_test::legacy_operator_state();
         editor
-            .execute(Command::InsertInstrument {
-                track: first,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: first,
+                    state,
+                },
+            ))
             .unwrap();
         let source = editor.project().track(first).unwrap().source_id().unwrap();
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: second,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let old = SharedAnalyticContextTable::prepare(editor.project(), &registry, None).unwrap();
         let index = old
@@ -831,10 +833,12 @@ mod tests {
             .expect("analytic operator context");
         let owner = old.clone_owner(index).unwrap();
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: Some(second),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: Some(second),
+                },
+            ))
             .unwrap();
         let next =
             SharedAnalyticContextTable::prepare(editor.project(), &registry, Some(&old)).unwrap();

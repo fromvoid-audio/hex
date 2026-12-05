@@ -56,11 +56,13 @@ fn source(
     level: f32,
 ) -> hex_project::AssetId {
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: format!("source-{level}.wav").into(),
-            sample_rate: 8000,
-            frames: 1024,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: format!("source-{level}.wav").into(),
+                sample_rate: 8000,
+                frames: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
@@ -112,22 +114,22 @@ fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callba
     let mut sources = ResidentDeviceAssets::default();
     let asset = source(&mut editor, &mut sources, 0.25);
     let Created::Track(receiver) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
     };
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: receiver,
             state:
                 hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(
                     1024, asset, 0.05,
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let device = editor
         .project()
@@ -143,39 +145,39 @@ fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callba
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source_id),
-        })
+        }))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
@@ -212,7 +214,9 @@ fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callba
         }
         let state = state.replace_in(original).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         control
             .publish_with_policy_and_context_generation(
@@ -246,10 +250,10 @@ fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callba
         }
     }
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: None,
-        })
+        }))
         .unwrap();
     control
         .publish_with_policy_and_context_generation(
@@ -285,11 +289,13 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let mut sources = ResidentDeviceAssets::default();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "tuning-phase.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "tuning-phase.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
@@ -310,22 +316,22 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
         )
         .unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
     };
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: receiver,
             state:
                 hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(
                     4, asset, 0.05,
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let source = editor
         .project()
@@ -334,39 +340,39 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
@@ -415,10 +421,10 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
         let mut scale = hex_tuning::ProjectTuning::default().scale();
         scale.set_reference(69, hz, 0).unwrap();
         editor
-            .execute(Command::SetTuning(
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
                 hex_tuning::ProjectTuning::new(true, scale, hex_tuning::Audition::default())
                     .unwrap(),
-            ))
+            )))
             .unwrap();
     };
     tune(&mut editor, 660.0);
@@ -454,7 +460,9 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
     assert!(!input.is_cancelled());
     control.reclaim();
     editor
-        .execute(Command::SetTuning(neutral.tuning()))
+        .execute(Command::from(hex_project::TrackCommand::SetTuning(
+            neutral.tuning(),
+        )))
         .unwrap();
     let (mut cancelled, _) =
         compile_with_tuning(&editor, &sources, Some((&tuned_project, &tuned_revision)));
@@ -505,22 +513,22 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
     let a = source(&mut editor, &mut sources, 0.25);
     let b = source(&mut editor, &mut sources, -0.125);
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state:
                 hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(
                     1024, a, 0.05,
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let device = editor
         .project()
@@ -530,24 +538,24 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
         .unwrap()
         .id();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let a_graph = compile(&editor, &sources);
     let (mut control, mut callback) = channel(8000).unwrap();
@@ -595,8 +603,18 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
     // must close the returned candidate's unused lease rather than accumulating it.
     let mut current_gain = 1.0_f32;
     for (muted, gain) in [(true, 1.0), (false, 1.0), (false, 0.5), (false, 1.0)] {
-        editor.execute(Command::Mute { track, muted }).unwrap();
-        editor.execute(Command::Gain { track, gain }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Mute {
+                track,
+                muted,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain,
+            }))
+            .unwrap();
         let revision = control
             .publish_with_policy_and_context_generation(
                 compile(&editor, &sources),
@@ -652,10 +670,12 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: b_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: b_state.clone(),
+            },
+        ))
         .unwrap();
     // A same-device resource change cannot clone an active retained source,
     // so the live handoff restarts audio at the cursor (Pulse #3784): B's
@@ -679,12 +699,18 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
     assert!(dropped.try_recv().is_err());
     // Explicit replacement has a new device/source identity and may retain
     // B's finite release alongside the new device's untriggered source.
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: b_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: b_state,
+            },
+        ))
         .unwrap();
     assert_ne!(
         editor
@@ -708,7 +734,11 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
         2,
         "the replaced device's lease moved into the new graph's tail"
     );
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let c_graph = compile(&editor, &sources);
     drop(sources);
     // No runtime retains A any more: dropping the bank drops it on control.
@@ -806,43 +836,43 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
     let mut sources = ResidentDeviceAssets::default();
     let a = source(&mut editor, &mut sources, 0.25);
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state:
                 hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(
                     1024, a, 0.05,
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Track(audio_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(audio) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "clip.wav".into(),
             sample_rate: 8000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio_track,
             asset: audio,
             start: 0,
@@ -850,7 +880,7 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
             source_offset: 0,
             source_length: 1024,
             looping: false,
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(
         audio,
@@ -907,7 +937,12 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
             .any(|sample| *sample > 0.125)
     );
     for muted in [true, false] {
-        editor.execute(Command::Mute { track, muted }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Mute {
+                track,
+                muted,
+            }))
+            .unwrap();
         let revision = control
             .publish_with_policy_and_context_generation(
                 graph(editor.project(), true, &keys),
@@ -935,7 +970,11 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
     oracle.apply(PlaybackCommand::Play);
     oracle.render(&mut [[0.0; 2]; 96]).unwrap();
     oracle_keys.set_key(0, None).unwrap();
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     control
         .publish_with_policy_and_context_generation(
             graph(editor.project(), false, &keys),
@@ -985,16 +1024,16 @@ fn ordinary_mutable_enable_or_restored_note_suppresses_precut_and_dispatches_exa
             let mut sources = ResidentDeviceAssets::default();
             let asset = source(&mut editor, &mut sources, 0.25);
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "sampler".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
-            editor.execute(Command::InsertInstrument { track, state:
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertInstrument { track, state:
             hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(1024, asset, 0.0).unwrap(),
-        }).unwrap();
+        })).unwrap();
             let device = editor
                 .project()
                 .track(track)
@@ -1003,11 +1042,11 @@ fn ordinary_mutable_enable_or_restored_note_suppresses_precut_and_dispatches_exa
                 .unwrap()
                 .id();
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
@@ -1022,25 +1061,29 @@ fn ordinary_mutable_enable_or_restored_note_suppresses_precut_and_dispatches_exa
                 (future, BeatTime::from_raw(BeatTime::ONE.raw() / 4)),
             ] {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start,
                         duration,
                         pitch: 60,
                         channel: 0,
                         velocity: 127,
-                    })
+                    }))
                     .unwrap();
             }
             if restored_note {
                 let note = editor.project().track(track).unwrap().midi_clips()[0].notes()[0].id();
-                editor.execute(Command::RemoveMidiNote(note)).unwrap();
+                editor
+                    .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                        note,
+                    )))
+                    .unwrap();
             } else {
                 editor
-                    .execute(Command::SetDeviceBypass {
+                    .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                         device,
                         bypassed: true,
-                    })
+                    }))
                     .unwrap();
             }
             let disabled = compile(&editor, &sources);
@@ -1065,10 +1108,10 @@ fn ordinary_mutable_enable_or_restored_note_suppresses_precut_and_dispatches_exa
                 assert!(editor.undo());
             } else {
                 editor
-                    .execute(Command::SetDeviceBypass {
+                    .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                         device,
                         bypassed: false,
-                    })
+                    }))
                     .unwrap();
             }
             let enabled_revision = control
@@ -1104,22 +1147,22 @@ fn exact_selection_bank_uses_ordinary_current_sampler_and_releases_without_callb
     let mut sources = ResidentDeviceAssets::default();
     let asset = source(&mut editor, &mut sources, 0.25);
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "selected sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state:
                 hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(
                     1024, asset, 0.001,
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let (mut control, mut callback) = channel(8000).unwrap();
@@ -1136,25 +1179,25 @@ fn exact_selection_bank_uses_ordinary_current_sampler_and_releases_without_callb
         .unwrap();
     assert_eq!(editor.project().snapshot(), before);
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     for (pitch, velocity) in [(60, 37), (64, 93)] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw(BeatTime::ONE.raw() / 32),
                 pitch,
                 channel: 0,
                 velocity,
-            })
+            }))
             .unwrap();
     }
     let mut oracle = compile(&editor, &sources);
@@ -1220,42 +1263,42 @@ fn clip_activation_releases_real_sampler_gates_and_retriggers_window_without_cal
     let mut sources = ResidentDeviceAssets::default();
     let asset = source(&mut editor, &mut sources, 0.25);
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state:
                 hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(
                     1024, asset, 0.002,
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let (mut control, mut callback) = channel(8000).unwrap();
     control
@@ -1266,10 +1309,12 @@ fn clip_activation_releases_real_sampler_gates_and_retriggers_window_without_cal
     let prefix = block(&mut callback);
     assert!(prefix.iter().all(|frame| frame[0] > 0.0));
     editor
-        .execute(Command::SetTimeRangeActive {
-            range: hex_project::TimeRange::new(vec![track], 64, 128).unwrap(),
-            active: false,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetTimeRangeActive {
+                range: hex_project::TimeRange::new(vec![track], 64, 128).unwrap(),
+                active: false,
+            },
+        ))
         .unwrap();
     let admitted = control.publish(compile(&editor, &sources)).unwrap();
     let held = block(&mut callback);
@@ -1297,10 +1342,10 @@ fn clip_activation_releases_real_sampler_gates_and_retriggers_window_without_cal
         .unwrap()
         .id();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: right,
             active: false,
-        })
+        }))
         .unwrap();
     let muted = control.publish(compile(&editor, &sources)).unwrap();
     let release = block(&mut callback);
@@ -1322,9 +1367,9 @@ fn one_voice_sampler_retrigger_steals_its_release_without_callback_allocation() 
     let mut sources = ResidentDeviceAssets::default();
     let asset = source(&mut editor, &mut sources, 0.25);
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -1337,31 +1382,33 @@ fn one_voice_sampler_retrigger_steals_its_release_without_callback_allocation() 
     let mut state = hex_devices::sampler::state::SamplerState::from_native(&original).unwrap();
     state.voices = 1;
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state.replace_in(&original).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.replace_in(&original).unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(2).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     for (start, pitch) in [(BeatTime::ZERO, 60), (BeatTime::ONE, 72)] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration: BeatTime::ONE,
                 pitch,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     let (mut control, mut callback) = channel(8000).unwrap();
@@ -1411,12 +1458,14 @@ fn sampler_gain_modulation_renders_through_ordinary_publication_without_allocati
     .unwrap();
     let device_type = state.type_id();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sampler".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sampler".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("sampler track");
@@ -1429,24 +1478,24 @@ fn sampler_gain_modulation_renders_through_ordinary_publication_without_allocati
         .unwrap()
         .id();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("arrangement clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
@@ -1462,27 +1511,29 @@ fn sampler_gain_modulation_renders_through_ordinary_publication_without_allocati
         .encode()
         .unwrap(),
     };
-    let edit = |depth| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(
-            vec![slot.clone()],
-            vec![DeviceModulationRoute {
-                id: ModulationRouteId::new(next + 1).unwrap(),
-                source,
-                output: ModulationOutputId::MAIN,
-                destination: ModulationDestination::Device {
-                    device_type,
-                    target: DeviceAutomationTarget::Parameter(
-                        hex_lattice_contract::ParameterId::from_static(1),
-                    ),
-                    vst3_class: None,
-                },
-                amount: ModulationAmount::new(depth).unwrap(),
-                range: ModulationRange::default(),
-                enabled: true,
-            }],
-        )
-        .unwrap(),
+    let edit = |depth| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(
+                vec![slot.clone()],
+                vec![DeviceModulationRoute {
+                    id: ModulationRouteId::new(next + 1).unwrap(),
+                    source,
+                    output: ModulationOutputId::MAIN,
+                    destination: ModulationDestination::Device {
+                        device_type,
+                        target: DeviceAutomationTarget::Parameter(
+                            hex_lattice_contract::ParameterId::from_static(1),
+                        ),
+                        vst3_class: None,
+                    },
+                    amount: ModulationAmount::new(depth).unwrap(),
+                    range: ModulationRange::default(),
+                    enabled: true,
+                }],
+            )
+            .unwrap(),
+        })
     };
     editor.execute(edit(0.125)).unwrap();
     let (mut control, mut callback) = channel(8_000).unwrap();

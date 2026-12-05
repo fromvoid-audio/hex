@@ -71,18 +71,22 @@ fn main_append_revisions(
     let (mut editor, track, prepare) = resident_input(pcm);
     if let Some(state) = prefix {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     let before = prepare(editor.project());
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let after = prepare(editor.project());
     ([before, after], track)
@@ -109,14 +113,16 @@ fn resident_input_at_rate(
     let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 8).unwrap();
     let frames = pcm.len() as u64;
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "resident input".into(),
-            path: "memory/resident.wav".into(),
-            source_sample_rate: sample_rate,
-            source_frames: frames,
-            playback_frames: frames,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "resident input".into(),
+                path: "memory/resident.wav".into(),
+                source_sample_rate: sample_rate,
+                source_frames: frames,
+                playback_frames: frames,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("audio import");
@@ -247,11 +253,11 @@ fn incompatible_latency_insert_preserves_the_admitted_action_and_pcm() {
     let dry = prepare(editor.project());
     let limiter = &hex_devices::limiter::DEFINITION;
     let Created::Device(_) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: limiter.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("1.5ms limiter");
@@ -265,11 +271,11 @@ fn incompatible_latency_insert_preserves_the_admitted_action_and_pcm() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: limiter_3ms,
-        })
+        }))
         .unwrap();
     let deeper_delayed = prepare(editor.project());
     let revisions = [dry, delayed, deeper_delayed];
@@ -556,50 +562,54 @@ fn removing_matrix_utility_fades_track_return_and_main_at_the_receipt_boundary()
     for location in 0..3 {
         let (mut editor, track, prepare) = resident_input(vec![SIGNAL; 2048]);
         let add = match location {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state.clone(),
-            },
+            }),
             1 => {
                 let Created::ReturnTrack(bus) = editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return");
                 };
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track,
                         return_track: bus,
                         gain: 1.0,
-                    })
+                    }))
                     .unwrap();
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
                     state: state.clone(),
-                }
+                })
             }
-            _ => Command::InsertMainDevice {
+            _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state.clone(),
-            },
+            }),
         };
         let Created::Device(device) = editor.execute(add).unwrap() else {
             panic!("utility");
         };
         let wet = prepare(editor.project());
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let bypassed = prepare(editor.project());
-        editor.execute(Command::RemoveDevice(device)).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
         let dry = prepare(editor.project());
         let (initial, neutral) = if location == 1 {
             ([0.0, 0.5], [0.5; 2])
@@ -657,15 +667,15 @@ fn removing_matrix_utility_finishes_when_the_session_route_is_silent() {
 
     let (mut editor, _, prepare) = resident_input(vec![SIGNAL; 1024]);
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "silent".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION
@@ -675,13 +685,17 @@ fn removing_matrix_utility_finishes_when_the_session_route_is_silent() {
                     ParameterValue::Bool(true),
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility");
     };
     let old = prepare(editor.project());
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     let next = prepare(editor.project());
     let (control, mut callback, predecessor, receipt) =
         begin_quantized_insert(old, next, Some(track), 64, LaunchQuantization::Immediate);
@@ -706,19 +720,21 @@ fn removing_settled_off_main_effect_preserves_the_downstream_delay_history() {
     source[0] = [0.125, -0.0625];
     let (mut editor, _, prepare) = resident_input(source);
     let Created::Device(removed) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("powered-off Main effect");
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: removed,
             bypassed: true,
-        })
+        }))
         .unwrap();
 
     let mut echo = DEFINITION.default_state().unwrap();
@@ -733,13 +749,19 @@ fn removing_settled_off_main_effect_preserves_the_downstream_delay_history() {
             .unwrap();
     }
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: echo,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: echo,
+            },
+        ))
         .unwrap();
     let old = prepare(editor.project());
-    editor.execute(Command::RemoveDevice(removed)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            removed,
+        )))
+        .unwrap();
     let next = prepare(editor.project());
 
     let mut reference = Playback::try_from_prepared_with_session(Arc::clone(&next)).unwrap();
@@ -847,15 +869,15 @@ fn assert_approved_limiter_append_preserves_repeat(target: LimiterAppendTarget) 
         let (mut editor, track, prepare) = resident_input(source);
         let asset = editor.project().tracks()[0].clips()[0].asset();
         let Created::Track(other) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "independent delay".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         for command in [
-            Command::PlaceClip {
+            Command::from(hex_project::ClipCommand::PlaceClip {
                 track: other,
                 asset,
                 start: 31,
@@ -863,60 +885,64 @@ fn assert_approved_limiter_append_preserves_repeat(target: LimiterAppendTarget) 
                 source_offset: 0,
                 source_length: 1024,
                 looping: false,
-            },
-            Command::InsertMainDevice {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: limiter.clone(),
-            },
+            }),
         ] {
             editor.execute(command).unwrap();
         }
         let append_limiter = if matches!(target, LimiterAppendTarget::Return) {
             let mut add_delayed_return = |track, name: &str, state| {
                 let Created::ReturnTrack(bus) = editor
-                    .execute(Command::AddReturnTrack { name: name.into() })
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                        name: name.into(),
+                    }))
                     .unwrap()
                 else {
                     panic!("return");
                 };
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track,
                         return_track: bus,
                         gain: 1.0,
-                    })
+                    }))
                     .unwrap();
                 editor
-                    .execute(Command::InsertReturnDevice {
-                        return_track: bus,
-                        before: None,
-                        state,
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::InsertReturnDevice {
+                            return_track: bus,
+                            before: None,
+                            state,
+                        },
+                    ))
                     .unwrap();
                 bus
             };
             let bus = add_delayed_return(track, "edited return", delay.clone());
             add_delayed_return(other, "independent return", delay);
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state: limiter,
-            }
+            })
         } else {
             for track in [track, other] {
                 editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track,
                         before: None,
                         state: delay.clone(),
-                    })
+                    }))
                     .unwrap();
             }
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: limiter,
-            }
+            })
         };
         let before = prepare(editor.project());
         editor.execute(append_limiter).unwrap();
@@ -991,51 +1017,57 @@ fn assert_approved_cut_preserves_held_native_note(session: bool, edit: Instrumen
     let limiter = hex_devices::limiter::DEFINITION.default_state().unwrap();
     let (mut editor, audio_track, prepare) = resident_input(vec![[0.0; 2]; 2048]);
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "held native voice".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_devices::fm4::device::FM4_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_devices::fm4::device::FM4_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let (clip, launch) = if session {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "held clip".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         let length = BeatTime::from_raw(BeatTime::ONE.raw() / 30);
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "held note".into(),
-                source_length: length,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "held note".into(),
+                    source_length: length,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip");
         };
         editor
-            .execute(Command::SetSessionMidiClipSource {
-                clip,
-                source_length: length,
-                source_start: BeatTime::ZERO,
-                loop_start: BeatTime::ZERO,
-                loop_end: length,
-                looping: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip,
+                    source_length: length,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: length,
+                    looping: true,
+                },
+            ))
             .unwrap();
         (
             clip,
@@ -1046,11 +1078,11 @@ fn assert_approved_cut_preserves_held_native_note(session: bool, edit: Instrumen
         )
     } else {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("arrangement clip");
@@ -1058,41 +1090,43 @@ fn assert_approved_cut_preserves_held_native_note(session: bool, edit: Instrumen
         (clip, None)
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(BeatTime::ONE.raw() / 32),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: limiter.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: limiter.clone(),
+            },
+        ))
         .unwrap();
     let (target, effect_delay) = match edit {
         InstrumentLatencyEdit::OtherTrack => (audio_track, 0),
         InstrumentLatencyEdit::InstrumentTrack => {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: feedback_delay(5.0),
-                })
+                }))
                 .unwrap();
             (track, 240)
         }
     };
     let before = prepare(editor.project());
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: target,
             before: None,
             state: limiter,
-        })
+        }))
         .unwrap();
     let after = prepare(editor.project());
     assert_eq!(before.arrangement().main_latency_frames() as usize, DELAY);
@@ -1282,38 +1316,40 @@ fn seamless_device_insert_keeps_the_pcm_of_an_independently_rendered_held_note()
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "held note".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let table = Arc::new(hex_engine::SineTable::new());
     let prepare = |project: &Project| {
@@ -1329,13 +1365,13 @@ fn seamless_device_insert_keeps_the_pcm_of_an_independently_rendered_held_note()
     };
     let old = prepare(editor.project());
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_devices::utility::UTILITY_DEFINITION
                 .default_state()
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let next = prepare(editor.project());
     let cut = 512;
@@ -1705,14 +1741,16 @@ fn resident_auto_pan_power_installs_and_restarts_at_the_callback_boundary() {
     let (mut editor, media) = {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "resident input".into(),
-                path: "memory/resident.wav".into(),
-                source_sample_rate: RATE,
-                source_frames: 8192,
-                playback_frames: 8192,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "resident input".into(),
+                    path: "memory/resident.wav".into(),
+                    source_sample_rate: RATE,
+                    source_frames: 8192,
+                    playback_frames: 8192,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("audio import");
@@ -1725,30 +1763,34 @@ fn resident_auto_pan_power_installs_and_restarts_at_the_callback_boundary() {
     };
     let auto_pan = &hex_devices::auto_pan::AUTO_PAN_DEFINITION;
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: auto_pan
-                .patch_parameter(
-                    &auto_pan.default_state().unwrap(),
-                    hex_devices::auto_pan::parameter::RATE,
-                    ParameterValue::Float(20.0),
-                )
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: auto_pan
+                    .patch_parameter(
+                        &auto_pan.default_state().unwrap(),
+                        hex_devices::auto_pan::parameter::RATE,
+                        ParameterValue::Float(20.0),
+                    )
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("Auto Pan insertion");
     };
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: hex_devices::auto_pan::parameter::AMOUNT,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(1.0).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: hex_devices::auto_pan::parameter::AMOUNT,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(1.0).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
 
     let table = Arc::new(hex_engine::SineTable::new());
@@ -1760,10 +1802,10 @@ fn resident_auto_pan_power_installs_and_restarts_at_the_callback_boundary() {
     };
     let on = prepare(editor.project());
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off = prepare(editor.project());
 
@@ -1865,20 +1907,22 @@ fn resident_gate_power_restarts_closed_and_installs_at_the_callback_boundary() {
             .unwrap();
     }
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("Gate insertion");
     };
     let on = prepare(editor.project());
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off = prepare(editor.project());
 
@@ -2018,33 +2062,37 @@ fn resident_filter_power_reverses_wet_or_restarts_silent(
     pcm[..BLOCK].fill(SIGNAL);
     let (mut editor, _, prepare) = resident_input(pcm);
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("filter insertion");
     };
     if let Some(parameter) = automate_enabled {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: vec![hex_project::AutomationPoint {
-                    beat: hex_project::BeatTime::ZERO,
-                    value: hex_project::AutomationValue::new(1.0).unwrap(),
-                    outgoing: hex_project::AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: vec![hex_project::AutomationPoint {
+                        beat: hex_project::BeatTime::ZERO,
+                        value: hex_project::AutomationValue::new(1.0).unwrap(),
+                        outgoing: hex_project::AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     let on = prepare(editor.project());
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off = prepare(editor.project());
 

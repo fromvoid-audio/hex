@@ -258,18 +258,19 @@ mod tests {
     fn schema113_preserves_historical_gains_and_round_trips_nested_fades() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, track, asset } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 101,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         let linear = ClipFade::new(101, 0, 41, 31).unwrap();
-        let set = |fade| Command::SetClipFadeEnvelope { clip, fade };
+        let set =
+            |fade| Command::from(hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade });
         editor.execute(set(linear)).unwrap();
         let prior = crate::encode(editor.project()).unwrap();
         let historical = crate::decode(&prior).unwrap();
@@ -288,25 +289,25 @@ mod tests {
             ])))
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 61 },
-            })
+            }))
             .unwrap();
         let event_shape = ClipFade::new(101, 0, 41, 31)
             .unwrap()
             .with_curve_laws([FadeCurveLaw::Linear, ClipFade::DEFAULT_S_CURVE]);
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetFade {
                     event: 1,
                     fade: Some(AudioEventFade::new(0, event_shape).unwrap()),
                 },
-            })
+            }))
             .unwrap();
         let Created::Clip(other) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 120,
@@ -314,13 +315,15 @@ mod tests {
                 source_offset: 0,
                 source_length: 101,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("place clip")
         };
         editor
-            .execute(Command::GroupClips(vec![clip, other]))
+            .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+                clip, other,
+            ])))
             .unwrap();
         let expected = editor.project();
         let bytes = crate::encode_stacked_legacy(expected).unwrap();

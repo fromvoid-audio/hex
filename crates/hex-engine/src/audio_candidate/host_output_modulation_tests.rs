@@ -28,12 +28,12 @@ fn host_output_modulation_uses_output_automation_and_preserves_bypass() {
     for provider_route in [false, true] {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "output trim".into(),
                 path: "output-trim.wav".into(),
                 sample_rate: RATE,
                 frames: FRAMES as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture");
@@ -44,11 +44,11 @@ fn host_output_modulation_uses_output_automation_and_preserves_bypass() {
             .with_output_gain_millidb(1750)
             .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("utility fixture");
@@ -60,17 +60,19 @@ fn host_output_modulation_uses_output_automation_and_preserves_bypass() {
             .frame_to_beat(STEP as u64)
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target: gain,
-                points: [(BeatTime::ZERO, 0.65), (change, 0.75)]
-                    .map(|(beat, value)| AutomationPoint {
-                        beat,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    })
-                    .to_vec(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: gain,
+                    points: [(BeatTime::ZERO, 0.65), (change, 0.75)]
+                        .map(|(beat, value)| AutomationPoint {
+                            beat,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        })
+                        .to_vec(),
+                },
+            ))
             .unwrap();
         let next = editor.project().next_identity();
         let source = ModulationSourceId::new(next).unwrap();
@@ -112,14 +114,19 @@ fn host_output_modulation_uses_output_automation_and_preserves_bypass() {
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: bank.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: bank.clone(),
+                },
+            ))
             .unwrap();
         for bypassed in [false, true] {
             editor
-                .execute(Command::SetDeviceBypass { device, bypassed })
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                    device,
+                    bypassed,
+                }))
                 .unwrap();
             let project = editor.project();
             let saved = project.device(device).unwrap();
@@ -233,12 +240,12 @@ fn host_input_modulation_follows_the_unmodulated_matrix_and_shares_output_source
     let audio = Audio::new(RATE, signal.to_vec()).unwrap();
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "input trim".into(),
             path: "input-trim.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
@@ -255,11 +262,11 @@ fn host_input_modulation_follows_the_unmodulated_matrix_and_shares_output_source
         .with_output_gain_millidb(-1250)
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -271,17 +278,19 @@ fn host_input_modulation_follows_the_unmodulated_matrix_and_shares_output_source
         .frame_to_beat(STEP as u64)
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: gain,
-            points: [(BeatTime::ZERO, 0.66), (change, 0.74)]
-                .map(|(beat, value)| AutomationPoint {
-                    beat,
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                })
-                .to_vec(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: gain,
+                points: [(BeatTime::ZERO, 0.66), (change, 0.74)]
+                    .map(|(beat, value)| AutomationPoint {
+                        beat,
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    })
+                    .to_vec(),
+            },
+        ))
         .unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
@@ -321,14 +330,19 @@ fn host_input_modulation_follows_the_unmodulated_matrix_and_shares_output_source
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank,
+            },
+        ))
         .unwrap();
     for bypassed in [false, true] {
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let project = editor.project();
         assert_eq!(project.device(device).unwrap().state(), &state);
@@ -380,10 +394,12 @@ fn host_gain_mapping_requires_a_closed_zero_latency_effect() {
         (SATURATOR_DEFINITION.default_state().unwrap(), false),
     ] {
         let Created::Device(device) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("native effect fixture");

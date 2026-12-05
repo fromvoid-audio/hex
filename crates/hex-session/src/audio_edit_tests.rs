@@ -12,42 +12,46 @@ fn mixed_reverse_prepare_refusal_preserves_project_history_and_accepted_pcm() {
         previous = prepared;
         created
     };
-    run(Command::SetTempoPoint {
+    run(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: BeatTime::ZERO,
         tempo: Tempo::new(60_000_000).unwrap(),
-    });
-    run(Command::SetTempoPoint {
+    }));
+    run(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: BeatTime::ONE,
         tempo: Tempo::new(240_000_000).unwrap(),
-    });
-    let Created::Track(track) = run(Command::AddMidiTrack {
+    }));
+    let Created::Track(track) = run(Command::from(hex_project::MidiCommand::AddMidiTrack {
         name: "midi".into(),
-    }) else {
+    })) else {
         panic!("track")
     };
-    run(Command::InsertInstrument {
-        track,
-        state: hex_project::default_instrument_state().unwrap(),
-    });
-    let Created::Clip(midi) = run(Command::PlaceMidiClip {
+    run(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    ));
+    let Created::Clip(midi) = run(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(2).unwrap(),
-    }) else {
+    })) else {
         panic!("clip")
     };
-    run(Command::AddMidiNote {
+    run(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip: midi,
         start: BeatTime::ZERO,
         duration: BeatTime::from_ratio(1, 16_000).unwrap(),
         pitch: 60,
         channel: 2,
         velocity: 99,
-    });
+    }));
     let before = session.project().snapshot();
     let resident = session.resident_frames;
-    let result = session
-        .command_prepared_revision(Command::ReverseClips(vec![audio, midi]), Some(&previous));
+    let result = session.command_prepared_revision(
+        Command::from(hex_project::ClipCommand::ReverseClips(vec![audio, midi])),
+        Some(&previous),
+    );
     assert!(result.is_err());
     assert!(
         result
@@ -93,14 +97,14 @@ fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio()
     let before_resize = session.project().snapshot();
     let (_, previous) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: hex_project::AudioViewResizeOperation::CycleRange {
                     start: 0,
                     end: 2_000,
                     looping: false,
                 },
-            },
+            }),
             Some(&previous),
         )
         .unwrap();
@@ -110,12 +114,12 @@ fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio()
     // A once-only gate with a silent tail still needs a bounded materialized placement.
     let long_end = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 1;
     let result = session.command_prepared_revision(
-        Command::ResizeAudioClipView {
+        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: hex_project::AudioViewResizeOperation::OuterEnd {
                 project_frame: long_end,
             },
-        },
+        }),
         Some(&previous),
     );
     let error = result.unwrap_err();
@@ -149,12 +153,12 @@ fn bounded_audio_placement_refusal_preserves_session_project_history_and_audio()
     // The same outer span can repeat one shared root without materializing its copies.
     let (_, repeated) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: long_end,
                 },
-            },
+            }),
             Some(&redone),
         )
         .unwrap();
@@ -179,13 +183,13 @@ fn unresolved_device_asset_resources_refuse_actual_preparation_without_committin
         let (mut session, _, previous) = fixture();
         let (Created::Track(track), previous) = session
             .command_prepared_revision(
-                Command::InsertTrackWithDevice {
+                Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                     name: "unused instrument".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
                     state: hex_project::default_instrument_state()
                         .expect("fixture instrument state"),
-                },
+                }),
                 Some(&previous),
             )
             .unwrap()
@@ -201,7 +205,7 @@ fn unresolved_device_asset_resources_refuse_actual_preparation_without_committin
             .id();
         let (_, previous) = session
             .command_prepared_revision(
-                Command::SetDeviceBypass { device, bypassed },
+                Command::from(hex_project::DeviceCommand::SetDeviceBypass { device, bypassed }),
                 Some(&previous),
             )
             .unwrap();
@@ -221,7 +225,7 @@ fn unresolved_device_asset_resources_refuse_actual_preparation_without_committin
             }])
             .unwrap();
         let result = session.command_prepared_revision(
-            Command::ReplaceDeviceState { device, state },
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
             Some(&previous),
         );
         assert!(
@@ -293,12 +297,12 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
     session.max_resident_frames = 100_000;
     let (_, repeated) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: 22_000,
                 },
-            },
+            }),
             Some(&original),
         )
         .unwrap();
@@ -306,12 +310,12 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
     let original_clip = session.project().clip(clip).unwrap().clone();
     let (_, extended) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::CycleEnd {
                     project_frame: 10_000,
                 },
-            },
+            }),
             Some(&repeated),
         )
         .expect("the first boundary can extend beyond the original source");
@@ -357,25 +361,25 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
     );
     assert_eq!(render(&prepared, 257), actual);
     for command in [
-        Command::ResizeAudioClipView {
+        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: AudioViewResizeOperation::CycleEnd {
                 project_frame: 22_000,
             },
-        },
-        Command::TrimClipEdge {
+        }),
+        Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        },
-        Command::TrimClip {
+        }),
+        Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 0,
             duration: 8_000,
             source_offset: 0,
             source_length: 8_000,
-        },
-        Command::ReverseClips(vec![clip]),
+        }),
+        Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
     ] {
         assert!(
             session
@@ -396,7 +400,10 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
     assert_eq!(session.project().snapshot().tracks, saved.tracks);
     assert_eq!(render(&redone, 257), actual);
     let (Created::Clip(duplicate), duplicated) = session
-        .command_prepared_revision(Command::DuplicateClip(clip), Some(&redone))
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::DuplicateClip(clip)),
+            Some(&redone),
+        )
         .unwrap()
     else {
         panic!("duplicate")
@@ -405,7 +412,7 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
     assert!(
         session
             .command_prepared_revision(
-                Command::GroupClips(vec![clip, duplicate]),
+                Command::from(hex_project::ClipCommand::GroupClips(vec![clip, duplicate])),
                 Some(&duplicated)
             )
             .is_err()
@@ -432,7 +439,7 @@ fn silent_audio_repeat_can_be_shortened_and_outer_extent_extended() {
     ] {
         revision = session
             .command_prepared_revision(
-                Command::ResizeAudioClipView { clip, operation },
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView { clip, operation }),
                 Some(&revision),
             )
             .unwrap()
@@ -446,12 +453,12 @@ fn silent_audio_repeat_can_be_shortened_and_outer_extent_extended() {
     );
     let (_, shortened) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::CycleEnd {
                     project_frame: 6_000,
                 },
-            },
+            }),
             Some(&revision),
         )
         .unwrap();
@@ -482,23 +489,23 @@ fn silent_audio_repeat_renders_at_48000_hz() {
     session.max_resident_frames = 200_000;
     let (_, repeated) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: 53_000,
                 },
-            },
+            }),
             Some(&original),
         )
         .unwrap();
     let (_, extended) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::CycleEnd {
                     project_frame: 26_000,
                 },
-            },
+            }),
             Some(&repeated),
         )
         .unwrap();
@@ -567,19 +574,19 @@ mod subframe_tempo_history {
             );
             let (_, previous) = session
                 .command_prepared_revision(
-                    Command::SetAudioClipWarp {
+                    Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                         clip,
                         settings: Some(settings),
-                    },
+                    }),
                     Some(&previous),
                 )
                 .unwrap();
             let before = session.project().clone();
             let (_, changed) = session
                 .command_prepared_revision(
-                    Command::SetProjectTempo {
+                    Command::from(hex_project::TrackCommand::SetProjectTempo {
                         tempo: Tempo::new(bpm).unwrap(),
-                    },
+                    }),
                     Some(&previous),
                 )
                 .unwrap_or_else(|error| {
@@ -688,18 +695,18 @@ fn global_bpm_after_warped_section_reorder_prepares_and_roundtrips_complete_hist
             .unwrap();
             (_, previous) = session
                 .command_prepared_revision(
-                    Command::SetAudioClipWarp {
+                    Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                         clip,
                         settings: Some(settings),
-                    },
+                    }),
                     Some(&previous),
                 )
                 .unwrap();
             (_, previous) = session
                 .command_prepared_revision(
-                    Command::SetProjectTempo {
+                    Command::from(hex_project::TrackCommand::SetProjectTempo {
                         tempo: Tempo::new(143_000_000).unwrap(),
-                    },
+                    }),
                     Some(&previous),
                 )
                 .unwrap();
@@ -707,12 +714,12 @@ fn global_bpm_after_warped_section_reorder_prepares_and_roundtrips_complete_hist
             for (start, end) in [(1, 2), (3, 4)] {
                 let (Created::ArrangementSection(id), next) = session
                     .command_prepared_revision(
-                        Command::AddArrangementSection {
+                        Command::from(hex_project::SectionCommand::AddArrangementSection {
                             name: "section".into(),
                             color: ElementColor::Rose,
                             start: BeatTime::from_raw(BeatTime::ONE.raw() * start / 4),
                             end: BeatTime::from_raw(BeatTime::ONE.raw() * end / 4),
-                        },
+                        }),
                         Some(&previous),
                     )
                     .unwrap()
@@ -724,10 +731,10 @@ fn global_bpm_after_warped_section_reorder_prepares_and_roundtrips_complete_hist
             }
             (_, previous) = session
                 .command_prepared_revision(
-                    Command::ReorderSectionBefore {
+                    Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                         section: sections[0],
                         before: sections[1],
-                    },
+                    }),
                     Some(&previous),
                 )
                 .unwrap();
@@ -741,9 +748,9 @@ fn global_bpm_after_warped_section_reorder_prepares_and_roundtrips_complete_hist
             );
             let (_, changed) = session
                 .command_prepared_revision(
-                    Command::SetProjectTempo {
+                    Command::from(hex_project::TrackCommand::SetProjectTempo {
                         tempo: Tempo::new(180_000_000).unwrap(),
-                    },
+                    }),
                     Some(&previous),
                 )
                 .unwrap();
@@ -802,13 +809,16 @@ fn accepted_waveforms_share_cropped_pcm_keep_gain_outside_and_failed_edit_keeps_
     let (mut session, clip, previous) = fixture();
     let (_, pitched) = session
         .command_prepared_revision(
-            Command::SetAudioClipPitch { clip, cents: 137 },
+            Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 137 }),
             Some(&previous),
         )
         .unwrap();
     let root = Arc::clone(&session.audio_clip_waveforms.borrow()[&clip].waveform);
     let (Created::Clip(tail), split) = session
-        .command_prepared_revision(Command::SplitClip { clip, frame: 3_137 }, Some(&pitched))
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::SplitClip { clip, frame: 3_137 }),
+            Some(&pitched),
+        )
         .unwrap()
     else {
         panic!("split")
@@ -821,10 +831,10 @@ fn accepted_waveforms_share_cropped_pcm_keep_gain_outside_and_failed_edit_keeps_
     }
     session
         .command_prepared_revision(
-            Command::SetAudioClipGain {
+            Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip: tail,
                 millidb: -6_000,
-            },
+            }),
             Some(&split),
         )
         .unwrap();
@@ -839,10 +849,10 @@ fn accepted_waveforms_share_cropped_pcm_keep_gain_outside_and_failed_edit_keeps_
     assert!(
         session
             .command_prepared_revision(
-                Command::SetAudioClipPitch {
+                Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                     clip: tail,
                     cents: 211
-                },
+                }),
                 Some(&split)
             )
             .is_err()
@@ -879,14 +889,14 @@ fn accepted_warped_event_waveform_keeps_its_source_clock_through_fade_and_repeat
     .unwrap();
     let half = BeatTime::from_ratio(1, 2).unwrap();
     for command in [
-        Command::SetAudioClipWarp {
+        Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        },
-        Command::SetTempoPoint {
+        }),
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: half,
             tempo: Tempo::new(240_000_000).unwrap(),
-        },
+        }),
     ] {
         (_, revision) = session
             .command_prepared_revision(command, Some(&revision))
@@ -908,7 +918,7 @@ fn accepted_warped_event_waveform_keeps_its_source_clock_through_fade_and_repeat
     let original = accepted_source(&session);
     (_, revision) = session
         .command_prepared_revision(
-            Command::EditAudioEvents {
+            Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetFade {
                     event: 1,
@@ -920,7 +930,7 @@ fn accepted_warped_event_waveform_keeps_its_source_clock_through_fade_and_repeat
                         .unwrap(),
                     ),
                 },
-            },
+            }),
             Some(&revision),
         )
         .unwrap();
@@ -930,12 +940,12 @@ fn accepted_warped_event_waveform_keeps_its_source_clock_through_fade_and_repeat
     ));
     let (_, revision) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: 12_000,
                 },
-            },
+            }),
             Some(&revision),
         )
         .unwrap();
@@ -978,10 +988,10 @@ fn accepted_warped_event_waveform_keeps_its_source_clock_through_fade_and_repeat
     assert!(sources.waveform(3).is_none());
     let (_, revision) = session
         .command_prepared_revision(
-            Command::SetAudioClipGain {
+            Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip,
                 millidb: -6_000,
-            },
+            }),
             Some(&revision),
         )
         .unwrap();
@@ -990,7 +1000,10 @@ fn accepted_warped_event_waveform_keeps_its_source_clock_through_fade_and_repeat
         accepted_source(&session).occurrences.as_ref().unwrap()
     ));
     let (_, reversed) = session
-        .command_prepared_revision(Command::ReverseClips(vec![clip]), Some(&revision))
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
+            Some(&revision),
+        )
         .unwrap();
     let source = accepted_source(&session);
     let reversed_sources = source.occurrences.as_ref().unwrap();
@@ -1045,11 +1058,11 @@ fn long_dense_clip_edge_stretch_commits_and_renders_late_attacks_through_history
     let before = session.project().snapshot();
     let (_, stretched) = session
         .command_prepared_revision(
-            Command::StretchAudioClipEdge {
+            Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Right,
                 frame: STRETCHED_END,
-            },
+            }),
             Some(&previous),
         )
         .unwrap();
@@ -1096,11 +1109,11 @@ fn excessive_stretch_is_refused_before_project_or_undo_commit() {
     let before = session.project().snapshot();
     let history = (session.can_undo(), session.can_redo());
     let result = session.command_prepared_revision(
-        Command::StretchAudioClipEdge {
+        Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: 80_000,
-        },
+        }),
         Some(&previous),
     );
     assert!(
@@ -1134,16 +1147,19 @@ fn grouped_repeat_transaction_prepares_complete_multi_source_waveform_root() {
     };
     let (_, previous) = session
         .command_prepared_revision(
-            Command::MoveClip {
+            Command::from(hex_project::ClipCommand::MoveClip {
                 clip: second,
                 track,
                 start: 16_200,
-            },
+            }),
             Some(&previous),
         )
         .unwrap();
     let (Created::Clip(group), previous) = session
-        .command_prepared_revision(Command::GroupClips(vec![first, second]), Some(&previous))
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::GroupClips(vec![first, second])),
+            Some(&previous),
+        )
         .unwrap()
     else {
         panic!("group")
@@ -1177,23 +1193,23 @@ fn grouped_repeat_transaction_prepares_complete_multi_source_waveform_root() {
     let sparse_sources = grouped_sources(&session, &previous);
     let (_, repeated) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: group,
                 operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: 20_000,
                 },
-            },
+            }),
             Some(&previous),
         )
         .unwrap();
     let (_, cropped) = session
         .command_prepared_revision(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: group,
                 operation: hex_project::AudioViewResizeOperation::CycleEnd {
                     project_frame: 4_000,
                 },
-            },
+            }),
             Some(&repeated),
         )
         .unwrap();
@@ -1245,10 +1261,10 @@ fn grouped_repeat_transaction_prepares_complete_multi_source_waveform_root() {
 
     let (_, muted) = session
         .command_prepared_revision(
-            Command::EditClips {
+            Command::from(hex_project::ClipCommand::EditClips {
                 clips: vec![group],
                 edit: hex_project::ClipEdit::Active { active: false },
-            },
+            }),
             Some(&cropped),
         )
         .unwrap();
@@ -1278,14 +1294,14 @@ fn grouped_repeat_transaction_prepares_complete_multi_source_waveform_root() {
     let gain = hex_project::ClipGain::new(-6_000).unwrap();
     let (_, edited) = session
         .command_prepared_revision(
-            Command::EditAudioEvents {
+            Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: group,
                 operation: hex_project::AudioEventEdit::SetRetainedGain {
                     sources: vec![child],
                     event: 1,
                     gain,
                 },
-            },
+            }),
             Some(&restored),
         )
         .unwrap();
@@ -1310,7 +1326,7 @@ fn returning_to_unprocessed_audio_retires_the_last_clip_waveform() {
     let (mut session, clip, original) = fixture();
     let (_, pitched) = session
         .command_prepared_revision(
-            Command::SetAudioClipPitch { clip, cents: 100 },
+            Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 100 }),
             Some(&original),
         )
         .unwrap();
@@ -1345,7 +1361,7 @@ fn directed_clip_previews_share_the_total_waveform_leaf_budget() {
     // 129 pairs exceed the cap if only output summaries are counted.
     for index in 1..129 {
         let Created::Clip(id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: index * 8_000,
@@ -1353,7 +1369,7 @@ fn directed_clip_previews_share_the_total_waveform_leaf_budget() {
                 source_offset: 0,
                 source_length: 8_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -1362,20 +1378,22 @@ fn directed_clip_previews_share_the_total_waveform_leaf_budget() {
     }
     for (index, id) in ids.iter().enumerate() {
         editor
-            .execute(Command::SetAudioClipGain {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip: *id,
                 millidb: -(index as i32),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip: *id,
                 fade_in: 2 + index as u64,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
     }
-    editor.execute(Command::ReverseClips(ids)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(ids)))
+        .unwrap();
     let retained = std::cell::RefCell::new(BTreeMap::new());
     prepare_with_waveforms(
         editor.project(),
@@ -1410,7 +1428,7 @@ fn repeated_cycle_pyramids_share_the_waveform_cache_budget() {
     let mut ids = vec![first];
     for index in 1..129 {
         let Created::Clip(id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: index * 16_000,
@@ -1418,7 +1436,7 @@ fn repeated_cycle_pyramids_share_the_waveform_cache_budget() {
                 source_offset: 0,
                 source_length: 8_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -1428,12 +1446,14 @@ fn repeated_cycle_pyramids_share_the_waveform_cache_budget() {
     for id in ids {
         let end = editor.project().clip(id).unwrap().start() + 16_000;
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip: id,
-                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: end,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: id,
+                    operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: end,
+                    },
                 },
-            })
+            ))
             .unwrap();
     }
     let retained = std::cell::RefCell::new(BTreeMap::new());
@@ -1473,20 +1493,20 @@ fn time_range_group_prepares_identical_audio_and_roundtrips_complete_state() {
         let (mut session, first, previous) = fixture();
         let (_, previous) = session
             .command_prepared_revision(
-                Command::MoveClip {
+                Command::from(hex_project::ClipCommand::MoveClip {
                     track: session.project().tracks()[0].id(),
                     clip: first,
                     start: 1_000,
-                },
+                }),
                 Some(&previous),
             )
             .unwrap();
         let (_, previous) = session
             .command_prepared_revision(
-                Command::SplitClip {
+                Command::from(hex_project::ClipCommand::SplitClip {
                     clip: first,
                     frame: 5_000,
-                },
+                }),
                 Some(&previous),
             )
             .unwrap();
@@ -1504,9 +1524,9 @@ fn time_range_group_prepares_identical_audio_and_roundtrips_complete_state() {
         let expected = render(&previous, 63);
         let (Created::Clip(group), changed) = session
             .command_prepared_revision(
-                Command::GroupTimeRange(
+                Command::from(hex_project::ClipCommand::GroupTimeRange(
                     hex_project::TimeRange::new(vec![track], start, end).unwrap(),
-                ),
+                )),
                 Some(&previous),
             )
             .unwrap()
@@ -1561,10 +1581,10 @@ fn clip_loop_cycle_range_repeats_retained_pcm_without_changing_placement_or_hist
         if musical {
             previous = session
                 .command_prepared_revision(
-                    Command::SetAudioClipMusical {
+                    Command::from(hex_project::ClipCommand::SetAudioClipMusical {
                         clip,
                         enabled: true,
-                    },
+                    }),
                     Some(&previous),
                 )
                 .unwrap()
@@ -1574,7 +1594,7 @@ fn clip_loop_cycle_range_repeats_retained_pcm_without_changing_placement_or_hist
             session.max_resident_frames = 100_000;
             previous = session
                 .command_prepared_revision(
-                    Command::SetAudioClipPitch { clip, cents: 700 },
+                    Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 }),
                     Some(&previous),
                 )
                 .unwrap()
@@ -1588,14 +1608,14 @@ fn clip_loop_cycle_range_repeats_retained_pcm_without_changing_placement_or_hist
         let last = first * 3;
         let (_, bounced) = session
             .command_prepared_revision(
-                Command::ResizeAudioClipView {
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                     clip,
                     operation: AudioViewResizeOperation::CycleRange {
                         start: first,
                         end: last,
                         looping: true,
                     },
-                },
+                }),
                 Some(&previous),
             )
             .unwrap();
@@ -1620,14 +1640,14 @@ fn clip_loop_cycle_range_repeats_retained_pcm_without_changing_placement_or_hist
             assert!(
                 session
                     .command_prepared_revision(
-                        Command::ResizeAudioClipView {
+                        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                             clip,
                             operation: AudioViewResizeOperation::CycleRange {
                                 start,
                                 end,
                                 looping: true
                             },
-                        },
+                        }),
                         Some(&bounced)
                     )
                     .is_err()
@@ -1663,7 +1683,7 @@ fn accepted_sparse_root_peaks_keep_exact_samples_and_silence_at_distant_edges() 
     ] {
         previous = session
             .command_prepared_revision(
-                Command::EditAudioEvents { clip, operation },
+                Command::from(hex_project::ClipCommand::EditAudioEvents { clip, operation }),
                 Some(&previous),
             )
             .unwrap()
@@ -1751,21 +1771,21 @@ fn long_frame_events_stay_outside_the_gate_until_trimmed_and_reopen_at_original_
         let placement = DISTANCE + 100;
         revision = session
             .command_prepared_revision(
-                Command::MoveClip {
+                Command::from(hex_project::ClipCommand::MoveClip {
                     clip,
                     track,
                     start: placement,
-                },
+                }),
                 Some(&revision),
             )
             .unwrap()
             .1;
         revision = session
             .command_prepared_revision(
-                Command::EditAudioEvents {
+                Command::from(hex_project::ClipCommand::EditAudioEvents {
                     clip,
                     operation: AudioEventEdit::Split { at: 1_000 },
-                },
+                }),
                 Some(&revision),
             )
             .unwrap()
@@ -1777,13 +1797,13 @@ fn long_frame_events_stay_outside_the_gate_until_trimmed_and_reopen_at_original_
         };
         revision = session
             .command_prepared_revision(
-                Command::EditAudioEvents {
+                Command::from(hex_project::ClipCommand::EditAudioEvents {
                     clip,
                     operation: AudioEventEdit::Place {
                         event: 1,
                         start: signed,
                     },
-                },
+                }),
                 Some(&revision),
             )
             .unwrap()
@@ -1824,11 +1844,11 @@ fn long_frame_events_stay_outside_the_gate_until_trimmed_and_reopen_at_original_
         };
         revision = session
             .command_prepared_revision(
-                Command::TrimClipEdge {
+                Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip,
                     edge,
                     frame: trim_frame,
-                },
+                }),
                 Some(&revision),
             )
             .unwrap()
@@ -1856,13 +1876,13 @@ fn long_frame_events_stay_outside_the_gate_until_trimmed_and_reopen_at_original_
         // Deactivating all events must not turn a long silent root into dense PCM.
         let (_, silent) = session
             .command_prepared_revision(
-                Command::EditAudioEvents {
+                Command::from(hex_project::ClipCommand::EditAudioEvents {
                     clip,
                     operation: AudioEventEdit::SetActive {
                         events: vec![1, 2],
                         active: false,
                     },
-                },
+                }),
                 Some(&revision),
             )
             .unwrap();
@@ -1888,10 +1908,10 @@ fn warped_clip_preview_waveforms_retain_high_resolution_peaks_and_rms() {
     .unwrap();
     let (_, _) = session
         .command_prepared_revision(
-            Command::SetAudioClipWarp {
+            Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            },
+            }),
             Some(&previous),
         )
         .unwrap();

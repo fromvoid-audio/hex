@@ -4,32 +4,32 @@ use hex_project::{BeatTime, Command, Created, Editor, Project};
 fn subframe_split_carry_roundtrips_the_retained_note_and_history() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "notes".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(2).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(BeatTime::ONE.raw() + 1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let frame = editor
         .project()
@@ -37,10 +37,12 @@ fn subframe_split_carry_roundtrips_the_retained_note_and_history() {
         .beat_to_frame(BeatTime::ONE)
         .unwrap();
     editor
-        .execute(Command::SplitTracksAtFrame {
-            tracks: vec![track],
-            frame,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SplitTracksAtFrame {
+                tracks: vec![track],
+                frame,
+            },
+        ))
         .unwrap();
     let split = editor.project().clone();
     let right = &split.track(track).unwrap().midi_clips()[1];

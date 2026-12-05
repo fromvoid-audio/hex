@@ -1,5 +1,5 @@
 //! Track creation, naming, mixer, transport and project-level edit helpers and dispatch.
-use super::{Command, Created, TrackDeviceSlot};
+use super::{Command, Created, TrackCommand, TrackDeviceSlot};
 use crate::{
     Invalid, LoopRegion, MAX_NAME_BYTES, MAX_TRACKS, MeterPoint, Project, TempoPoint, Track,
     TrackContent, TrackId,
@@ -102,76 +102,45 @@ pub(crate) fn new_track(
 }
 
 impl Project {
-    pub(super) fn apply_track_command(&mut self, command: Command) -> Result<Created, Invalid> {
+    pub(super) fn apply_track_command(
+        &mut self,
+        command: TrackCommand,
+    ) -> Result<Created, Invalid> {
         match command {
-            Command::SetTuning(tuning) => {
+            TrackCommand::RetrospectiveCapture {
+                commands,
+                session_notes,
+            } => self.apply_retrospective_capture(commands, session_notes),
+            return_cmd @ (TrackCommand::AddReturnTrack { .. }
+            | TrackCommand::AddReturnTrackWithGain { .. }
+            | TrackCommand::RemoveReturnTrack(_)
+            | TrackCommand::RenameReturnTrack { .. }
+            | TrackCommand::ReturnGain { .. }
+            | TrackCommand::ReturnMute { .. }
+            | TrackCommand::SetReturnSend { .. }) => crate::returns::apply_track(self, return_cmd),
+            TrackCommand::SetTuning(tuning) => {
                 self.tuning = tuning;
                 Ok(Created::None)
             }
-            Command::SpliceGainTouchBatch {
-                track,
-                expected_epoch,
-                spans,
-            } => {
-                let lane = self.gain_lane_after_take(track, expected_epoch, spans)?;
-                self.track_mut(track)?.gain_lane = lane;
-                Ok(Created::None)
-            }
-            Command::SpliceGainTouch {
-                track,
-                expected_epoch,
-                span,
-            } => {
-                let owner = self.track(track).ok_or(Invalid("track no longer exists"))?;
-                if span.context.sample_rate != self.sample_rate {
-                    return Err(Invalid("gain touch sample rate differs from project"));
-                }
-                let available = self.available_gain_units(track)?;
-                let proposed =
-                    owner
-                        .gain_lane
-                        .with_touch_budget(expected_epoch, span, available)?;
-                self.track_mut(track)?.gain_lane = proposed;
-                Ok(Created::None)
-            }
-            Command::ReplaceTrackGainEnvelope { track, points } => {
-                self.replace_gain_envelope(track, points)
-            }
-            Command::UpsertTrackGainPoint { track, point } => self.upsert_gain_point(track, point),
-            Command::MoveTrackGainPoint { track, from, to } => {
-                self.move_gain_point(track, from, to)
-            }
-            Command::RemoveTrackGainPoint { track, beat } => self.remove_gain_point(track, beat),
-            Command::ClearTrackGainEnvelope { track } => {
-                let lane = &mut self.track_mut(track)?.gain_lane;
-                lane.base.clear();
-                lane.spans.clear();
-                Ok(Created::None)
-            }
-            Command::SetTrackMixerAutomation {
-                track,
-                target,
-                points,
-            } => self.set_track_mixer_automation(track, target, points),
-            Command::FreezeTrack {
+            TrackCommand::FreezeTrack {
                 track,
                 path,
                 start,
                 duration,
                 frames,
             } => self.freeze_track(track, path, start, duration, frames),
-            Command::FreezeTrackWithAsset {
+            TrackCommand::FreezeTrackWithAsset {
                 track,
                 asset,
                 start,
                 duration,
             } => self.freeze_track_with_asset(track, asset, start, duration),
-            Command::UnfreezeTrack { track } => self.unfreeze_track(track),
-            Command::SetTrackColor { track, color } => {
+            TrackCommand::UnfreezeTrack { track } => self.unfreeze_track(track),
+            TrackCommand::SetTrackColor { track, color } => {
                 self.track_mut(track)?.color = color;
                 Ok(Created::None)
             }
-            Command::ToggleTrackFocalRange {
+            TrackCommand::ToggleTrackFocalRange {
                 tracks,
                 start,
                 end,
@@ -180,18 +149,18 @@ impl Project {
                 self.toggle_track_focal_range(&tracks, start, end, mark_type)?;
                 Ok(Created::None)
             }
-            Command::RemoveTrackFocalRange { track, start, end } => {
+            TrackCommand::RemoveTrackFocalRange { track, start, end } => {
                 self.remove_track_focal_range(track, start, end)?;
                 Ok(Created::None)
             }
-            Command::SeedDefaultMarkTypes => {
+            TrackCommand::SeedDefaultMarkTypes => {
                 self.seed_default_mark_types()?;
                 Ok(Created::None)
             }
-            Command::AddMarkType { name, color } => {
+            TrackCommand::AddMarkType { name, color } => {
                 Ok(Created::MarkType(self.add_mark_type(name, color)?))
             }
-            Command::UpdateMarkType {
+            TrackCommand::UpdateMarkType {
                 mark_type,
                 name,
                 color,
@@ -199,11 +168,11 @@ impl Project {
                 self.update_mark_type(mark_type, name, color)?;
                 Ok(Created::None)
             }
-            Command::RemoveMarkType(mark_type) => {
+            TrackCommand::RemoveMarkType(mark_type) => {
                 self.remove_mark_type(mark_type)?;
                 Ok(Created::None)
             }
-            Command::GainBy { track, amount } => {
+            TrackCommand::GainBy { track, amount } => {
                 if !amount.is_finite() {
                     return Err(Invalid("gain adjustment must be finite"));
                 }
@@ -213,9 +182,9 @@ impl Project {
                     .gain
                     + amount)
                     .clamp(0.0, 2.0);
-                self.apply(Command::Gain { track, gain })
+                self.apply(Command::from(TrackCommand::Gain { track, gain }))
             }
-            Command::BalanceBy { track, amount } => {
+            TrackCommand::BalanceBy { track, amount } => {
                 if !amount.is_finite() {
                     return Err(Invalid("balance adjustment must be finite"));
                 }
@@ -225,16 +194,16 @@ impl Project {
                     .balance
                     + amount)
                     .clamp(-1.0, 1.0);
-                self.apply(Command::Balance { track, balance })
+                self.apply(Command::from(TrackCommand::Balance { track, balance }))
             }
-            Command::MasterGainBy { amount } => {
+            TrackCommand::MasterGainBy { amount } => {
                 if !amount.is_finite() {
                     return Err(Invalid("master gain adjustment must be finite"));
                 }
                 let gain = (self.master_gain + amount).clamp(0.0, 2.0);
-                self.apply(Command::MasterGain { gain })
+                self.apply(Command::from(TrackCommand::MasterGain { gain }))
             }
-            Command::ToggleTracksMute(tracks) => {
+            TrackCommand::ToggleTracksMute(tracks) => {
                 let mut muted = false;
                 for id in tracks.ids() {
                     muted |= !self
@@ -249,14 +218,14 @@ impl Project {
                 }
                 Ok(Created::None)
             }
-            Command::ToggleMute(track) => {
+            TrackCommand::ToggleMute(track) => {
                 let muted = !self
                     .track(track)
                     .ok_or(Invalid("track no longer exists"))?
                     .muted;
-                self.apply(Command::Mute { track, muted })
+                self.apply(Command::from(TrackCommand::Mute { track, muted }))
             }
-            Command::InsertTrackWithDevice {
+            TrackCommand::InsertTrackWithDevice {
                 name,
                 before_track,
                 slot,
@@ -265,22 +234,25 @@ impl Project {
                 let track = insert_track_before(self, name, before_track)?;
                 match slot {
                     TrackDeviceSlot::Instrument => {
-                        self.apply(Command::InsertInstrument { track, state })?;
+                        self.apply(Command::from(crate::DeviceCommand::InsertInstrument {
+                            track,
+                            state,
+                        }))?;
                     }
                     TrackDeviceSlot::Effect => {
-                        self.apply(Command::InsertDevice {
+                        self.apply(Command::from(crate::DeviceCommand::InsertDevice {
                             track,
                             before: None,
                             state,
-                        })?;
+                        }))?;
                     }
                 }
                 Ok(Created::Track(track))
             }
-            Command::InsertDefaultTrack { before_track } => Ok(Created::Track(
+            TrackCommand::InsertDefaultTrack { before_track } => Ok(Created::Track(
                 crate::track_name::insert_default_track(self, before_track)?,
             )),
-            Command::InsertDefaultTrackWithGain { before_track, gain } => {
+            TrackCommand::InsertDefaultTrackWithGain { before_track, gain } => {
                 if !gain.is_finite() || !(0.0..=2.0).contains(&gain) {
                     return Err(Invalid("gain must be finite and within 0..2"));
                 }
@@ -288,7 +260,7 @@ impl Project {
                 self.track_mut(track)?.gain = gain;
                 Ok(Created::Track(track))
             }
-            Command::InsertDefaultTrackWithDevice {
+            TrackCommand::InsertDefaultTrackWithDevice {
                 before_track,
                 slot,
                 state,
@@ -300,7 +272,7 @@ impl Project {
                 state,
                 device_name,
             ),
-            Command::InsertDefaultTrackWithDeviceAndGain {
+            TrackCommand::InsertDefaultTrackWithDeviceAndGain {
                 before_track,
                 slot,
                 state,
@@ -323,31 +295,25 @@ impl Project {
                 self.track_mut(track)?.gain = gain;
                 Ok(Created::Track(track))
             }
-            Command::LoadInstrument {
-                track,
-                replacing,
-                state,
-                device_name,
-            } => crate::track_name::load_instrument(self, track, replacing, state, device_name),
-            Command::AddTrack { name } => {
+            TrackCommand::AddTrack { name } => {
                 Ok(Created::Track(insert_track_before(self, name, None)?))
             }
-            Command::InsertTrack { name, before_track } => Ok(Created::Track(insert_track_before(
-                self,
-                name,
-                before_track,
-            )?)),
-            Command::MoveTrackBefore { track, before } => self.move_track_before(track, before),
-            Command::MoveTracksBefore { tracks, before } => {
+            TrackCommand::InsertTrack { name, before_track } => Ok(Created::Track(
+                insert_track_before(self, name, before_track)?,
+            )),
+            TrackCommand::MoveTrackBefore { track, before } => {
+                self.move_track_before(track, before)
+            }
+            TrackCommand::MoveTracksBefore { tracks, before } => {
                 self.move_tracks_before(&tracks, before)
             }
-            Command::GroupTracks { tracks, name } => self.group_tracks(&tracks, name),
-            Command::UngroupTrack(group) => self.ungroup_track(group),
-            Command::ReparentTracks {
+            TrackCommand::GroupTracks { tracks, name } => self.group_tracks(&tracks, name),
+            TrackCommand::UngroupTrack(group) => self.ungroup_track(group),
+            TrackCommand::ReparentTracks {
                 tracks,
                 destination,
             } => self.reparent_tracks(&tracks, destination),
-            Command::DuplicateTracks {
+            TrackCommand::DuplicateTracks {
                 tracks,
                 without_clips,
             } => {
@@ -355,57 +321,57 @@ impl Project {
                 let clipboard = self.capture_tracks(&tracks, without_clips)?;
                 crate::track_clipboard::paste(self, &clipboard, destination)
             }
-            Command::RemoveTracks(ids) => self.remove_track_subtrees(&ids),
-            Command::RemoveTrack(id) => self.remove_track_subtrees(&[id]),
-            Command::SetTrackTags { track, tags } => {
+            TrackCommand::RemoveTracks(ids) => self.remove_track_subtrees(&ids),
+            TrackCommand::RemoveTrack(id) => self.remove_track_subtrees(&[id]),
+            TrackCommand::SetTrackTags { track, tags } => {
                 let tags = crate::track_tags::canonical_list(tags)?;
                 self.track_mut(track)?.tags = tags;
                 Ok(Created::None)
             }
-            Command::RenameTrack { track, name } => {
+            TrackCommand::RenameTrack { track, name } => {
                 name_valid(&name)?;
                 let target = self.track_mut(track)?;
                 target.name = name;
                 target.automatic_name = false;
                 Ok(Created::None)
             }
-            Command::Gain { track, gain } => {
+            TrackCommand::Gain { track, gain } => {
                 crate::track_gain_group::apply(self, &mut [(track, gain)])
             }
-            Command::SetTrackGains { mut gains } => {
+            TrackCommand::SetTrackGains { mut gains } => {
                 crate::track_gain_group::apply(self, &mut gains)
             }
-            Command::Balance { track, balance } => {
+            TrackCommand::Balance { track, balance } => {
                 if !balance.is_finite() || !(-1.0..=1.0).contains(&balance) {
                     return Err(Invalid("balance must be finite and within -1..1"));
                 }
                 self.track_mut(track)?.balance = balance;
                 Ok(Created::None)
             }
-            Command::MasterGain { gain } => {
+            TrackCommand::MasterGain { gain } => {
                 if !gain.is_finite() || !(0.0..=2.0).contains(&gain) {
                     return Err(Invalid("master gain must be finite and within 0..2"));
                 }
                 self.master_gain = gain;
                 Ok(Created::None)
             }
-            Command::SetProjectTempo { tempo } => {
+            TrackCommand::SetProjectTempo { tempo } => {
                 self.set_project_tempo(tempo)?;
                 Ok(Created::None)
             }
-            Command::SetTempoPoint { beat, tempo } => {
+            TrackCommand::SetTempoPoint { beat, tempo } => {
                 self.set_tempo_point(TempoPoint::new(beat, tempo))?;
                 Ok(Created::None)
             }
-            Command::SetMeterPoint { beat, meter } => {
+            TrackCommand::SetMeterPoint { beat, meter } => {
                 self.meter_map = self.meter_map.replace_point(MeterPoint::new(beat, meter))?;
                 Ok(Created::None)
             }
-            Command::Mute { track, muted } => {
+            TrackCommand::Mute { track, muted } => {
                 self.track_mut(track)?.muted = muted;
                 Ok(Created::None)
             }
-            Command::ToggleSolo { track, exclusive } => {
+            TrackCommand::ToggleSolo { track, exclusive } => {
                 let currently_soloed = self
                     .track(track)
                     .ok_or(Invalid("track no longer exists"))?
@@ -422,7 +388,7 @@ impl Project {
                 }
                 Ok(Created::None)
             }
-            Command::ToggleSoloTracks { tracks, exclusive } => {
+            TrackCommand::ToggleSoloTracks { tracks, exclusive } => {
                 let ids = tracks.ids();
                 if ids.iter().any(|id| self.track(*id).is_none()) {
                     return Err(Invalid("solo selection no longer exists"));
@@ -441,7 +407,7 @@ impl Project {
                 }
                 Ok(Created::None)
             }
-            Command::SetLoopRegion {
+            TrackCommand::SetLoopRegion {
                 start,
                 end,
                 enabled,
@@ -449,7 +415,7 @@ impl Project {
                 self.loop_region = Some(LoopRegion::new(start, end, enabled)?);
                 Ok(Created::None)
             }
-            Command::ToggleLoopRegion => {
+            TrackCommand::ToggleLoopRegion => {
                 let region = self.loop_region.ok_or(Invalid("no loop region is set"))?;
                 self.loop_region = Some(LoopRegion::new(
                     region.start(),
@@ -458,15 +424,14 @@ impl Project {
                 )?);
                 Ok(Created::None)
             }
-            Command::ClearLoopRegion => {
+            TrackCommand::ClearLoopRegion => {
                 self.loop_region = None;
                 Ok(Created::None)
             }
-            Command::PasteTracks {
+            TrackCommand::PasteTracks {
                 clipboard,
                 destination,
             } => crate::track_clipboard::paste(self, &clipboard, destination),
-            _ => Err(Invalid("not a track edit command")),
         }
     }
 }

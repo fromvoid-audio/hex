@@ -22,22 +22,26 @@ fn stamped_lane_edits_preserve_base_value_and_refuse_stale_queued_requests() {
     let service = Service::new(48000, 16, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "automation".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "automation".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(track) = event(&service).created.unwrap() else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let added = event(&service);
     let Created::Device(device) = added.created.unwrap() else {
@@ -127,7 +131,9 @@ fn stamped_lane_edits_preserve_base_value_and_refuse_stale_queued_requests() {
     service.submit(Request::Undo).unwrap();
     assert_eq!(event(&service).state.project, redone.state.project);
     service
-        .submit(Request::Edit(Command::RemoveDevice(device)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device),
+        )))
         .unwrap();
     let removed = event(&service);
     service
@@ -155,22 +161,26 @@ fn provider_and_host_targets_coexist_clear_undo_and_save_reopen_without_base_edi
     let service = Service::new(48000, 32, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "coexist".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "coexist".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(track) = event(&service).created.unwrap() else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let mut current = event(&service);
     let Created::Device(device) = current.created.unwrap() else {
@@ -267,15 +277,19 @@ fn actual_source_owner_and_valid_foreign_envelope_do_not_gain_native_host_capabi
     let service = Service::new(48000, 16, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "source".into(),
-            devices: vec![
-                hex_project::default_instrument_state().unwrap(),
-                hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "source".into(),
+                devices: vec![
+                    hex_project::default_instrument_state().unwrap(),
+                    hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                        "hex.utility",
+                    ))
                     .unwrap(),
-            ],
-            instrument_index: 0,
-        }))
+                ],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let source = event(&service);
     assert!(source.error.is_none());
@@ -325,10 +339,12 @@ fn actual_source_owner_and_valid_foreign_envelope_do_not_gain_native_host_capabi
     assert!(hex_plugin_state::decode(&foreign).is_ok());
     let mut model = hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 8).unwrap();
     let Created::Device(foreign) = model
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: foreign,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: foreign,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")

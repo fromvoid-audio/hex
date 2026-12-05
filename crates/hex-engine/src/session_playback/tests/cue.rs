@@ -261,10 +261,10 @@ fn cue_after_tempo_handoff_uses_effective_clock_and_observation_anchor_then_surv
     }
     let mut editor = Editor::new(project, 16).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut current = runtime(editor.project());
     current.try_inherit_state_from(&mut old).unwrap();

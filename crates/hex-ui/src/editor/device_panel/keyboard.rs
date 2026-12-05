@@ -814,9 +814,13 @@ fn removal(
             .instrument()
             .is_some_and(|item| item.id() == device)
     {
-        Some(Command::RemoveInstrument { track: id })
+        Some(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: id },
+        ))
     } else {
-        Some(Command::RemoveDevice(device))
+        Some(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
     }
 }
 
@@ -881,10 +885,10 @@ fn remove_selected_device(
             return None;
         }
         let selected = DeviceSelectionIds::new(&selected).ok()?;
-        Some(Command::RemoveDevices {
+        Some(Command::from(hex_project::DeviceCommand::RemoveDevices {
             owner: project_owner,
             selected,
-        })
+        }))
     });
     let Some(command) = command else {
         suspend_until_release(view, intent, focus, window, cx);

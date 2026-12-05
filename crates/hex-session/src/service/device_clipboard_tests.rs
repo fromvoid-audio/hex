@@ -21,9 +21,9 @@ fn copy_cut_paste_are_atomic_and_failed_cut_keeps_previous_clipboard() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let state = hex_engine::default_native_device_state(
@@ -34,11 +34,11 @@ fn copy_cut_paste_are_atomic_and_failed_cut_keeps_previous_clipboard() {
     for _ in 0..2 {
         last = run(
             &service,
-            Request::Edit(Command::InsertDevice {
+            Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state.clone(),
-            }),
+            })),
         );
     }
     let ids: Vec<_> = last

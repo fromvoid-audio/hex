@@ -5,11 +5,13 @@ use serde_json::{Value, json};
 fn project(original: bool) -> Project {
     let mut editor = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "original.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
@@ -81,9 +83,9 @@ fn expected_device_original_metadata_cannot_become_an_unaccounted_clip_derivativ
     let mut editor = Editor::new(project(true), 8).unwrap();
     let asset = editor.project().assets().next().unwrap().id();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -91,7 +93,7 @@ fn expected_device_original_metadata_cannot_become_an_unaccounted_clip_derivativ
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -99,7 +101,7 @@ fn expected_device_original_metadata_cannot_become_an_unaccounted_clip_derivativ
                 source_offset: 0,
                 source_length: 8,
                 looping: false,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);

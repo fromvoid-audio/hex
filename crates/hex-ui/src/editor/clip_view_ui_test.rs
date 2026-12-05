@@ -1017,24 +1017,26 @@ fn clip_conversion_is_absent_for_audio_and_midi_in_both_views(cx: &mut TestAppCo
             };
             let mut model = hex_project::Editor::new(project, 8).unwrap();
             let hex_project::Created::Scene(scene) = model
-                .execute(Command::AddScene {
+                .execute(Command::from(hex_project::ClipCommand::AddScene {
                     name: "scene".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene")
             };
             if session {
                 let command = if midi {
-                    Command::CopyArrangementMidiToSession {
+                    Command::from(hex_project::ClipCommand::CopyArrangementMidiToSession {
                         source: clip,
                         scene,
-                    }
+                    })
                 } else {
-                    Command::CopyArrangementAudioClipToSession {
-                        source: clip,
-                        scene,
-                    }
+                    Command::from(
+                        hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                            source: clip,
+                            scene,
+                        },
+                    )
                 };
                 let hex_project::Created::SessionClip(cell) = model.execute(command).unwrap()
                 else {
@@ -1085,11 +1087,13 @@ fn explicit_main_focus_keeps_deselected_audio_and_midi_detail_empty(cx: &mut Tes
             });
             let clip = if midi {
                 editor.update(&mut visual, |v, _| {
-                    assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                        track: source,
-                        start: hex_project::BeatTime::ZERO,
-                        length: hex_project::BeatTime::from_quarters(4).unwrap()
-                    })))
+                    assert!(v.enqueue(Request::Edit(Command::from(
+                        hex_project::MidiCommand::PlaceMidiClip {
+                            track: source,
+                            start: hex_project::BeatTime::ZERO,
+                            length: hex_project::BeatTime::from_quarters(4).unwrap()
+                        }
+                    ))))
                 });
                 pump(&editor, &mut visual);
                 editor.read_with(&visual, |v, _| {
@@ -1193,11 +1197,13 @@ fn outside_click_clears_selected_audio_and_midi_detail(cx: &mut TestAppContext) 
         });
         let clip = if midi {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                    track,
-                    start: hex_project::BeatTime::ZERO,
-                    length: hex_project::BeatTime::from_quarters(4).unwrap(),
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track,
+                        start: hex_project::BeatTime::ZERO,
+                        length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                    }
+                ))));
             });
             pump(&editor, &mut visual);
             editor.read_with(&visual, |v, _| {
@@ -1238,10 +1244,12 @@ fn outside_click_clears_selected_audio_and_midi_detail(cx: &mut TestAppContext) 
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| assert_eq!(v.detail_clip_id(), Some(clip)));
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::RenameClip {
-                clip,
-                name: "pending rename".into(),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::RenameClip {
+                    clip,
+                    name: "pending rename".into(),
+                }
+            ))));
         });
         let lane = editor.read_with(&visual, |v, _| v.timeline_caches.drag_lanes[&track]);
         let outside = point(

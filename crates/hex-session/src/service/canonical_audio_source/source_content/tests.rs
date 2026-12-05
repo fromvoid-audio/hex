@@ -39,7 +39,10 @@ fn raw_audio_witness_tracks_exact_canonical_content_and_contexts() {
     let (_files, mut session, track, asset, clip) = fixture();
     let old = capture(&session, 7, 1);
     session
-        .command(Command::Mute { track, muted: true })
+        .command(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     let candidate = capture(&session, 7, 2);
     let witness = old
@@ -91,11 +94,11 @@ fn raw_audio_witness_tracks_exact_canonical_content_and_contexts() {
     );
 
     session
-        .command(Command::MoveClip {
+        .command(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 16,
-        })
+        }))
         .unwrap();
     assert!(
         old.raw_arrangement_content_witness(&capture(&session, 7, 3), track)
@@ -108,10 +111,10 @@ fn raw_audio_witness_refuses_tempo_changes_and_missing_tracks() {
     let (_files, mut session, track, _, _) = fixture();
     let old = capture(&session, 1, 1);
     session
-        .command(Command::SetTempoPoint {
+        .command(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(130_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert!(
         old.raw_arrangement_content_witness(&capture(&session, 1, 2), track)
@@ -158,7 +161,10 @@ fn raw_audio_witness_compares_verified_file_facts_and_excludes_session_cells() {
     let clip = session.project().track(track).unwrap().clips()[0].id();
     let old = capture(&session, 1, 1);
     session
-        .command(Command::Mute { track, muted: true })
+        .command(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     let candidate = capture(&session, 1, 2);
     assert!(
@@ -179,25 +185,27 @@ fn raw_audio_witness_compares_verified_file_facts_and_excludes_session_cells() {
             .is_none()
     );
     let Created::Scene(scene) = session
-        .command(Command::AddScene {
+        .command(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     session
-        .command(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .command(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap();
     let with_cell = capture(&session, 1, 3);
     session
-        .command(Command::Mute {
+        .command(Command::from(hex_project::TrackCommand::Mute {
             track,
             muted: false,
-        })
+        }))
         .unwrap();
     assert!(
         with_cell
@@ -210,14 +218,17 @@ fn raw_audio_witness_compares_verified_file_facts_and_excludes_session_cells() {
 fn raw_audio_witness_refuses_edited_audio_even_when_both_snapshots_match() {
     let (_files, mut session, track, _, clip) = fixture();
     session
-        .command(Command::EditAudioEvents {
+        .command(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: hex_project::AudioEventEdit::Split { at: 64 },
-        })
+        }))
         .unwrap();
     let old = capture(&session, 1, 1);
     session
-        .command(Command::Mute { track, muted: true })
+        .command(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     assert!(
         old.raw_arrangement_content_witness(&capture(&session, 1, 2), track)
@@ -229,15 +240,18 @@ fn raw_audio_witness_refuses_edited_audio_even_when_both_snapshots_match() {
 fn raw_audio_witness_refuses_hybrid_midi_even_when_both_snapshots_match() {
     let (_files, mut session, track, _, _) = fixture();
     session
-        .command(Command::PlaceMidiClip {
+        .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(1).unwrap(),
             length: BeatTime::from_quarters(1).unwrap(),
-        })
+        }))
         .unwrap();
     let old = capture(&session, 1, 1);
     session
-        .command(Command::Mute { track, muted: true })
+        .command(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     assert!(
         old.raw_arrangement_content_witness(&capture(&session, 1, 2), track)

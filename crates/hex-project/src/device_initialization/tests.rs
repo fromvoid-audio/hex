@@ -11,9 +11,9 @@ fn comparison() -> DeviceComparison {
 }
 
 fn initialize(command: Command, comparison: Option<DeviceComparison>) -> Command {
-    Command::InitializeDevice(Box::new(
+    Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
         DeviceInitialization::new(command, comparison).unwrap(),
-    ))
+    )))
 }
 
 #[test]
@@ -21,73 +21,79 @@ fn every_creation_destination_preserves_banks_result_and_one_history_edge() {
     for destination in 0..9 {
         let mut setup = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = setup
-            .execute(Command::InsertDefaultTrack { before_track: None })
+            .execute(Command::from(crate::TrackCommand::InsertDefaultTrack {
+                before_track: None,
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         if setup.project().track(track).unwrap().instrument().is_some() {
-            setup.execute(Command::RemoveInstrument { track }).unwrap();
+            setup
+                .execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+                    track,
+                }))
+                .unwrap();
         }
         let Created::ReturnTrack(bus) = setup
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         let command = match destination {
-            0 => Command::InsertDevice {
+            0 => Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state(1),
-            },
-            1 => Command::InsertInstrument {
+            }),
+            1 => Command::from(crate::DeviceCommand::InsertInstrument {
                 track,
                 state: state(1),
-            },
-            2 => Command::LoadInstrument {
+            }),
+            2 => Command::from(crate::DeviceCommand::LoadInstrument {
                 track,
                 replacing: None,
                 state: state(1),
                 device_name: "device".into(),
-            },
-            3 => Command::InsertMainDevice {
+            }),
+            3 => Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state(1),
-            },
-            4 => Command::InsertReturnDevice {
+            }),
+            4 => Command::from(crate::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state: state(1),
-            },
-            5 => Command::InsertTrackWithDevice {
+            }),
+            5 => Command::from(crate::TrackCommand::InsertTrackWithDevice {
                 name: "explicit".into(),
                 before_track: Some(track),
                 slot: TrackDeviceSlot::Instrument,
                 state: state(1),
-            },
-            6 => Command::InsertDefaultTrackWithDevice {
+            }),
+            6 => Command::from(crate::TrackCommand::InsertDefaultTrackWithDevice {
                 before_track: Some(track),
                 slot: TrackDeviceSlot::Effect,
                 state: state(1),
                 device_name: "device".into(),
-            },
-            7 => Command::InsertDefaultTrackWithDeviceAndGain {
+            }),
+            7 => Command::from(crate::TrackCommand::InsertDefaultTrackWithDeviceAndGain {
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
                 state: state(1),
                 device_name: "device".into(),
                 gain: 0.5,
-            },
-            8 => Command::InsertDefaultTrackWithDeviceAndGain {
+            }),
+            8 => Command::from(crate::TrackCommand::InsertDefaultTrackWithDeviceAndGain {
                 before_track: None,
                 slot: TrackDeviceSlot::Effect,
                 state: state(1),
                 device_name: "device".into(),
                 gain: 0.5,
-            },
+            }),
             _ => unreachable!(),
         };
         let original = setup.project().clone();
@@ -145,9 +151,9 @@ fn fresh_replacement_replaces_or_clears_old_banks_in_one_undo() {
         for bank in [None, Some(comparison())] {
             let mut setup = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
             let Created::Track(track) = setup
-                .execute(Command::AddTrack {
+                .execute(Command::from(crate::TrackCommand::AddTrack {
                     name: "named".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -155,10 +161,10 @@ fn fresh_replacement_replaces_or_clears_old_banks_in_one_undo() {
             let device = if instrument {
                 if setup.project().track(track).unwrap().instrument().is_none() {
                     setup
-                        .execute(Command::InsertInstrument {
+                        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                             track,
                             state: state(9),
-                        })
+                        }))
                         .unwrap();
                 }
                 setup
@@ -170,11 +176,11 @@ fn fresh_replacement_replaces_or_clears_old_banks_in_one_undo() {
                     .id()
             } else {
                 let Created::Device(id) = setup
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(crate::DeviceCommand::InsertDevice {
                         track,
                         before: None,
                         state: state(9),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("device")
@@ -182,26 +188,28 @@ fn fresh_replacement_replaces_or_clears_old_banks_in_one_undo() {
                 id
             };
             setup
-                .execute(Command::ReplaceDeviceComparison {
-                    device,
-                    state: state(9),
-                    comparison: Some(DeviceComparison::new(DeviceVariant::A, state(8))),
-                })
+                .execute(Command::from(
+                    crate::DeviceCommand::ReplaceDeviceComparison {
+                        device,
+                        state: state(9),
+                        comparison: Some(DeviceComparison::new(DeviceVariant::A, state(8))),
+                    },
+                ))
                 .unwrap();
             let original = setup.project().clone();
             let mut editor = Editor::new(original.clone(), 8).unwrap();
             let command = if instrument {
-                Command::LoadInstrument {
+                Command::from(crate::DeviceCommand::LoadInstrument {
                     track,
                     replacing: Some(device),
                     state: state(1),
                     device_name: "device".into(),
-                }
+                })
             } else {
-                Command::ReplaceDeviceState {
+                Command::from(crate::DeviceCommand::ReplaceDeviceState {
                     device,
                     state: state(1),
-                }
+                })
             };
             assert_eq!(
                 editor.execute(initialize(command, bank.clone())).unwrap(),
@@ -222,15 +230,17 @@ fn fresh_replacement_replaces_or_clears_old_banks_in_one_undo() {
 
 #[test]
 fn invalid_initialization_and_failed_anchor_preserve_model_history_and_ids() {
-    let creation = || Command::InsertMainDevice {
-        before: None,
-        state: state(1),
+    let creation = || {
+        Command::from(crate::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: state(1),
+        })
     };
     assert!(
         DeviceInitialization::new(
-            Command::AddTrack {
+            Command::from(crate::TrackCommand::AddTrack {
                 name: "unrelated".into()
-            },
+            }),
             None
         )
         .is_err()
@@ -259,10 +269,10 @@ fn invalid_initialization_and_failed_anchor_preserve_model_history_and_ids() {
     };
     assert!(editor.undo());
     let original = editor.project().clone();
-    let invalid = Command::InsertMainDevice {
+    let invalid = Command::from(crate::DeviceCommand::InsertMainDevice {
         before: Some(id),
         state: state(1),
-    };
+    });
     assert!(
         editor
             .execute(initialize(invalid, Some(comparison())))
@@ -280,10 +290,10 @@ fn preparation_refusal_preserves_complete_initial_state_history_and_allocator() 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let original = editor.project().clone();
     let command = initialize(
-        Command::InsertMainDevice {
+        Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state(1),
-        },
+        }),
         Some(comparison()),
     );
     let result = editor.execute_prepared(command, |candidate| {

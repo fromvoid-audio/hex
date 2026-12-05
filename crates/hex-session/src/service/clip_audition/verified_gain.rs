@@ -233,10 +233,10 @@ mod tests {
                 // Non-uniform (split) event edits still require resident bindings.
                 let mut split_editor = hex_project::Editor::new(project.clone(), 1).unwrap();
                 split_editor
-                    .execute(Command::EditAudioEvents {
+                    .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                         clip: clip.id(),
                         operation: hex_project::AudioEventEdit::Split { at: 256 },
-                    })
+                    }))
                     .unwrap();
                 let split_project = split_editor.project();
                 let split_event =

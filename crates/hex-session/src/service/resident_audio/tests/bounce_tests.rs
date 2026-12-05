@@ -169,18 +169,22 @@ fn arrangement_bounce_publication_case(whole_track: bool) {
     let console = if whole_track {
         let track = original.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::AddScene {
-                name: "console".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "console".into(),
+                },
+            )))
             .unwrap();
         let added = receive();
         assert!(added.error.is_none(), "{:?}", added.error);
         let scene = added.state.project.scenes()[0].id();
         service
-            .submit(Request::Edit(Command::CopyArrangementAudioClipToSession {
-                source: clip,
-                scene,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                    source: clip,
+                    scene,
+                },
+            )))
             .unwrap();
         let copied = receive();
         assert!(copied.error.is_none(), "{:?}", copied.error);
@@ -191,25 +195,29 @@ fn arrangement_bounce_publication_case(whole_track: bool) {
         };
         let id = cell.id();
         service
-            .submit(Request::Edit(Command::SetSessionAudioClipLoop {
-                clip: id,
-                loop_range: Some(hex_project::SessionAudioLoop::new(1, 3).unwrap()),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop {
+                    clip: id,
+                    loop_range: Some(hex_project::SessionAudioLoop::new(1, 3).unwrap()),
+                },
+            )))
             .unwrap();
         let looped = receive();
         assert!(looped.error.is_none(), "{:?}", looped.error);
         service
-            .submit(Request::Edit(Command::InsertDevice {
-                track,
-                before: None,
-                state: hex_engine::default_native_device_state_for_class(
-                    hex_engine::NativeDeviceClass::Effect,
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap()
-                .with_output_gain_db(6.0)
-                .unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: hex_engine::default_native_device_state_for_class(
+                        hex_engine::NativeDeviceClass::Effect,
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap()
+                    .with_output_gain_db(6.0)
+                    .unwrap(),
+                },
+            )))
             .unwrap();
         original = receive();
         assert!(original.error.is_none(), "{:?}", original.error);
@@ -378,11 +386,11 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
         &mut session,
         &mut sink,
         &mut snapshot,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length,
-        },
+        }),
         1,
     ) else {
         panic!("clip")
@@ -391,14 +399,14 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
         &mut session,
         &mut sink,
         &mut snapshot,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: length,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        },
+        }),
         2,
     );
     let main = hex_engine::default_native_device_state_for_class(
@@ -412,10 +420,10 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
         &mut session,
         &mut sink,
         &mut snapshot,
-        Command::InsertMainDevice {
+        Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: main,
-        },
+        }),
         3,
     );
     let (render_clip, bounce_revision) = if whole_track {
@@ -423,9 +431,9 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
             &mut session,
             &mut sink,
             &mut snapshot,
-            Command::AddScene {
+            Command::from(hex_project::ClipCommand::AddScene {
                 name: "console sampler".into(),
-            },
+            }),
             4,
         ) else {
             panic!("scene")
@@ -434,10 +442,10 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
             &mut session,
             &mut sink,
             &mut snapshot,
-            Command::CopyArrangementMidiToSession {
+            Command::from(hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: clip,
                 scene,
-            },
+            }),
             5,
         ) else {
             panic!("cell")
@@ -446,14 +454,14 @@ fn resident_sampler_console_bounce_case(whole_track: bool) {
             &mut session,
             &mut sink,
             &mut snapshot,
-            Command::SetSessionMidiClipSource {
+            Command::from(hex_project::ClipCommand::SetSessionMidiClipSource {
                 clip: cell,
                 source_length: length,
                 source_start: hex_project::BeatTime::ZERO,
                 loop_start: hex_project::BeatTime::ZERO,
                 loop_end: length,
                 looping: true,
-            },
+            }),
             6,
         );
         (cell, 7)
@@ -635,12 +643,12 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
     for i in 0..4 {
         let (Created::Track(track), next) = session
             .command_resident_snapshot(
-                Command::InsertTrackWithDevice {
+                Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                     name: format!("tight-{i}"),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
                     state: hex_project::default_instrument_state().unwrap(),
-                },
+                }),
                 ctx(rev),
                 &mut sink,
                 sampler_export::Admission::default(),
@@ -655,11 +663,11 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
         let length = hex_project::BeatTime::ONE;
         let (Created::Clip(clip), next) = session
             .command_resident_snapshot(
-                Command::PlaceMidiClip {
+                Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: hex_project::BeatTime::ZERO,
                     length,
-                },
+                }),
                 ctx(rev),
                 &mut sink,
                 sampler_export::Admission::default(),
@@ -673,14 +681,14 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
         rev += 1;
         let (_, next) = session
             .command_resident_snapshot(
-                Command::AddMidiNote {
+                Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: hex_project::BeatTime::ZERO,
                     duration: hex_project::BeatTime::from_raw(length.raw() / 4),
                     pitch: 60 + i as u8,
                     channel: 0,
                     velocity: 100,
-                },
+                }),
                 ctx(rev),
                 &mut sink,
                 sampler_export::Admission::default(),

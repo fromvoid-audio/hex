@@ -59,14 +59,17 @@ fn newer_play_start_values_coalesce_without_cancelling_the_running_preparation()
 #[test]
 fn play_start_inspector_commands_roundtrip_and_match_release() {
     let source = target();
-    let phase_cmd = Command::SetClipSourcePhase {
+    let phase_cmd = Command::from(hex_project::ClipCommand::SetClipSourcePhase {
         clip: source.anchor,
         phase: 4_800,
-    };
+    });
     let phase_edit = PlayStartEdit::from_audio_command(&phase_cmd).unwrap();
     assert!(matches!(
-        phase_edit.command(),
-        Command::SetClipSourcePhase { clip, phase: 4_800 } if clip == source.anchor
+        phase_edit.command().as_clip(),
+        Some(hex_project::ClipCommand::SetClipSourcePhase {
+            clip,
+            phase: 4_800,
+        }) if *clip == source.anchor
     ));
     let phase_target = Target::PlayStart(ArrangementPlayStartAudition {
         context: source.context,
@@ -74,23 +77,23 @@ fn play_start_inspector_commands_roundtrip_and_match_release() {
     });
     assert!(phase_target.matches_release(&Request::Edit(phase_cmd)));
 
-    let trim_cmd = Command::TrimClip {
+    let trim_cmd = Command::from(hex_project::ClipCommand::TrimClip {
         clip: source.anchor,
         start: 0,
         duration: 48_000,
         source_offset: 2_400,
         source_length: 45_600,
-    };
+    });
     let trim_edit = PlayStartEdit::from_audio_command(&trim_cmd).unwrap();
     assert!(matches!(
-        trim_edit.command(),
-        Command::TrimClip {
+        trim_edit.command().as_clip(),
+        Some(hex_project::ClipCommand::TrimClip {
             clip,
             start: 0,
             duration: 48_000,
             source_offset: 2_400,
             source_length: 45_600,
-        } if clip == source.anchor
+        }) if *clip == source.anchor
     ));
     let trim_target = Target::PlayStart(ArrangementPlayStartAudition {
         context: source.context,
@@ -110,9 +113,9 @@ fn play_start_inspector_commands_roundtrip_and_match_release() {
 fn target() -> ArrangementMoveAudition {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -120,11 +123,11 @@ fn target() -> ArrangementMoveAudition {
     let mut clips = Vec::new();
     for start in [BeatTime::ZERO, BeatTime::from_quarters(2).unwrap()] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -244,76 +247,82 @@ fn new_track_targets_match_canonical_commands_and_reject_invalid_inputs() {
                 actual_position,
                 actual_gain,
             ) = match command {
-                Command::MoveClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                } => (
-                    ArrangementMoveMode::Move,
-                    clip,
-                    name,
-                    before_track,
-                    ClipGroupPosition::Audio(start),
-                    initial_gain,
-                ),
-                Command::CopyClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                } => (
-                    ArrangementMoveMode::Copy,
-                    clip,
-                    name,
-                    before_track,
-                    ClipGroupPosition::Audio(start),
-                    initial_gain,
-                ),
-                Command::MoveMidiClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                } => (
-                    ArrangementMoveMode::Move,
-                    clip,
-                    name,
-                    before_track,
-                    ClipGroupPosition::Midi(start),
-                    initial_gain,
-                ),
-                Command::CopyMidiClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                } => (
-                    ArrangementMoveMode::Copy,
-                    clip,
-                    name,
-                    before_track,
-                    ClipGroupPosition::Midi(start),
-                    initial_gain,
-                ),
-                Command::DuplicateAliasClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    position,
-                    initial_gain,
-                } => (
-                    ArrangementMoveMode::AliasCopy,
-                    clip,
-                    name,
-                    before_track,
-                    position,
-                    initial_gain,
-                ),
+                Command::Clip(cmd) => match *cmd {
+                    hex_project::ClipCommand::MoveClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    } => (
+                        ArrangementMoveMode::Move,
+                        clip,
+                        name,
+                        before_track,
+                        ClipGroupPosition::Audio(start),
+                        initial_gain,
+                    ),
+                    hex_project::ClipCommand::CopyClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    } => (
+                        ArrangementMoveMode::Copy,
+                        clip,
+                        name,
+                        before_track,
+                        ClipGroupPosition::Audio(start),
+                        initial_gain,
+                    ),
+                    hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        position,
+                        initial_gain,
+                    } => (
+                        ArrangementMoveMode::AliasCopy,
+                        clip,
+                        name,
+                        before_track,
+                        position,
+                        initial_gain,
+                    ),
+                    other => panic!("unexpected command: {other:?}"),
+                },
+                Command::Midi(cmd) => match *cmd {
+                    hex_project::MidiCommand::MoveMidiClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    } => (
+                        ArrangementMoveMode::Move,
+                        clip,
+                        name,
+                        before_track,
+                        ClipGroupPosition::Midi(start),
+                        initial_gain,
+                    ),
+                    hex_project::MidiCommand::CopyMidiClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    } => (
+                        ArrangementMoveMode::Copy,
+                        clip,
+                        name,
+                        before_track,
+                        ClipGroupPosition::Midi(start),
+                        initial_gain,
+                    ),
+                    other => panic!("unexpected command: {other:?}"),
+                },
                 other => panic!("unexpected command: {other:?}"),
             };
             assert_eq!(
@@ -418,9 +427,11 @@ fn retained_group_bytes_cover_the_complete_selection() {
     assert!(!invalid.valid());
     let target = Target::Move(group.clone());
     assert!(target.retained_bytes() >= group.clips.len() * std::mem::size_of::<ClipId>());
-    assert!(
-        matches!(target.command(), Command::MoveClipsWithOverwrite { clips, anchor, .. } if clips.as_slice() == group.clips.as_ref() && anchor == group.anchor)
-    );
+    assert!(matches!(
+        target.command().as_clip(),
+        Some(hex_project::ClipCommand::MoveClipsWithOverwrite { clips, anchor, .. })
+            if clips.as_slice() == group.clips.as_ref() && *anchor == group.anchor
+    ));
 }
 
 #[test]
@@ -435,16 +446,16 @@ fn targets_match_single_group_and_alias_commit_commands() {
         let target = Target::Move(group.clone());
         let command = target.command();
         assert!(matches!(
-            (&mode, &command),
+            (&mode, command.as_clip()),
             (
                 ArrangementMoveMode::Move,
-                Command::MoveClipsWithOverwrite { copy: false, .. }
+                Some(hex_project::ClipCommand::MoveClipsWithOverwrite { copy: false, .. })
             ) | (
                 ArrangementMoveMode::Copy,
-                Command::MoveClipsWithOverwrite { copy: true, .. }
+                Some(hex_project::ClipCommand::MoveClipsWithOverwrite { copy: true, .. })
             ) | (
                 ArrangementMoveMode::AliasCopy,
-                Command::DuplicateAliasClipsAt { .. }
+                Some(hex_project::ClipCommand::DuplicateAliasClipsAt { .. })
             )
         ));
         assert!(target.matches_release(&Request::MoveExistingClips {
@@ -467,30 +478,34 @@ fn targets_match_single_group_and_alias_commit_commands() {
             group.mode = mode;
             let target = Target::Move(group.clone());
             let command = target.command();
-            assert!(matches!(
-                (position, mode, &command),
-                (
-                    ClipGroupPosition::Audio(_),
-                    ArrangementMoveMode::Move,
-                    Command::MoveClipWithOverwrite { .. }
-                ) | (
-                    ClipGroupPosition::Audio(_),
-                    ArrangementMoveMode::Copy,
-                    Command::CopyClipTo { .. }
-                ) | (
-                    ClipGroupPosition::Midi(_),
-                    ArrangementMoveMode::Move,
-                    Command::MoveMidiClipWithOverwrite { .. }
-                ) | (
-                    ClipGroupPosition::Midi(_),
-                    ArrangementMoveMode::Copy,
-                    Command::CopyMidiClipTo { .. }
-                ) | (
-                    _,
-                    ArrangementMoveMode::AliasCopy,
-                    Command::DuplicateAliasClipsAt { .. }
-                )
-            ));
+            assert!(match (position, mode, &command) {
+                (ClipGroupPosition::Audio(_), ArrangementMoveMode::Move, Command::Clip(cmd)) => {
+                    matches!(
+                        cmd.as_ref(),
+                        hex_project::ClipCommand::MoveClipWithOverwrite { .. }
+                    )
+                }
+                (ClipGroupPosition::Audio(_), ArrangementMoveMode::Copy, Command::Clip(cmd)) => {
+                    matches!(cmd.as_ref(), hex_project::ClipCommand::CopyClipTo { .. })
+                }
+                (ClipGroupPosition::Midi(_), ArrangementMoveMode::Move, Command::Midi(cmd)) => {
+                    matches!(
+                        cmd.as_ref(),
+                        hex_project::MidiCommand::MoveMidiClipWithOverwrite { .. }
+                    )
+                }
+                (ClipGroupPosition::Midi(_), ArrangementMoveMode::Copy, Command::Midi(cmd)) => {
+                    matches!(
+                        cmd.as_ref(),
+                        hex_project::MidiCommand::CopyMidiClipTo { .. }
+                    )
+                }
+                (_, ArrangementMoveMode::AliasCopy, Command::Clip(cmd)) => matches!(
+                    cmd.as_ref(),
+                    hex_project::ClipCommand::DuplicateAliasClipsAt { .. }
+                ),
+                _ => false,
+            });
             assert!(target.matches_release(&Request::MoveExistingClips {
                 project_generation: group.context.project_generation,
                 revision: group.context.editor_revision,

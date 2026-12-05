@@ -35,20 +35,20 @@ fn stopped_free_time_capture_detects_tempo_creates_bar_aligned_loop_and_starts_p
     assert_eq!(phrase.notes.len(), 10);
 
     for authored in [
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: hex_project::Tempo::new(100_000_000).unwrap(),
-        },
-        Command::SetMeterPoint {
+        }),
+        Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::ZERO,
             meter: hex_project::Meter::new(2, 4).unwrap(),
-        },
-        Command::SetLoopRegion {
+        }),
+        Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 48000,
             end: 240000,
             enabled: false,
-        },
-        Command::ReplaceTrackGainEnvelope {
+        }),
+        Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
             track,
             points: vec![hex_project::GainPoint {
                 beat: BeatTime::ONE,
@@ -56,7 +56,7 @@ fn stopped_free_time_capture_detects_tempo_creates_bar_aligned_loop_and_starts_p
                 incoming_gain: None,
                 outgoing: hex_project::GainInterpolation::Step,
             }],
-        },
+        }),
     ] {
         let mut existing = hex_project::Editor::new(editor.project().clone(), 4).unwrap();
         existing.execute(authored).unwrap();
@@ -143,29 +143,33 @@ fn stopped_free_time_capture_detects_tempo_creates_bar_aligned_loop_and_starts_p
 fn capture_retains_other_tracks_and_uses_the_destination_bar() {
     let (mut editor, a) = instrument_project();
     let Created::Track(b) = editor
-        .execute(Command::AddTrack { name: "b".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "b".into(),
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track: b,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: b,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let beat = BeatTime::from_quarters(4).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat,
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat,
             meter: hex_project::Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     let clock = CaptureTransportClock {
         playing: false,
@@ -205,9 +209,9 @@ fn capture_retains_other_tracks_and_uses_the_destination_bar() {
 fn rounded_bars_trim_only_tails_and_never_collapse_new_onsets() {
     let (mut editor, track) = instrument_project();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -276,10 +280,10 @@ fn stopped_capture_rounds_to_destination_bars_including_partial_bars() {
     let (mut editor, _) = instrument_project();
     let q = |n| BeatTime::from_quarters(n).unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: q(3),
             meter: hex_project::Meter::new(2, 4).unwrap(),
-        })
+        }))
         .unwrap();
     let length = |arr, start, end| {
         tempo::capture_length(

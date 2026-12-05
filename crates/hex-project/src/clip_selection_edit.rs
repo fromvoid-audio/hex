@@ -184,7 +184,7 @@ impl ClipEdit {
         clip: ClipId,
     ) -> Result<Command, Invalid> {
         Ok(match self {
-            Self::PitchBy { cents } => Command::SetAudioClipPitch {
+            Self::PitchBy { cents } => Command::from(crate::ClipCommand::SetAudioClipPitch {
                 clip,
                 cents: project
                     .clip(clip)
@@ -193,27 +193,31 @@ impl ClipEdit {
                     .map_or(0, |edit| edit.domain.pitch_cents)
                     .saturating_add(*cents)
                     .clamp(-4_800, 4_800),
-            },
-            Self::Pitch { cents } => Command::SetAudioClipPitch {
+            }),
+            Self::Pitch { cents } => Command::from(crate::ClipCommand::SetAudioClipPitch {
                 clip,
                 cents: *cents,
-            },
-            Self::Musical { enabled } => Command::SetAudioClipMusical {
+            }),
+            Self::Musical { enabled } => Command::from(crate::ClipCommand::SetAudioClipMusical {
                 clip,
                 enabled: *enabled,
-            },
-            Self::SampleBpm { tempo } => Command::SetAudioClipSampleBpm {
+            }),
+            Self::SampleBpm { tempo } => Command::from(crate::ClipCommand::SetAudioClipSampleBpm {
                 clip,
                 tempo: *tempo,
-            },
-            Self::WarpEnabled { enabled: false } => Command::SetAudioClipWarp {
-                clip,
-                settings: None,
-            },
-            Self::WarpEnabled { enabled: true } => Command::SetAudioClipWarp {
-                clip,
-                settings: Some(project.audio_warp_settings_for_enable(clip)?),
-            },
+            }),
+            Self::WarpEnabled { enabled: false } => {
+                Command::from(crate::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: None,
+                })
+            }
+            Self::WarpEnabled { enabled: true } => {
+                Command::from(crate::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(project.audio_warp_settings_for_enable(clip)?),
+                })
+            }
             Self::WarpMode { mode } => {
                 let source = project
                     .clip(clip)
@@ -231,10 +235,10 @@ impl ClipEdit {
                 if std::mem::discriminant(mode) != std::mem::discriminant(&settings.mode) {
                     settings.mode = *mode;
                 }
-                Command::SetAudioClipWarp {
+                Command::from(crate::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                }
+                })
             }
             Self::WarpAdjust { adjustment } => {
                 let source = project
@@ -246,15 +250,15 @@ impl ClipEdit {
                     .ok_or(Invalid("enable warp to edit its algorithm controls"))?
                     .clone();
                 adjustment.apply(&mut settings.mode)?;
-                Command::SetAudioClipWarp {
+                Command::from(crate::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                }
+                })
             }
-            Self::Looping { looping } => Command::SetClipLooping {
+            Self::Looping { looping } => Command::from(crate::ClipCommand::SetClipLooping {
                 clip,
                 looping: *looping,
-            },
+            }),
             Self::Active { .. }
             | Self::Flavor { .. }
             | Self::Rename { .. }
@@ -474,332 +478,357 @@ pub(crate) fn apply(
 
 impl Command {
     pub fn clip_scope(&self) -> ClipCommandScope {
+        use crate::{
+            AutomationCommand, ClipCommand, DeviceCommand, MidiCommand, RoutingCommand,
+            SectionCommand, TrackCommand,
+        };
+
         match self {
-            Self::WithLockedAutomation(inner) => inner.clip_scope(),
-            Self::SetClipActive { clip, active } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Active { active: *active },
+            Self::Automation(c) => match c.as_ref() {
+                AutomationCommand::WithLockedAutomation(inner) => inner.clip_scope(),
+                AutomationCommand::SpliceGainTouch { .. }
+                | AutomationCommand::SpliceGainTouchBatch { .. }
+                | AutomationCommand::ReplaceTrackGainEnvelope { .. }
+                | AutomationCommand::UpsertTrackGainPoint { .. }
+                | AutomationCommand::MoveTrackGainPoint { .. }
+                | AutomationCommand::RemoveTrackGainPoint { .. }
+                | AutomationCommand::ClearTrackGainEnvelope { .. }
+                | AutomationCommand::SetTrackMixerAutomation { .. }
+                | AutomationCommand::SpliceDeviceAutomationTouch { .. }
+                | AutomationCommand::SpliceVst3AutomationTouchGroup { .. }
+                | AutomationCommand::ReplaceDeviceAutomationTarget { .. }
+                | AutomationCommand::ReplaceDeviceAutomation { .. }
+                | AutomationCommand::SetDeviceAutomationReadSelection { .. }
+                | AutomationCommand::ReenableDeviceAutomation => ClipCommandScope::Unrelated,
             },
-            Self::SetAudioClipGain { clip, millidb } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Gain { millidb: *millidb },
+            Self::Clip(c) => match c.as_ref() {
+                ClipCommand::SetClipActive { clip, active } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Active { active: *active },
+                },
+                ClipCommand::SetAudioClipGain { clip, millidb } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Gain { millidb: *millidb },
+                },
+                ClipCommand::SetAudioClipPitch { clip, cents } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Pitch { cents: *cents },
+                },
+                ClipCommand::SetAudioClipMusical { clip, enabled } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Musical { enabled: *enabled },
+                },
+                ClipCommand::SetAudioClipSampleBpm { clip, tempo } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::SampleBpm { tempo: *tempo },
+                },
+                ClipCommand::SetClipLooping { clip, looping } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Looping { looping: *looping },
+                },
+                ClipCommand::SetClipFlavor { clip, flavor } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Flavor { flavor: *flavor },
+                },
+                ClipCommand::RenameClip { clip, name }
+                | ClipCommand::RenameSessionMidiClip { clip, name } => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Rename { name: name.clone() },
+                },
+                ClipCommand::RemoveClip(clip) => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Delete,
+                },
+                ClipCommand::SetClipFades { clip, .. }
+                | ClipCommand::SetClipFadeEnvelope { clip, .. }
+                | ClipCommand::SetAudioClipWarp { clip, .. }
+                | ClipCommand::SetAudioClipSourceGain { clip, .. }
+                | ClipCommand::SetClipSourcePhase { clip, .. } => {
+                    ClipCommandScope::FocusedSnapshot { clip: *clip }
+                }
+                ClipCommand::EditAudioEvents { clip, .. }
+                | ClipCommand::CreateAudioEventFades { clip, .. }
+                | ClipCommand::SetSessionAudioClipLoop { clip, .. }
+                | ClipCommand::SetSessionAudioClipSource { clip, .. }
+                | ClipCommand::SetSessionMidiClipSource { clip, .. } => {
+                    ClipCommandScope::FocusedSource { clip: *clip }
+                }
+                ClipCommand::ConvertMidiClipToAudio { clip, .. }
+                | ClipCommand::SplitClip { clip, .. }
+                | ClipCommand::TrimClipEdge { clip, .. }
+                | ClipCommand::TrimClipFadeEdge { clip, .. }
+                | ClipCommand::MoveClip { clip, .. }
+                | ClipCommand::MoveClipWithOverwrite { clip, .. }
+                | ClipCommand::MoveClipToNewTrack { clip, .. }
+                | ClipCommand::CopyClipTo { clip, .. }
+                | ClipCommand::CopyClipToNewTrack { clip, .. }
+                | ClipCommand::TrimClip { clip, .. }
+                | ClipCommand::StretchAudioClipEdge { clip, .. }
+                | ClipCommand::ResizeAudioClipView { clip, .. }
+                | ClipCommand::NudgeClip { clip, .. }
+                | ClipCommand::TrimClipEndBy { clip, .. } => {
+                    ClipCommandScope::Geometry { clip: *clip }
+                }
+                ClipCommand::DuplicateClip(clip) | ClipCommand::ConvertAudioClipToMidi(clip) => {
+                    ClipCommandScope::Geometry { clip: *clip }
+                }
+                ClipCommand::CopyArrangementAudioClipToSession { source, .. }
+                | ClipCommand::CopyArrangementAudioClipToNewSessionTrack { source, .. }
+                | ClipCommand::CopyArrangementMidiToSession { source, .. }
+                | ClipCommand::CopyArrangementMidiToNewSessionTrack { source, .. } => {
+                    ClipCommandScope::Geometry { clip: *source }
+                }
+                ClipCommand::SetTimeRangeActive { .. }
+                | ClipCommand::EditClips { .. }
+                | ClipCommand::DeleteTimeRange { .. }
+                | ClipCommand::PasteTimeRange { .. }
+                | ClipCommand::PasteClips { .. }
+                | ClipCommand::PasteClipsInto { .. }
+                | ClipCommand::PasteTimeRangeOnSourceTracks { .. }
+                | ClipCommand::PasteTimeRangeInto { .. }
+                | ClipCommand::InsertTimeRange { .. }
+                | ClipCommand::InsertTimeRangeOnSourceTracks { .. }
+                | ClipCommand::MoveTimeRange { .. }
+                | ClipCommand::CopyTimeRangeTo { .. }
+                | ClipCommand::SplitTracksAtFrame { .. }
+                | ClipCommand::SplitTimeRange { .. }
+                | ClipCommand::CreateArrangementFades { .. }
+                | ClipCommand::MoveClipsWithOverwrite { .. }
+                | ClipCommand::GroupAudioEventRange { .. }
+                | ClipCommand::GroupTimeRange(_)
+                | ClipCommand::GroupTimeRangeOrCreate(_)
+                | ClipCommand::GroupClips(_)
+                | ClipCommand::DuplicateClips(_)
+                | ClipCommand::DuplicateAliasClips(_)
+                | ClipCommand::DuplicateAliasClipsAt { .. }
+                | ClipCommand::DuplicateAliasClipToNewTrack { .. }
+                | ClipCommand::MakeClipsUnique(_)
+                | ClipCommand::ApplyClipSettingsToAliases(_)
+                | ClipCommand::DuplicateSessionCell { .. }
+                | ClipCommand::ReverseClips(_) => ClipCommandScope::Explicit,
+                ClipCommand::ImportAudioTrack { .. }
+                | ClipCommand::CommitArrangementBounce { .. }
+                | ClipCommand::ImportPreparedAudioTrack { .. }
+                | ClipCommand::ImportPreparedAudioTrackAt { .. }
+                | ClipCommand::ImportPreparedAudioClip { .. }
+                | ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
+                | ClipCommand::ImportPreparedSessionAudioClip { .. }
+                | ClipCommand::ImportExistingAudio { .. }
+                | ClipCommand::AddAsset { .. }
+                | ClipCommand::RemoveAsset(..)
+                | ClipCommand::RelinkAssets(..)
+                | ClipCommand::PlaceClip { .. }
+                | ClipCommand::AddScene { .. }
+                | ClipCommand::InsertScene { .. }
+                | ClipCommand::DuplicateScene(..)
+                | ClipCommand::MoveScene { .. }
+                | ClipCommand::RenameScene { .. }
+                | ClipCommand::SetSceneFollowAction { .. }
+                | ClipCommand::RemoveScene(..)
+                | ClipCommand::CreateSessionMidiClip { .. }
+                | ClipCommand::CreateSessionAudioClip { .. }
+                | ClipCommand::MoveSessionCell { .. }
+                | ClipCommand::DuplicateSessionMidiCell { .. }
+                | ClipCommand::DuplicateSessionAudioCell { .. }
+                | ClipCommand::ClearSessionCell { .. }
+                | ClipCommand::SetSessionStopCell { .. } => ClipCommandScope::Unrelated,
             },
-            Self::SetAudioClipPitch { clip, cents } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Pitch { cents: *cents },
+            Self::Midi(c) => match c.as_ref() {
+                MidiCommand::RemoveMidiClip(clip) => ClipCommandScope::Property {
+                    clip: *clip,
+                    edit: ClipEdit::Delete,
+                },
+                MidiCommand::SetMidiClipSource { clip, .. }
+                | MidiCommand::ReplaceMidiClipVolume { clip, .. }
+                | MidiCommand::SetMidiClipGain { clip, .. }
+                | MidiCommand::SetMidiExpressionLane { clip, .. }
+                | MidiCommand::SetMidiNoteExpression { clip, .. }
+                | MidiCommand::EditMidiNotesWithExpression { clip, .. }
+                | MidiCommand::AddMidiNotesWithExpression { clip, .. }
+                | MidiCommand::AddMidiNote { clip, .. }
+                | MidiCommand::AddMidiNotes { clip, .. }
+                | MidiCommand::SetMidiNotesActive { clip, .. }
+                | MidiCommand::EditMidiNotes { clip, .. }
+                | MidiCommand::EditMidiNotesWithSourceExtent { clip, .. }
+                | MidiCommand::DuplicateMidiSourceRange { clip, .. }
+                | MidiCommand::UpdateMidiNotes { clip, .. }
+                | MidiCommand::UpdateMidiNotesWithSourceExtent { clip, .. }
+                | MidiCommand::UpdateMidiNotesWithSourcePrefix { clip, .. }
+                | MidiCommand::RemoveMidiNotes { clip, .. } => {
+                    ClipCommandScope::FocusedSource { clip: *clip }
+                }
+                MidiCommand::ResizeMidiClipView { clip, .. }
+                | MidiCommand::TrimMidiClipEdge { clip, .. }
+                | MidiCommand::ExtendMidiClipWithNotes { clip, .. }
+                | MidiCommand::ExtendMidiClipWithExpressiveNotes { clip, .. }
+                | MidiCommand::StretchMidiClipEdge { clip, .. }
+                | MidiCommand::SplitMidiClip { clip, .. }
+                | MidiCommand::MoveMidiClip { clip, .. }
+                | MidiCommand::MoveMidiClipWithOverwrite { clip, .. }
+                | MidiCommand::MoveMidiClipToNewTrack { clip, .. }
+                | MidiCommand::CopyMidiClipTo { clip, .. }
+                | MidiCommand::CopyMidiClipToNewTrack { clip, .. } => {
+                    ClipCommandScope::Geometry { clip: *clip }
+                }
+                MidiCommand::DuplicateMidiClip(clip) => ClipCommandScope::Geometry { clip: *clip },
+                MidiCommand::UpdateMidiNote { note, .. } | MidiCommand::RemoveMidiNote(note) => {
+                    ClipCommandScope::FocusedNote { note: *note }
+                }
+                MidiCommand::AddMidiTrack { .. }
+                | MidiCommand::PlaceMidiClip { .. }
+                | MidiCommand::PlaceMidiClipWithOverwrite { .. }
+                | MidiCommand::PlaceMidiClipWithNotes { .. }
+                | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. } => {
+                    ClipCommandScope::Unrelated
+                }
             },
-            Self::SetAudioClipMusical { clip, enabled } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Musical { enabled: *enabled },
+            Self::Section(c) => match c.as_ref() {
+                SectionCommand::AddArrangementLocator { .. }
+                | SectionCommand::MoveArrangementLocator { .. }
+                | SectionCommand::RenameArrangementLocator { .. }
+                | SectionCommand::RemoveArrangementLocator(_)
+                | SectionCommand::AddArrangementSection { .. }
+                | SectionCommand::PlaceLinkedScene { .. }
+                | SectionCommand::UnlinkSectionScene(_)
+                | SectionCommand::SetArrangementSectionRange { .. }
+                | SectionCommand::MoveArrangementSectionMarker { .. }
+                | SectionCommand::ResizeArrangementSectionMarker { .. }
+                | SectionCommand::RenameArrangementSection { .. }
+                | SectionCommand::SetArrangementSectionColor { .. }
+                | SectionCommand::RemoveArrangementSection(..)
+                | SectionCommand::ReorderSectionBefore { .. }
+                | SectionCommand::ReorderSectionAfter { .. }
+                | SectionCommand::ResizeArrangementSection { .. }
+                | SectionCommand::ResizeArrangementSectionEdge { .. }
+                | SectionCommand::ResizeArrangementSectionBoundary { .. }
+                | SectionCommand::DeleteArrangementSection(_)
+                | SectionCommand::DeleteArrangementTime { .. }
+                | SectionCommand::DuplicateArrangementSection(_)
+                | SectionCommand::DuplicateArrangementTime { .. }
+                | SectionCommand::InsertArrangementTime { .. }
+                | SectionCommand::DuplicateArrangementSectionAt { .. }
+                | SectionCommand::AppendArrangementSectionCopy { .. }
+                | SectionCommand::MoveArrangementSectionBeyondEnd { .. }
+                | SectionCommand::ReplaceArrangementSection { .. }
+                | SectionCommand::PasteArrangementSection { .. }
+                | SectionCommand::SplitArrangementSection { .. }
+                | SectionCommand::MergeArrangementSections(_) => ClipCommandScope::Unrelated,
             },
-            Self::SetAudioClipSampleBpm { clip, tempo } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::SampleBpm { tempo: *tempo },
+            Self::Routing(c) => match c.as_ref() {
+                RoutingCommand::SetRouting(..)
+                | RoutingCommand::SetAudioFeed { .. }
+                | RoutingCommand::SetSidechain { .. }
+                | RoutingCommand::SetDeviceOutputRoute { .. }
+                | RoutingCommand::SetMidiSource { .. }
+                | RoutingCommand::AssignTrackAudioInput { .. }
+                | RoutingCommand::SetTrackOutput { .. }
+                | RoutingCommand::SetTrackInputMonitoring { .. }
+                | RoutingCommand::SetReturnFeed { .. } => ClipCommandScope::Unrelated,
             },
-            Self::SetClipLooping { clip, looping } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Looping { looping: *looping },
+            Self::Device(c) => match c.as_ref() {
+                DeviceCommand::InitializeDevice(_)
+                | DeviceCommand::CreateNativeSource { .. }
+                | DeviceCommand::BindTrackSource { .. }
+                | DeviceCommand::SetNativeSourceReceiver { .. }
+                | DeviceCommand::RenameNativeSource { .. }
+                | DeviceCommand::RemoveNativeSource(_)
+                | DeviceCommand::InsertMainDevice { .. }
+                | DeviceCommand::ReplaceMainDevice { .. }
+                | DeviceCommand::MoveMainDevice { .. }
+                | DeviceCommand::InsertDevice { .. }
+                | DeviceCommand::ReplaceTrackDevice { .. }
+                | DeviceCommand::InsertMidiProcessor { .. }
+                | DeviceCommand::RemoveMidiProcessor { .. }
+                | DeviceCommand::ReplaceTrackMidiProcessor { .. }
+                | DeviceCommand::InsertInstrument { .. }
+                | DeviceCommand::LoadInstrument { .. }
+                | DeviceCommand::ReplaceTrackInstrument { .. }
+                | DeviceCommand::RemoveInstrument { .. }
+                | DeviceCommand::RemoveDevice(..)
+                | DeviceCommand::MoveDevice { .. }
+                | DeviceCommand::MoveTrackDevice { .. }
+                | DeviceCommand::MoveTrackDevices { .. }
+                | DeviceCommand::ReorderDevices { .. }
+                | DeviceCommand::MoveNativeSourceDevice { .. }
+                | DeviceCommand::InsertNestedDevice { .. }
+                | DeviceCommand::ReparentDevice { .. }
+                | DeviceCommand::ReplaceDeviceModulation { .. }
+                | DeviceCommand::ManualDeviceEdit { .. }
+                | DeviceCommand::ReplaceDeviceState { .. }
+                | DeviceCommand::ReplaceDeviceStateWithIdentityReservation { .. }
+                | DeviceCommand::SetDeviceBypass { .. }
+                | DeviceCommand::ToggleDeviceBypass { .. }
+                | DeviceCommand::CompareDevice { .. }
+                | DeviceCommand::ReplaceDeviceComparison { .. }
+                | DeviceCommand::InsertReturnDevice { .. }
+                | DeviceCommand::ReplaceReturnDevice { .. }
+                | DeviceCommand::MoveReturnDevice { .. }
+                | DeviceCommand::RemoveDevices { .. }
+                | DeviceCommand::PasteDevices { .. }
+                | DeviceCommand::ImportDeviceAsset { .. }
+                | DeviceCommand::ImportDeviceAssetIntoNewInstrument { .. }
+                | DeviceCommand::ImportDeviceAssetReplacingInstrument { .. }
+                | DeviceCommand::ImportDeviceAssetForDeviceState { .. } => {
+                    ClipCommandScope::Unrelated
+                }
             },
-            Self::SetClipFlavor { clip, flavor } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Flavor { flavor: *flavor },
+            Self::Track(c) => match c.as_ref() {
+                TrackCommand::RetrospectiveCapture { .. }
+                | TrackCommand::GroupTracks { .. }
+                | TrackCommand::UngroupTrack(..)
+                | TrackCommand::ReparentTracks { .. }
+                | TrackCommand::DuplicateTracks { .. }
+                | TrackCommand::SetTuning(..)
+                | TrackCommand::SetTrackColor { .. }
+                | TrackCommand::ToggleTrackFocalRange { .. }
+                | TrackCommand::RemoveTrackFocalRange { .. }
+                | TrackCommand::SeedDefaultMarkTypes
+                | TrackCommand::AddMarkType { .. }
+                | TrackCommand::UpdateMarkType { .. }
+                | TrackCommand::RemoveMarkType(..)
+                | TrackCommand::InsertTrackWithDevice { .. }
+                | TrackCommand::InsertDefaultTrackWithDevice { .. }
+                | TrackCommand::InsertDefaultTrackWithDeviceAndGain { .. }
+                | TrackCommand::FreezeTrack { .. }
+                | TrackCommand::FreezeTrackWithAsset { .. }
+                | TrackCommand::UnfreezeTrack { .. }
+                | TrackCommand::AddReturnTrack { .. }
+                | TrackCommand::AddReturnTrackWithGain { .. }
+                | TrackCommand::RemoveReturnTrack(..)
+                | TrackCommand::RenameReturnTrack { .. }
+                | TrackCommand::ReturnGain { .. }
+                | TrackCommand::ReturnMute { .. }
+                | TrackCommand::SetReturnSend { .. }
+                | TrackCommand::PasteTracks { .. }
+                | TrackCommand::AddTrack { .. }
+                | TrackCommand::InsertTrack { .. }
+                | TrackCommand::InsertDefaultTrack { .. }
+                | TrackCommand::InsertDefaultTrackWithGain { .. }
+                | TrackCommand::MoveTrackBefore { .. }
+                | TrackCommand::MoveTracksBefore { .. }
+                | TrackCommand::RemoveTrack(..)
+                | TrackCommand::RemoveTracks(..)
+                | TrackCommand::SetTrackTags { .. }
+                | TrackCommand::RenameTrack { .. }
+                | TrackCommand::Gain { .. }
+                | TrackCommand::SetTrackGains { .. }
+                | TrackCommand::Balance { .. }
+                | TrackCommand::MasterGain { .. }
+                | TrackCommand::SetProjectTempo { .. }
+                | TrackCommand::SetTempoPoint { .. }
+                | TrackCommand::SetMeterPoint { .. }
+                | TrackCommand::Mute { .. }
+                | TrackCommand::ToggleSolo { .. }
+                | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::SetLoopRegion { .. }
+                | TrackCommand::ToggleLoopRegion
+                | TrackCommand::ClearLoopRegion
+                | TrackCommand::GainBy { .. }
+                | TrackCommand::BalanceBy { .. }
+                | TrackCommand::MasterGainBy { .. }
+                | TrackCommand::ToggleMute(..)
+                | TrackCommand::ToggleTracksMute(..) => ClipCommandScope::Unrelated,
             },
-            Self::RenameClip { clip, name } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Rename { name: name.clone() },
-            },
-            Self::RenameSessionMidiClip { clip, name } => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Rename { name: name.clone() },
-            },
-            Self::RemoveClip(clip) => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Delete,
-            },
-            Self::RemoveMidiClip(clip) => ClipCommandScope::Property {
-                clip: *clip,
-                edit: ClipEdit::Delete,
-            },
-            Self::SetClipFades { clip, .. }
-            | Self::SetClipFadeEnvelope { clip, .. }
-            | Self::SetAudioClipWarp { clip, .. }
-            | Self::SetAudioClipSourceGain { clip, .. }
-            | Self::SetClipSourcePhase { clip, .. } => {
-                ClipCommandScope::FocusedSnapshot { clip: *clip }
-            }
-            Self::EditAudioEvents { clip, .. }
-            | Self::CreateAudioEventFades { clip, .. }
-            | Self::SetSessionAudioClipLoop { clip, .. }
-            | Self::SetSessionAudioClipSource { clip, .. }
-            | Self::SetSessionMidiClipSource { clip, .. }
-            | Self::SetMidiClipSource { clip, .. }
-            | Self::ReplaceMidiClipVolume { clip, .. }
-            | Self::SetMidiClipGain { clip, .. }
-            | Self::SetMidiExpressionLane { clip, .. }
-            | Self::SetMidiNoteExpression { clip, .. }
-            | Self::EditMidiNotesWithExpression { clip, .. }
-            | Self::AddMidiNotesWithExpression { clip, .. }
-            | Self::AddMidiNote { clip, .. }
-            | Self::AddMidiNotes { clip, .. }
-            | Self::SetMidiNotesActive { clip, .. }
-            | Self::EditMidiNotes { clip, .. }
-            | Self::EditMidiNotesWithSourceExtent { clip, .. }
-            | Self::DuplicateMidiSourceRange { clip, .. }
-            | Self::UpdateMidiNotes { clip, .. }
-            | Self::UpdateMidiNotesWithSourceExtent { clip, .. }
-            | Self::UpdateMidiNotesWithSourcePrefix { clip, .. }
-            | Self::RemoveMidiNotes { clip, .. } => ClipCommandScope::FocusedSource { clip: *clip },
-            Self::ConvertMidiClipToAudio { clip, .. }
-            | Self::SplitClip { clip, .. }
-            | Self::TrimClipEdge { clip, .. }
-            | Self::TrimClipFadeEdge { clip, .. }
-            | Self::MoveClip { clip, .. }
-            | Self::MoveClipWithOverwrite { clip, .. }
-            | Self::MoveClipToNewTrack { clip, .. }
-            | Self::CopyClipTo { clip, .. }
-            | Self::CopyClipToNewTrack { clip, .. }
-            | Self::TrimClip { clip, .. }
-            | Self::StretchAudioClipEdge { clip, .. }
-            | Self::ResizeAudioClipView { clip, .. }
-            | Self::ResizeMidiClipView { clip, .. }
-            | Self::NudgeClip { clip, .. }
-            | Self::TrimClipEndBy { clip, .. }
-            | Self::TrimMidiClipEdge { clip, .. }
-            | Self::ExtendMidiClipWithNotes { clip, .. }
-            | Self::ExtendMidiClipWithExpressiveNotes { clip, .. }
-            | Self::StretchMidiClipEdge { clip, .. }
-            | Self::SplitMidiClip { clip, .. }
-            | Self::MoveMidiClip { clip, .. }
-            | Self::MoveMidiClipWithOverwrite { clip, .. }
-            | Self::MoveMidiClipToNewTrack { clip, .. }
-            | Self::CopyMidiClipTo { clip, .. }
-            | Self::CopyMidiClipToNewTrack { clip, .. } => {
-                ClipCommandScope::Geometry { clip: *clip }
-            }
-            Self::DuplicateClip(clip) => ClipCommandScope::Geometry { clip: *clip },
-            Self::DuplicateMidiClip(clip) => ClipCommandScope::Geometry { clip: *clip },
-            Self::ConvertAudioClipToMidi(clip) => ClipCommandScope::Geometry { clip: *clip },
-            Self::CopyArrangementAudioClipToSession { source, .. }
-            | Self::CopyArrangementAudioClipToNewSessionTrack { source, .. } => {
-                ClipCommandScope::Geometry { clip: *source }
-            }
-            Self::CopyArrangementMidiToSession { source, .. }
-            | Self::CopyArrangementMidiToNewSessionTrack { source, .. } => {
-                ClipCommandScope::Geometry { clip: *source }
-            }
-            Self::UpdateMidiNote { note, .. } | Self::RemoveMidiNote(note) => {
-                ClipCommandScope::FocusedNote { note: *note }
-            }
-            Self::SetTimeRangeActive { .. }
-            | Self::EditClips { .. }
-            | Self::DeleteTimeRange { .. }
-            | Self::PasteTimeRange { .. }
-            | Self::PasteClips { .. }
-            | Self::PasteClipsInto { .. }
-            | Self::PasteTimeRangeOnSourceTracks { .. }
-            | Self::PasteTimeRangeInto { .. }
-            | Self::InsertTimeRange { .. }
-            | Self::InsertTimeRangeOnSourceTracks { .. }
-            | Self::MoveTimeRange { .. }
-            | Self::CopyTimeRangeTo { .. }
-            | Self::SplitTracksAtFrame { .. }
-            | Self::SplitTimeRange { .. }
-            | Self::CreateArrangementFades { .. }
-            | Self::MoveClipsWithOverwrite { .. }
-            | Self::GroupAudioEventRange { .. }
-            | Self::GroupTimeRange(_)
-            | Self::GroupTimeRangeOrCreate(_)
-            | Self::GroupClips(_)
-            | Self::DuplicateClips(_)
-            | Self::DuplicateAliasClips(_)
-            | Self::DuplicateAliasClipsAt { .. }
-            | Self::DuplicateAliasClipToNewTrack { .. }
-            | Self::MakeClipsUnique(_)
-            | Self::ApplyClipSettingsToAliases(_)
-            | Self::DuplicateSessionCell { .. }
-            | Self::ReverseClips(_) => ClipCommandScope::Explicit,
-            Self::InitializeDevice(_)
-            | Self::AddArrangementLocator { .. }
-            | Self::MoveArrangementLocator { .. }
-            | Self::RenameArrangementLocator { .. }
-            | Self::RemoveArrangementLocator(_)
-            | Self::AddArrangementSection { .. }
-            | Self::PlaceLinkedScene { .. }
-            | Self::UnlinkSectionScene(_)
-            | Self::SetArrangementSectionRange { .. }
-            | Self::MoveArrangementSectionMarker { .. }
-            | Self::ResizeArrangementSectionMarker { .. }
-            | Self::RenameArrangementSection { .. }
-            | Self::SetArrangementSectionColor { .. }
-            | Self::RemoveArrangementSection(..)
-            | Self::ReorderSectionBefore { .. }
-            | Self::ReorderSectionAfter { .. }
-            | Self::ResizeArrangementSection { .. }
-            | Self::ResizeArrangementSectionEdge { .. }
-            | Self::ResizeArrangementSectionBoundary { .. }
-            | Self::DeleteArrangementSection(_)
-            | Self::DeleteArrangementTime { .. }
-            | Self::DuplicateArrangementSection(_)
-            | Self::DuplicateArrangementTime { .. }
-            | Self::InsertArrangementTime { .. }
-            | Self::DuplicateArrangementSectionAt { .. }
-            | Self::AppendArrangementSectionCopy { .. }
-            | Self::MoveArrangementSectionBeyondEnd { .. }
-            | Self::ReplaceArrangementSection { .. }
-            | Self::PasteArrangementSection { .. }
-            | Self::SplitArrangementSection { .. }
-            | Self::MergeArrangementSections(_)
-            | Self::SetTuning(..)
-            | Self::SetTrackColor { .. }
-            | Self::ToggleTrackFocalRange { .. }
-            | Self::RemoveTrackFocalRange { .. }
-            | Self::SeedDefaultMarkTypes
-            | Self::AddMarkType { .. }
-            | Self::UpdateMarkType { .. }
-            | Self::RemoveMarkType(..)
-            | Self::InsertTrackWithDevice { .. }
-            | Self::InsertDefaultTrackWithDevice { .. }
-            | Self::InsertDefaultTrackWithDeviceAndGain { .. }
-            | Self::SpliceGainTouch { .. }
-            | Self::SpliceGainTouchBatch { .. }
-            | Self::ReplaceTrackGainEnvelope { .. }
-            | Self::UpsertTrackGainPoint { .. }
-            | Self::MoveTrackGainPoint { .. }
-            | Self::RemoveTrackGainPoint { .. }
-            | Self::ClearTrackGainEnvelope { .. }
-            | Self::SetTrackMixerAutomation { .. }
-            | Self::FreezeTrack { .. }
-            | Self::FreezeTrackWithAsset { .. }
-            | Self::UnfreezeTrack { .. }
-            | Self::SetRouting(..)
-            | Self::SetAudioFeed { .. }
-            | Self::SetSidechain { .. }
-            | Self::SetDeviceOutputRoute { .. }
-            | Self::SetMidiSource { .. }
-            | Self::AssignTrackAudioInput { .. }
-            | Self::SetTrackOutput { .. }
-            | Self::SetTrackInputMonitoring { .. }
-            | Self::SetReturnFeed { .. }
-            | Self::InsertMainDevice { .. }
-            | Self::ReplaceMainDevice { .. }
-            | Self::MoveMainDevice { .. }
-            | Self::InsertDevice { .. }
-            | Self::ReplaceTrackDevice { .. }
-            | Self::InsertInstrument { .. }
-            | Self::LoadInstrument { .. }
-            | Self::ReplaceTrackInstrument { .. }
-            | Self::RemoveInstrument { .. }
-            | Self::RemoveDevice(..)
-            | Self::MoveDevice { .. }
-            | Self::MoveTrackDevice { .. }
-            | Self::MoveNativeSourceDevice { .. }
-            | Self::ReparentDevice { .. }
-            | Self::InsertNestedDevice { .. }
-            | Self::SpliceDeviceAutomationTouch { .. }
-            | Self::SpliceVst3AutomationTouchGroup { .. }
-            | Self::ReplaceDeviceModulation { .. }
-            | Self::ReplaceDeviceAutomationTarget { .. }
-            | Self::ReplaceDeviceAutomation { .. }
-            | Self::ManualDeviceEdit { .. }
-            | Self::SetDeviceAutomationReadSelection { .. }
-            | Self::ReenableDeviceAutomation
-            | Self::ReplaceDeviceState { .. }
-            | Self::ReplaceDeviceStateWithIdentityReservation { .. }
-            | Self::SetDeviceBypass { .. }
-            | Self::ToggleDeviceBypass { .. }
-            | Self::CompareDevice { .. }
-            | Self::ReplaceDeviceComparison { .. }
-            | Self::AddReturnTrack { .. }
-            | Self::AddReturnTrackWithGain { .. }
-            | Self::RemoveReturnTrack(..)
-            | Self::RenameReturnTrack { .. }
-            | Self::ReturnGain { .. }
-            | Self::ReturnMute { .. }
-            | Self::SetReturnSend { .. }
-            | Self::InsertReturnDevice { .. }
-            | Self::ReplaceReturnDevice { .. }
-            | Self::MoveReturnDevice { .. }
-            | Self::GroupTracks { .. }
-            | Self::UngroupTrack(..)
-            | Self::ReparentTracks { .. }
-            | Self::DuplicateTracks { .. }
-            | Self::AddTrack { .. }
-            | Self::InsertTrack { .. }
-            | Self::InsertDefaultTrack { .. }
-            | Self::InsertDefaultTrackWithGain { .. }
-            | Self::MoveTrackBefore { .. }
-            | Self::MoveTracksBefore { .. }
-            | Self::PasteTracks { .. }
-            | Self::PasteDevices { .. }
-            | Self::RemoveDevices { .. }
-            | Self::MoveTrackDevices { .. }
-            | Self::ReorderDevices { .. }
-            | Self::ImportAudioTrack { .. }
-            | Self::CommitArrangementBounce { .. }
-            | Self::ImportPreparedAudioTrack { .. }
-            | Self::ImportPreparedAudioTrackAt { .. }
-            | Self::ImportPreparedAudioClip { .. }
-            | Self::ImportPreparedAudioClipWithOverwrite { .. }
-            | Self::ImportPreparedSessionAudioClip { .. }
-            | Self::ImportExistingAudio { .. }
-            | Self::RemoveTrack(..)
-            | Self::RemoveTracks(..)
-            | Self::SetTrackTags { .. }
-            | Self::RenameTrack { .. }
-            | Self::Gain { .. }
-            | Self::SetTrackGains { .. }
-            | Self::Balance { .. }
-            | Self::MasterGain { .. }
-            | Self::SetProjectTempo { .. }
-            | Self::SetTempoPoint { .. }
-            | Self::SetMeterPoint { .. }
-            | Self::Mute { .. }
-            | Self::ToggleSolo { .. }
-            | Self::ToggleSoloTracks { .. }
-            | Self::SetLoopRegion { .. }
-            | Self::ToggleLoopRegion
-            | Self::ClearLoopRegion
-            | Self::AddAsset { .. }
-            | Self::ImportDeviceAsset { .. }
-            | Self::ImportDeviceAssetIntoNewInstrument { .. }
-            | Self::ImportDeviceAssetReplacingInstrument { .. }
-            | Self::ImportDeviceAssetForDeviceState { .. }
-            | Self::RemoveAsset(..)
-            | Self::RelinkAssets(..)
-            | Self::PlaceClip { .. }
-            | Self::GainBy { .. }
-            | Self::BalanceBy { .. }
-            | Self::MasterGainBy { .. }
-            | Self::ToggleMute(..)
-            | Self::ToggleTracksMute(..)
-            | Self::AddMidiTrack { .. }
-            | Self::AddScene { .. }
-            | Self::InsertScene { .. }
-            | Self::DuplicateScene(..)
-            | Self::MoveScene { .. }
-            | Self::RenameScene { .. }
-            | Self::SetSceneFollowAction { .. }
-            | Self::RemoveScene(..)
-            | Self::CreateSessionMidiClip { .. }
-            | Self::CreateSessionAudioClip { .. }
-            | Self::MoveSessionCell { .. }
-            | Self::DuplicateSessionMidiCell { .. }
-            | Self::DuplicateSessionAudioCell { .. }
-            | Self::ClearSessionCell { .. }
-            | Self::SetSessionStopCell { .. }
-            | Self::PlaceMidiClip { .. }
-            | Self::BindTrackSource { .. }
-            | Self::SetNativeSourceReceiver { .. }
-            | Self::CreateNativeSource { .. }
-            | Self::RenameNativeSource { .. }
-            | Self::RemoveNativeSource(_)
-            | Self::PlaceMidiClipWithOverwrite { .. }
-            | Self::PlaceMidiClipWithNotes { .. }
-            | Self::InsertMidiProcessor { .. }
-            | Self::RemoveMidiProcessor { .. }
-            | Self::ReplaceTrackMidiProcessor { .. }
-            | Self::RetrospectiveCapture { .. }
-            | Self::PlaceMidiClipWithExpressiveNotes { .. } => ClipCommandScope::Unrelated,
         }
     }
 }
@@ -813,42 +842,44 @@ mod tests {
     fn edit_clips_applies_to_selection_and_rejects_empty_or_duplicate_ids() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         assert!(
             editor
-                .execute(Command::EditClips {
+                .execute(Command::from(crate::ClipCommand::EditClips {
                     clips: Vec::new(),
                     edit: ClipEdit::Active { active: false },
-                })
+                }))
                 .is_err()
         );
         assert!(
             editor
-                .execute(Command::EditClips {
+                .execute(Command::from(crate::ClipCommand::EditClips {
                     clips: vec![clip, clip],
                     edit: ClipEdit::Active { active: false },
-                })
+                }))
                 .is_err()
         );
         editor
-            .execute(Command::EditClips {
+            .execute(Command::from(crate::ClipCommand::EditClips {
                 clips: vec![clip],
                 edit: ClipEdit::Active { active: false },
-            })
+            }))
             .unwrap();
         assert!(!editor.project().midi_clip(clip).unwrap().active());
     }

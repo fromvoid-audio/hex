@@ -49,11 +49,11 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
 ) {
     let (mut visual, editor, environment, clip) = fixture(cx);
     for command in [
-        Command::InsertInstrument {
+        Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: editor.read_with(&visual, |v, _| v.selected_track.unwrap()),
             state: hex_project::default_instrument_state().unwrap(),
-        },
-        Command::SetMidiClipSource {
+        }),
+        Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: beat(0),
@@ -61,15 +61,15 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
             loop_end: beat(4),
             looping: true,
             length: beat(12),
-        },
-        Command::AddMidiNote {
+        }),
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(5, 2).unwrap(),
             duration: BeatTime::from_ratio(1, 4).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 93,
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -209,15 +209,17 @@ fn unlooped_midi_scope_bar_aligns_with_arranger_clip_length_and_tracks_scope_edi
     // Reproduce an unlooped Arrangement clip trimmed longer than its source/loop markers:
     // arr = 4b, src = 1.25b, loop_end = 0.5b, loop = off.
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: BeatTime::from_ratio(5, 4).unwrap(),
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: BeatTime::from_ratio(1, 2).unwrap(),
-            looping: false,
-            length: beat(4),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: BeatTime::from_ratio(5, 4).unwrap(),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: BeatTime::from_ratio(1, 2).unwrap(),
+                looping: false,
+                length: beat(4),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     visual.run_until_parked();
@@ -280,21 +282,23 @@ fn unlooped_midi_scope_bar_aligns_with_arranger_clip_length_and_tracks_scope_edi
 fn disabled_loop_keeps_markers_and_refuses_invalid_enable_without_history(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, arrangement) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "disabled loop".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "disabled loop".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        );
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let clip = editor.update(&mut visual, |v, cx| {
@@ -320,14 +324,16 @@ fn disabled_loop_keeps_markers_and_refuses_invalid_enable_without_history(cx: &m
     });
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetSessionMidiClipSource {
-            clip,
-            source_length: beat(4),
-            source_start: beat(3),
-            loop_start: beat(1),
-            loop_end: beat(2),
-            looping: false,
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip,
+                source_length: beat(4),
+                source_start: beat(3),
+                loop_start: beat(1),
+                loop_end: beat(2),
+                looping: false,
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| {
@@ -440,21 +446,23 @@ fn console_loop_resize_enable_and_roundtrip_leave_arrangement_source_unchanged(
 ) {
     let (mut visual, editor, environment, arrangement) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "loop scene".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "loop scene".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let clip = editor.update(&mut visual, |v, cx| {

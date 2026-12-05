@@ -17,50 +17,54 @@ fn eq8_gain_and_band_modulation_with_automation_publication_is_allocation_free()
 
 fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "eq8_gain automation".into(),
             path: "memory/eq8_gain.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 3) as u64,
             playback_frames: (BLOCK * 3) as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("expected audio track".into());
     };
-    let Created::Device(device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state: {
-            use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
-            let state = hex_engine::default_native_device_state(EQ8_TYPE_ID)?;
-            let state = hex_devices::eq8::EQ8_DEFINITION.patch_parameter(
-                &state,
-                p::enabled(0, 1),
-                ParameterValue::Bool(true),
-            )?;
-            hex_devices::eq8::EQ8_DEFINITION.patch_parameter(
-                &state,
-                p::gain(0, 1),
-                ParameterValue::Float(6.0),
-            )?
-        },
-    })?
+    let Created::Device(device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: {
+                use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+                let state = hex_engine::default_native_device_state(EQ8_TYPE_ID)?;
+                let state = hex_devices::eq8::EQ8_DEFINITION.patch_parameter(
+                    &state,
+                    p::enabled(0, 1),
+                    ParameterValue::Bool(true),
+                )?;
+                hex_devices::eq8::EQ8_DEFINITION.patch_parameter(
+                    &state,
+                    p::gain(0, 1),
+                    ParameterValue::Float(6.0),
+                )?
+            },
+        }))?
     else {
         return Err("expected eq8_gain".into());
     };
     let media = BTreeMap::from([(asset, Audio::new(RATE, vec![[0.0001, -0.0001]; BLOCK * 3])?)]);
     let lane = |value| -> Result<Command, hex_project::Invalid> {
-        Ok(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: p::OUTPUT_GAIN,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(value)?,
-                outgoing: AutomationInterpolation::Linear,
-            }],
-        })
+        Ok(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p::OUTPUT_GAIN,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(value)?,
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            },
+        ))
     };
     editor.execute(lane(1.0 / 16.0)?)?; // unity preserves the initial canonical gain.
     if with_modulation {
@@ -119,7 +123,9 @@ fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
             })
             .collect::<Result<Vec<_>, hex_project::Invalid>>()?,
         )?;
-        editor.execute(Command::ReplaceDeviceModulation { device, modulation })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))?;
     }
     let table = Arc::new(SineTable::new());
     let prepare = |project: &Project| -> Result<Arc<PreparedRevision>, Box<dyn Error>> {
@@ -154,58 +160,62 @@ fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
                 p::q(bank, band),
             ] {
                 let is_enable = parameter == p::enabled(bank, band);
-                editor.execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter,
-                    points: vec![
-                        AutomationPoint {
-                            beat: BeatTime::ZERO,
-                            value: AutomationValue::new(if is_enable { 0.0 } else { 0.4 })?,
-                            outgoing: if is_enable {
-                                AutomationInterpolation::Step
-                            } else {
-                                AutomationInterpolation::Linear
+                editor.execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter,
+                        points: vec![
+                            AutomationPoint {
+                                beat: BeatTime::ZERO,
+                                value: AutomationValue::new(if is_enable { 0.0 } else { 0.4 })?,
+                                outgoing: if is_enable {
+                                    AutomationInterpolation::Step
+                                } else {
+                                    AutomationInterpolation::Linear
+                                },
                             },
-                        },
-                        AutomationPoint {
-                            beat: editor.project().tempo_map().frame_to_beat(
-                                (if is_enable { BLOCK * 3 / 2 } else { BLOCK * 2 }) as u64,
-                            )?,
-                            value: AutomationValue::new(if is_enable { 1.0 } else { 0.6 })?,
-                            outgoing: AutomationInterpolation::Step,
-                        },
-                    ],
-                })?;
+                            AutomationPoint {
+                                beat: editor.project().tempo_map().frame_to_beat(
+                                    (if is_enable { BLOCK * 3 / 2 } else { BLOCK * 2 }) as u64,
+                                )?,
+                                value: AutomationValue::new(if is_enable { 1.0 } else { 0.6 })?,
+                                outgoing: AutomationInterpolation::Step,
+                            },
+                        ],
+                    },
+                ))?;
             }
         }
     }
-    editor.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter: p::MODE,
-        points: vec![
-            AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5)?,
-                outgoing: AutomationInterpolation::Step,
-            },
-            AutomationPoint {
-                beat: editor
-                    .project()
-                    .tempo_map()
-                    .frame_to_beat((BLOCK * 2 - 4) as u64)?,
-                value: AutomationValue::new(0.0)?,
-                outgoing: AutomationInterpolation::Step,
-            },
-            AutomationPoint {
-                beat: editor
-                    .project()
-                    .tempo_map()
-                    .frame_to_beat((BLOCK * 2 - 2) as u64)?,
-                value: AutomationValue::new(1.0)?,
-                outgoing: AutomationInterpolation::Step,
-            },
-        ],
-    })?;
+    editor.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: p::MODE,
+            points: vec![
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5)?,
+                    outgoing: AutomationInterpolation::Step,
+                },
+                AutomationPoint {
+                    beat: editor
+                        .project()
+                        .tempo_map()
+                        .frame_to_beat((BLOCK * 2 - 4) as u64)?,
+                    value: AutomationValue::new(0.0)?,
+                    outgoing: AutomationInterpolation::Step,
+                },
+                AutomationPoint {
+                    beat: editor
+                        .project()
+                        .tempo_map()
+                        .frame_to_beat((BLOCK * 2 - 2) as u64)?,
+                    value: AutomationValue::new(1.0)?,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        },
+    ))?;
     let temp_file = crate::common::TestTempFile::new(
         &format!("hex-eq8_gain-automation-{with_modulation}"),
         "hex",
@@ -222,7 +232,9 @@ fn eq8_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
     assert!(output.iter().flatten().all(|s| s.is_finite()));
     assert!(output.iter().flatten().any(|s| s.abs() > 0.0));
     control.reclaim();
-    editor.execute(Command::RemoveDevice(device))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),

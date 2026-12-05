@@ -8,41 +8,43 @@ fn beats(value: u64) -> BeatTime {
 fn session_sources_are_independent_and_existing_note_commands_resolve_both_owners() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let arrangement = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beats(8),
             length: beats(4),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene a".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let session_clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session".into(),
-            source_length: beats(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session".into(),
+                source_length: beats(4),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
@@ -61,14 +63,14 @@ fn session_sources_are_independent_and_existing_note_commands_resolve_both_owner
     assert_ne!(arrangement_identity, session_identity);
 
     let arrangement_note = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement,
             start: BeatTime::ZERO,
             duration: beats(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     {
         Created::Note(id) => id,
@@ -91,14 +93,14 @@ fn session_sources_are_independent_and_existing_note_commands_resolve_both_owner
         session_identity
     );
     let session_note = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: beats(1),
             pitch: 64,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap()
     {
         Created::Note(id) => id,
@@ -114,7 +116,7 @@ fn session_sources_are_independent_and_existing_note_commands_resolve_both_owner
     );
 
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: arrangement,
             source_length: beats(3),
             source_start: BeatTime::ZERO,
@@ -122,7 +124,7 @@ fn session_sources_are_independent_and_existing_note_commands_resolve_both_owner
             loop_end: beats(3),
             looping: false,
             length: beats(3),
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor
@@ -133,14 +135,16 @@ fn session_sources_are_independent_and_existing_note_commands_resolve_both_owner
         beats(4)
     );
     editor
-        .execute(Command::SetSessionMidiClipSource {
-            clip: session_clip,
-            source_length: beats(2),
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: beats(2),
-            looping: false,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: session_clip,
+                source_length: beats(2),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: beats(2),
+                looping: false,
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor
@@ -164,21 +168,23 @@ fn session_sources_are_independent_and_existing_note_commands_resolve_both_owner
     );
 
     editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note: session_note,
             start: beats(1),
             duration: BeatTime::from_raw(1),
             pitch: 65,
             channel: 2,
             velocity: 88,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().midi_note(session_note).unwrap().pitch(),
         65
     );
     editor
-        .execute(Command::RemoveMidiNote(arrangement_note))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+            arrangement_note,
+        )))
         .unwrap();
     assert!(editor.project().midi_note(arrangement_note).is_none());
 }
@@ -187,82 +193,88 @@ fn session_sources_are_independent_and_existing_note_commands_resolve_both_owner
 fn session_copy_move_duplicate_stop_clear_and_deletes_preserve_ownership_rules() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let second_track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let audio_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let s1 = match editor
-        .execute(Command::AddScene { name: "one".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "one".into(),
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let s2 = match editor
-        .execute(Command::AddScene { name: "two".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "two".into(),
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let s3 = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "three".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let source = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beats(4),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip"),
     };
     let source_note = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: source,
             start: BeatTime::ZERO,
             duration: beats(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     {
         Created::Note(id) => id,
         _ => panic!("note"),
     };
     let copied = match editor
-        .execute(Command::CopyArrangementMidiToSession { source, scene: s1 })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession { source, scene: s1 },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
@@ -284,17 +296,21 @@ fn session_copy_move_duplicate_stop_clear_and_deletes_preserve_ownership_rules()
     );
     let long_name = "x".repeat(hex_project::MAX_NAME_BYTES);
     editor
-        .execute(Command::RenameSessionMidiClip {
-            clip: copied,
-            name: long_name.clone(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::RenameSessionMidiClip {
+                clip: copied,
+                name: long_name.clone(),
+            },
+        ))
         .unwrap();
     let duplicated = match editor
-        .execute(Command::DuplicateSessionMidiCell {
-            track,
-            from_scene: s1,
-            to_scene: s2,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateSessionMidiCell {
+                track,
+                from_scene: s1,
+                to_scene: s2,
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
@@ -326,12 +342,12 @@ fn session_copy_move_duplicate_stop_clear_and_deletes_preserve_ownership_rules()
         long_name
     );
     editor
-        .execute(Command::MoveSessionCell {
+        .execute(Command::from(hex_project::ClipCommand::MoveSessionCell {
             from_track: track,
             from_scene: s2,
             to_track: second_track,
             to_scene: s3,
-        })
+        }))
         .unwrap();
     assert!(editor.project().session_cell(track, s2).is_none());
     assert!(matches!(
@@ -339,43 +355,58 @@ fn session_copy_move_duplicate_stop_clear_and_deletes_preserve_ownership_rules()
         Some(SessionCellContent::Midi(_))
     ));
     editor
-        .execute(Command::SetSessionStopCell { track, scene: s1 })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell { track, scene: s1 },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().session_cell(track, s1),
         Some(&SessionCellContent::Stop)
     );
     editor
-        .execute(Command::ClearSessionCell { track, scene: s1 })
+        .execute(Command::from(hex_project::ClipCommand::ClearSessionCell {
+            track,
+            scene: s1,
+        }))
         .unwrap();
     assert!(editor.project().session_cell(track, s1).is_none());
     editor
-        .execute(Command::SetSessionStopCell {
-            track: audio_track,
-            scene: s1,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track: audio_track,
+                scene: s1,
+            },
+        ))
         .unwrap();
     assert_eq!(
         Project::from_snapshot(editor.project().snapshot()).unwrap(),
         *editor.project()
     );
     editor
-        .execute(Command::MoveSessionCell {
+        .execute(Command::from(hex_project::ClipCommand::MoveSessionCell {
             from_track: audio_track,
             from_scene: s1,
             to_track: track,
             to_scene: s1,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().session_cell(track, s1),
         Some(&SessionCellContent::Stop)
     );
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     assert_eq!(editor.project().session_cells().len(), 1);
-    editor.execute(Command::RemoveScene(s3)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveScene(s3)))
+        .unwrap();
     assert!(editor.project().session_cells().is_empty());
-    editor.execute(Command::RemoveTrack(second_track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            second_track,
+        )))
+        .unwrap();
     assert!(editor.project().session_cells().is_empty());
 }
 
@@ -383,50 +414,52 @@ fn session_copy_move_duplicate_stop_clear_and_deletes_preserve_ownership_rules()
 fn invalid_occupied_cell_and_failed_source_shrink_leave_editor_state_unchanged() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "clip".into(),
-            source_length: beats(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "clip".into(),
+                source_length: beats(4),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
         _ => panic!("clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beats(3),
             duration: beats(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RenameScene {
+        .execute(Command::from(hex_project::ClipCommand::RenameScene {
             scene,
             name: "renamed".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     assert!(editor.can_redo());
@@ -434,24 +467,28 @@ fn invalid_occupied_cell_and_failed_source_shrink_leave_editor_state_unchanged()
     let can_undo = editor.can_undo();
     assert!(
         editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "occupied".into(),
-                source_length: beats(2)
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "occupied".into(),
+                    source_length: beats(2)
+                }
+            ))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::SetSessionMidiClipSource {
-                clip,
-                source_length: beats(2),
-                source_start: BeatTime::ZERO,
-                loop_start: BeatTime::ZERO,
-                loop_end: beats(2),
-                looping: false
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip,
+                    source_length: beats(2),
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: beats(2),
+                    looping: false
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -464,37 +501,39 @@ fn note_batches_resolve_session_sources_and_snapshot_ids_are_global() {
     use hex_project::{MidiNoteInsert, SessionCellContentSnapshot};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "clip".into(),
-            source_length: beats(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "clip".into(),
+                source_length: beats(4),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
         _ => panic!("clip"),
     };
     let created = editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![
                 MidiNoteInsert {
@@ -514,14 +553,14 @@ fn note_batches_resolve_session_sources_and_snapshot_ids_are_global() {
                     velocity: 91,
                 },
             ],
-        })
+        }))
         .unwrap();
     let (first, last) = match created {
         Created::Notes { first, last, .. } => (first, last),
         _ => panic!("notes"),
     };
     editor
-        .execute(Command::UpdateMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![hex_project::MidiNoteUpdate {
                 note: first,
@@ -531,13 +570,13 @@ fn note_batches_resolve_session_sources_and_snapshot_ids_are_global() {
                 channel: 1,
                 velocity: 100,
             }],
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RemoveMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip,
             notes: vec![last],
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().midi_source(clip).unwrap().notes().len(), 1);
 
@@ -587,18 +626,18 @@ fn note_batches_resolve_session_sources_and_snapshot_ids_are_global() {
 fn missing_session_source_cell_cannot_be_moved_to_itself() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
@@ -607,12 +646,12 @@ fn missing_session_source_cell_cannot_be_moved_to_itself() {
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::MoveSessionCell {
+            .execute(Command::from(hex_project::ClipCommand::MoveSessionCell {
                 from_track: track,
                 from_scene: scene,
                 to_track: track,
                 to_scene: scene
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -623,66 +662,72 @@ fn arrangement_to_session_copy_respects_combined_clip_limit_atomically() {
     use hex_project::{ClipFade, ClipSnapshot, TrackContentSnapshot};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let audio = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "one.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         _ => panic!("asset"),
     };
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "keys".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let first_scene = match editor
-        .execute(Command::AddScene { name: "one".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "one".into(),
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let second_scene = match editor
-        .execute(Command::AddScene { name: "two".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "two".into(),
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let source = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beats(1),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip"),
     };
     editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene: second_scene,
-            name: "session".into(),
-            source_length: beats(1),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene: second_scene,
+                name: "session".into(),
+                source_length: beats(1),
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let audio_snapshot = snapshot
@@ -734,10 +779,12 @@ fn arrangement_to_session_copy_respects_combined_clip_limit_atomically() {
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::CopyArrangementMidiToSession {
-                source,
-                scene: first_scene
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementMidiToSession {
+                    source,
+                    scene: first_scene
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -748,46 +795,52 @@ fn arrangement_to_session_copy_respects_combined_note_limit_atomically() {
     use hex_project::{MidiNoteSnapshot, SessionCellContentSnapshot, TrackContentSnapshot};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "keys".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let first_scene = match editor
-        .execute(Command::AddScene { name: "one".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "one".into(),
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let second_scene = match editor
-        .execute(Command::AddScene { name: "two".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "two".into(),
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let source = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beats(4),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip"),
     };
     let session_clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene: second_scene,
-            name: "session".into(),
-            source_length: beats(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene: second_scene,
+                name: "session".into(),
+                source_length: beats(4),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
@@ -847,10 +900,12 @@ fn arrangement_to_session_copy_respects_combined_note_limit_atomically() {
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::CopyArrangementMidiToSession {
-                source,
-                scene: first_scene
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementMidiToSession {
+                    source,
+                    scene: first_scene
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -871,18 +926,18 @@ fn snapshot_rejects_session_caps_before_constructing_cells_or_scenes() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id.value(),
         _ => panic!("track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id.value(),
@@ -904,9 +959,9 @@ fn snapshot_rejects_session_caps_before_constructing_cells_or_scenes() {
 fn scene_and_session_ids_survive_undo_branches_without_reuse() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let first = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
@@ -914,9 +969,9 @@ fn scene_and_session_ids_survive_undo_branches_without_reuse() {
     };
     editor.undo();
     let second = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,

@@ -264,12 +264,14 @@ pub struct SessionGrid {
 
 pub(crate) fn apply(
     project: &mut crate::Project,
-    command: crate::Command,
+    command: crate::ClipCommand,
 ) -> Result<Created, Invalid> {
-    use crate::Command;
+    use crate::ClipCommand;
     match command {
-        Command::AddScene { name } => apply(project, Command::InsertScene { name, before: None }),
-        Command::InsertScene { name, before } => {
+        ClipCommand::AddScene { name } => {
+            apply(project, ClipCommand::InsertScene { name, before: None })
+        }
+        ClipCommand::InsertScene { name, before } => {
             crate::edit::name_valid(&name)?;
             let index = match before {
                 Some(anchor) => project
@@ -299,9 +301,9 @@ pub(crate) fn apply(
             );
             Ok(Created::Scene(id))
         }
-        Command::DuplicateScene(scene) => duplicate_scene(project, scene),
-        Command::MoveScene { scene, before } => move_scene(project, scene, before),
-        Command::RenameScene { scene, name } => {
+        ClipCommand::DuplicateScene(scene) => duplicate_scene(project, scene),
+        ClipCommand::MoveScene { scene, before } => move_scene(project, scene, before),
+        ClipCommand::RenameScene { scene, name } => {
             crate::edit::name_valid(&name)?;
             let target = project
                 .session
@@ -317,7 +319,7 @@ pub(crate) fn apply(
             }
             Ok(Created::None)
         }
-        Command::SetSceneFollowAction { scene, action } => {
+        ClipCommand::SetSceneFollowAction { scene, action } => {
             action.validate()?;
             let target = project
                 .session
@@ -328,7 +330,7 @@ pub(crate) fn apply(
             target.follow_action = action;
             Ok(Created::None)
         }
-        Command::RemoveScene(scene) => {
+        ClipCommand::RemoveScene(scene) => {
             let index = project
                 .session
                 .scenes
@@ -344,7 +346,7 @@ pub(crate) fn apply(
             }
             Ok(Created::None)
         }
-        Command::CreateSessionMidiClip {
+        ClipCommand::CreateSessionMidiClip {
             track,
             scene,
             name,
@@ -378,7 +380,7 @@ pub(crate) fn apply(
             });
             Ok(Created::SessionClip(id))
         }
-        Command::CreateSessionAudioClip {
+        ClipCommand::CreateSessionAudioClip {
             track,
             scene,
             name,
@@ -413,25 +415,25 @@ pub(crate) fn apply(
             });
             Ok(Created::SessionClip(id))
         }
-        Command::CopyArrangementAudioClipToSession { source, scene } => {
+        ClipCommand::CopyArrangementAudioClipToSession { source, scene } => {
             copy_arrangement_audio_to_session(project, source, scene, None)
         }
-        Command::CopyArrangementMidiToSession { source, scene } => {
+        ClipCommand::CopyArrangementMidiToSession { source, scene } => {
             copy_arrangement_midi_to_session(project, source, scene, None)
         }
-        Command::CopyArrangementAudioClipToNewSessionTrack {
+        ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
             source,
             before_track,
             scene,
             initial_gain,
         } => copy_to_new_session_track(project, source, before_track, scene, false, initial_gain),
-        Command::CopyArrangementMidiToNewSessionTrack {
+        ClipCommand::CopyArrangementMidiToNewSessionTrack {
             source,
             before_track,
             scene,
             initial_gain,
         } => copy_to_new_session_track(project, source, before_track, scene, true, initial_gain),
-        Command::MoveSessionCell {
+        ClipCommand::MoveSessionCell {
             from_track,
             from_scene,
             to_track,
@@ -460,7 +462,7 @@ pub(crate) fn apply(
             project.session.cells[index].scene = to_scene;
             Ok(Created::None)
         }
-        Command::DuplicateSessionMidiCell {
+        ClipCommand::DuplicateSessionMidiCell {
             track,
             from_scene,
             to_scene,
@@ -507,7 +509,7 @@ pub(crate) fn apply(
             });
             Ok(Created::SessionClip(id))
         }
-        Command::DuplicateSessionAudioCell {
+        ClipCommand::DuplicateSessionAudioCell {
             track,
             from_scene,
             to_scene,
@@ -542,7 +544,7 @@ pub(crate) fn apply(
             });
             Ok(Created::SessionClip(id))
         }
-        Command::SetSessionAudioClipLoop { clip, loop_range } => {
+        ClipCommand::SetSessionAudioClipLoop { clip, loop_range } => {
             let item = project
                 .session
                 .cells
@@ -558,7 +560,7 @@ pub(crate) fn apply(
             item.loop_range = loop_range;
             Ok(Created::None)
         }
-        Command::SetSessionAudioClipSource {
+        ClipCommand::SetSessionAudioClipSource {
             clip,
             asset,
             source_start,
@@ -584,7 +586,7 @@ pub(crate) fn apply(
             }
             Ok(Created::None)
         }
-        Command::ClearSessionCell { track, scene } => {
+        ClipCommand::ClearSessionCell { track, scene } => {
             require_known_cell_key(project, track, scene)?;
             project
                 .session
@@ -592,7 +594,7 @@ pub(crate) fn apply(
                 .retain(|cell| !(cell.track == track && cell.scene == scene));
             Ok(Created::None)
         }
-        Command::SetSessionStopCell { track, scene } => {
+        ClipCommand::SetSessionStopCell { track, scene } => {
             require_known_cell_key(project, track, scene)?;
             if let Some(cell) = project
                 .session
@@ -611,7 +613,7 @@ pub(crate) fn apply(
             }
             Ok(Created::None)
         }
-        Command::SetSessionMidiClipSource {
+        ClipCommand::SetSessionMidiClipSource {
             clip,
             source_length,
             source_start,
@@ -667,7 +669,7 @@ pub(crate) fn apply(
             source.looping = looping;
             Ok(Created::None)
         }
-        Command::RenameSessionMidiClip { clip, name } => {
+        ClipCommand::RenameSessionMidiClip { clip, name } => {
             crate::edit::name_valid(&name)?;
             let target = project
                 .session
@@ -1097,7 +1099,7 @@ fn copy_to_new_session_track(
         SessionSceneTarget::Insert { before } => {
             let name = format!("scene {}", project.scenes().len() + 1);
             let Created::Scene(scene) =
-                apply(project, crate::Command::InsertScene { name, before })?
+                apply(project, crate::ClipCommand::InsertScene { name, before })?
             else {
                 return Err(Invalid("console insertion did not create a scene"));
             };
@@ -1120,30 +1122,30 @@ mod scene_command_tests {
     fn fixture(with_note: bool) -> (Project, TrackId, SceneId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let track = match editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .expect("track")
         {
             Created::Track(id) => id,
             _ => panic!("track result"),
         };
         let scene = match editor
-            .execute(Command::AddScene {
+            .execute(Command::from(crate::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .expect("scene")
         {
             Created::Scene(id) => id,
             _ => panic!("scene result"),
         };
         let clip = match editor
-            .execute(Command::CreateSessionMidiClip {
+            .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
                 track,
                 scene,
                 name: "cell".into(),
                 source_length: BeatTime::from_quarters(4).expect("source length"),
-            })
+            }))
             .expect("session clip")
         {
             Created::SessionClip(id) => id,
@@ -1151,14 +1153,14 @@ mod scene_command_tests {
         };
         if with_note {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(crate::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .expect("note");
         }
         (editor.project().clone(), track, scene)
@@ -1166,7 +1168,7 @@ mod scene_command_tests {
 
     fn assert_duplicate_refused_without_mutation(mut project: Project, scene: SceneId) {
         let before = project.clone();
-        assert!(apply(&mut project, Command::DuplicateScene(scene)).is_err());
+        assert!(apply(&mut project, crate::ClipCommand::DuplicateScene(scene)).is_err());
         assert_eq!(project, before);
     }
 
@@ -1235,7 +1237,7 @@ mod scene_command_tests {
         assert_eq!(
             apply(
                 &mut project,
-                Command::MoveScene {
+                crate::ClipCommand::MoveScene {
                     scene: last.id,
                     before: Some(scene),
                 },
@@ -1260,9 +1262,9 @@ mod scene_command_tests {
     fn set_scene_follow_action_validates_bounds_undoes_and_duplicates() {
         let mut editor = crate::Editor::new(crate::Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Scene(s1) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(crate::ClipCommand::AddScene {
                 name: "intro".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
@@ -1274,43 +1276,46 @@ mod scene_command_tests {
 
         assert!(
             editor
-                .execute(Command::SetSceneFollowAction {
+                .execute(Command::from(crate::ClipCommand::SetSceneFollowAction {
                     scene: s1,
                     action: SceneFollowAction::NextScene { after_bars: 0 },
-                })
+                }))
                 .is_err()
         );
         assert!(
             editor
-                .execute(Command::SetSceneFollowAction {
+                .execute(Command::from(crate::ClipCommand::SetSceneFollowAction {
                     scene: s1,
                     action: SceneFollowAction::NextScene {
                         after_bars: MAX_SCENE_FOLLOW_BARS + 1,
                     },
-                })
+                }))
                 .is_err()
         );
         assert!(
             editor
-                .execute(Command::SetSceneFollowAction {
+                .execute(Command::from(crate::ClipCommand::SetSceneFollowAction {
                     scene: SceneId(999),
                     action: SceneFollowAction::NextScene { after_bars: 2 },
-                })
+                }))
                 .is_err()
         );
 
         editor
-            .execute(Command::SetSceneFollowAction {
+            .execute(Command::from(crate::ClipCommand::SetSceneFollowAction {
                 scene: s1,
                 action: SceneFollowAction::NextScene { after_bars: 4 },
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().scenes()[0].follow_action(),
             SceneFollowAction::NextScene { after_bars: 4 }
         );
 
-        let Created::Scene(s2) = editor.execute(Command::DuplicateScene(s1)).unwrap() else {
+        let Created::Scene(s2) = editor
+            .execute(Command::from(crate::ClipCommand::DuplicateScene(s1)))
+            .unwrap()
+        else {
             panic!("dup");
         };
         assert_eq!(

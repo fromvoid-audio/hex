@@ -17,39 +17,41 @@ enum Signal {
 fn rate4_reversed(signal: Signal) -> (Editor, BTreeMap<hex_project::AssetId, Audio>) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "rate witness".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     for (beat, bpm) in [
         (BeatTime::ZERO, 240),
         (BeatTime::from_ratio(1, 2).unwrap(), 60),
     ] {
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat,
                 tempo: Tempo::new(bpm * 1_000_000).unwrap(),
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().clip(clip).unwrap().duration(),
@@ -66,7 +68,11 @@ fn rate4_reversed(signal: Signal) -> (Editor, BTreeMap<hex_project::AssetId, Aud
         })
         .collect();
     let media = BTreeMap::from([(asset, Audio::new(48_000, frames).unwrap())]);
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     (editor, media)
 }
 

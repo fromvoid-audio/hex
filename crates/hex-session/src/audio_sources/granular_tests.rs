@@ -63,24 +63,26 @@ impl Fixture {
         .unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "granular".into(),
-                path,
-                source_sample_rate: rate,
-                source_frames: frames as u64,
-                playback_frames: file.playback_frames(),
-                conversion_version: file.conversion_version(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "granular".into(),
+                    path,
+                    source_sample_rate: rate,
+                    source_frames: frames as u64,
+                    playback_frames: file.playback_frames(),
+                    conversion_version: file.conversion_version(),
+                },
+            ))
             .unwrap()
         else {
             panic!("fixture import")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let warp = hex_project::default_audio_warp(
             editor.project().clip(clip).unwrap(),
@@ -89,17 +91,17 @@ impl Fixture {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 frame: 1000,
-            })
+            }))
             .unwrap();
         Self {
             editor,
@@ -204,11 +206,11 @@ fn granular_projection_refuses_unsupported_shape_and_mismatched_file_facts() {
     Arc::get_mut(&mut fixture.file.facts).unwrap().source_frames -= 1;
     fixture
         .editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: fixture.clip,
             fade_in: 8,
             fade_out: 8,
-        })
+        }))
         .unwrap();
     assert!(
         fixture

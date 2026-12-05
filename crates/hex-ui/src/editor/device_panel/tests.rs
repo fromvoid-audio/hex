@@ -142,12 +142,14 @@ pub(in crate::editor) fn actor_native_effect_fixture(
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _initial = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "device track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "device track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .expect("add track request");
     let track_event = receive_service_event(&service);
     let Created::Track(track) = track_event.created.expect("created track") else {
@@ -210,40 +212,48 @@ fn actor_return_utility_fixture() -> (
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _initial = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "regular source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "regular source".into(),
+            },
+        )))
         .expect("regular track request");
     let track_event = receive_service_event(&service);
     let Created::Track(track) = track_event.created.expect("regular track") else {
         panic!("regular track result")
     };
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "send bus".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "send bus".into(),
+            },
+        )))
         .expect("return track request");
     let return_event = receive_service_event(&service);
     let Created::ReturnTrack(return_track) = return_event.created.expect("return track") else {
         panic!("return track result")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: hex_engine::default_native_device_state(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-            )
-            .expect("Utility state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .expect("Utility state"),
+            },
+        )))
         .expect("Utility request");
     let _device_event = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::SetReturnSend {
-            track,
-            return_track,
-            gain: 0.25,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track,
+                gain: 0.25,
+            },
+        )))
         .expect("initial send request");
     let state = receive_service_event(&service).state;
     let device = state
@@ -323,12 +333,12 @@ pub(in crate::editor) fn pump_until(
 }
 
 fn device_playback_fixture(cx: &mut TestAppContext) -> (WorkerUiFixture, TrackId, DeviceId) {
-    let insert = Command::InsertTrackWithDevice {
+    let insert = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
         name: "device track".into(),
         before_track: None,
         slot: hex_project::TrackDeviceSlot::Instrument,
         state: hex_project::default_instrument_state().unwrap(),
-    };
+    });
     let mut project = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let Created::Track(track) = project.execute(insert.clone()).unwrap() else {
         panic!("expected an instrument track");
@@ -337,14 +347,14 @@ fn device_playback_fixture(cx: &mut TestAppContext) -> (WorkerUiFixture, TrackId
         cx,
         vec![
             insert,
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine::default_native_device_state(
                     hex_devices::utility::UTILITY_TYPE_ID,
                 )
                 .unwrap(),
-            },
+            }),
         ],
         false,
         true,
@@ -471,19 +481,19 @@ fn utility_fixture() -> (
     let mut project_editor =
         Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let Created::Track(track) = project_editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "device track".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track result")
     };
     project_editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(entry.type_id).expect("default"),
-        })
+        }))
         .expect("device");
     let device = project_editor
         .project()
@@ -646,12 +656,14 @@ fn exercise_sampler_modulation_mapper(cx: &mut TestAppContext, host_output: bool
     .unwrap();
     let mut fixture = worker_ui_fixture::open(
         cx,
-        vec![Command::InsertTrackWithDevice {
-            name: "sampler".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        }],
+        vec![Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sampler".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        )],
     );
     let editor = fixture.editor.clone();
     let empty = editor.read_with(cx, |view, _| Arc::clone(view.state.as_ref().unwrap()));
@@ -881,12 +893,14 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
             .unwrap();
     }
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Some(Created::Track(track)) = event.created else {
@@ -1048,12 +1062,14 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         }
     }
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "fm4 track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4 track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Some(Created::Track(track)) = event.created else {

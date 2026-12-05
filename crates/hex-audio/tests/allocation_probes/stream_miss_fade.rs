@@ -23,12 +23,12 @@ struct Pages {
 fn reversed_page_renderer_does_not_allocate_or_free() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: RATE,
             frames: CLIP as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result");
@@ -119,12 +119,12 @@ impl MediaPages for Pages {
 fn present_missing_present_fade_is_callback_allocation_free() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: RATE,
             frames: CLIP as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result");

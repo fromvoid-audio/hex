@@ -526,16 +526,20 @@ fn exact_version_pinning_save_reopen_undo_quarantine_reinstall_and_rebind() {
     // Insert TWO copied instances into a real Project -> distinct DeviceIds, identical pinned envelope.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state_v1.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state_v1.clone(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state_v1.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state_v1.clone(),
+            },
+        ))
         .unwrap();
     let dev_a = editor.project().main_devices()[0].id();
     let dev_b = editor.project().main_devices()[1].id();
@@ -614,10 +618,12 @@ fn exact_version_pinning_save_reopen_undo_quarantine_reinstall_and_rebind() {
 
     // Apply upgrade in Editor, then Undo restores exact v1.0.0 pin and Redo restores v1.1.0.
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: dev_a,
-            state: upgraded.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: dev_a,
+                state: upgraded.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(editor.project().device(dev_a).unwrap().state(), &upgraded);
     assert!(editor.undo());

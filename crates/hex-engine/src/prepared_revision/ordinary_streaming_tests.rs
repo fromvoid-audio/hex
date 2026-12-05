@@ -18,43 +18,48 @@ fn pitch_revision_keeps_session_source_raw_and_refuses_mismatched_pages() {
     const FRAMES: u64 = 20_000_000;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, asset } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: FRAMES,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 700,
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene fixture")
     };
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "raw".into(),
-            asset,
-            source_start: 0,
-            source_end: 4096,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "raw".into(),
+                asset,
+                source_start: 0,
+                source_end: 4096,
+            },
+        ))
         .unwrap();
     let raw = StreamedSourceMetadata::new(
         StreamSourceKey::new(7, asset),
@@ -169,12 +174,14 @@ fn fenced_retained_restart_preview_matches_committed_stream_demand() {
     let mut f = crate::signal_graph::tests::fixture(&[&[]], 1024);
     let Created::Track(receiver) = f
         .editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver")
@@ -188,18 +195,18 @@ fn fenced_retained_restart_preview_matches_committed_stream_demand() {
         .unwrap();
     let Created::Track(peer) = f
         .editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     f.editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let original = f.editor.project().clone();
     let mut snapshot = original.snapshot();
@@ -335,22 +342,26 @@ fn track_limiter_batches_stream_demand_across_loop_without_changing_pcm() {
         )),
     )]);
     f.editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 0,
-            end: 127,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 127,
+                enabled: true,
+            },
+        ))
         .unwrap();
     f.editor
-        .execute(hex_project::Command::InsertDevice {
-            track: f.tracks[0],
-            before: None,
-            state: crate::default_native_device_state_for_class(
-                crate::NativeDeviceClass::Effect,
-                crate::DeviceTypeId::from_static("hex.limiter"),
-            )
-            .unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track: f.tracks[0],
+                before: None,
+                state: crate::default_native_device_state_for_class(
+                    crate::NativeDeviceClass::Effect,
+                    crate::DeviceTypeId::from_static("hex.limiter"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let effects = hex_devices::native_registry().unwrap();
     let instruments = hex_devices::native_instrument_registry().unwrap();
@@ -516,23 +527,27 @@ fn ordinary_positive_latency_demand_actions_and_handoff_match_resident_without_r
     let asset = *f.media.keys().next().unwrap();
     let hex_project::Created::Scene(scene) = f
         .editor
-        .execute(hex_project::Command::AddScene {
-            name: "scene".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("scene")
     };
     let hex_project::Created::SessionClip(clip) = f
         .editor
-        .execute(hex_project::Command::CreateSessionAudioClip {
-            track: f.tracks[0],
-            scene,
-            name: "source".into(),
-            asset,
-            source_start: 0,
-            source_end: 1024,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: f.tracks[0],
+                scene,
+                name: "source".into(),
+                asset,
+                source_start: 0,
+                source_end: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
@@ -778,11 +793,13 @@ fn main_only_latency_and_retired_main_history_keep_batched_ordinary_stream_deman
         )),
     )]);
     f.editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 0,
-            end: 127,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 127,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let state = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Effect,
@@ -791,10 +808,12 @@ fn main_only_latency_and_retired_main_history_keep_batched_ordinary_stream_deman
     .unwrap();
     let hex_project::Created::Device(device) = f
         .editor
-        .execute(hex_project::Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("main limiter");
@@ -838,7 +857,9 @@ fn main_only_latency_and_retired_main_history_keep_batched_ordinary_stream_deman
     for removed in [false, true] {
         if removed {
             f.editor
-                .execute(hex_project::Command::RemoveDevice(device))
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::RemoveDevice(device),
+                ))
                 .unwrap();
             let mut successor = Playback::from_prepared(prepare(f.editor.project()));
             let mut resident = Playback::from_prepared(Arc::new(
@@ -920,10 +941,10 @@ fn closed_group_latency_stream_demand_matches_resident() {
         let key = StreamSourceKey::new(41, asset);
         let Created::Track(group) = f
             .editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -934,18 +955,18 @@ fn closed_group_latency_stream_demand_matches_resident() {
         )
         .unwrap();
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: if on_group { group } else { f.tracks[0] },
                 before: None,
                 state,
-            })
+            }))
             .unwrap();
         f.editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 127,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let mut sources: BTreeMap<_, _> = f
             .media
@@ -1180,10 +1201,10 @@ fn feed_stream_demand_matches_resident(topology: FeedTopology, limiter: bool) {
             let group = group_tracks.map(|tracks| {
                 let Created::Track(group) = f
                     .editor
-                    .execute(Command::GroupTracks {
+                    .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                         tracks: TrackSelectionIds::new(&tracks).unwrap(),
                         name: "group".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("group")
@@ -1219,19 +1240,19 @@ fn feed_stream_demand_matches_resident(topology: FeedTopology, limiter: bool) {
             ) {
                 let Created::ReturnTrack(bus) = f
                     .editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return")
                 };
                 f.editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track: source,
                         return_track: bus,
                         gain: 0.5,
-                    })
+                    }))
                     .unwrap();
                 return_bus = Some(bus);
                 hex_project::RoutingOwner::Return(bus)
@@ -1243,11 +1264,11 @@ fn feed_stream_demand_matches_resident(topology: FeedTopology, limiter: bool) {
                 FeedTopology::ReturnSend | FeedTopology::GroupReturnSend
             ) {
                 f.editor
-                    .execute(Command::SetAudioFeed {
+                    .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                         source: feed_source,
                         destination,
                         gain: 0.5,
-                    })
+                    }))
                     .unwrap();
             }
             if limiter {
@@ -1257,13 +1278,13 @@ fn feed_stream_demand_matches_resident(topology: FeedTopology, limiter: bool) {
                 )
                 .unwrap();
                 let command = if let (true, Some(bus)) = (limiter_on_receiver, return_bus) {
-                    Command::InsertReturnDevice {
+                    Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                         return_track: bus,
                         before: None,
                         state,
-                    }
+                    })
                 } else {
-                    Command::InsertDevice {
+                    Command::from(hex_project::DeviceCommand::InsertDevice {
                         track: if limiter_on_receiver {
                             f.tracks[0]
                         } else {
@@ -1271,16 +1292,16 @@ fn feed_stream_demand_matches_resident(topology: FeedTopology, limiter: bool) {
                         },
                         before: None,
                         state,
-                    }
+                    })
                 };
                 f.editor.execute(command).unwrap();
             }
             f.editor
-                .execute(Command::SetLoopRegion {
+                .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 127,
                     enabled: true,
-                })
+                }))
                 .unwrap();
             let mut sources: BTreeMap<_, _> = f
                 .media
@@ -1411,17 +1432,21 @@ fn closed_zero_latency_group_demand_matches_render_through_loop_and_seek() {
     let asset = *f.media.keys().next().unwrap();
     let key = StreamSourceKey::new(39, asset);
     f.editor
-        .execute(hex_project::Command::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&f.tracks).unwrap(),
-            name: "group".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&f.tracks).unwrap(),
+                name: "group".into(),
+            },
+        ))
         .unwrap();
     f.editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 0,
-            end: 127,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 127,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let grouped = f.editor.project();
     let mut snapshot = grouped.snapshot();
@@ -1630,34 +1655,40 @@ fn check_streamed_session_lookup_and_miss_semantics(with_resident_sessions: bool
     }
     let hex_project::Created::Asset(asset) = f
         .editor
-        .execute(hex_project::Command::AddAsset {
-            path: "streamed-session.wav".into(),
-            sample_rate: 48_000,
-            frames: 32,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "streamed-session.wav".into(),
+                sample_rate: 48_000,
+                frames: 32,
+            },
+        ))
         .unwrap()
     else {
         panic!("created streamed asset")
     };
     let hex_project::Created::Scene(scene) = f
         .editor
-        .execute(hex_project::Command::AddScene {
-            name: "scene".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("created scene")
     };
     let hex_project::Created::SessionClip(clip) = f
         .editor
-        .execute(hex_project::Command::CreateSessionAudioClip {
-            track: f.tracks[1],
-            scene,
-            name: "stream".into(),
-            asset,
-            source_start: 0,
-            source_end: 32,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: f.tracks[1],
+                scene,
+                name: "stream".into(),
+                asset,
+                source_start: 0,
+                source_end: 32,
+            },
+        ))
         .unwrap()
     else {
         panic!("created session clip")
@@ -1672,14 +1703,16 @@ fn check_streamed_session_lookup_and_miss_semantics(with_resident_sessions: bool
             );
             let hex_project::Created::SessionClip(resident_clip) = f
                 .editor
-                .execute(hex_project::Command::CreateSessionAudioClip {
-                    track,
-                    scene,
-                    name: "resident".into(),
-                    asset: resident_asset,
-                    source_start: 0,
-                    source_end: 32,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track,
+                        scene,
+                        name: "resident".into(),
+                        asset: resident_asset,
+                        source_start: 0,
+                        source_end: 32,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("created resident clip")
@@ -1798,11 +1831,11 @@ fn closed_latency_demand_matches_resident(upstream: bool) {
     let asset = *f.media.keys().next().unwrap();
     let key = StreamSourceKey::new(39, asset);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 127,
             enabled: true,
-        })
+        }))
         .unwrap();
     let state = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Effect,
@@ -1814,16 +1847,16 @@ fn closed_latency_demand_matches_resident(upstream: bool) {
     )
     .unwrap();
     let command = if upstream {
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state,
-        }
+        })
     } else {
-        Command::InsertMainDevice {
+        Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        }
+        })
     };
     f.editor.execute(command).unwrap();
     let mut sources: BTreeMap<_, _> = f
@@ -1991,15 +2024,15 @@ fn ordinary_tempo_cut_previews_the_committed_stream_pages_after_a_loop_wrap() {
     let mut fixture = crate::signal_graph::tests::fixture(&[&[]], 12_288);
     fixture
         .editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 6100,
             end: 6300,
             enabled: true,
-        })
+        }))
         .unwrap();
     fixture
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: fixture.tracks[0],
             before: None,
             state: crate::default_native_device_state_for_class(
@@ -2007,7 +2040,7 @@ fn ordinary_tempo_cut_previews_the_committed_stream_pages_after_a_loop_wrap() {
                 crate::DeviceTypeId::from_static("hex.limiter"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let asset = *fixture.media.keys().next().unwrap();
     let key = StreamSourceKey::new(41, asset);
@@ -2048,9 +2081,9 @@ fn ordinary_tempo_cut_previews_the_committed_stream_pages_after_a_loop_wrap() {
     let previous = prepare(fixture.editor.project());
     fixture
         .editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let candidate = prepare(fixture.editor.project());
     let old_context = crate::AudioSourceContext {
@@ -2231,10 +2264,10 @@ fn closed_session_audio_demand_matches_resident(latency_track: Option<usize>, gr
     let group = if grouped {
         let Created::Track(group) = f
             .editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&f.tracks).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -2247,39 +2280,43 @@ fn closed_session_audio_demand_matches_resident(latency_track: Option<usize>, gr
     let key = StreamSourceKey::new(40, asset);
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "session".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = f
         .editor
-        .execute(Command::CreateSessionAudioClip {
-            track: f.tracks[0],
-            scene,
-            name: "clip".into(),
-            asset,
-            source_start: 256,
-            source_end: 1024,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: f.tracks[0],
+                scene,
+                name: "clip".into(),
+                asset,
+                source_start: 256,
+                source_end: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
     };
     f.editor
-        .execute(Command::SetSessionAudioClipLoop {
-            clip,
-            loop_range: Some(hex_project::SessionAudioLoop::new(288, 320).unwrap()),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: Some(hex_project::SessionAudioLoop::new(288, 320).unwrap()),
+            },
+        ))
         .unwrap();
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 127,
             enabled: true,
-        })
+        }))
         .unwrap();
     let state = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Effect,
@@ -2291,7 +2328,7 @@ fn closed_session_audio_demand_matches_resident(latency_track: Option<usize>, gr
     )
     .unwrap();
     let command = if let Some(index) = latency_track {
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track: if index == 2 {
                 group.unwrap()
             } else {
@@ -2299,12 +2336,12 @@ fn closed_session_audio_demand_matches_resident(latency_track: Option<usize>, gr
             },
             before: None,
             state,
-        }
+        })
     } else {
-        Command::InsertMainDevice {
+        Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        }
+        })
     };
     f.editor.execute(command).unwrap();
     let mut sources: BTreeMap<_, _> = f
@@ -2450,36 +2487,44 @@ fn closed_empty_return_with_or_without_session_audio_accepts_upstream_latency() 
         )
         .unwrap();
         f.editor
-            .execute(hex_project::Command::InsertDevice {
-                track: f.tracks[0],
-                before: None,
-                state: saturator,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: f.tracks[0],
+                    before: None,
+                    state: saturator,
+                },
+            ))
             .unwrap();
         f.editor
-            .execute(hex_project::Command::AddReturnTrack {
-                name: "unproven route".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "unproven route".into(),
+                },
+            ))
             .unwrap();
         if session_audio {
             let hex_project::Created::Scene(scene) = f
                 .editor
-                .execute(hex_project::Command::AddScene {
-                    name: "scene".into(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::AddScene {
+                        name: "scene".into(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("scene")
             };
             f.editor
-                .execute(hex_project::Command::CreateSessionAudioClip {
-                    track: f.tracks[0],
-                    scene,
-                    name: "clip".into(),
-                    asset,
-                    source_start: 0,
-                    source_end: 1024,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track: f.tracks[0],
+                        scene,
+                        name: "clip".into(),
+                        asset,
+                        source_start: 0,
+                        source_end: 1024,
+                    },
+                ))
                 .unwrap();
         }
         let sources = BTreeMap::from([(

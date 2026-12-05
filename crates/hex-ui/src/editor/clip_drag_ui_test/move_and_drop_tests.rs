@@ -25,15 +25,19 @@ fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut
                 });
                 let clip = if midi {
                     editor.update(&mut visual, |view, _| {
-                        assert!(view.enqueue(Request::Edit(Command::RemoveClip(audio))))
+                        assert!(view.enqueue(Request::Edit(Command::from(
+                            hex_project::ClipCommand::RemoveClip(audio)
+                        ))))
                     });
                     pump_move(&editor, &mut visual);
                     editor.update(&mut visual, |view, _| {
-                        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-                            track: source,
-                            start: BeatTime::ZERO,
-                            length: BeatTime::ONE,
-                        })))
+                        assert!(view.enqueue(Request::Edit(Command::from(
+                            hex_project::MidiCommand::PlaceMidiClip {
+                                track: source,
+                                start: BeatTime::ZERO,
+                                length: BeatTime::ONE,
+                            }
+                        ))))
                     });
                     pump_move(&editor, &mut visual);
                     editor.read_with(&visual, |view, _| {
@@ -57,7 +61,9 @@ fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut
                     // The captured insertion anchor is then rejected by the worker.
                     editor.update(&mut visual, |view, _| {
                         view.service
-                            .submit(Request::Edit(Command::RemoveTrack(anchor)))
+                            .submit(Request::Edit(Command::from(
+                                hex_project::TrackCommand::RemoveTrack(anchor),
+                            )))
                             .unwrap();
                         upper_rail_next(&view.service);
                     });
@@ -213,20 +219,22 @@ fn linked_clip_new_track_drop_captures_gain_and_retains_link(cx: &mut TestAppCon
         let clip = if midi {
             editor.update(&mut visual, |view, _| {
                 assert!(
-                    view.enqueue(hex_session::service::Request::Edit(Command::RemoveClip(
-                        audio
+                    view.enqueue(hex_session::service::Request::Edit(Command::from(
+                        hex_project::ClipCommand::RemoveClip(audio)
                     )))
                 )
             });
             pump_move(&editor, &mut visual);
             editor.update(&mut visual, |view, _| {
-                assert!(view.enqueue(hex_session::service::Request::Edit(
-                    Command::PlaceMidiClip {
-                        track: source,
-                        start: BeatTime::ZERO,
-                        length: BeatTime::ONE
-                    }
-                )))
+                assert!(
+                    view.enqueue(hex_session::service::Request::Edit(Command::from(
+                        hex_project::MidiCommand::PlaceMidiClip {
+                            track: source,
+                            start: BeatTime::ZERO,
+                            length: BeatTime::ONE
+                        }
+                    )))
+                )
             });
             pump_move(&editor, &mut visual);
             editor.read_with(&visual, |view, _| {
@@ -297,18 +305,18 @@ fn rendered_clip_drop_highlights_only_occupied_audio_and_midi_spans(cx: &mut Tes
     let (project, _, target, clip) = audio_project();
     let mut model = Editor::new(project, 8).expect("model");
     model
-        .execute(Command::CopyClipTo {
+        .execute(Command::from(hex_project::ClipCommand::CopyClipTo {
             clip,
             track: target,
             start: 0,
-        })
+        }))
         .expect("audio victim");
     model
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: target,
             start: BeatTime::from_quarters(5).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .expect("midi victim");
     let project = model.project().clone();
     let media = BTreeMap::from([(
@@ -926,11 +934,11 @@ fn rendered_midi_drag_moves_between_rows_and_remains_pickable(cx: &mut TestAppCo
     // moved clip remains pickable at its new owner after a revision change.
     let mut moved_project = Editor::new(original_project, 8).expect("editor model");
     moved_project
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip,
             track: target,
             start: destination_start,
-        })
+        }))
         .expect("validated midi move");
     assert_eq!(
         moved_project

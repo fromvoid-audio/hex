@@ -8,9 +8,9 @@ fn b(n: u64) -> BeatTime {
 fn finite_rows_lookup_by_clip_and_hold_exact_incoming_endpoint_through_tail() {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -19,11 +19,11 @@ fn finite_rows_lookup_by_clip_and_hold_exact_incoming_endpoint_through_tail() {
     // Canonical position order differs from stable identity order.
     for start in [4, 1, 7] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: b(start),
                 length: b(2),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
@@ -42,21 +42,23 @@ fn finite_rows_lookup_by_clip_and_hold_exact_incoming_endpoint_through_tail() {
     );
     for clip in &clips[..2] {
         editor
-            .execute(Command::ReplaceMidiClipVolume {
-                clip: *clip,
-                volume: MidiClipVolume::new(
-                    vec![
-                        MidiClipVolumePoint::linear(b(0), MidiClipGain::new(0.0).unwrap()),
-                        MidiClipVolumePoint {
-                            beat: b(2),
-                            incoming: MidiClipGain::new(0.5).unwrap(),
-                            value: MidiClipGain::new(2.0).unwrap(),
-                        },
-                    ],
-                    b(2),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume {
+                    clip: *clip,
+                    volume: MidiClipVolume::new(
+                        vec![
+                            MidiClipVolumePoint::linear(b(0), MidiClipGain::new(0.0).unwrap()),
+                            MidiClipVolumePoint {
+                                beat: b(2),
+                                incoming: MidiClipGain::new(0.5).unwrap(),
+                                value: MidiClipGain::new(2.0).unwrap(),
+                            },
+                        ],
+                        b(2),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
     }
     let prepared = PreparedArrangementVolumes::prepare(
@@ -135,9 +137,9 @@ fn finite_rows_lookup_by_clip_and_hold_exact_incoming_endpoint_through_tail() {
     assert!(check_budget(1, usize::MAX).is_err());
     let mut other = Editor::new(Project::new(8000).unwrap(), 2).unwrap();
     let Created::Track(other_track) = other
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");

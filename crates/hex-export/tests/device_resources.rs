@@ -57,11 +57,13 @@ fn utility(gain: f32) -> hex_lattice_contract::NativeDeviceState {
 fn fixture(midi_loop: bool) -> Fixture {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "original.wav".into(),
-            sample_rate: RATE,
-            frames: 1024,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: RATE,
+                frames: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -103,39 +105,41 @@ fn fixture(midi_loop: bool) -> Fixture {
         }])
         .unwrap();
     let Created::Track(sampler) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sampler".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sampler".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("sampler")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: sampler,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(256, 4000).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     if midi_loop {
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: BeatTime::ONE,
                 source_start: BeatTime::ZERO,
@@ -143,112 +147,124 @@ fn fixture(midi_loop: bool) -> Fixture {
                 loop_end: BeatTime::ONE,
                 looping: true,
                 length: BeatTime::from_ratio(2, 1).expect("two source loop periods"),
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: sampler,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let Created::Imported {
         track: audio,
         asset: clip_asset,
         ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "audio".into(),
-            path: "clip.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: 512,
-            playback_frames: 512,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "audio".into(),
+                path: "clip.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: 512,
+                playback_frames: 512,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("audio")
     };
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: audio,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let Created::Track(sine) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sine".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sine".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("sine")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: sine,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(128, 4000).unwrap(),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: sine,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     for (track, gain) in [(sampler, 0.5), (audio, 0.25)] {
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: utility(0.5),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: utility(0.5),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::ReturnGain {
+        .execute(Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: utility(0.75),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility(0.75),
+            },
+        ))
         .unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let cancel = AtomicBool::new(false);
     let resources =
         PreparedDeviceResources::prepare_on_control(&sources, editor.project(), 1_000_000, &cancel)

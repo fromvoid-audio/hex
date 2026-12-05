@@ -23,11 +23,13 @@ mod tests {
         let mut model =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Asset(asset) = model
-            .execute(hex_project::Command::AddAsset {
-                path: "read-policy.wav".into(),
-                sample_rate: 48_000,
-                frames: 1,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: "read-policy.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 1,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")
@@ -153,25 +155,25 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "clip.wav".into(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset");
         };
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -179,13 +181,15 @@ mod tests {
                 source_offset: 0,
                 source_length: 4096,
                 looping: false,
-            })
+            }))
             .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: NativeDeviceState::new(KIND, 1, vec![1]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: NativeDeviceState::new(KIND, 1, vec![1]).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device");
@@ -249,10 +253,12 @@ mod tests {
             .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: NativeDeviceState::new(KIND, 1, vec![2]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: NativeDeviceState::new(KIND, 1, vec![2]).unwrap(),
+                },
+            ))
             .unwrap();
         let mut candidate = compile(editor.project());
 

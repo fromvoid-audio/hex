@@ -9,51 +9,55 @@ use std::{collections::BTreeMap, sync::Arc};
 fn applied_source_gate_query_covers_all_notes_not_the_sampled_drawing_preview() {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 64).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "activity".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "activity".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     for pitch in 40..80 {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "activity".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     let Created::SessionClip(session) = editor
-        .execute(Command::CopyArrangementMidiToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip");
@@ -162,12 +166,15 @@ fn activity_fixture() -> (Editor, [hex_project::TrackId; 3], hex_project::Device
     let mut tracks = Vec::new();
     for _ in 0..3 {
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "activity".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "activity".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -175,24 +182,24 @@ fn activity_fixture() -> (Editor, [hex_project::TrackId; 3], hex_project::Device
         tracks.push(track);
     }
     let Created::Clip(arrangement) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: tracks[1],
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 84,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let device = editor
         .project()
@@ -231,10 +238,10 @@ fn review_followup_activity_honors_bypassed_and_missing_arrangement_instruments(
         [0, 1 << 20]
     );
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(
         activity_prepare(&editor)
@@ -251,7 +258,9 @@ fn review_followup_activity_honors_bypassed_and_missing_arrangement_instruments(
         "bypassed instrument must not highlight its retained note template"
     );
     editor
-        .execute(Command::RemoveInstrument { track: tracks[1] })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: tracks[1] },
+        ))
         .unwrap();
     assert_eq!(
         activity_prepare(&editor)
@@ -272,48 +281,52 @@ fn review_followup_activity_uses_effective_routed_session_owner() {
     use hex_engine::{LaunchQuantization, SessionPlayback, SessionPlaybackCommand};
     let (mut editor, tracks, _) = activity_fixture();
     editor
-        .execute(Command::RemoveInstrument { track: tracks[0] })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: tracks[0] },
+        ))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track: tracks[0],
-            scene,
-            name: "source".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: tracks[0],
+                scene,
+                name: "source".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("session");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: tracks[1],
             source: Some(tracks[0]),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: tracks[2],
             source: Some(tracks[1]),
-        })
+        }))
         .unwrap();
     let prepared = activity_prepare(&editor);
     let mut runtime = SessionPlayback::new(Arc::clone(&prepared)).unwrap();
@@ -373,69 +386,73 @@ fn review_followup_activity_uses_effective_routed_session_owner() {
 fn resource_free_observation_matches_mixed_routed_periodic_activity_and_meter_identity() {
     let (mut editor, tracks, device) = activity_fixture();
     let Created::Track(audio) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::RemoveInstrument { track: tracks[0] })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: tracks[0] },
+        ))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track: tracks[0],
-            scene,
-            name: "source".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: tracks[0],
+                scene,
+                name: "source".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: tracks[1],
             source: Some(tracks[0]),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: tracks[2],
             source: Some(tracks[1]),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 28_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = activity_prepare(&editor);
     let quote =

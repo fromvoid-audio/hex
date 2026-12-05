@@ -6,32 +6,32 @@ use hex_project::{BeatTime, Command, Created, Editor, MidiNoteUpdate, Project};
 fn all_128_canonical_prefix_edges_restore_their_original_view_origins() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 128).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "history".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note")
@@ -40,18 +40,20 @@ fn all_128_canonical_prefix_edges_restore_their_original_view_origins() {
     for _ in 0..128 {
         let old = editor.project().midi_clip(clip).unwrap().source_identity();
         editor
-            .execute(Command::UpdateMidiNotesWithSourcePrefix {
-                clip,
-                prefix: BeatTime::ONE,
-                notes: vec![MidiNoteUpdate {
-                    note,
-                    start: BeatTime::ZERO,
-                    duration: BeatTime::ONE,
-                    pitch: 60,
-                    channel: 0,
-                    velocity: 100,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                    clip,
+                    prefix: BeatTime::ONE,
+                    notes: vec![MidiNoteUpdate {
+                        note,
+                        start: BeatTime::ZERO,
+                        duration: BeatTime::ONE,
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    }],
+                },
+            ))
             .unwrap();
         let new = editor.project().midi_clip(clip).unwrap().source_identity();
         state.record_prefix(7, clip, &old, &new, BeatTime::ONE.raw());
@@ -77,11 +79,13 @@ fn all_128_canonical_prefix_edges_restore_their_original_view_origins() {
         i128::from(BeatTime::ONE.raw())
     );
     editor
-        .execute(Command::SetMidiNotesActive {
-            clip,
-            notes: vec![note],
-            active: false,
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNotesActive {
+                clip,
+                notes: vec![note],
+                active: false,
+            },
+        ))
         .unwrap();
     let ordinary = editor.project().midi_clip(clip).unwrap().source_identity();
     assert_eq!(state.advance(7, clip, &new, &ordinary), 0);

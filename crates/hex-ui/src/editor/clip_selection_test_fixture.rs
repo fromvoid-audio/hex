@@ -9,20 +9,20 @@ pub(super) fn fixture() -> (Project, Vec<ClipId>, ClipId) {
         clip: imported,
         ..
     } = setup
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio source".into(),
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .expect("import")
     else {
         panic!("import result")
     };
     let Created::Track(target) = setup
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .expect("target track")
     else {
         panic!("track result")
@@ -31,13 +31,15 @@ pub(super) fn fixture() -> (Project, Vec<ClipId>, ClipId) {
     let asset = project.clip(imported).expect("imported clip").asset();
     let mut editor = Editor::new(project, 32).expect("selection fixture editor");
     editor
-        .execute(Command::RemoveClip(imported))
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            imported,
+        )))
         .expect("remove fixture clip");
     let mut clips = Vec::new();
     for index in 0..5 {
         let start = index * 36_000;
         let command = if index % 2 == 0 {
-            Command::PlaceClip {
+            Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start,
@@ -45,9 +47,9 @@ pub(super) fn fixture() -> (Project, Vec<ClipId>, ClipId) {
                 source_offset: 0,
                 source_length: 24_000,
                 looping: false,
-            }
+            })
         } else {
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: editor
                     .project()
@@ -55,7 +57,7 @@ pub(super) fn fixture() -> (Project, Vec<ClipId>, ClipId) {
                     .frame_to_beat(start)
                     .expect("frame beat"),
                 length: BeatTime::ONE,
-            }
+            })
         };
         let Created::Clip(id) = editor.execute(command).expect("place fixture clip") else {
             panic!("clip")
@@ -63,7 +65,7 @@ pub(super) fn fixture() -> (Project, Vec<ClipId>, ClipId) {
         clips.push(id);
     }
     let Created::Clip(other) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: target,
             asset,
             start: 0,
@@ -71,7 +73,7 @@ pub(super) fn fixture() -> (Project, Vec<ClipId>, ClipId) {
             source_offset: 0,
             source_length: 24_000,
             looping: false,
-        })
+        }))
         .expect("place target clip")
     else {
         panic!("other clip")

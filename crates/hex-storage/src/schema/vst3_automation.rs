@@ -213,19 +213,23 @@ mod tests {
         .unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Device(native) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("expected a native device");
         };
         let Created::Device(vst3) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected a vst3 device");
@@ -233,15 +237,17 @@ mod tests {
         let zero = DeviceAutomationTarget::Vst3 { parameter: 0 };
         assert!(
             editor
-                .execute(Command::ReplaceDeviceAutomationTarget {
-                    device: native,
-                    target: zero,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ONE,
-                        value: AutomationValue::new(0.75).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device: native,
+                        target: zero,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ONE,
+                            value: AutomationValue::new(0.75).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    }
+                ))
                 .is_err()
         );
         for (device, target) in [
@@ -261,29 +267,33 @@ mod tests {
             ),
         ] {
             editor
-                .execute(Command::ReplaceDeviceAutomationTarget {
-                    device,
-                    target,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ONE,
-                        value: AutomationValue::new(0.75).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ONE,
+                            value: AutomationValue::new(0.75).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
         }
         editor
-            .execute(Command::SetDeviceAutomationReadSelection {
-                device: vst3,
-                target: zero,
-                selection: AutomationReadSelection::Base,
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device: vst3,
+                    target: zero,
+                    selection: AutomationReadSelection::Base,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::MoveMainDevice {
+            .execute(Command::from(hex_project::DeviceCommand::MoveMainDevice {
                 device: vst3,
                 before: Some(native),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().main_devices()[0].id(), vst3);
         let directory = crate::test_temp::TempDir::new("hex-vst3-automation");

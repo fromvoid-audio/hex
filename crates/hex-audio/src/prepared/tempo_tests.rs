@@ -17,23 +17,23 @@ fn looped_compensated_tempo_edits_publish_without_callback_allocations() {
 fn tempo_revisions(compensated: bool, looped: bool) -> [Arc<PreparedRevision>; 2] {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 8_192,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import");
     };
     if looped {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 400,
                 end: 2400,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     if compensated {
@@ -43,11 +43,11 @@ fn tempo_revisions(compensated: bool, looped: bool) -> [Arc<PreparedRevision>; 2
         )
         .unwrap();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: limiter,
-            })
+            }))
             .unwrap();
     }
     let media = BTreeMap::from([(
@@ -69,10 +69,10 @@ fn tempo_revisions(compensated: bool, looped: bool) -> [Arc<PreparedRevision>; 2
     };
     let old = prepare(editor.project());
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let candidate = prepare(editor.project());
     [old, candidate]

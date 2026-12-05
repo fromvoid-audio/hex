@@ -6,22 +6,22 @@ use hex_project::{BeatTime, Command, Created, Editor, Project};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sample_rate = 48_000;
     let mut editor = Editor::new(Project::new(sample_rate)?, 8)?;
-    let track = match editor.execute(Command::AddMidiTrack {
+    let track = match editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
         name: "profile".into(),
-    })? {
+    }))? {
         Created::Track(track) => track,
         _ => return Err("expected instrument track".into()),
     };
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(2)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected midi clip".into()),
     };
     let source_length = BeatTime::from_quarters(2)?;
-    editor.execute(Command::SetMidiClipSource {
+    editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         length: BeatTime::from_quarters(2)?,
         source_length,
@@ -29,18 +29,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         loop_start: BeatTime::ZERO,
         loop_end: source_length,
         looping: false,
-    })?;
+    }))?;
     let gate = BeatTime::from_ratio(1, 12_000)?;
     for index in 0..128_u64 {
         let start = BeatTime::from_raw(gate.raw() * index);
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start,
             duration: gate,
             pitch: (index % 128) as u8,
             channel: 0,
             velocity: 100,
-        })?;
+        }))?;
     }
     let project = editor.project();
     let timing = PreparedTempoMap::prepare(project.tempo_map().clone(), sample_rate)?;

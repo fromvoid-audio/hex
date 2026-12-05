@@ -164,11 +164,13 @@ impl EditorView {
         };
         // edit_pending forbids earlier queued/worker/gesture requests. Service's
         // next ordinary terminal is this accepted edit, even if submission queues.
-        if self.enqueue(Request::Edit(Command::EditMidiNotesWithSourceExtent {
-            clip,
-            remove: Vec::new(),
-            insert,
-        })) {
+        if self.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
+                clip,
+                remove: Vec::new(),
+                insert,
+            },
+        ))) {
             self.midi_editor.step.pending = Some(pending);
         }
     }

@@ -33,30 +33,30 @@ mod tests {
     fn prior_schema_migrates_in_memory_and_reserved_layout_is_refused() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { track, clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::SetTrackColor {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track,
                 color: hex_project::ElementColor::Red,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetActive {
                     events: vec![1],
                     active: false,
                 },
-            })
+            }))
             .unwrap();
         let prior = super::super::nested_audio::encode(editor.project()).unwrap();
         assert_eq!(prior["version"], 58);

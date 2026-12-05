@@ -123,9 +123,9 @@ fn registered_event_cap_rejects_candidate_before_history_and_preserves_old_pcm()
     let project = with_test_instrument(&project(1.0, 0, 1 << 32), id, 0);
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "redo branch".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     assert!(editor.can_redo());
@@ -137,14 +137,14 @@ fn registered_event_cap_rejects_candidate_before_history_and_preserves_old_pcm()
     assert!(previous_pcm.iter().any(|frame| *frame != [0.0; 2]));
 
     let result = editor.execute_prepared(
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        },
+        }),
         |candidate| {
             prepared_with_registry(candidate, &registry)
                 .map_err(|error| hex_project::Invalid(error.0))

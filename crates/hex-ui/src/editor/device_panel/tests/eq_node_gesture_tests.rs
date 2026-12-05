@@ -80,12 +80,12 @@ fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAp
     let mut eq = EqState::default();
     eq.add(Node::new(node, 1000.0, 0.0, 0).unwrap()).unwrap();
     eq.add(Node::new(dragged, 5000.0, 0.0, 0).unwrap()).unwrap();
-    let insert = Command::InsertTrackWithDevice {
+    let insert = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
         name: "eq source".into(),
         before_track: None,
         slot: hex_project::TrackDeviceSlot::Effect,
         state: eq.encode().unwrap(),
-    };
+    });
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Track(track) = model.execute(insert.clone()).unwrap() else {
@@ -96,7 +96,7 @@ fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAp
         cx,
         vec![
             insert,
-            Command::ReplaceDeviceAutomation {
+            Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
                 parameter: gain,
                 points: [0.25, 0.75]
@@ -108,12 +108,12 @@ fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAp
                         outgoing: AutomationInterpolation::Linear,
                     })
                     .collect(),
-            },
-            Command::SetLoopRegion {
+            }),
+            Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 96_000,
                 enabled: true,
-            },
+            }),
         ],
     );
     let editor = fixture.editor.clone();
@@ -1253,10 +1253,12 @@ fn eq_review_stream_boundary_wheel_outer_hits_but_not_blank_or_outside(cx: &mut 
         before.nodes[0].frequency_hz = frequency;
         before.nodes[0].q = q;
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::ReplaceDeviceState {
-                device,
-                state: before.encode().unwrap()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: before.encode().unwrap()
+                }
+            ))))
         });
         pump_until(&editor, cx, |view| {
             settled(view) && read(view, device) == before
@@ -1919,7 +1921,9 @@ fn four_review_real_worker_refusal_and_context_changes_never_replay_stale_queue(
             (1, true)
         );
         let request = match mode {
-            "remove" => Request::Edit(Command::RemoveDevice(device)),
+            "remove" => Request::Edit(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            ))),
             "project" => Request::NewWithAudioMode {
                 mode: hex_session::DocumentAudioMode::Resident,
                 reservation: None,
@@ -1992,14 +1996,16 @@ fn four_review_real_worker_refusal_and_context_changes_never_replay_stale_queue(
             state.nodes[0].slope = 1;
             let mut oracle = Editor::new(expected.as_ref().clone(), 2).unwrap();
             oracle
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: state
-                        .encode()
-                        .unwrap()
-                        .with_host_metadata_from(expected.device(device).unwrap().state())
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: state
+                            .encode()
+                            .unwrap()
+                            .with_host_metadata_from(expected.device(device).unwrap().state())
+                            .unwrap(),
+                    },
+                ))
                 .unwrap();
             expected = Arc::new(oracle.project().clone());
             expected_revision += 1;

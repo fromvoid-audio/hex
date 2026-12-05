@@ -85,23 +85,21 @@ impl Session {
 
     pub(crate) fn validate_prepared_command(&self, command: &Command) -> Result<(), SessionError> {
         validate_command_media(command)?;
-        match command {
-            Command::PlaceClip { asset, .. } => {
-                if self.native_assets.contains(*asset) {
-                    return Err(SessionError::DeviceAssetClipUnsupported(*asset));
-                }
+        if let Some(hex_project::ClipCommand::PlaceClip { asset, .. }) = command.as_clip() {
+            if self.native_assets.contains(*asset) {
+                return Err(SessionError::DeviceAssetClipUnsupported(*asset));
             }
-            Command::FreezeTrackWithAsset { asset, .. } => {
-                if self.native_assets.contains(*asset) {
-                    return Err(SessionError::DeviceAssetClipUnsupported(*asset));
-                }
-                if !self.media.contains_key(asset) && !self.verified_sources.contains_key(asset) {
-                    return Err(SessionError::Invalid(
-                        "frozen track asset requires resident or verified prepared media",
-                    ));
-                }
+        } else if let Some(hex_project::TrackCommand::FreezeTrackWithAsset { asset, .. }) =
+            command.as_track()
+        {
+            if self.native_assets.contains(*asset) {
+                return Err(SessionError::DeviceAssetClipUnsupported(*asset));
             }
-            _ => {}
+            if !self.media.contains_key(asset) && !self.verified_sources.contains_key(asset) {
+                return Err(SessionError::Invalid(
+                    "frozen track asset requires resident or verified prepared media",
+                ));
+            }
         }
         Ok(())
     }
@@ -113,7 +111,9 @@ impl Session {
         tuning: hex_tuning::ProjectTuning,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<(Arc<Project>, Arc<hex_engine::PreparedRevision>), SessionError> {
-        let candidate = self.editor.stage_preview(Command::SetTuning(tuning))?;
+        let candidate = self
+            .editor
+            .stage_preview(Command::from(hex_project::TrackCommand::SetTuning(tuning)))?;
         let media = self.media_bank();
         let table = self.sine_table();
         let prepared = prepare_with_waveforms(
@@ -152,7 +152,10 @@ impl Session {
             parameter,
             value,
         )?;
-        self.preview_mix_command(Command::ReplaceDeviceState { device, state }, previous)
+        self.preview_mix_command(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            previous,
+        )
     }
 
     /// Prepare two native parameter values as one atomic project overlay.
@@ -189,7 +192,10 @@ impl Session {
         )?;
         let state =
             hex_engine::patch_native_device_parameter_for_class(class, &state, second.0, second.1)?;
-        self.preview_mix_command(Command::ReplaceDeviceState { device, state }, previous)
+        self.preview_mix_command(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            previous,
+        )
     }
 
     /// Commit only this parameter onto the latest authored device state.
@@ -211,8 +217,11 @@ impl Session {
             parameter,
             value,
         )?;
-        self.command_prepared_revision(Command::ReplaceDeviceState { device, state }, previous)
-            .map(|(_, prepared)| prepared)
+        self.command_prepared_revision(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            previous,
+        )
+        .map(|(_, prepared)| prepared)
     }
 
     /// Commit a validated native parameter pair as one replacement state and
@@ -248,8 +257,11 @@ impl Session {
         )?;
         let state =
             hex_engine::patch_native_device_parameter_for_class(class, &state, second.0, second.1)?;
-        self.command_prepared_revision(Command::ReplaceDeviceState { device, state }, previous)
-            .map(|(_, prepared)| prepared)
+        self.command_prepared_revision(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            previous,
+        )
+        .map(|(_, prepared)| prepared)
     }
 
     /// Prepare absolute track-gain metadata through the shared preview compiler.
@@ -262,7 +274,10 @@ impl Session {
         gain: f32,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<(Arc<Project>, Arc<hex_engine::PreparedRevision>), SessionError> {
-        self.preview_mix_command(Command::Gain { track, gain }, previous)
+        self.preview_mix_command(
+            Command::from(hex_project::TrackCommand::Gain { track, gain }),
+            previous,
+        )
     }
 
     // Validated finite mixer/native gesture callers only; never arbitrary UI commands.
@@ -314,8 +329,11 @@ impl Session {
         gain: f32,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError> {
-        self.command_prepared_revision(Command::Gain { track, gain }, previous)
-            .map(|(_, prepared)| prepared)
+        self.command_prepared_revision(
+            Command::from(hex_project::TrackCommand::Gain { track, gain }),
+            previous,
+        )
+        .map(|(_, prepared)| prepared)
     }
 
     pub(crate) fn preview_track_balance(
@@ -324,7 +342,10 @@ impl Session {
         balance: f32,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<(Arc<Project>, Arc<hex_engine::PreparedRevision>), SessionError> {
-        self.preview_mix_command(Command::Balance { track, balance }, previous)
+        self.preview_mix_command(
+            Command::from(hex_project::TrackCommand::Balance { track, balance }),
+            previous,
+        )
     }
 
     pub(crate) fn commit_track_balance(
@@ -333,8 +354,11 @@ impl Session {
         balance: f32,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError> {
-        self.command_prepared_revision(Command::Balance { track, balance }, previous)
-            .map(|(_, prepared)| prepared)
+        self.command_prepared_revision(
+            Command::from(hex_project::TrackCommand::Balance { track, balance }),
+            previous,
+        )
+        .map(|(_, prepared)| prepared)
     }
 
     pub(crate) fn preview_return_gain(
@@ -343,7 +367,10 @@ impl Session {
         gain: f32,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<(Arc<Project>, Arc<hex_engine::PreparedRevision>), SessionError> {
-        self.preview_mix_command(Command::ReturnGain { return_track, gain }, previous)
+        self.preview_mix_command(
+            Command::from(hex_project::TrackCommand::ReturnGain { return_track, gain }),
+            previous,
+        )
     }
 
     pub(crate) fn commit_return_gain(
@@ -352,8 +379,11 @@ impl Session {
         gain: f32,
         previous: Option<&hex_engine::PreparedRevision>,
     ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError> {
-        self.command_prepared_revision(Command::ReturnGain { return_track, gain }, previous)
-            .map(|(_, prepared)| prepared)
+        self.command_prepared_revision(
+            Command::from(hex_project::TrackCommand::ReturnGain { return_track, gain }),
+            previous,
+        )
+        .map(|(_, prepared)| prepared)
     }
 
     /// Prepare a sparse return-send overlay without changing canonical project
@@ -371,11 +401,11 @@ impl Session {
             ));
         }
         self.preview_mix_command(
-            Command::SetReturnSend {
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track,
                 gain,
-            },
+            }),
             previous,
         )
     }
@@ -395,11 +425,11 @@ impl Session {
             ));
         }
         self.command_prepared_revision(
-            Command::SetReturnSend {
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track,
                 gain,
-            },
+            }),
             previous,
         )
         .map(|(_, prepared)| prepared)
@@ -530,20 +560,20 @@ mod validate_command_media_tests {
     fn validate_command_media_rejects_freeze_track_and_unbacked_freeze_asset() {
         let mut session = Session::new(48_000, 8, 1024).unwrap();
         let Created::Track(track) = session
-            .command(Command::AddTrack {
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track fixture");
         };
-        let freeze_cmd = Command::FreezeTrack {
+        let freeze_cmd = Command::from(hex_project::TrackCommand::FreezeTrack {
             track,
             path: PathBuf::from("frozen.wav"),
             start: 0,
             duration: 128,
             frames: 128,
-        };
+        });
         assert!(validate_command_media(&freeze_cmd).is_err());
         assert!(session.command(freeze_cmd).is_err());
 
@@ -554,12 +584,12 @@ mod validate_command_media_tests {
             asset,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "clip".into(),
                 path: "clip.wav".into(),
                 sample_rate: 48_000,
                 frames: 64,
-            })
+            }))
             .unwrap()
         else {
             panic!("import fixture");
@@ -573,12 +603,14 @@ mod validate_command_media_tests {
             Session::from_loaded(offline_project, 8, 1024, Vec::new()).unwrap();
         assert!(
             offline_session
-                .command(Command::FreezeTrackWithAsset {
-                    track: offline_track,
-                    asset,
-                    start: 0,
-                    duration: 64,
-                })
+                .command(Command::from(
+                    hex_project::TrackCommand::FreezeTrackWithAsset {
+                        track: offline_track,
+                        asset,
+                        start: 0,
+                        duration: 64,
+                    }
+                ))
                 .is_err()
         );
     }

@@ -111,23 +111,25 @@ mod tests {
     fn preview_rejects_source_past_asset_and_clamps_authored_fade_ramp() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("a.wav"),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         let Created::Clip(clip_id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -135,17 +137,17 @@ mod tests {
                 source_offset: 0,
                 source_length: 48_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip: clip_id,
                 fade_in: 12_000,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
 
         let clip = editor.project().clip(clip_id).unwrap();
@@ -165,10 +167,10 @@ mod tests {
             .with_endpoint_floors(420, 610)
             .unwrap();
         editor
-            .execute(Command::SetClipFadeEnvelope {
+            .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
                 clip: clip_id,
                 fade: lifted,
-            })
+            }))
             .unwrap();
         let lifted_clip = editor.project().clip(clip_id).unwrap();
         let trimmed = preview(
@@ -186,23 +188,25 @@ mod tests {
     fn fade_edit_commands_are_disabled_for_muted_clips_until_unmuted() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("a.wav"),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -210,7 +214,7 @@ mod tests {
                 source_offset: 0,
                 source_length: 48_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -222,72 +226,72 @@ mod tests {
 
         // Mute the clip.
         editor
-            .execute(Command::EditClips {
+            .execute(Command::from(crate::ClipCommand::EditClips {
                 clips: vec![clip],
                 edit: crate::ClipEdit::Active { active: false },
-            })
+            }))
             .unwrap();
 
         assert_eq!(
-            editor.execute(Command::SetClipFades {
+            editor.execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 8_000,
                 fade_out: 0,
-            }),
+            })),
             expected_err
         );
         assert_eq!(
-            editor.execute(Command::SetClipFadeEnvelope {
+            editor.execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
                 clip,
                 fade: envelope,
-            }),
+            })),
             expected_err
         );
         assert_eq!(
-            editor.execute(Command::TrimClipFadeEdge {
+            editor.execute(Command::from(crate::ClipCommand::TrimClipFadeEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 2_000,
-            }),
+            })),
             expected_err
         );
         assert_eq!(
-            editor.execute(Command::CreateArrangementFades {
+            editor.execute(Command::from(crate::ClipCommand::CreateArrangementFades {
                 range: range.clone(),
-            }),
+            })),
             expected_err
         );
         assert_eq!(
-            editor.execute(Command::CreateAudioEventFades {
+            editor.execute(Command::from(crate::ClipCommand::CreateAudioEventFades {
                 clip,
                 start: 0,
                 end: 8_000,
-            }),
+            })),
             expected_err
         );
         assert_eq!(
-            editor.execute(Command::EditAudioEvents {
+            editor.execute(Command::from(crate::ClipCommand::EditAudioEvents {
                 clip,
                 operation: crate::AudioEventEdit::SetFade {
                     event: 1,
                     fade: Some(event_fade),
                 },
-            }),
+            })),
             expected_err
         );
 
         // Unmuting restores fade editing immediately.
         editor
-            .execute(Command::EditClips {
+            .execute(Command::from(crate::ClipCommand::EditClips {
                 clips: vec![clip],
                 edit: crate::ClipEdit::Active { active: true },
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipFadeEnvelope {
+            .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
                 clip,
                 fade: envelope,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().clip(clip).unwrap().fade().fade_in(), 8_000);
     }

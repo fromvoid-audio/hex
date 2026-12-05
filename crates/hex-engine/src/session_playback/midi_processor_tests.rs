@@ -44,9 +44,9 @@ fn subtractive_short_release_state() -> hex_lattice_contract::NativeDeviceState 
 fn build_subtractive_project(notes: &[(BeatTime, BeatTime, u8, u8)]) -> (Editor, TrackId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi-proc-test".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
@@ -58,34 +58,40 @@ fn build_subtractive_project(notes: &[(BeatTime, BeatTime, u8, u8)]) -> (Editor,
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: subtractive_short_release_state(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: subtractive_short_release_state(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected clip");
     };
     for &(start, duration, pitch, velocity) in notes {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration,
                 pitch,
                 channel: 0,
                 velocity,
-            })
+            }))
             .unwrap();
     }
     (editor, track)
@@ -231,43 +237,45 @@ fn stop_seek_loop_wrap_and_session_route_transitions_leave_no_stuck_notes() {
     // Enable loop region [0, 1500) frames (1/16 beat at 120 BPM / 48 kHz) and verify 3 loop passes match oracle.
     for editor in [&mut source_editor, &mut oracle_editor] {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 1_500,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
 
     // Also add a Session MIDI clip on scene 0 so we can test Arrangement <-> Session transitions.
     let Created::Scene(scene) = source_editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene 1".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected scene");
     };
     let Created::SessionClip(session_clip) = source_editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session-midi".into(),
-            source_length: beat_frac(1, 16),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session-midi".into(),
+                source_length: beat_frac(1, 16),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected session clip");
     };
     source_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 32),
             pitch: 62,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     let source_rev = prepare_revision(source_editor.project());
@@ -514,10 +522,12 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     .encode()
     .unwrap();
     let Created::Device(pitch_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: pitch_7.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_7.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected midi processor id");
@@ -560,10 +570,12 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: pitch_id,
-            state: pitch_12,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: pitch_id,
+                state: pitch_12,
+            },
+        ))
         .unwrap();
     let rev_12 = prepare_revision(editor.project());
 
@@ -603,10 +615,10 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     // 3. Bypass toggled ON mid-note: already-held +7 notes release cleanly; Note 3 plays untransposed (60)!
     editor.undo(); // back to +7
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: pitch_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = prepare_revision(editor.project());
 
@@ -651,10 +663,12 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     let (mut drop_editor, drop_track) =
         build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 32), 115, 110)]);
     drop_editor
-        .execute(Command::InsertMidiProcessor {
-            track: drop_track,
-            state: pitch_drop,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track: drop_track,
+                state: pitch_drop,
+            },
+        ))
         .unwrap();
     let mut drop_pb = SessionPlayback::new(prepare_revision(drop_editor.project())).unwrap();
     drop_pb.apply(SessionPlaybackCommand::Play).unwrap();
@@ -670,7 +684,9 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
 
     // 5. Removal + Stop leave zero stuck notes, and malformed state refuses at preparation.
     editor
-        .execute(Command::RemoveMidiProcessor { track })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveMidiProcessor { track },
+        ))
         .unwrap();
     let rev_removed = prepare_revision(editor.project());
     let mut removed_pb = SessionPlayback::new(rev_removed).unwrap();
@@ -688,10 +704,12 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     let malformed =
         hex_lattice_contract::NativeDeviceState::new(PITCH_TYPE_ID, 1, vec![0, 0]).unwrap();
     editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: malformed,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: malformed,
+            },
+        ))
         .unwrap();
     assert!(
         PreparedRevision::prepare(
@@ -721,10 +739,12 @@ fn canonical_chord_device_matches_pcm_oracle_across_overlaps_live_edits_bypass_a
     };
     let (mut editor, track) = build_subtractive_project(&authored_notes);
     let Created::Device(chord_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: major.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: major.encode().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected chord device id");
@@ -771,10 +791,12 @@ fn canonical_chord_device_matches_pcm_oracle_across_overlaps_live_edits_bypass_a
         ..ChordSettings::default()
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: chord_id,
-            state: minor.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: chord_id,
+                state: minor.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_minor = prepare_revision(editor.project());
 
@@ -814,10 +836,10 @@ fn canonical_chord_device_matches_pcm_oracle_across_overlaps_live_edits_bypass_a
     // Mid-note bypass toggle: held major chord releases all 6 voices; Note 3 plays dry root (60)!
     editor.undo(); // back to major
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: chord_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = prepare_revision(editor.project());
 
@@ -889,10 +911,12 @@ fn canonical_velocity_device_matches_pcm_oracle_across_fixed_gate_live_edits_and
     };
     let (mut editor, track) = build_subtractive_project(&authored_notes);
     let Created::Device(vel_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: fixed_110.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: fixed_110.encode().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected velocity processor id");
@@ -933,10 +957,12 @@ fn canonical_velocity_device_matches_pcm_oracle_across_fixed_gate_live_edits_and
         ..VelocitySettings::default()
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: vel_id,
-            state: gate_60.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: vel_id,
+                state: gate_60.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_gate = prepare_revision(editor.project());
 
@@ -984,10 +1010,12 @@ fn canonical_scale_device_matches_pcm_oracle_across_quantize_off_degree_and_live
     };
     let (mut editor, track) = build_subtractive_project(&authored_notes);
     let Created::Device(scale_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: c_major.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: c_major.encode().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected scale processor id");
@@ -1026,10 +1054,12 @@ fn canonical_scale_device_matches_pcm_oracle_across_quantize_off_degree_and_live
         ..ScaleSettings::default()
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: scale_id,
-            state: c_major_up.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: scale_id,
+                state: c_major_up.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_up = prepare_revision(editor.project());
     let (mixed_oracle_editor, _) = build_subtractive_project(&[
@@ -1109,10 +1139,12 @@ fn canonical_random_device_matches_seeded_pcm_oracle_across_partitions_seeds_and
 
     let (mut editor, track) = build_subtractive_project(&authored_notes);
     let Created::Device(random_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: settings_a.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: settings_a.encode().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected random processor id");
@@ -1157,10 +1189,12 @@ fn canonical_random_device_matches_seeded_pcm_oracle_across_partitions_seeds_and
 
     // Distinct seed produces distinct PCM.
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: random_id,
-            state: settings_b.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: random_id,
+                state: settings_b.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_b = prepare_revision(editor.project());
     let mut pb_b = SessionPlayback::new(Arc::clone(&rev_b)).unwrap();
@@ -1272,9 +1306,9 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
     let build_fm4_cc_project = |cc_lane: Option<(u8, Vec<MidiLanePoint>)>| -> (Editor, TrackId) {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "fm4-cc-proc".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected track");
@@ -1286,7 +1320,11 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
             .instrument()
             .is_some()
         {
-            editor.execute(Command::RemoveInstrument { track }).unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
+                .unwrap();
         }
         let base = crate::default_native_device_state_for_class(
             crate::NativeDeviceClass::Instrument,
@@ -1308,38 +1346,42 @@ fn bounded_control_change_routing_preserves_same_offset_order_remapping_pcm_and_
         )
         .unwrap();
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: short_release,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: short_release,
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: beat(2),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: beat_frac(1, 16),
                 pitch: 60,
                 channel: 0,
                 velocity: 110,
-            })
+            }))
             .unwrap();
         if let Some((cc, points)) = cc_lane {
             editor
-                .execute(Command::SetMidiExpressionLane {
-                    clip,
-                    kind: MidiLaneKind::ControlChange(cc),
-                    points,
-                })
+                .execute(Command::from(
+                    hex_project::MidiCommand::SetMidiExpressionLane {
+                        clip,
+                        kind: MidiLaneKind::ControlChange(cc),
+                        points,
+                    },
+                ))
                 .unwrap();
         }
         (editor, track)
@@ -1414,9 +1456,9 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
     let build_fm4_track = |cc74_lane: Option<u8>| -> (Editor, TrackId) {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "cc-control-test".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected track");
@@ -1428,7 +1470,11 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
             .instrument()
             .is_some()
         {
-            editor.execute(Command::RemoveInstrument { track }).unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
+                .unwrap();
         }
         let base = crate::default_native_device_state_for_class(
             crate::NativeDeviceClass::Instrument,
@@ -1450,42 +1496,46 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
         )
         .unwrap();
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: short_release,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: short_release,
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: beat(2),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: beat_frac(1, 16),
                 pitch: 60,
                 channel: 0,
                 velocity: 110,
-            })
+            }))
             .unwrap();
         if let Some(val) = cc74_lane {
             editor
-                .execute(Command::SetMidiExpressionLane {
-                    clip,
-                    kind: MidiLaneKind::ControlChange(74),
-                    points: vec![MidiLanePoint {
-                        beat: BeatTime::ZERO,
-                        channel: 0,
-                        value: i16::from(val),
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::MidiCommand::SetMidiExpressionLane {
+                        clip,
+                        kind: MidiLaneKind::ControlChange(74),
+                        points: vec![MidiLanePoint {
+                            beat: BeatTime::ZERO,
+                            channel: 0,
+                            value: i16::from(val),
+                        }],
+                    },
+                ))
                 .unwrap();
         }
         (editor, track)
@@ -1512,10 +1562,12 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
         ..CcControlSettings::default()
     };
     let Created::Device(cc_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: cc_high.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: cc_high.encode().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected cc control processor id");
@@ -1550,10 +1602,10 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
 
     // 2. Bypass restores upstream CC74=10 bit-identically!
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: cc_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let mut bypassed_pb = SessionPlayback::new(prepare_revision(editor.project())).unwrap();
     bypassed_pb.apply(SessionPlaybackCommand::Play).unwrap();
@@ -1577,10 +1629,12 @@ fn canonical_cc_control_device_matches_fm4_pcm_oracle_across_live_edits_override
         ..cc_high
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: cc_id,
-            state: cc_zero.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: cc_id,
+                state: cc_zero.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_zero = prepare_revision(editor.project());
     let mut live_a = SessionPlayback::new(rev_high).unwrap();
@@ -1617,10 +1671,10 @@ fn timed_future_midi_events_match_pcm_oracle_across_partitions_tempo_change_loop
 
     for editor in [&mut source_editor, &mut oracle_editor] {
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beat_frac(1, 64),
                 tempo: Tempo::new(240_000_000).unwrap(),
-            })
+            }))
             .unwrap();
     }
 
@@ -1750,11 +1804,11 @@ fn timed_future_midi_events_match_pcm_oracle_across_partitions_tempo_change_loop
     let (mut loop_editor, loop_track) =
         build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 64), 60, 100)]);
     loop_editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 500,
             enabled: true,
-        })
+        }))
         .unwrap();
     let loop_rev = prepare_revision(loop_editor.project());
     let frame_timed = PreparedTimedGateMidiProcessor::new(TimedGateDomain::PerformanceFrames {
@@ -1797,10 +1851,10 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
         (beat_frac(1, 16), beat_frac(1, 32), 64, 100),
     ]);
     for ed in [&mut editor, &mut oracle_editor] {
-        ed.execute(Command::SetTempoPoint {
+        ed.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat_frac(1, 64),
             tempo: Tempo::new(240_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     }
 
@@ -1812,10 +1866,12 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
         ..Default::default()
     };
     let Created::Device(nl_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: sync_50.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: sync_50.encode().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected note length processor id");
@@ -1856,10 +1912,12 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
         ..sync_50
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: nl_id,
-            state: sync_100.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: nl_id,
+                state: sync_100.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_100 = prepare_revision(editor.project());
 
@@ -1868,10 +1926,10 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
         (beat_frac(1, 16), beat_frac(1, 16), 64, 100),
     ]);
     mixed_oracle_editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat_frac(1, 64),
             tempo: Tempo::new(240_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut mixed_oracle =
         SessionPlayback::new(prepare_revision(mixed_oracle_editor.project())).unwrap();
@@ -1905,10 +1963,12 @@ fn canonical_note_length_device_matches_pcm_oracle_across_sync_tempo_trigger_and
         ..Default::default()
     };
     off_editor
-        .execute(Command::InsertMidiProcessor {
-            track: off_track,
-            state: off_settings.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track: off_track,
+                state: off_settings.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let (off_oracle_editor, _) =
         build_subtractive_project(&[(beat_frac(1, 64), beat_frac(1, 32), 60, 105)]);
@@ -1958,10 +2018,10 @@ fn canonical_arpeggiator_device_matches_pcm_oracle_across_partitions_tempo_and_l
     let (mut editor, track) = build_subtractive_project(&chord);
     let (mut oracle_editor, _) = build_subtractive_project(&up_oracle_notes);
     for ed in [&mut editor, &mut oracle_editor] {
-        ed.execute(Command::SetTempoPoint {
+        ed.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat_frac(1, 16),
             tempo: Tempo::new(240_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     }
 
@@ -1973,10 +2033,12 @@ fn canonical_arpeggiator_device_matches_pcm_oracle_across_partitions_tempo_and_l
         ..Default::default()
     };
     let Created::Device(arp_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: arp_up.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: arp_up.encode().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected arpeggiator processor id");
@@ -2019,10 +2081,12 @@ fn canonical_arpeggiator_device_matches_pcm_oracle_across_partitions_tempo_and_l
         ..arp_up
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: arp_id,
-            state: arp_down.encode().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: arp_id,
+                state: arp_down.encode().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_down = prepare_revision(editor.project());
     let (mut mixed_editor, _) = build_subtractive_project(&[
@@ -2031,10 +2095,10 @@ fn canonical_arpeggiator_device_matches_pcm_oracle_across_partitions_tempo_and_l
         (beat_frac(2, 16), beat_frac(1, 32), 60, 100),
     ]);
     mixed_editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat_frac(1, 16),
             tempo: Tempo::new(240_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut mixed_oracle = SessionPlayback::new(prepare_revision(mixed_editor.project())).unwrap();
     mixed_oracle.apply(SessionPlaybackCommand::Play).unwrap();
@@ -2104,10 +2168,12 @@ fn canonical_two_branch_midi_rack_matches_pcm_oracle_across_parallel_pitch_bypas
 
     let (mut editor, track) = build_subtractive_project(&authored);
     let Created::Device(rack_dev_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: rack_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: rack_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected midi rack processor id");
@@ -2151,10 +2217,12 @@ fn canonical_two_branch_midi_rack_matches_pcm_oracle_across_parallel_pitch_bypas
     let mut b1_bypassed = rack_spec.clone();
     b1_bypassed.branches[1].bypassed = true;
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: rack_dev_id,
-            state: b1_bypassed.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: rack_dev_id,
+                state: b1_bypassed.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_b1_bypass = prepare_revision(editor.project());
     let (mixed_oracle_editor, _) = build_subtractive_project(&[
@@ -2322,10 +2390,12 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
     let nested_spec = make_nested_spec(false);
     let (mut editor, track) = build_subtractive_project(&authored);
     let Created::Device(rack_dev_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: nested_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: nested_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected nested midi rack device id");
@@ -2370,10 +2440,12 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
     // note 3 emits only Pitch(+4) + Pitch(+12) = 64, 72!
     let inner_bypass_spec = make_nested_spec(true);
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: rack_dev_id,
-            state: inner_bypass_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: rack_dev_id,
+                state: inner_bypass_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_inner_bypass = prepare_revision(editor.project());
     let (mixed_oracle_editor, _) = build_subtractive_project(&[
@@ -2441,10 +2513,12 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
         ],
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: rack_dev_id,
-            state: replaced_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: rack_dev_id,
+                state: replaced_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_replaced = prepare_revision(editor.project());
     let mut rep_a = SessionPlayback::new(Arc::clone(&rev_all)).unwrap();
@@ -2509,11 +2583,11 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
 
     // Loop wrap + Stop + Seek(0) + Play leave zero stuck notes.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 1_024,
             enabled: true,
-        })
+        }))
         .unwrap();
     let rev_loop = prepare_revision(editor.project());
     let mut loop_pb = SessionPlayback::new(rev_loop).unwrap();

@@ -2,7 +2,8 @@
 //! return. Ordered batch commands reconcile separately before the next command.
 use crate::clip_alias::Content;
 use crate::{
-    AliasSourceId, BeatTime, Clip, ClipCommandScope, ClipEdit, ClipId, Command, Invalid, Project,
+    AliasSourceId, BeatTime, Clip, ClipCommand, ClipCommandScope, ClipEdit, ClipId, Command,
+    Invalid, MidiCommand, Project, TrackCommand,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -142,13 +143,15 @@ impl Plan {
     pub(crate) fn capture(project: &Project, command: &mut Command) -> Result<Self, Invalid> {
         let command = command.unwrap_locked_mut();
         let explicit = matches!(
-            command,
-            Command::DuplicateAliasClips(_)
-                | Command::DuplicateAliasClipsAt { .. }
-                | Command::DuplicateAliasClipToNewTrack { .. }
-                | Command::MakeClipsUnique(_)
-                | Command::ApplyClipSettingsToAliases(_)
-                | Command::DuplicateSessionCell { alias: true, .. }
+            command.as_clip(),
+            Some(
+                ClipCommand::DuplicateAliasClips(_)
+                    | ClipCommand::DuplicateAliasClipsAt { .. }
+                    | ClipCommand::DuplicateAliasClipToNewTrack { .. }
+                    | ClipCommand::MakeClipsUnique(_)
+                    | ClipCommand::ApplyClipSettingsToAliases(_)
+                    | ClipCommand::DuplicateSessionCell { alias: true, .. }
+            )
         );
         if !project.has_clip_aliases() {
             return Ok(Self {
@@ -159,21 +162,28 @@ impl Plan {
         let inspect = match command.clip_scope() {
             ClipCommandScope::Unrelated => {
                 matches!(
-                    command,
-                    Command::RemoveTrack(_)
-                        | Command::RemoveTracks(_)
-                        | Command::ImportPreparedAudioClipWithOverwrite { .. }
-                        | Command::ImportPreparedSessionAudioClip { .. }
-                        | Command::CommitArrangementBounce { .. }
-                        | Command::RemoveScene(_)
-                        | Command::ClearSessionCell { .. }
-                        | Command::SetSessionStopCell { .. }
-                        | Command::MoveSessionCell { .. }
-                        | Command::SetProjectTempo { .. }
-                        | Command::SetTempoPoint { .. }
+                    command.as_track(),
+                    Some(
+                        TrackCommand::RemoveTrack(_)
+                            | TrackCommand::RemoveTracks(_)
+                            | TrackCommand::SetProjectTempo { .. }
+                            | TrackCommand::SetTempoPoint { .. }
+                    )
                 ) || matches!(
-                    command,
-                    Command::ImportExistingAudio { placement, .. } if placement.may_replace_clips()
+                    command.as_clip(),
+                    Some(
+                        ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
+                            | ClipCommand::ImportPreparedSessionAudioClip { .. }
+                            | ClipCommand::CommitArrangementBounce { .. }
+                            | ClipCommand::RemoveScene(_)
+                            | ClipCommand::ClearSessionCell { .. }
+                            | ClipCommand::SetSessionStopCell { .. }
+                            | ClipCommand::MoveSessionCell { .. }
+                    )
+                ) || matches!(
+                    command.as_clip(),
+                    Some(ClipCommand::ImportExistingAudio { placement, .. })
+                        if placement.may_replace_clips()
                 )
             }
             ClipCommandScope::Property { edit, .. } => {
@@ -188,7 +198,7 @@ impl Plan {
             });
         }
         let mut writes = Vec::new();
-        if let Command::EditClips { clips, edit } = command
+        if let Some(ClipCommand::EditClips { clips, edit }) = command.as_clip_mut()
             && shared(edit)
         {
             // Validate distinct placement IDs before coalescing peer writes.
@@ -221,11 +231,15 @@ impl Plan {
                 }
                 ClipCommandScope::Geometry { clip }
                     if matches!(
-                        command,
-                        Command::TrimMidiClipEdge { .. }
-                            | Command::StretchAudioClipEdge { .. }
-                            | Command::StretchMidiClipEdge { .. }
-                            | Command::ResizeMidiClipView { .. }
+                        command.as_midi(),
+                        Some(
+                            MidiCommand::TrimMidiClipEdge { .. }
+                                | MidiCommand::StretchMidiClipEdge { .. }
+                                | MidiCommand::ResizeMidiClipView { .. }
+                        )
+                    ) || matches!(
+                        command.as_clip(),
+                        Some(ClipCommand::StretchAudioClipEdge { .. })
                     ) =>
                 {
                     Some(clip)
@@ -235,13 +249,13 @@ impl Plan {
             if let Some(clip) = clip
                 && let Some(source) = project.clip_alias(clip)
             {
-                let prefix = match command {
-                    Command::TrimMidiClipEdge { edge, beat, .. } => project
+                let prefix = match command.as_midi() {
+                    Some(MidiCommand::TrimMidiClipEdge { edge, beat, .. }) => project
                         .midi_clip(clip)
                         .ok_or(Invalid("alias trim member missing"))?
                         .preview_edge_trim(*edge, *beat)?
                         .source_prefix(),
-                    Command::UpdateMidiNotesWithSourcePrefix { prefix, .. } => *prefix,
+                    Some(MidiCommand::UpdateMidiNotesWithSourcePrefix { prefix, .. }) => *prefix,
                     _ => BeatTime::ZERO,
                 };
                 writes.push(Write {
@@ -323,7 +337,12 @@ impl Plan {
             };
             let next =
                 content(project, write.clip).ok_or(Invalid("shared edit lost its source"))?;
-            if previous == next && !matches!(write.command, Command::SetAudioClipMusical { .. }) {
+            if previous == next
+                && !matches!(
+                    write.command.as_clip(),
+                    Some(ClipCommand::SetAudioClipMusical { .. })
+                )
+            {
                 continue;
             }
             match &next {
@@ -402,37 +421,41 @@ mod tests {
     fn plan_capture_ignores_non_alias_commands_and_tracks_aliased_midi_writes() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(first) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::DuplicateAliasClips(vec![first]))
+            .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+                vec![first],
+            )))
             .unwrap();
 
-        let mut unrelated = Command::AddTrack { name: "x".into() };
+        let mut unrelated = Command::from(crate::TrackCommand::AddTrack { name: "x".into() });
         let empty = Plan::capture(editor.project(), &mut unrelated).unwrap();
         assert!(empty.writes.is_empty());
 
-        let mut note = Command::AddMidiNote {
+        let mut note = Command::from(crate::MidiCommand::AddMidiNote {
             clip: first,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        };
+        });
         let tracked = Plan::capture(editor.project(), &mut note).unwrap();
         assert_eq!(tracked.writes.len(), 1);
     }

@@ -391,11 +391,11 @@ mod tests {
 
         let (mut editor, clip, media) = fixture(false);
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let settings = default_audio_warp(
@@ -405,24 +405,24 @@ mod tests {
         )
         .unwrap();
         for command in [
-            Command::SetAudioClipWarp {
+            Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            },
-            Command::SetTempoPoint {
+            }),
+            Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ONE,
                 tempo: Tempo::new(240_000_000).unwrap(),
-            },
-            Command::ResizeAudioClipView {
+            }),
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: 20_000,
                 },
-            },
-            Command::SetClipFadeEnvelope {
+            }),
+            Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
                 clip,
                 fade: ClipFade::neutral(20_000).unwrap(),
-            },
+            }),
         ] {
             editor.execute(command).unwrap();
         }
@@ -464,7 +464,7 @@ mod tests {
         ));
 
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetFade {
                     event: 1,
@@ -477,7 +477,7 @@ mod tests {
                         .unwrap(),
                     ),
                 },
-            })
+            }))
             .unwrap();
         let faded = prepare(&editor, &media, &context);
         let faded_view = &faded.arrangement().audio_clip_views()[0];
@@ -490,10 +490,12 @@ mod tests {
         assert_ne!(faded_view.audio.frames(), view.audio.frames());
 
         editor
-            .execute(Command::SetClipFadeEnvelope {
-                clip,
-                fade: ClipFade::new(20_000, 0, 1_241, 2_681).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: ClipFade::new(20_000, 0, 1_241, 2_681).unwrap(),
+                },
+            ))
             .unwrap();
         let baked = prepare(&editor, &media, &context);
         let baked_view = &baked.arrangement().audio_clip_views()[0];

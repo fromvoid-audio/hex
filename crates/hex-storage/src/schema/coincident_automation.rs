@@ -151,15 +151,15 @@ mod tests {
     fn shared_beat_round_trips_over_an_unchanged_historical_envelope() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "automation".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: NativeDeviceState::new(
@@ -168,7 +168,7 @@ mod tests {
                     vec![1],
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device");
@@ -179,14 +179,20 @@ mod tests {
             value: AutomationValue::new(0.2).unwrap(),
             outgoing: AutomationInterpolation::Linear,
         };
-        let edit = |points| Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points,
+        let edit = |points| {
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points,
+                },
+            )
         };
         editor.execute(edit(vec![outgoing])).unwrap();
         editor
-            .execute(Command::AddArrangementLocator { frame: 500 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 500 },
+            ))
             .unwrap();
         let prior = editor.project().clone();
         let prior_bytes = crate::encode_stacked_legacy(&prior).unwrap();

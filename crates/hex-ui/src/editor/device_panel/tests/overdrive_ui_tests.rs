@@ -5,9 +5,11 @@ fn overdrive_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "overdrive".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "overdrive".into(),
+            },
+        )))
         .expect("track");
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.expect("track result") else {
@@ -29,20 +31,24 @@ fn overdrive_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
         .state()
         .clone();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "overdrive return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "overdrive return".into(),
+            },
+        )))
         .expect("return track");
     let event = receive_service_event(&service);
     let Created::ReturnTrack(return_track) = event.created.expect("return result") else {
         panic!("return track")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .expect("return overdrive");
     let state = receive_service_event(&service).state;
     let return_device = state.project.return_tracks()[0].devices()[0].id();
@@ -187,11 +193,11 @@ fn overdrive_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
     .expect("state");
     let mut controller = Editor::new(project, 8).expect("editor");
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: original.clone(),
-        })
+        }))
         .expect("device");
     let device = controller.project().track(track).expect("track").devices()[0].id();
     let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
@@ -262,9 +268,11 @@ fn overdrive_xy_filter_graph_drag_updates_freq_and_bandwidth_atomically(cx: &mut
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "overdrive xy".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "overdrive xy".into(),
+            },
+        )))
         .expect("track");
     let Created::Track(track) = receive_service_event(&service).created.expect("track") else {
         panic!("track");

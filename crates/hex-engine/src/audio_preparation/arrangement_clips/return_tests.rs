@@ -23,9 +23,9 @@ fn fixture(
     let mut ids = Vec::new();
     for i in 0..count {
         let Created::ReturnTrack(id) = e
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: format!("return {i}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")

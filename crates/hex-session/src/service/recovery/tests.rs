@@ -7,42 +7,47 @@ use std::sync::atomic::{AtomicU64, Ordering};
 fn ordinary_file_recovery_only_exempts_complete_plain_pitch() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
             frames: 32,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 700,
+        }))
         .unwrap();
     assert!(!asset_requires_resident_processing(editor.project(), asset));
     let mut cropped = hex_project::Editor::new(editor.project().clone(), 8).unwrap();
     let start = cropped.project().clip(clip).unwrap().start();
     cropped
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: start + 16,
-        })
+        }))
         .unwrap();
     assert!(asset_requires_resident_processing(cropped.project(), asset));
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     assert!(asset_requires_resident_processing(editor.project(), asset));
 }
@@ -51,22 +56,22 @@ fn ordinary_file_recovery_only_exempts_complete_plain_pitch() {
 fn ordinary_recovery_preserves_short_repitch_resident_path() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
             frames: 32,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let warp = hex_project::default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -75,10 +80,10 @@ fn ordinary_recovery_preserves_short_repitch_resident_path() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     assert!(asset_requires_resident_processing(editor.project(), asset));
 }
@@ -95,22 +100,22 @@ fn ordinary_loading_keeps_complete_long_granular_roots_streamed() {
     ] {
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "long".into(),
                 path: "long.wav".into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let warp = hex_project::default_audio_warp(
             editor.project().clip(clip).unwrap(),
@@ -119,10 +124,10 @@ fn ordinary_loading_keeps_complete_long_granular_roots_streamed() {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
         assert!(!asset_requires_resident_processing(editor.project(), asset));
     }
@@ -132,42 +137,44 @@ fn ordinary_loading_keeps_complete_long_granular_roots_streamed() {
 fn ordinary_recovery_allows_bounded_grouped_clips_to_stay_file_backed() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long-stem".into(),
             path: "long-stem.wav".into(),
             sample_rate: 48_000,
             frames: 20_000_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     let hex_project::Created::Clip(right) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 100_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("first split")
     };
     let hex_project::Created::Clip(tail) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: right,
             frame: 200_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("second split")
     };
     editor
-        .execute(Command::EditClips {
+        .execute(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![tail],
             edit: hex_project::ClipEdit::Delete,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::GroupClips(vec![clip, right]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            clip, right,
+        ])))
         .unwrap();
     assert!(!asset_requires_resident_processing(editor.project(), asset));
 }
@@ -191,9 +198,9 @@ fn prepared_checkpoint_keeps_snapshot_and_journal_custody_when_moved() {
     let path = directory.join("untitled.hex-journal");
     let mut session = Session::new(48_000, 8, 1024).unwrap();
     session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first".into(),
-        })
+        }))
         .unwrap();
     let expected = project_for_save(&session, None).unwrap();
     let mut journal = None;
@@ -207,9 +214,9 @@ fn prepared_checkpoint_keeps_snapshot_and_journal_custody_when_moved() {
     })
     .unwrap();
     session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "later".into(),
-        })
+        }))
         .unwrap();
     let mut journal = std::thread::spawn(move || {
         checkpoint.publish(&mut journal).unwrap();
@@ -243,18 +250,18 @@ fn prepared_checkpoint_keeps_snapshot_and_journal_custody_when_moved() {
 fn captured_save_image_moves_to_worker_and_keeps_its_original_revision() {
     let mut session = Session::new(48_000, 8, 1024).unwrap();
     session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first".into(),
-        })
+        }))
         .unwrap();
     let original_arc = session.project_arc();
     let expected = project_for_save(&session, None).unwrap();
     assert!(Arc::ptr_eq(&original_arc, &expected));
     let image = SaveImage::capture(&session, None).unwrap();
     session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "later".into(),
-        })
+        }))
         .unwrap();
     let materialized = std::thread::spawn(move || image.materialize())
         .join()
@@ -273,21 +280,21 @@ fn captured_save_image_moves_to_worker_and_keeps_its_original_revision() {
 fn verified_streaming_device_original_guard_includes_frozen_tracks() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track fixture");
     };
     editor
-        .execute(Command::FreezeTrack {
+        .execute(Command::from(hex_project::TrackCommand::FreezeTrack {
             track,
             path: PathBuf::from("frozen.wav"),
             start: 64,
             duration: 256,
             frames: 256,
-        })
+        }))
         .unwrap();
     let asset = editor
         .project()
@@ -314,12 +321,12 @@ fn captured_save_image_keeps_sparse_overrides_aligned_and_rejects_bad_inventory(
         };
         paths.push(base.join(&path));
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path,
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -346,12 +353,12 @@ fn captured_save_image_keeps_sparse_overrides_aligned_and_rejects_bad_inventory(
 fn captured_save_image_rebases_relative_offline_media_without_changing_session() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "samples/source.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");

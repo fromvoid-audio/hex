@@ -3,7 +3,7 @@
 //! This owns metadata paint only; the worker validates and commits the real edit.
 use super::pending_edit::{Disposition, Receipt};
 use super::{EditorView, drag::ClipDrag, edit_cursor::DropCursor, viewport::Viewport};
-use hex_project::{ClipId, Command, Created, Project};
+use hex_project::{ClipCommand, ClipId, Command, Created, MidiCommand, Project};
 use hex_session::service::{Event, Request};
 use std::sync::{Arc, Weak};
 
@@ -87,148 +87,154 @@ impl Pending {
             _ => return false,
         };
         match (&self.command, command) {
-            (
-                Command::MoveClipWithOverwrite { clip, track, start },
-                Command::MoveClipWithOverwrite {
-                    clip: c,
-                    track: t,
-                    start: s,
-                },
-            ) => (clip, track, start) == (c, t, s),
-            (
-                Command::CopyClipTo { clip, track, start },
-                Command::CopyClipTo {
-                    clip: c,
-                    track: t,
-                    start: s,
-                },
-            ) => (clip, track, start) == (c, t, s),
-            (
-                Command::CopyMidiClipTo { clip, track, start },
-                Command::CopyMidiClipTo {
-                    clip: c,
-                    track: t,
-                    start: s,
-                },
-            ) => (clip, track, start) == (c, t, s),
-            (
-                Command::MoveMidiClipWithOverwrite { clip, track, start },
-                Command::MoveMidiClipWithOverwrite {
-                    clip: c,
-                    track: t,
-                    start: s,
-                },
-            ) => (clip, track, start) == (c, t, s),
-            (
-                Command::MoveClipsWithOverwrite {
-                    clips,
-                    anchor,
-                    track,
-                    position,
-                    copy,
-                },
-                Command::MoveClipsWithOverwrite {
-                    clips: c,
-                    anchor: a,
-                    track: t,
-                    position: p,
-                    copy: other_copy,
-                },
-            ) => (clips, anchor, track, position, copy) == (c, a, t, p, other_copy),
-            (
-                Command::DuplicateAliasClipsAt {
-                    clips,
-                    anchor,
-                    track,
-                    position,
-                },
-                Command::DuplicateAliasClipsAt {
-                    clips: c,
-                    anchor: a,
-                    track: t,
-                    position: p,
-                },
-            ) => (clips, anchor, track, position) == (c, a, t, p),
-            (
-                Command::MoveClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                },
-                Command::MoveClipToNewTrack {
-                    clip: c,
-                    name: n,
-                    before_track: b,
-                    start: s,
-                    initial_gain: g,
-                },
-            )
-            | (
-                Command::CopyClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                },
-                Command::CopyClipToNewTrack {
-                    clip: c,
-                    name: n,
-                    before_track: b,
-                    start: s,
-                    initial_gain: g,
-                },
-            ) => (clip, name, before_track, start, initial_gain) == (c, n, b, s, g),
-            (
-                Command::MoveMidiClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                },
-                Command::MoveMidiClipToNewTrack {
-                    clip: c,
-                    name: n,
-                    before_track: b,
-                    start: s,
-                    initial_gain: g,
-                },
-            )
-            | (
-                Command::CopyMidiClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    start,
-                    initial_gain,
-                },
-                Command::CopyMidiClipToNewTrack {
-                    clip: c,
-                    name: n,
-                    before_track: b,
-                    start: s,
-                    initial_gain: g,
-                },
-            ) => (clip, name, before_track, start, initial_gain) == (c, n, b, s, g),
-            (
-                Command::DuplicateAliasClipToNewTrack {
-                    clip,
-                    name,
-                    before_track,
-                    position,
-                    initial_gain,
-                },
-                Command::DuplicateAliasClipToNewTrack {
-                    clip: c,
-                    name: n,
-                    before_track: b,
-                    position: p,
-                    initial_gain: g,
-                },
-            ) => (clip, name, before_track, position, initial_gain) == (c, n, b, p, g),
+            (Command::Clip(left), Command::Clip(right)) => match (left.as_ref(), right.as_ref()) {
+                (
+                    ClipCommand::MoveClipWithOverwrite { clip, track, start },
+                    ClipCommand::MoveClipWithOverwrite {
+                        clip: c,
+                        track: t,
+                        start: s,
+                    },
+                ) => (clip, track, start) == (c, t, s),
+                (
+                    ClipCommand::CopyClipTo { clip, track, start },
+                    ClipCommand::CopyClipTo {
+                        clip: c,
+                        track: t,
+                        start: s,
+                    },
+                ) => (clip, track, start) == (c, t, s),
+                (
+                    ClipCommand::MoveClipsWithOverwrite {
+                        clips,
+                        anchor,
+                        track,
+                        position,
+                        copy,
+                    },
+                    ClipCommand::MoveClipsWithOverwrite {
+                        clips: c,
+                        anchor: a,
+                        track: t,
+                        position: p,
+                        copy: other_copy,
+                    },
+                ) => (clips, anchor, track, position, copy) == (c, a, t, p, other_copy),
+                (
+                    ClipCommand::DuplicateAliasClipsAt {
+                        clips,
+                        anchor,
+                        track,
+                        position,
+                    },
+                    ClipCommand::DuplicateAliasClipsAt {
+                        clips: c,
+                        anchor: a,
+                        track: t,
+                        position: p,
+                    },
+                ) => (clips, anchor, track, position) == (c, a, t, p),
+                (
+                    ClipCommand::MoveClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    },
+                    ClipCommand::MoveClipToNewTrack {
+                        clip: c,
+                        name: n,
+                        before_track: b,
+                        start: s,
+                        initial_gain: g,
+                    },
+                )
+                | (
+                    ClipCommand::CopyClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    },
+                    ClipCommand::CopyClipToNewTrack {
+                        clip: c,
+                        name: n,
+                        before_track: b,
+                        start: s,
+                        initial_gain: g,
+                    },
+                ) => (clip, name, before_track, start, initial_gain) == (c, n, b, s, g),
+                (
+                    ClipCommand::DuplicateAliasClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        position,
+                        initial_gain,
+                    },
+                    ClipCommand::DuplicateAliasClipToNewTrack {
+                        clip: c,
+                        name: n,
+                        before_track: b,
+                        position: p,
+                        initial_gain: g,
+                    },
+                ) => (clip, name, before_track, position, initial_gain) == (c, n, b, p, g),
+                _ => false,
+            },
+            (Command::Midi(left), Command::Midi(right)) => match (left.as_ref(), right.as_ref()) {
+                (
+                    MidiCommand::CopyMidiClipTo { clip, track, start },
+                    MidiCommand::CopyMidiClipTo {
+                        clip: c,
+                        track: t,
+                        start: s,
+                    },
+                ) => (clip, track, start) == (c, t, s),
+                (
+                    MidiCommand::MoveMidiClipWithOverwrite { clip, track, start },
+                    MidiCommand::MoveMidiClipWithOverwrite {
+                        clip: c,
+                        track: t,
+                        start: s,
+                    },
+                ) => (clip, track, start) == (c, t, s),
+                (
+                    MidiCommand::MoveMidiClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    },
+                    MidiCommand::MoveMidiClipToNewTrack {
+                        clip: c,
+                        name: n,
+                        before_track: b,
+                        start: s,
+                        initial_gain: g,
+                    },
+                )
+                | (
+                    MidiCommand::CopyMidiClipToNewTrack {
+                        clip,
+                        name,
+                        before_track,
+                        start,
+                        initial_gain,
+                    },
+                    MidiCommand::CopyMidiClipToNewTrack {
+                        clip: c,
+                        name: n,
+                        before_track: b,
+                        start: s,
+                        initial_gain: g,
+                    },
+                ) => (clip, name, before_track, start, initial_gain) == (c, n, b, s, g),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -458,14 +464,20 @@ impl EditorView {
         let cursor = (disposition == Disposition::Terminal)
             .then(|| committed_drop_cursor(&pending.drag, pending.cursor_epoch, event))
             .flatten();
-        let moved_clip = matches!(
-            pending.command,
-            Command::MoveClipWithOverwrite { .. }
-                | Command::MoveMidiClipWithOverwrite { .. }
-                | Command::MoveClipToNewTrack { .. }
-                | Command::MoveMidiClipToNewTrack { .. }
-                | Command::MoveClipsWithOverwrite { copy: false, .. }
-        )
+        let moved_clip = match &pending.command {
+            Command::Clip(cmd) => matches!(
+                cmd.as_ref(),
+                ClipCommand::MoveClipWithOverwrite { .. }
+                    | ClipCommand::MoveClipToNewTrack { .. }
+                    | ClipCommand::MoveClipsWithOverwrite { copy: false, .. }
+            ),
+            Command::Midi(cmd) => matches!(
+                cmd.as_ref(),
+                MidiCommand::MoveMidiClipWithOverwrite { .. }
+                    | MidiCommand::MoveMidiClipToNewTrack { .. }
+            ),
+            _ => false,
+        }
         .then_some(pending.drag.clip);
         pending.drag.retire();
         cursor.map(|cursor| (cursor, moved_clip))
@@ -596,9 +608,9 @@ mod tests {
     fn unrelated_revisions_keep_selected_sources_but_member_edits_invalidate_them() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -606,11 +618,11 @@ mod tests {
         let mut members = Vec::new();
         for start in [0, 2] {
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::from_quarters(start).unwrap(),
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip");
@@ -619,13 +631,18 @@ mod tests {
         }
         members.sort_unstable();
         let source = editor.project().clone();
-        editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.5,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(4).unwrap(),
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap();
         assert!(selected_sources_unchanged(
             &source,
@@ -633,11 +650,13 @@ mod tests {
             &members
         ));
         editor
-            .execute(Command::MoveMidiClipWithOverwrite {
-                clip: members[0],
-                track,
-                start: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::MoveMidiClipWithOverwrite {
+                    clip: members[0],
+                    track,
+                    start: BeatTime::ONE,
+                },
+            ))
             .unwrap();
         assert!(!selected_sources_unchanged(
             &source,
@@ -650,7 +669,9 @@ mod tests {
             editor.project(),
             &members
         ));
-        editor.execute(Command::RemoveTrack(track)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+            .unwrap();
         assert!(!selected_sources_unchanged(
             &source,
             editor.project(),

@@ -221,7 +221,8 @@ impl EditorView {
             return false;
         };
         if self.enqueue(Request::Edit(
-            Command::DeleteTimeRange { range }.with_locked_automation(self.automation_view.locked),
+            Command::from(hex_project::ClipCommand::DeleteTimeRange { range })
+                .with_locked_automation(self.automation_view.locked),
         )) {
             self.cancel_duplicate_chain();
             self.selected_clip = None;

@@ -14,12 +14,14 @@ use std::{collections::BTreeMap, error::Error, sync::Arc};
 fn controller_flood_algorithm_handoff_cancel_and_shutdown_do_not_allocate_or_deallocate()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "vector globals".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "vector globals".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };
@@ -88,24 +90,27 @@ fn controller_flood_algorithm_handoff_cancel_and_shutdown_do_not_allocate_or_dea
             value,
         )?;
     }
-    editor.execute(Command::ReplaceDeviceState { device, state })?;
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))?;
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("clip missing".into());
     };
     for pitch in [60, 64, 67] {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4)?,
             pitch,
             channel: 0,
             velocity: 100,
-        })?;
+        }))?;
     }
     let table = Arc::new(SineTable::new());
     let mut revision = Arc::new(PreparedRevision::prepare(
@@ -155,7 +160,9 @@ fn controller_flood_algorithm_handoff_cancel_and_shutdown_do_not_allocate_or_dea
                 ParameterId::from_static(600),
                 ParameterValue::Choice(8),
             )?;
-            editor.execute(Command::ReplaceDeviceState { device, state })?;
+            editor.execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))?;
             let next = Arc::new(PreparedRevision::prepare(
                 editor.project(),
                 &BTreeMap::new(),

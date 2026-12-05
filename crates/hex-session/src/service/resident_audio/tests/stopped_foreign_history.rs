@@ -206,18 +206,18 @@ impl WorkerAudioSink for StoppedForeignHistorySink {
 fn build_group_track_with_automated_vst3() -> (Project, TrackId, TrackId, DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(child) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
     };
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected group track");
@@ -235,25 +235,27 @@ fn build_group_track_with_automated_vst3() -> (Project, TrackId, TrackId, Device
     })
     .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: child,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected device");
     };
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Vst3 { parameter: 7 },
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: 7 },
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
     (editor.project().clone(), child, group, device)
 }
@@ -499,10 +501,12 @@ fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview
     let begun_before_noop = sink_state.begun.load(Ordering::Acquire);
     for _ in 0..10 {
         service
-            .submit(Request::Edit(Command::Gain {
-                track: group,
-                gain: final_gain,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: group,
+                    gain: final_gain,
+                },
+            )))
             .unwrap();
         let ev = next_event(&service);
         assert!(

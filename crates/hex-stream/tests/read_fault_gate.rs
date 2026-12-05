@@ -54,11 +54,11 @@ impl Wav {
             .fingerprint();
         let mut model = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         let Created::Asset(asset) = model
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: self.0.clone(),
                 sample_rate: 48_000,
                 frames: 8192,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset");

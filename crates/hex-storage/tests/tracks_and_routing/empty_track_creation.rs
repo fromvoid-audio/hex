@@ -4,18 +4,18 @@ use hex_storage::{decode, encode};
 fn empty_tracks_and_explicit_device_tracks_roundtrip_without_autoloading() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     for command in [
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "empty audio".into(),
-        },
-        Command::AddMidiTrack {
+        }),
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "empty midi".into(),
-        },
-        Command::ImportAudioTrack {
+        }),
+        Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "import".into(),
             path: "not-read.wav".into(),
             sample_rate: 48_000,
             frames: 480,
-        },
+        }),
     ] {
         let id = match editor.execute(command).unwrap() {
             Created::Track(id) | Created::Imported { track: id, .. } => id,
@@ -29,12 +29,14 @@ fn empty_tracks_and_explicit_device_tracks_roundtrip_without_autoloading() {
         assert_eq!(editor.project().snapshot(), after);
     }
     let explicit = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "explicit".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "explicit".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Track(id) = explicit else {
         panic!("explicit track")

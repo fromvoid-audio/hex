@@ -20,10 +20,12 @@ fn matching_first_ack_does_not_retire_latest_value_while_same_parameter_edits_ar
     .expect("apply first acknowledged value");
     let mut project_editor = Editor::new((*state.project).clone(), 8).expect("project editor");
     project_editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: acknowledged_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: acknowledged_state,
+            },
+        ))
         .expect("first acknowledged edit");
     let changed_state = Arc::new(ViewState {
         canonical_audio_source: None,

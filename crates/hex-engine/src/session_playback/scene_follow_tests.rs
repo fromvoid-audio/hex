@@ -23,18 +23,18 @@ fn three_scene_audio_project(
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     if tempo_bpm_micros != 120_000_000 {
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(tempo_bpm_micros).unwrap(),
-            })
+            }))
             .unwrap();
     }
     if let Some(bpm2) = tempo_change_at_bar_2_micros {
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_quarters(4).unwrap(),
                 tempo: Tempo::new(bpm2).unwrap(),
-            })
+            }))
             .unwrap();
     }
     let signals: [Frame; 3] = [[0.25, 0.25], [0.5, -0.5], [-0.75, 0.125]];
@@ -42,35 +42,39 @@ fn three_scene_audio_project(
     let Created::Imported {
         track, asset: a0, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "t1".into(),
             path: "a0.wav".into(),
             sample_rate: RATE,
             frames: clip_frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
     };
     let arr_clip = editor.project().track(track).unwrap().clips()[0].id();
-    editor.execute(Command::RemoveClip(arr_clip)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            arr_clip,
+        )))
+        .unwrap();
 
     let Created::Asset(a1) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "a1.wav".into(),
             sample_rate: RATE,
             frames: clip_frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("a1");
     };
     let Created::Asset(a2) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "a2.wav".into(),
             sample_rate: RATE,
             frames: clip_frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("a2");
@@ -79,7 +83,9 @@ fn three_scene_audio_project(
     let mut scenes = Vec::new();
     for name in ["s1", "s2", "s3"] {
         let Created::Scene(id) = editor
-            .execute(Command::AddScene { name: name.into() })
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("scene");
@@ -91,14 +97,16 @@ fn three_scene_audio_project(
     let mut clips = Vec::new();
     for i in 0..3 {
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene: scenes[i],
-                name: format!("c{i}"),
-                asset: assets[i],
-                source_start: 0,
-                source_end: clip_frames,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene: scenes[i],
+                    name: format!("c{i}"),
+                    asset: assets[i],
+                    source_start: 0,
+                    source_end: clip_frames,
+                },
+            ))
             .unwrap()
         else {
             panic!("clip");
@@ -110,10 +118,12 @@ fn three_scene_audio_project(
     // Configure s1 -> s2 after 1 bar, s2 -> s3 after 1 bar, s3 -> end-of-grid (stops cleanly).
     for &scene in &scenes {
         editor
-            .execute(Command::SetSceneFollowAction {
-                scene,
-                action: SceneFollowAction::NextScene { after_bars: 1 },
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSceneFollowAction {
+                    scene,
+                    action: SceneFollowAction::NextScene { after_bars: 1 },
+                },
+            ))
             .unwrap();
     }
 
@@ -260,7 +270,11 @@ fn stop_seek_manual_launch_and_deleted_target_cancel_pending_scene_follow() {
         Some((scenes[0], scenes[1], 96_000))
     );
 
-    editor.execute(Command::RemoveScene(scenes[1])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveScene(
+            scenes[1],
+        )))
+        .unwrap();
     let next_rev =
         Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());
     let mut next = SessionPlayback::new(next_rev).unwrap();

@@ -204,9 +204,11 @@ fn prepared_vst3_effect_drop_creates_one_track_and_undo_restores_the_project() {
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
     let original = h
-        .run(Request::Edit(Command::AddTrack {
-            name: "anchor".into(),
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "anchor".into(),
+            },
+        )))
         .state;
     let (applied, _) = h.applied(applied);
     let anchor = &original.project.tracks()[0];
@@ -321,18 +323,22 @@ fn assert_stopped_bus_vst3_history(owner: HistoryEffectBus) {
         HistoryEffectBus::Main => (imported.state, PluginEffectDestination::Main, applied),
         HistoryEffectBus::Return => {
             let track = imported.state.project.tracks()[0].id();
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "hosted return".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "hosted return".into(),
+                },
+            )));
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return");
             };
             let (applied, _) = h.applied(applied);
-            let sent = h.run(Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain: 0.5,
-            }));
+            let sent = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 0.5,
+                },
+            )));
             let (applied, _) = h.applied(applied);
             (
                 sent.state,
@@ -362,7 +368,9 @@ fn assert_stopped_hosted_removal_history(
 ) {
     let fresh = h.plugin_progress.lock().unwrap().newest_source.unwrap().1;
     h.service
-        .submit(Request::Edit(Command::RemoveDevice(device)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device),
+        )))
         .unwrap();
     let deleted = state::edits::ordinary_terminal(h);
     assert!(deleted.error.is_none(), "{:?}", deleted.error);
@@ -523,19 +531,23 @@ fn native_effect_coordinator_waits_for_actual_endpoint_then_commits_track_return
         (applied, _) = h.applied(applied);
         let track = state.project.tracks()[0].id();
         let destination = if location == 1 {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "effect".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "effect".into(),
+                },
+            )));
             (applied, _) = h.applied(applied);
             let Some(Created::ReturnTrack(bus)) = added.created else {
                 panic!("return")
             };
             state = h
-                .run(Request::Edit(Command::SetReturnSend {
-                    track,
-                    return_track: bus,
-                    gain: 0.5,
-                }))
+                .run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetReturnSend {
+                        track,
+                        return_track: bus,
+                        gain: 0.5,
+                    },
+                )))
                 .state;
             (applied, _) = h.applied(applied);
             PluginEffectDestination::Return(bus)
@@ -800,19 +812,23 @@ fn native_effect_coordinator_restores_committed_effect_after_stop() {
         let destination = match location {
             0 => PluginEffectDestination::Track(track),
             1 => {
-                let added = h.run(Request::Edit(Command::AddReturnTrack {
-                    name: "effect".into(),
-                }));
+                let added = h.run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddReturnTrack {
+                        name: "effect".into(),
+                    },
+                )));
                 (applied, _) = h.applied(applied);
                 let Some(Created::ReturnTrack(bus)) = added.created else {
                     panic!("return")
                 };
                 state = h
-                    .run(Request::Edit(Command::SetReturnSend {
-                        track,
-                        return_track: bus,
-                        gain: 0.5,
-                    }))
+                    .run(Request::Edit(Command::from(
+                        hex_project::TrackCommand::SetReturnSend {
+                            track,
+                            return_track: bus,
+                            gain: 0.5,
+                        },
+                    )))
                     .state;
                 (applied, _) = h.applied(applied);
                 PluginEffectDestination::Return(bus)
@@ -1162,9 +1178,11 @@ fn native_effect_coordinator_keeps_registered_sampler_and_file_pcm_across_stop()
     let sampler_files = Files::new();
     h.run(Request::Import(files.wav(48_000, 4096)));
     (applied, _) = h.applied(applied);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("sampler track")
     };
@@ -1183,24 +1201,28 @@ fn native_effect_coordinator_keeps_registered_sampler_and_file_pcm_across_stop()
         cancel: Arc::new(AtomicBool::new(false)),
     });
     (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("sampler midi clip")
     };
     (applied, _) = h.applied(applied);
     let original = h
-        .run(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 127,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 127,
+            },
+        )))
         .state;
     (applied, _) = h.applied(applied);
     h.audio
@@ -1326,18 +1348,22 @@ fn assert_running_vst3_effect_replacement(bus: ReplacementBus) {
         ReplacementBus::Main => PluginEffectDestination::Main,
         ReplacementBus::Track => PluginEffectDestination::Track(audio_track),
         ReplacementBus::Return => {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "replacement send".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "replacement send".into(),
+                },
+            )));
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return track");
             };
             (applied, _) = h.applied(applied);
-            h.run(Request::Edit(Command::SetReturnSend {
-                track: audio_track,
-                return_track,
-                gain: 0.5,
-            }));
+            h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track: audio_track,
+                    return_track,
+                    gain: 0.5,
+                },
+            )));
             (applied, _) = h.applied(applied);
             PluginEffectDestination::Return(return_track)
         }
@@ -1349,11 +1375,13 @@ fn assert_running_vst3_effect_replacement(bus: ReplacementBus) {
     } else {
         0.001
     };
-    let project = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 8192,
-        enabled: true,
-    }));
+    let project = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 8192,
+            enabled: true,
+        },
+    )));
     (applied, _) = h.applied(applied);
     h.run(Request::InsertPluginEffect(request(
         &project.state,
@@ -1595,7 +1623,10 @@ fn native_effect_coordinator_live_bypass_and_removal_keep_original_clock_and_tai
             .load(Acquire);
         let changed = same_source_edit(
             &mut h,
-            Request::Edit(Command::SetDeviceBypass { device, bypassed }),
+            Request::Edit(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            })),
         );
         assert_eq!(
             changed.state.project.device(device).unwrap().bypassed(),
@@ -1644,7 +1675,12 @@ fn native_effect_coordinator_live_bypass_and_removal_keep_original_clock_and_tai
         .performance_frame
         .load(Acquire);
     let original_binding = h.plugin_progress.lock().unwrap().newest_source.unwrap().1;
-    let removed = same_source_edit(&mut h, Request::Edit(Command::RemoveDevice(device)));
+    let removed = same_source_edit(
+        &mut h,
+        Request::Edit(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        ))),
+    );
     assert_eq!(h.plugin_records.load(Acquire), 1);
     assert!(removed.state.project.main_devices().is_empty());
     assert_eq!(removed.state.project.tracks(), original.project.tracks());
@@ -1763,10 +1799,13 @@ fn native_effect_coordinator_reorder_waits_for_original_zero_input_prefix_and_un
         .type_id;
     let added = same_source_edit(
         &mut h,
-        Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state_for_class(class, utility_type).unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state_for_class(class, utility_type)
+                    .unwrap(),
+            },
+        )),
     );
     let Some(Created::Device(utility)) = added.created else {
         panic!("utility")
@@ -1774,10 +1813,10 @@ fn native_effect_coordinator_reorder_waits_for_original_zero_input_prefix_and_un
     (applied, _) = h.applied(applied);
     let moved = same_source_edit(
         &mut h,
-        Request::Edit(Command::MoveMainDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::MoveMainDevice {
             device: utility,
             before: Some(native),
-        }),
+        })),
     );
     assert_eq!(
         moved
@@ -2710,11 +2749,13 @@ fn confirmed_vst3_insert_keeps_the_prepared_worker_and_output() {
     );
     let (applied, _) = h.applied(applied);
     let original = h
-        .run(Request::Edit(Command::SetLoopRegion {
-            start: 0,
-            end: 8192,
-            enabled: true,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 8192,
+                enabled: true,
+            },
+        )))
         .state;
     h.applied(applied);
     let predecessor = status(&h).recording_source().unwrap();
@@ -2869,21 +2910,25 @@ fn held_vst3_preparation_accepts_eq_change(through_gesture: bool) {
     let (applied, _) = h.applied(0);
     h.run(Request::Import(files.wav(48_000, 8192)));
     let (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 8192,
-        enabled: true,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 8192,
+            enabled: true,
+        },
+    )));
     let (applied, _) = h.applied(applied);
     let eq = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
         hex_engine::DeviceTypeId::from_static("hex.eq"),
     )
     .unwrap();
-    let before = h.run(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: eq,
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: eq,
+        },
+    )));
     let (applied, _) = h.applied(applied);
     let device = before.state.project.main_devices()[0].id();
     h.enable_confirmed_device_inserts();

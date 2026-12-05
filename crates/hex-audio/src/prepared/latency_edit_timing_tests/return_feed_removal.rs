@@ -41,35 +41,37 @@ fn assert_faded_removal(relay: bool, republish_on_cancel: bool) {
         .unwrap();
     for (return_track, state) in [(departing, utility), (downstream, feedback_delay(17.0))] {
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: departing,
             gain: SEND,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: departing,
             destination: downstream,
             gain: SEND,
-        })
+        }))
         .unwrap();
     let surviving_edge = relay.then(|| {
         let destination = add_return(&mut editor, "surviving return");
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                 source: downstream,
                 destination,
                 gain: SEND,
-            })
+            }))
             .unwrap();
         editor
             .project()
@@ -83,15 +85,17 @@ fn assert_faded_removal(relay: bool, republish_on_cancel: bool) {
     let retitled = republish_on_cancel.then(|| {
         let mut unrelated = Editor::new(editor.project().clone(), 8).unwrap();
         unrelated
-            .execute(Command::RenameTrack {
+            .execute(Command::from(hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "unrelated track rename".into(),
-            })
+            }))
             .unwrap();
         prepare(unrelated.project())
     });
     editor
-        .execute(Command::RemoveReturnTrack(departing))
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            departing,
+        )))
         .unwrap();
     assert!(
         editor
@@ -192,7 +196,9 @@ fn assert_faded_removal(relay: bool, republish_on_cancel: bool) {
 
 fn add_return(editor: &mut Editor, name: &str) -> ReturnId {
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: name.into(),
+        }))
         .unwrap()
     else {
         panic!("return")
@@ -221,18 +227,20 @@ fn downstream_oracle(dry: &[Frame], prefix: usize, cancel: bool, relay: bool) ->
     let (mut editor, track, prepare) = resident_input(feed.clone());
     let bus = add_return(&mut editor, "independent delay");
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: DEPARTING_GAIN * SEND,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: feedback_delay(17.0),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: feedback_delay(17.0),
+            },
+        ))
         .unwrap();
     let mut reference = render_whole(prepare(editor.project()), dry.len());
     if !cancel {

@@ -63,33 +63,42 @@ fn audio_fixture(rate: u32) -> (Folder, Session, TrackId, ClipId, ClipId, Vec<Pa
             panic!()
         };
         let owner = *track.get_or_insert(t);
-        s.command(Command::MoveClip {
+        s.command(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track: owner,
             start: [0, 80, 355][i],
-        })
+        }))
         .unwrap();
         clips.push(clip);
         paths.push(path);
     }
     let track = track.unwrap();
-    let Created::Clip(group) = s.command(Command::GroupClips(clips[..2].to_vec())).unwrap() else {
+    let Created::Clip(group) = s
+        .command(Command::from(hex_project::ClipCommand::GroupClips(
+            clips[..2].to_vec(),
+        )))
+        .unwrap()
+    else {
         panic!()
     };
-    s.command(Command::ResizeAudioClipView {
-        clip: group,
-        operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 333 },
-    })
+    s.command(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: group,
+            operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 333 },
+        },
+    ))
     .unwrap();
-    s.command(Command::SetAudioClipGain {
+    s.command(Command::from(hex_project::ClipCommand::SetAudioClipGain {
         clip: group,
         millidb: -3111,
-    })
+    }))
     .unwrap();
-    s.command(Command::SetClipFadeEnvelope {
-        clip: group,
-        fade: ClipFade::new(333, 0, 17, 23).unwrap(),
-    })
+    s.command(Command::from(
+        hex_project::ClipCommand::SetClipFadeEnvelope {
+            clip: group,
+            fade: ClipFade::new(333, 0, 17, 23).unwrap(),
+        },
+    ))
     .unwrap();
     (folder, s, track, group, clips[2], paths)
 }
@@ -110,10 +119,12 @@ fn consolidating_a_slipped_audio_clip_preserves_pcm_and_reopens_at_zero() {
         .map(|path| fs::read(path).unwrap())
         .collect::<Vec<_>>();
     session
-        .command(Command::ResizeAudioClipView {
-            clip: source,
-            operation: AudioViewResizeOperation::PlayStart { position: 17 },
-        })
+        .command(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: source,
+                operation: AudioViewResizeOperation::PlayStart { position: 17 },
+            },
+        ))
         .unwrap();
     let before = session.project().clone();
     let original = before.clip(source).unwrap();
@@ -133,7 +144,10 @@ fn consolidating_a_slipped_audio_clip_preserves_pcm_and_reopens_at_zero() {
     );
 
     let (Created::Clip(result), prepared) = session
-        .command_prepared_revision(Command::GroupClips(vec![source]), Some(&previous))
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::GroupClips(vec![source])),
+            Some(&previous),
+        )
         .unwrap()
     else {
         panic!("consolidated audio clip");
@@ -198,12 +212,14 @@ fn consolidating_a_slipped_audio_clip_preserves_pcm_and_reopens_at_zero() {
 fn nested_group_reopens_with_the_same_sound_and_reactivates_its_source() {
     let (folder, mut session, _, group, extra, _) = audio_fixture(48_000);
     let inner_event = session.project().clip(group).unwrap().audio_events().events[1].id;
-    let set_active = |active| Command::EditAudioEvents {
-        clip: group,
-        operation: hex_project::AudioEventEdit::SetActive {
-            events: vec![inner_event],
-            active,
-        },
+    let set_active = |active| {
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip: group,
+            operation: hex_project::AudioEventEdit::SetActive {
+                events: vec![inner_event],
+                active,
+            },
+        })
     };
     session.command(set_active(false)).unwrap();
     let muted = pcm(session.compile_prepared_revision(None).unwrap(), 440);
@@ -212,7 +228,9 @@ fn nested_group_reopens_with_the_same_sound_and_reactivates_its_source() {
     assert_ne!(active, muted);
     session.command(set_active(false)).unwrap();
     let Created::Clip(outer) = session
-        .command(Command::GroupClips(vec![group, extra]))
+        .command(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            group, extra,
+        ])))
         .unwrap()
     else {
         panic!("group")
@@ -253,14 +271,14 @@ fn nested_group_reopens_with_the_same_sound_and_reactivates_its_source() {
         .unwrap()
         .id;
     reopened
-        .command(Command::EditAudioEvents {
+        .command(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: outer,
             operation: hex_project::AudioEventEdit::SetRetainedPathActive {
                 sources: vec![source],
                 events: vec![inner_event],
                 active: true,
             },
-        })
+        }))
         .unwrap();
     close(
         &pcm(reopened.compile_prepared_revision(None).unwrap(), 440),
@@ -278,10 +296,17 @@ fn looping_group_render_preserves_partial_edges_direction_gaps_processing_histor
         for reverse in [false, true] {
             let (folder, mut s, track, group, extra, paths) = audio_fixture(rate);
             if reverse {
-                s.command(Command::ReverseClips(vec![group])).unwrap();
+                s.command(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    group,
+                ])))
+                .unwrap();
             }
             // Track processing must stay live rather than being baked twice.
-            s.command(Command::Gain { track, gain: 0.37 }).unwrap();
+            s.command(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.37,
+            }))
+            .unwrap();
             let state = hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Effect,
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
@@ -289,11 +314,11 @@ fn looping_group_render_preserves_partial_edges_direction_gaps_processing_histor
             .unwrap()
             .with_output_gain_db(-7.0)
             .unwrap();
-            s.command(Command::InsertDevice {
+            s.command(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap();
             let original_files: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
             let before = s.project().snapshot();
@@ -301,7 +326,9 @@ fn looping_group_render_preserves_partial_edges_direction_gaps_processing_histor
             let expected = pcm(previous.clone(), 440);
             let target = s
                 .project()
-                .audio_group_render_target(&Command::GroupClips(vec![group, extra]))
+                .audio_group_render_target(&Command::from(hex_project::ClipCommand::GroupClips(
+                    vec![group, extra],
+                )))
                 .unwrap()
                 .unwrap();
             let (Created::Clip(result), prepared) = s
@@ -343,7 +370,9 @@ fn grouping_time_span_preserves_exterior_fragments_and_cancellation_is_atomic() 
     let range = TimeRange::new(vec![track], 11, 321).unwrap();
     let target = s
         .project()
-        .audio_group_render_target(&Command::GroupTimeRange(range))
+        .audio_group_render_target(&Command::from(hex_project::ClipCommand::GroupTimeRange(
+            range,
+        )))
         .unwrap()
         .unwrap();
     let before = s.project().snapshot();
@@ -386,7 +415,9 @@ fn grouping_final_preparation_failure_removes_unpublished_render_and_preserves_c
     let (folder, mut s, _, group, extra, paths) = audio_fixture(48000);
     let target = s
         .project()
-        .audio_group_render_target(&Command::GroupClips(vec![group, extra]))
+        .audio_group_render_target(&Command::from(hex_project::ClipCommand::GroupClips(vec![
+            group, extra,
+        ])))
         .unwrap()
         .unwrap();
     let captured = target.clone();
@@ -457,15 +488,17 @@ fn inactive_group_keeps_latent_audio_and_activation_after_render() {
     let (folder, mut s, _, group, extra, _) = audio_fixture(48000);
     let expected = pcm(s.compile_prepared_revision(None).unwrap(), 440);
     for clip in [group, extra] {
-        s.command(Command::SetClipActive {
+        s.command(Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     }
     let target = s
         .project()
-        .audio_group_render_target(&Command::GroupClips(vec![group, extra]))
+        .audio_group_render_target(&Command::from(hex_project::ClipCommand::GroupClips(vec![
+            group, extra,
+        ])))
         .unwrap()
         .unwrap();
     let (Created::Clip(result), revision) = s
@@ -482,10 +515,10 @@ fn inactive_group_keeps_latent_audio_and_activation_after_render() {
     };
     assert!(!s.project().clip(result).unwrap().active());
     assert!(pcm(revision, 440).iter().all(|f| *f == [0.0; 2]));
-    s.command(Command::SetClipActive {
+    s.command(Command::from(hex_project::ClipCommand::SetClipActive {
         clip: result,
         active: true,
-    })
+    }))
     .unwrap();
     close(
         &pcm(s.compile_prepared_revision(None).unwrap(), 440),

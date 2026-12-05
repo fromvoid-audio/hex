@@ -37,19 +37,19 @@ fn eq_fixture_at_rate(delay: u32, automated: bool, looping: bool, rate: u32) -> 
         .unwrap();
     }
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: eq.encode().unwrap(),
-        })
+        }))
         .unwrap();
     if looping {
         f.editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 2_048,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     f
@@ -157,29 +157,33 @@ fn return_eq_uses_the_same_arrangement_clock_with_and_without_compensation() {
             .unwrap();
         let state = eq.state().clone();
         let id = eq.id();
-        f.editor.execute(Command::RemoveDevice(id)).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
         let Created::ReturnTrack(return_track) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "eq return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("missing return");
         };
         f.editor
-            .execute(Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: f.tracks[0],
                 return_track,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         let revision = prepare_eq(&f);
         let actual = session(Arc::clone(&revision), frames + delay as usize, 127);
@@ -216,20 +220,26 @@ fn main_eq_automation_follows_upstream_and_each_serial_input_origin() {
             .unwrap();
         let state = device.state().clone();
         let id = device.id();
-        f.editor.execute(Command::RemoveDevice(id)).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
         for delay in serial {
             f.editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: super::state(*delay).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: super::state(*delay).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         f.editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         prepare_eq(&f)
     }
@@ -267,18 +277,18 @@ fn serial_main_origins_follow_actual_tempo_loop_seek_and_sample_rate() {
         let mut reference = eq_fixture_at_rate(0, true, true, rate);
         reference
             .editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: hex_project::BeatTime::from_raw(1 << 28),
                 tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let expected_revision = prepare_eq(&reference);
         let mut f = eq_fixture_at_rate(7, true, true, rate);
         f.editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: hex_project::BeatTime::from_raw(1 << 28),
                 tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let device = f
             .editor
@@ -290,20 +300,26 @@ fn serial_main_origins_follow_actual_tempo_loop_seek_and_sample_rate() {
             .unwrap();
         let id = device.id();
         let state = device.state().clone();
-        f.editor.execute(Command::RemoveDevice(id)).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
         for delay in [3, 5] {
             f.editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: super::state(delay).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: super::state(delay).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         f.editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         let revision = prepare_eq(&f);
         let expected = session(Arc::clone(&expected_revision), 4096, 127);

@@ -480,18 +480,22 @@ mod tests {
         cx: &mut TestAppContext,
         with_latency: bool,
     ) -> worker_ui_fixture::WorkerUiFixture {
-        let mut commands = vec![hex_project::Command::AddTrack {
-            name: "input".into(),
-        }];
+        let mut commands = vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "input".into(),
+            },
+        )];
         if with_latency {
-            commands.push(hex_project::Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state_for_class(
-                    hex_engine::NativeDeviceClass::Effect,
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
-                )
-                .unwrap(),
-            });
+            commands.push(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state_for_class(
+                        hex_engine::NativeDeviceClass::Effect,
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
+                    )
+                    .unwrap(),
+                },
+            ));
         }
         let fixture = worker_ui_fixture::open_for_paused_monitor(cx, commands);
         start_fixture_monitor(cx, fixture)
@@ -542,15 +546,15 @@ mod tests {
         let mut fixture = worker_ui_fixture::open_for_paused_monitor(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "input".into(),
-                },
-                Command::InsertTrackWithDevice {
+                }),
+                Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                     name: "instrument".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
                     state: hex_project::default_instrument_state().unwrap(),
-                },
+                }),
             ],
         );
         let previous = fixture.editor.update(cx, |view, _| {
@@ -753,9 +757,11 @@ mod tests {
                 .recording_source()
                 .unwrap()
                 .context;
-            assert!(view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-                name: "second track".into(),
-            })));
+            assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "second track".into(),
+                }
+            ))));
             assert!(view.edit_pending());
             view.tick_audio_recording();
             assert!(matches!(

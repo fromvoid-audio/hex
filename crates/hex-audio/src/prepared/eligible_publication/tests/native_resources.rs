@@ -461,29 +461,35 @@ fn rooted_preparation_retries_actual_publication_pressure_then_installs_and_reco
     use hex_project::{Command, Created, Editor};
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "audio".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "audio".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
     };
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "actual.wav".into(),
             sample_rate: 48000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -491,7 +497,7 @@ fn rooted_preparation_retries_actual_publication_pressure_then_installs_and_reco
             source_offset: 0,
             source_length: 8,
             looping: false,
-        })
+        }))
         .unwrap();
     let source = hex_engine::Audio::new(48000, vec![[0.75; 2]; 8]).unwrap();
     let mut original = None;

@@ -1156,19 +1156,19 @@ fn clip_and_sample_drags_clear_unavailable_targets_and_recover_from_invalid_poin
         let current = Arc::clone(view.state.as_ref().expect("project state"));
         let mut project = Editor::new((*current.project).clone(), 8).expect("editor");
         let Created::ReturnTrack(return_id) = project
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "send bus".into(),
-            })
+            }))
             .expect("return track")
         else {
             panic!("return track expected")
         };
         let Created::Clip(clip_id) = project
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
-            })
+            }))
             .expect("midi clip")
         else {
             panic!("midi clip expected")

@@ -14,11 +14,12 @@ fn fixture(
     effects: usize,
 ) -> Result<(Project, Project, BTreeMap<hex_project::AssetId, Audio>)> {
     let mut editor = Editor::new(Project::new(RATE)?, 1)?;
-    let Created::Asset(asset) = editor.execute(Command::AddAsset {
-        path: "memory/tail-profile.wav".into(),
-        sample_rate: RATE,
-        frames: 32,
-    })?
+    let Created::Asset(asset) =
+        editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
+            path: "memory/tail-profile.wav".into(),
+            sample_rate: RATE,
+            frames: 32,
+        }))?
     else {
         return Err("missing tail asset".into());
     };
@@ -28,14 +29,18 @@ fn fixture(
         ParameterValue::Bool(true),
     )?;
     for i in 0..tracks {
-        let Created::Track(track) = editor.execute(Command::AddTrack {
-            name: format!("tail {i}"),
-        })?
+        let Created::Track(track) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: format!("tail {i}"),
+            }))?
         else {
             return Err("missing tail track".into());
         };
-        editor.execute(Command::Gain { track, gain: 0.01 })?;
-        editor.execute(Command::PlaceClip {
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.01,
+        }))?;
+        editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -43,13 +48,13 @@ fn fixture(
             source_offset: 0,
             source_length: 32,
             looping: false,
-        })?;
+        }))?;
         for _ in 0..effects {
-            editor.execute(Command::InsertDevice {
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state.clone(),
-            })?;
+            }))?;
         }
     }
     let old = editor.project().clone();

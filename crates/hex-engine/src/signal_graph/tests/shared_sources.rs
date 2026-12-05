@@ -6,11 +6,13 @@ fn shared_fixture() -> (Fixture, SourceId, [ClipId; 2]) {
     let mut f = fixture(&[&[3], &[7]], 32);
     let Created::NativeSource(source) = f
         .editor
-        .execute(Command::CreateNativeSource {
-            name: "shared".into(),
-            devices: vec![InstrumentDefinition.default_state().unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared".into(),
+                devices: vec![InstrumentDefinition.default_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -18,31 +20,31 @@ fn shared_fixture() -> (Fixture, SourceId, [ClipId; 2]) {
     let mut clips = Vec::new();
     for (index, track) in f.tracks.iter().copied().enumerate() {
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = f
             .editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ONE,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         f.editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60 + index as u8,
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
         clips.push(clip);
     }
@@ -74,11 +76,13 @@ fn shared_analytic_receiver_compensation_preserves_mixed_routes_and_loop_partiti
     )
     .unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "shared".into(),
-            devices: vec![state],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared".into(),
+                devices: vec![state],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -86,82 +90,86 @@ fn shared_analytic_receiver_compensation_preserves_mixed_routes_and_loop_partiti
     let mut tracks = Vec::new();
     for pitch in [60, 64, 67] {
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch,
                 velocity: 96,
                 channel: 0,
-            })
+            }))
             .unwrap();
         tracks.push(track);
     }
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: Some(tracks[1]),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(tracks[1]),
+            },
+        ))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track: tracks[0],
-            scene,
-            name: "session".into(),
-            source_length: BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: tracks[0],
+                scene,
+                name: "session".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 72,
             velocity: 96,
             channel: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 257,
             enabled: true,
-        })
+        }))
         .unwrap();
     let limiter = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Effect,
@@ -169,11 +177,11 @@ fn shared_analytic_receiver_compensation_preserves_mixed_routes_and_loop_partiti
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: tracks[1],
             before: None,
             state: limiter,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -241,11 +249,13 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
         }
         let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
-                name: "shared".into(),
-                devices: vec![state],
-                instrument_index: 0,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "shared".into(),
+                    devices: vec![state],
+                    instrument_index: 0,
+                },
+            ))
             .unwrap()
         else {
             panic!("source")
@@ -253,58 +263,60 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
         let mut tracks = Vec::new();
         for (index, pitch) in [60, 67].into_iter().enumerate() {
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "midi".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             editor
-                .execute(Command::BindTrackSource {
+                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track,
                     source: Some(source),
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::Gain {
+                .execute(Command::from(hex_project::TrackCommand::Gain {
                     track,
                     gain: if index == 1 { 0.37 } else { 1.7 },
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::Balance {
+                .execute(Command::from(hex_project::TrackCommand::Balance {
                     track,
                     balance: -0.3,
-                })
+                }))
                 .unwrap();
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     channel: 0,
                     velocity: 96,
-                })
+                }))
                 .unwrap();
             tracks.push(track);
         }
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: Some(tracks[1]),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: Some(tracks[1]),
+                },
+            ))
             .unwrap();
         let table = Arc::new(SineTable::new());
         let media = std::collections::BTreeMap::new();
@@ -328,10 +340,12 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
         )
         .unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: limiter,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: limiter,
+                },
+            ))
             .unwrap();
         let revision =
             Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());
@@ -417,10 +431,12 @@ fn shared_source_has_one_generator_and_preserves_both_local_chains_and_midi_bank
 fn receiver_none_preserves_authored_midi_without_any_generator() {
     let (mut f, source, _) = shared_fixture();
     f.editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     let compiled = compile(&f);
     assert!(
@@ -450,10 +466,12 @@ fn history_mapping_refuses_a_removed_latent_generator() {
     let bound = bound.signal_graph.as_ref().unwrap();
     assert!(bound.pre_main_history_maps_from(bound));
     f.editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     let unbound = compile(&f);
     let unbound = unbound.signal_graph.as_ref().unwrap();
@@ -466,10 +484,10 @@ fn history_mapping_refuses_a_removed_latent_generator() {
 fn duplicate_selected_root_for_one_shared_source_is_refused() {
     let (mut f, _, _) = shared_fixture();
     f.editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             source: Some(f.tracks[0]),
             destination: f.tracks[1],
-        })
+        }))
         .unwrap();
     assert_eq!(
         crate::compile::validate_source_midi_roots(f.editor.project()),
@@ -506,14 +524,14 @@ fn aggregate_arrangement_density_cannot_multiply_the_source_voice_budget() {
     for clip in clips {
         for pitch in 0..32 {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     velocity: 100,
                     channel: 0,
-                })
+                }))
                 .unwrap();
         }
     }
@@ -529,10 +547,10 @@ fn aggregate_arrangement_density_cannot_multiply_the_source_voice_budget() {
 fn solo_contributor_keeps_receiver_audible_without_receiver_local_content() {
     let (mut f, _, _) = shared_fixture();
     f.editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: f.tracks[1],
             exclusive: false,
-        })
+        }))
         .unwrap();
     let compiled = compile(&f);
     let receiver = &compiled.tracks[0];
@@ -544,10 +562,10 @@ fn solo_contributor_keeps_receiver_audible_without_receiver_local_content() {
     assert!(contributor.audio_content_enabled());
     assert!(!contributor.mix.muted);
     f.editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: f.tracks[0],
             muted: true,
-        })
+        }))
         .unwrap();
     assert!(compile(&f).tracks[0].mix.muted);
 }
@@ -557,21 +575,21 @@ fn mixed_arrangement_and_console_share_one_combined_voice_budget() {
     let (mut f, _, clips) = shared_fixture();
     for pitch in 0..31 {
         f.editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clips[0],
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch,
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
     }
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -579,26 +597,28 @@ fn mixed_arrangement_and_console_share_one_combined_voice_budget() {
     for (index, track) in f.tracks.iter().copied().enumerate() {
         let Created::SessionClip(clip) = f
             .editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "console".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "console".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("console clip")
         };
         for pitch in 0..if index == 0 { 1 } else { 32 } {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     velocity: 100,
                     channel: 0,
-                })
+                }))
                 .unwrap();
         }
     }
@@ -618,14 +638,14 @@ fn mixed_arrangement_and_console_share_one_combined_voice_budget() {
         .validate_shared_source_capacity(f.editor.project(), &compile(&f))
         .unwrap();
     f.editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clips[0],
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 31,
             velocity: 100,
             channel: 0,
-        })
+        }))
         .unwrap();
     let arrangement = compile(&f);
     assert_eq!(
@@ -641,19 +661,19 @@ fn solo_shared_contributor_admits_receiver_group_without_receiver_local_content(
     let (mut f, _, _) = shared_fixture();
     let Created::Track(group) = f
         .editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: hex_project::TrackSelectionIds::new(&[f.tracks[0]]).unwrap(),
             name: "receiver group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
     };
     f.editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: f.tracks[1],
             exclusive: false,
-        })
+        }))
         .unwrap();
     let compiled = compile(&f);
     let receiver = compiled

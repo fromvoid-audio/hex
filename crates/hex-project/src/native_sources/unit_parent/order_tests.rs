@@ -6,11 +6,11 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
     let mut sources = Vec::new();
     for count in [2, 1] {
         let Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
+            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![crate::default_instrument_state().unwrap(); count],
                 instrument_index: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!("source")
@@ -24,24 +24,24 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
         sources.push((source, instrument));
     }
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "bound".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track,
             source: Some(sources[1].0),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RenameNativeSource {
+        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
             source: sources[0].0,
             name: "temporary".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
@@ -53,11 +53,13 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
     ] {
         assert!(
             editor
-                .execute(Command::MoveNativeSourceDevice {
-                    source,
-                    device,
-                    before: anchor
-                })
+                .execute(Command::from(
+                    crate::DeviceCommand::MoveNativeSourceDevice {
+                        source,
+                        device,
+                        before: anchor
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
@@ -65,11 +67,13 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
     }
     for anchor in [None, Some(sources[1].1)] {
         editor
-            .execute(Command::MoveNativeSourceDevice {
-                source: sources[1].0,
-                device: sources[1].1,
-                before: anchor,
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::MoveNativeSourceDevice {
+                    source: sources[1].0,
+                    device: sources[1].1,
+                    before: anchor,
+                },
+            ))
             .unwrap();
         assert_eq!(editor.project().snapshot(), before);
         assert!(editor.can_redo());
@@ -81,11 +85,11 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
 fn source_unit_moves_keep_complete_subtrees_instrument_identity_and_history() {
     let mut setup = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::NativeSource(source) = setup
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "source".into(),
             devices: vec![crate::default_instrument_state().unwrap(); 6],
             instrument_index: 2,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -110,11 +114,11 @@ fn source_unit_moves_keep_complete_subtrees_instrument_identity_and_history() {
         (5, Some(0), vec![5, 0, 1, 2, 3, 4], 3),
     ] {
         let mut editor = Editor::new(project.clone(), 8).unwrap();
-        let command = Command::MoveNativeSourceDevice {
+        let command = Command::from(crate::DeviceCommand::MoveNativeSourceDevice {
             source,
             device: ids[moving],
             before: before.map(|index| ids[index]),
-        };
+        });
         assert!(matches!(
             command.clip_scope(),
             crate::ClipCommandScope::Unrelated
@@ -150,20 +154,22 @@ fn source_unit_moves_keep_complete_subtrees_instrument_identity_and_history() {
     }
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(Command::RenameNativeSource {
+        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
             source,
             name: "temporary".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     for anchor in [Some(ids[0]), Some(ids[1])] {
         editor
-            .execute(Command::MoveNativeSourceDevice {
-                source,
-                device: ids[0],
-                before: anchor,
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::MoveNativeSourceDevice {
+                    source,
+                    device: ids[0],
+                    before: anchor,
+                },
+            ))
             .unwrap();
         assert_eq!(editor.project().snapshot(), before);
         assert!(editor.can_redo());
@@ -176,11 +182,13 @@ fn source_unit_moves_keep_complete_subtrees_instrument_identity_and_history() {
     ] {
         assert!(
             editor
-                .execute(Command::MoveNativeSourceDevice {
-                    source,
-                    device,
-                    before: anchor
-                })
+                .execute(Command::from(
+                    crate::DeviceCommand::MoveNativeSourceDevice {
+                        source,
+                        device,
+                        before: anchor
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);

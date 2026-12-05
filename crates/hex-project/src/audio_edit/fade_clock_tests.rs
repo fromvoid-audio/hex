@@ -4,25 +4,28 @@ use crate::{Command, Created, Editor, Project};
 fn fixture() -> (Project, crate::ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "fade".into(),
             path: "fade.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+        .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 100,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip,
             fade_in: 120,
             fade_out: 240,
-        })
+        }))
         .unwrap();
     (editor.project().clone(), clip)
 }
@@ -132,7 +135,9 @@ fn prospective_outer_fade_keeps_stream_shape_separate_from_legacy_capture() {
     row.edit = None;
     row.fade = ClipFade::neutral(row.duration).unwrap();
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
-    editor.execute(Command::ReverseClips(vec![id])).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::ReverseClips(vec![id])))
+        .unwrap();
     let mut reversed = editor.project().clip(id).unwrap().clone();
     let playable = reversed
         .audio_edit()

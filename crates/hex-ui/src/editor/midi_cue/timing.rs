@@ -102,36 +102,40 @@ mod tests {
     fn arrangement_cue_projects_intro_repeat_and_absolute_tempo_before_seeking() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack { name: "cue".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "cue".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(8),
                 length: beat(4),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
-        let source = |length| Command::SetMidiClipSource {
-            clip,
-            source_length: beat(8),
-            source_start: beat(4),
-            loop_start: beat(2),
-            loop_end: beat(6),
-            looping: true,
-            length: beat(length),
+        let source = |length| {
+            Command::from(hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: beat(8),
+                source_start: beat(4),
+                loop_start: beat(2),
+                loop_end: beat(6),
+                looping: true,
+                length: beat(length),
+            })
         };
         editor.execute(source(4)).unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beat(10),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         assert_eq!(
             arrangement_destination(editor.project(), clip, beat(4)),
@@ -157,10 +161,10 @@ mod tests {
         // 120 bpm until beat 10, then 60 bpm: beat 10 is 240_000 frames and
         // each later beat lasts 48_000 frames.
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beat(10),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let tempo = editor.project().tempo_map();
         let elapsed = |frame| arrangement_elapsed(tempo, beat(8), beat(4), frame);
@@ -176,42 +180,46 @@ mod tests {
     fn arrangement_playhead_stays_visible_past_source_and_scope_bounds_inside_unlooped_clip() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack { name: "cue".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "cue".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip_id) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(0),
                 length: BeatTime::from_ratio(1, 2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         // Extend the unlooped Arrangement clip to 4b while source/loop remain 0.5b..1.25b.
         editor
-            .execute(Command::TrimMidiClipEdge {
+            .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip: clip_id,
                 edge: hex_project::TrimEdge::Right,
                 beat: beat(4),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::EditMidiNotesWithSourceExtent {
-                clip: clip_id,
-                remove: Vec::new(),
-                insert: vec![hex_project::MidiNoteInsert {
-                    active: true,
-                    start: beat(1),
-                    duration: BeatTime::from_ratio(1, 4).unwrap(),
-                    pitch: 60,
-                    channel: 0,
-                    velocity: 100,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
+                    clip: clip_id,
+                    remove: Vec::new(),
+                    insert: vec![hex_project::MidiNoteInsert {
+                        active: true,
+                        start: beat(1),
+                        duration: BeatTime::from_ratio(1, 4).unwrap(),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    }],
+                },
+            ))
             .unwrap();
         let clip = editor.project().midi_clip(clip_id).unwrap();
         assert_eq!(clip.scope_range(), Some((beat(0), beat(4))));
@@ -253,7 +261,7 @@ mod tests {
 
         // Re-enabling looping wraps inside the loop cycle as before.
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip: clip_id,
                 source_length: beat(4),
                 source_start: beat(0),
@@ -261,7 +269,7 @@ mod tests {
                 loop_end: beat(1),
                 looping: true,
                 length: beat(4),
-            })
+            }))
             .unwrap();
         let looped = editor.project().midi_clip(clip_id).unwrap();
         assert_eq!(

@@ -11,7 +11,9 @@ fn all_source_member_media_is_checked_before_pasting_a_frozen_unit() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let mut add_track = |name: &str| {
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack { name: name.into() })
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("MIDI track")
@@ -22,11 +24,11 @@ fn all_source_member_media_is_checked_before_pasting_a_frozen_unit() {
     let destination = add_track("destination");
     let mut add_asset = |path: &str| {
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: path.into(),
                 sample_rate: 48_000,
                 frames: 16,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -45,14 +47,14 @@ fn all_source_member_media_is_checked_before_pasting_a_frozen_unit() {
             .unwrap()
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "source".into(),
             devices: vec![
                 crate::default_instrument_state().unwrap(),
                 child_state(active),
             ],
             instrument_index: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!("retained source")

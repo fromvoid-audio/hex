@@ -17,7 +17,7 @@ fn frozen_input_quantization_preserves_lengths_edge_notes_and_one_persisted_edit
     let command = finish_take(&project, &binding, &captured, 16_000)
         .unwrap()
         .unwrap();
-    let Command::AddMidiNotes { notes, .. } = &command else {
+    let Some(hex_project::MidiCommand::AddMidiNotes { notes, .. }) = command.as_midi() else {
         panic!("midi take command")
     };
     assert_eq!(notes[0].start, beat(1));
@@ -54,36 +54,38 @@ fn frozen_input_quantization_preserves_lengths_edge_notes_and_one_persisted_edit
 fn input_quantization_across_faster_tempo_keeps_one_rendered_frame() {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(1),
             tempo: Tempo::new(240_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "seam".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -114,30 +116,32 @@ fn input_quantization_across_faster_tempo_keeps_one_rendered_frame() {
 fn console_quantization_keeps_a_frame_across_a_faster_tempo_and_at_pass_end() {
     let (project, track, _) = fixture();
     let mut e = Editor::new(project, 16).unwrap();
-    e.execute(Command::SetProjectTempo {
+    e.execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
         tempo: Tempo::new(60_000_000).unwrap(),
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetTempoPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: beat(3),
         tempo: Tempo::new(240_000_000).unwrap(),
-    })
+    }))
     .unwrap();
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "edge".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = e
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "short gates".into(),
-            source_length: beat(2),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "short gates".into(),
+                source_length: beat(2),
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")

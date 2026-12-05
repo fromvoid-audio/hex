@@ -39,18 +39,18 @@ fn musical_left_extension_renders_silence_then_retained_audio_through_history() 
     const FULL_BEAT_FRAMES: u64 = 8_000;
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 2 * FULL_BEAT_FRAMES,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -59,10 +59,10 @@ fn musical_left_extension_renders_silence_then_retained_audio_through_history() 
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let context = isolated(64 * 1024 * 1024, 32 * 1024 * 1024, 64);
     let original_state = editor.project().snapshot();
@@ -80,11 +80,11 @@ fn musical_left_extension_renders_silence_then_retained_audio_through_history() 
     );
 
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: FULL_BEAT_FRAMES,
-        })
+        }))
         .unwrap();
     let extended_state = editor.project().snapshot();
     let edited = editor.project().clip(clip).unwrap();
@@ -140,27 +140,29 @@ fn copies(
     let (mut editor, clip, media) = fixture_at(8_000, 4_000, 499, 801, false);
     if neutral_fades {
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 65_536,
-                },
-                SourceGainPoint {
-                    frame: 2_500,
-                    gain_q16: 24_000,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 65_536,
+                    },
+                    SourceGainPoint {
+                        frame: 2_500,
+                        gain_q16: 24_000,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -169,10 +171,10 @@ fn copies(
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     if let Some(halves) = outer_halves {
         let mut snapshot = editor.project().snapshot();
@@ -192,12 +194,12 @@ fn copies(
     let clipboard = Arc::new(editor.project().capture_clips(&[clip]).unwrap());
     for frame in ALIGNED.into_iter().chain([UNALIGNED]) {
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(hex_project::ClipCommand::PasteClips {
                 clipboard: Arc::clone(&clipboard),
                 track,
                 frame,
                 insert: false,
-            })
+            }))
             .unwrap();
     }
     let ids = editor.project().tracks()[0]
@@ -310,10 +312,10 @@ fn tempo_musical_copies_stay_exact_and_unshared(mode: WarpMode) {
     // A second tempo makes every onset's projection distinct.
     let (mut editor, _, media) = copies(mode, true, Some(5));
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_raw(BeatTime::ONE.raw() * 4),
             tempo: Tempo::new(97_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let context = isolated(64 * 1024 * 1024, 32 * 1024 * 1024, 64);
     let prepared = prepare(&editor, &media, &context);

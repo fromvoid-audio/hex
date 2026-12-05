@@ -64,18 +64,20 @@ mod tests {
     fn fixture() -> (Project, u64, u64) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver")
         };
         editor
-            .execute(Command::InsertInstrument {
-                track: receiver,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: receiver,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let instrument = editor
             .project()
@@ -86,11 +88,11 @@ mod tests {
             .id();
         for before in [Some(instrument), None] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: receiver,
                     before,
                     state: hex_project::default_instrument_state().unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let source = editor
@@ -100,18 +102,18 @@ mod tests {
             .source_id()
             .unwrap();
         let Created::Track(peer) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "peer".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("peer")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: peer,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         (editor.project().clone(), receiver.value(), peer.value())
     }
@@ -215,7 +217,9 @@ mod tests {
             (track.id(), device.id(), state)
         };
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         assert_eq!(crate::schema_version_for(editor.project()), 67);
         let mut snapshot = editor.project().snapshot();

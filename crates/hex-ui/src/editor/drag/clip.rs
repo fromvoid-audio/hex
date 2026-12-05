@@ -528,13 +528,13 @@ impl EditorView {
             (format!("track {}", count + 1), gain)
         };
         let command = if drag.alias_copy() {
-            Command::DuplicateAliasClipToNewTrack {
+            Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
                 initial_gain: Some(gain),
                 clip: drag.clip,
                 name,
                 before_track,
                 position: group_position(position),
-            }
+            })
         } else if drag.copy_modifier.get() {
             copy_to_new_track_command(drag.clip, name, before_track, position, gain)
         } else {
@@ -704,20 +704,20 @@ impl EditorView {
             return;
         }
         let command = if drag.alias_copy() {
-            Command::DuplicateAliasClipsAt {
+            Command::from(hex_project::ClipCommand::DuplicateAliasClipsAt {
                 clips: drag.group.borrow().ids.clone(),
                 anchor: drag.clip,
                 track: target_track,
                 position: group_position(preview.position),
-            }
+            })
         } else if drag.group.borrow().ids.len() > 1 {
-            Command::MoveClipsWithOverwrite {
+            Command::from(hex_project::ClipCommand::MoveClipsWithOverwrite {
                 clips: drag.group.borrow().ids.clone(),
                 anchor: drag.clip,
                 track: target_track,
                 position: group_position(preview.position),
                 copy: drag.copy_modifier.get(),
-            }
+            })
         } else if drag.copy_modifier.get() {
             copy_command(drag.clip, target_track, preview.position)
         } else {

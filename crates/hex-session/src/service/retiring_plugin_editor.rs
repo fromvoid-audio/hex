@@ -372,13 +372,13 @@ pub(super) fn apply(
                     if capture.before != state {
                         return Err("vst3 editor replay base differs from canonical state".into());
                     }
-                    PluginParameterCommit::Override(Box::new(
-                        hex_project::Command::ManualDeviceEdit {
+                    PluginParameterCommit::Override(Box::new(hex_project::Command::from(
+                        hex_project::DeviceCommand::ManualDeviceEdit {
                             device,
                             state: capture.after,
                             targets: manual_targets,
                         },
-                    ))
+                    )))
                 } else {
                     PluginParameterCommit::Captured {
                         device,

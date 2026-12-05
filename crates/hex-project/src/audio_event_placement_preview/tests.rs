@@ -3,21 +3,21 @@ use crate::{AudioEventEdit, ClipGain, Command, Created, Editor};
 fn fixture() -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 40 },
-        })
+        }))
         .unwrap();
     (editor, clip)
 }
@@ -31,10 +31,10 @@ fn signed_preview_matches_canonical_transaction_without_changing_history_or_sour
             .unwrap();
         assert_eq!(editor.project(), &before);
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Place { event: 1, start },
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().clip(clip), Some(preview.clip()));
         assert_eq!(
@@ -63,13 +63,13 @@ fn signed_preview_matches_canonical_transaction_without_changing_history_or_sour
 fn gain_fade_identity_and_unsupported_roots_do_not_borrow_unproved_peaks() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetGain {
                 event: 1,
                 gain: ClipGain::new(-6000).unwrap(),
             },
-        })
+        }))
         .unwrap();
     let preview = editor
         .project()
@@ -79,11 +79,11 @@ fn gain_fade_identity_and_unsupported_roots_do_not_borrow_unproved_peaks() {
     assert_eq!(preview.original_waveform_position(1, 129), None);
     assert_eq!(preview.original_waveform_position(99, 130), None);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip,
             fade_in: 10,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let unproved = editor
         .project()
@@ -109,7 +109,7 @@ fn musical_and_warped_roots_admit_signed_editor_previews() {
         let (mut editor, clip) = fixture();
         let command = if warped {
             let project = editor.project();
-            Command::SetAudioClipWarp {
+            Command::from(crate::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(
                     crate::default_audio_warp(
@@ -119,12 +119,12 @@ fn musical_and_warped_roots_admit_signed_editor_previews() {
                     )
                     .unwrap(),
                 ),
-            }
+            })
         } else {
-            Command::SetAudioClipMusical {
+            Command::from(crate::ClipCommand::SetAudioClipMusical {
                 clip,
                 enabled: true,
-            }
+            })
         };
         editor.execute(command).unwrap();
         let before = editor.project().clone();
@@ -137,13 +137,13 @@ fn musical_and_warped_roots_admit_signed_editor_previews() {
         assert!(before.audio_event_drag_bounds(clip, 0, 1).unwrap().0 < 0);
         assert_eq!(editor.project(), &before);
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Place {
                     event: 1,
                     start: -130,
                 },
-            })
+            }))
             .unwrap();
         let next = editor
             .project()
@@ -161,24 +161,24 @@ fn profile_free_placement_metadata_at_bounded_event_densities() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         let length = 131_072_u64;
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: length,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         for index in 1..count {
             editor
-                .execute(Command::EditAudioEvents {
+                .execute(Command::from(crate::ClipCommand::EditAudioEvents {
                     clip,
                     operation: AudioEventEdit::Split {
                         at: index as u64 * length / count as u64,
                     },
-                })
+                }))
                 .unwrap();
         }
         let events = editor
@@ -237,18 +237,21 @@ fn profile_free_placement_metadata_at_bounded_event_densities() {
 fn grouped_source_refuses_pitch_before_any_editor_source_read_changes() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Place {
                 event: 1,
                 start: 130,
             },
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+            .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 100
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -272,12 +275,12 @@ fn legacy_source_larger_than_the_derived_domain_keeps_its_existing_editor_extent
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let frames = crate::MAX_AUDIO_DOMAIN_FRAMES + 1;
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "large original".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -321,13 +324,13 @@ fn signed_numeric_bounds_and_origin_translation_preserve_the_unchanged_clip_wind
         );
     }
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Place {
                 event: 1,
                 start: -25,
             },
-        })
+        }))
         .unwrap();
     let after = editor.project().clip(clip).unwrap().clone();
     assert_eq!(after.audio_event_coordinate_shift_from(&before), Some(25));
@@ -342,11 +345,11 @@ fn signed_numeric_bounds_and_origin_translation_preserve_the_unchanged_clip_wind
         Some(-25)
     );
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(crate::ClipCommand::TrimClipEdge {
             clip,
             edge: crate::TrimEdge::Right,
             frame: 90,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor

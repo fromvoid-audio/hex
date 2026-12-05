@@ -1,81 +1,197 @@
-//! Device routing, automation, modulation and instrument-asset edit dispatch.
+//! Device, routing, automation, modulation and instrument-asset edit dispatch.
 use super::{
-    Command, Created, InstrumentAssetOwner, InstrumentLoadDestination, InstrumentLoadPlacement,
-    TrackDeviceSlot,
+    AutomationCommand, Command, Created, DeviceCommand, InstrumentAssetOwner,
+    InstrumentLoadDestination, InstrumentLoadPlacement, RoutingCommand, TrackDeviceSlot,
 };
 use crate::{Invalid, Project, converted_frame_count};
 
 impl Project {
-    pub(super) fn apply_device_command(&mut self, command: Command) -> Result<Created, Invalid> {
+    pub(super) fn apply_routing_command(
+        &mut self,
+        command: RoutingCommand,
+    ) -> Result<Created, Invalid> {
         match command {
-            Command::SetRouting(edges) => self.adopt_routing(edges),
-            Command::SetAudioFeed {
+            RoutingCommand::SetRouting(edges) => self.adopt_routing(edges),
+            RoutingCommand::SetAudioFeed {
                 source,
                 destination,
                 gain,
             } => self.set_audio_feed(source, destination, gain),
-            Command::SetSidechain { device, source } => self.set_sidechain(device, source),
-            Command::SetDeviceOutputRoute {
+            RoutingCommand::SetSidechain { device, source } => self.set_sidechain(device, source),
+            RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index,
                 destination,
             } => self.set_device_output_route(device, bus_index, destination),
-            Command::SetMidiSource {
+            RoutingCommand::SetMidiSource {
                 destination,
                 source,
             } => self.set_midi_source(destination, source),
-            Command::AssignTrackAudioInput {
+            RoutingCommand::AssignTrackAudioInput {
                 destination,
                 source,
             } => self.assign_track_audio_input(destination, source),
-            Command::SetTrackOutput { track, destination } => {
+            RoutingCommand::SetTrackOutput { track, destination } => {
                 self.set_track_output(track, destination)
             }
-            Command::SetTrackInputMonitoring { track, mode } => {
+            RoutingCommand::SetTrackInputMonitoring { track, mode } => {
                 self.set_track_input_monitoring(track, mode)
             }
-            Command::SetReturnFeed {
+            RoutingCommand::SetReturnFeed {
                 source,
                 destination,
                 gain,
             } => self.set_return_feed(source, destination, gain),
-            Command::ManualDeviceEdit {
-                device,
-                state,
-                targets,
-            } => self.manual_device_edit(device, state, targets),
-            Command::SetDeviceAutomationReadSelection {
+        }
+    }
+
+    pub(super) fn apply_automation_command(
+        &mut self,
+        command: AutomationCommand,
+    ) -> Result<Created, Invalid> {
+        match command {
+            AutomationCommand::WithLockedAutomation(inner) => {
+                self.apply_with_locked_automation(*inner)
+            }
+            AutomationCommand::SpliceGainTouchBatch {
+                track,
+                expected_epoch,
+                spans,
+            } => {
+                let lane = self.gain_lane_after_take(track, expected_epoch, spans)?;
+                self.track_mut(track)?.gain_lane = lane;
+                Ok(Created::None)
+            }
+            AutomationCommand::SpliceGainTouch {
+                track,
+                expected_epoch,
+                span,
+            } => {
+                let owner = self.track(track).ok_or(Invalid("track no longer exists"))?;
+                if span.context.sample_rate != self.sample_rate {
+                    return Err(Invalid("gain touch sample rate differs from project"));
+                }
+                let available = self.available_gain_units(track)?;
+                let proposed =
+                    owner
+                        .gain_lane
+                        .with_touch_budget(expected_epoch, span, available)?;
+                self.track_mut(track)?.gain_lane = proposed;
+                Ok(Created::None)
+            }
+            AutomationCommand::ReplaceTrackGainEnvelope { track, points } => {
+                self.replace_gain_envelope(track, points)
+            }
+            AutomationCommand::UpsertTrackGainPoint { track, point } => {
+                self.upsert_gain_point(track, point)
+            }
+            AutomationCommand::MoveTrackGainPoint { track, from, to } => {
+                self.move_gain_point(track, from, to)
+            }
+            AutomationCommand::RemoveTrackGainPoint { track, beat } => {
+                self.remove_gain_point(track, beat)
+            }
+            AutomationCommand::ClearTrackGainEnvelope { track } => {
+                let lane = &mut self.track_mut(track)?.gain_lane;
+                lane.base.clear();
+                lane.spans.clear();
+                Ok(Created::None)
+            }
+            AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target,
+                points,
+            } => self.set_track_mixer_automation(track, target, points),
+            AutomationCommand::SetDeviceAutomationReadSelection {
                 device,
                 target,
                 selection,
             } => self.set_device_automation_read_selection(device, target, selection),
-            Command::ReenableDeviceAutomation => self.reenable_device_automation(),
-            Command::SpliceDeviceAutomationTouch {
+            AutomationCommand::ReenableDeviceAutomation => self.reenable_device_automation(),
+            AutomationCommand::SpliceDeviceAutomationTouch {
                 device,
                 target,
                 vst3_class,
                 spans,
             } => self.splice_device_automation_touch(device, target, vst3_class, spans),
-            Command::SpliceVst3AutomationTouchGroup {
+            AutomationCommand::SpliceVst3AutomationTouchGroup {
                 device,
                 class,
                 lanes,
             } => self.splice_vst3_automation_touch_group(device, class, lanes),
-            Command::ReplaceDeviceModulation { device, modulation } => {
-                self.replace_device_modulation(device, modulation)
-            }
-            Command::ReplaceDeviceAutomationTarget {
+            AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target,
                 points,
             } => self.replace_device_automation_target(device, target, points),
-            Command::ReplaceDeviceAutomation {
+            AutomationCommand::ReplaceDeviceAutomation {
                 device,
                 parameter,
                 points,
             } => self.replace_device_automation(device, parameter, points),
-            Command::InitializeDevice(initialization) => initialization.apply(self),
-            Command::ImportDeviceAsset {
+        }
+    }
+
+    pub(super) fn apply_device_command(
+        &mut self,
+        command: DeviceCommand,
+    ) -> Result<Created, Invalid> {
+        match command {
+            source_cmd @ (DeviceCommand::CreateNativeSource { .. }
+            | DeviceCommand::BindTrackSource { .. }
+            | DeviceCommand::SetNativeSourceReceiver { .. }
+            | DeviceCommand::RenameNativeSource { .. }
+            | DeviceCommand::RemoveNativeSource(_)) => {
+                crate::native_sources::apply(self, source_cmd)
+            }
+            main_cmd @ (DeviceCommand::InsertMainDevice { .. }
+            | DeviceCommand::ReplaceMainDevice { .. }
+            | DeviceCommand::MoveMainDevice { .. }) => crate::main_devices::apply(self, main_cmd),
+            return_cmd @ (DeviceCommand::InsertReturnDevice { .. }
+            | DeviceCommand::ReplaceReturnDevice { .. }
+            | DeviceCommand::MoveReturnDevice { .. }) => {
+                crate::returns::apply_device(self, return_cmd)
+            }
+            chain_cmd @ (DeviceCommand::InsertDevice { .. }
+            | DeviceCommand::ReplaceTrackDevice { .. }
+            | DeviceCommand::InsertMidiProcessor { .. }
+            | DeviceCommand::RemoveMidiProcessor { .. }
+            | DeviceCommand::ReplaceTrackMidiProcessor { .. }
+            | DeviceCommand::InsertInstrument { .. }
+            | DeviceCommand::RemoveInstrument { .. }
+            | DeviceCommand::ReplaceTrackInstrument { .. }
+            | DeviceCommand::RemoveDevice(_)
+            | DeviceCommand::MoveDevice { .. }
+            | DeviceCommand::MoveTrackDevice { .. }
+            | DeviceCommand::MoveTrackDevices { .. }
+            | DeviceCommand::ReorderDevices { .. }
+            | DeviceCommand::MoveNativeSourceDevice { .. }
+            | DeviceCommand::ReparentDevice { .. }
+            | DeviceCommand::InsertNestedDevice { .. }
+            | DeviceCommand::ReplaceDeviceState { .. }
+            | DeviceCommand::ReplaceDeviceStateWithIdentityReservation { .. }
+            | DeviceCommand::SetDeviceBypass { .. }
+            | DeviceCommand::ToggleDeviceBypass { .. }
+            | DeviceCommand::CompareDevice { .. }
+            | DeviceCommand::ReplaceDeviceComparison { .. }) => {
+                crate::device::apply(self, chain_cmd)
+            }
+            DeviceCommand::LoadInstrument {
+                track,
+                replacing,
+                state,
+                device_name,
+            } => crate::track_name::load_instrument(self, track, replacing, state, device_name),
+            DeviceCommand::ManualDeviceEdit {
+                device,
+                state,
+                targets,
+            } => self.manual_device_edit(device, state, targets),
+            DeviceCommand::ReplaceDeviceModulation { device, modulation } => {
+                self.replace_device_modulation(device, modulation)
+            }
+            DeviceCommand::InitializeDevice(initialization) => initialization.apply(self),
+            DeviceCommand::ImportDeviceAsset {
                 path,
                 sample_rate,
                 frames,
@@ -85,7 +201,7 @@ impl Project {
                 self.add_prepared_asset(path, sample_rate, frames, playback, conversion)
                     .map(Created::Asset)
             }
-            Command::ImportDeviceAssetIntoNewInstrument {
+            DeviceCommand::ImportDeviceAssetIntoNewInstrument {
                 destination,
                 path,
                 sample_rate,
@@ -125,39 +241,44 @@ impl Project {
                 let (track, placement) = match destination {
                     InstrumentLoadDestination::Track { track, placement } => (track, placement),
                     InstrumentLoadDestination::NewTrack { before_track } => {
-                        self.apply(Command::InsertDefaultTrackWithDevice {
-                            before_track,
-                            slot: TrackDeviceSlot::Instrument,
-                            state,
-                            device_name: "sampler".into(),
-                        })?;
+                        self.apply(Command::from(
+                            crate::TrackCommand::InsertDefaultTrackWithDevice {
+                                before_track,
+                                slot: TrackDeviceSlot::Instrument,
+                                state,
+                                device_name: "sampler".into(),
+                            },
+                        ))?;
                         return Ok(Created::Asset(asset));
                     }
                 };
                 let replacing = placement.replacement();
                 if replacing.is_some() {
-                    self.apply(Command::LoadInstrument {
+                    self.apply(Command::from(DeviceCommand::LoadInstrument {
                         track,
                         replacing,
                         state,
                         device_name: "sampler".into(),
-                    })?;
+                    }))?;
                 } else {
-                    let created = self.apply(Command::InsertInstrument { track, state })?;
+                    let created = self.apply(Command::from(DeviceCommand::InsertInstrument {
+                        track,
+                        state,
+                    }))?;
                     if placement == InstrumentLoadPlacement::Append {
                         let Created::Device(device) = created else {
                             return Err(Invalid("imported instrument identity is unavailable"));
                         };
-                        self.apply(Command::MoveTrackDevice {
+                        self.apply(Command::from(DeviceCommand::MoveTrackDevice {
                             device,
                             track,
                             before: None,
-                        })?;
+                        }))?;
                     }
                 }
                 Ok(Created::Asset(asset))
             }
-            Command::ImportDeviceAssetReplacingInstrument {
+            DeviceCommand::ImportDeviceAssetReplacingInstrument {
                 owner,
                 device,
                 expected_state,
@@ -229,10 +350,13 @@ impl Project {
                 let state = state
                     .with_asset_references(references)
                     .map_err(|_| Invalid("invalid device source binding"))?;
-                self.apply(Command::ReplaceDeviceState { device, state })?;
+                self.apply(Command::from(DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state,
+                }))?;
                 Ok(Created::Asset(asset))
             }
-            Command::ImportDeviceAssetForDeviceState {
+            DeviceCommand::ImportDeviceAssetForDeviceState {
                 device,
                 expected_state,
                 path,
@@ -271,38 +395,20 @@ impl Project {
                         "updated device state must reference the imported asset",
                     ));
                 }
-                self.apply(Command::ReplaceDeviceState {
+                self.apply(Command::from(DeviceCommand::ReplaceDeviceState {
                     device,
                     state: next_state,
-                })?;
+                }))?;
                 Ok(Created::Asset(asset))
             }
-            Command::RemoveDevices { owner, selected } => {
+            DeviceCommand::RemoveDevices { owner, selected } => {
                 crate::device_clipboard::remove(self, owner, &selected)
             }
-            Command::PasteDevices {
+            DeviceCommand::PasteDevices {
                 clipboard,
                 owner,
                 before,
             } => crate::device_clipboard::paste(self, &clipboard, owner, before),
-            _ => Err(Invalid("not a device edit command")),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_dispatch_rejects_non_device_commands_without_mutating_project() {
-        let mut project = Project::new(48_000).expect("project");
-        let before = project.clone();
-        assert!(
-            project
-                .apply_device_command(Command::ToggleLoopRegion)
-                .is_err()
-        );
-        assert_eq!(project, before);
     }
 }

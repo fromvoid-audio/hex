@@ -148,11 +148,13 @@ fn render(path: &Path, streamed: bool, mode: hex_project::WarpMode) -> Vec<Captu
     );
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let neutral = h.run(Request::Edit(Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
+    let neutral = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
     applied = h.applied(applied).0;
     let warp = hex_project::default_audio_warp(
         neutral.state.project.clip(clip).unwrap(),
@@ -160,14 +162,18 @@ fn render(path: &Path, streamed: bool, mode: hex_project::WarpMode) -> Vec<Captu
         mode,
     )
     .unwrap();
-    h.run(Request::Edit(Command::SetAudioClipWarp {
-        clip,
-        settings: Some(warp),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(warp),
+        },
+    )));
     applied = h.applied(applied).0;
-    let stretched = h.run(Request::Edit(Command::SetProjectTempo {
-        tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-    }));
+    let stretched = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetProjectTempo {
+            tempo: hex_project::Tempo::new(180_000_000).unwrap(),
+        },
+    )));
     // Whole initial beats make both independent endpoint projections exactly
     // 3:2. Fractional-beat files would have different rounded map slopes.
     let original_frames = imported.state.project.clip(clip).unwrap().duration();
@@ -190,11 +196,13 @@ fn render(path: &Path, streamed: bool, mode: hex_project::WarpMode) -> Vec<Captu
         hex_session::device_gesture::ParameterValue::Bool(true),
     )
     .unwrap();
-    let mut current = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: filter,
-    }));
+    let mut current = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: filter,
+        },
+    )));
     applied = h.applied(applied).0;
     if streamed {
         assert_eq!(
@@ -216,11 +224,13 @@ fn render(path: &Path, streamed: bool, mode: hex_project::WarpMode) -> Vec<Captu
             h.render();
         }
         if let Some(end) = loop_end {
-            current = h.run(Request::Edit(Command::SetLoopRegion {
-                start: destination,
-                end,
-                enabled: true,
-            }));
+            current = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: destination,
+                    end,
+                    enabled: true,
+                },
+            )));
             applied = h.applied(applied).0;
         }
         let mut intent = h.seek_intent(id, current.state.revision, None, None);
@@ -286,11 +296,13 @@ fn render(path: &Path, streamed: bool, mode: hex_project::WarpMode) -> Vec<Captu
         for _ in 0..=FADE_BLOCKS {
             h.render();
         }
-        current = h.run(Request::Edit(Command::SetLoopRegion {
-            start: 4093,
-            end: 4605,
-            enabled: false,
-        }));
+        current = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 4093,
+                end: 4605,
+                enabled: false,
+            },
+        )));
         applied = h.applied(applied).0;
         fs::remove_file(path).unwrap();
         let mut missing = h.seek_intent(7, current.state.revision, None, None);

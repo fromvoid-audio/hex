@@ -84,12 +84,14 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         for _ in 0..7 {
             editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: hex_devices::utility::UTILITY_DEFINITION
-                        .default_state()
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_devices::utility::UTILITY_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         let mut snapshot = editor.project().snapshot();
@@ -118,20 +120,20 @@ mod tests {
         let mut editor = Editor::new(project, 8).unwrap();
         let root = editor.project().main_devices()[0].id();
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: root,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert_eq!(
             flags(editor.project().main_devices()).unwrap(),
             [true, true, true, true, true, true, false]
         );
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: root,
                 bypassed: false,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().snapshot(), before);
         assert_eq!(
@@ -144,12 +146,14 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         for _ in 0..hex_project::MAX_DEVICES_PER_TRACK {
             editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: hex_devices::utility::UTILITY_DEFINITION
-                        .default_state()
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_devices::utility::UTILITY_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         assert_eq!(
@@ -188,35 +192,37 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "nested".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "nested".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 pitch: 60,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
 
         let render = |project: &Project| {
@@ -251,11 +257,11 @@ mod tests {
             )
             .unwrap();
         let Created::Device(root) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: half_gain.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("root");
@@ -264,10 +270,12 @@ mod tests {
         for _ in 1..MAX_SERIAL_DEVICE_DEPTH {
             let parent = *chain_ids.last().unwrap();
             let Created::Device(child) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent,
-                    state: half_gain.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent,
+                        state: half_gain.clone(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("child");
@@ -278,10 +286,12 @@ mod tests {
         // Exceeding MAX_SERIAL_DEVICE_DEPTH (depth 9) must refuse cleanly.
         assert!(
             editor
-                .execute(Command::InsertNestedDevice {
-                    parent: *chain_ids.last().unwrap(),
-                    state: half_gain.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: *chain_ids.last().unwrap(),
+                        state: half_gain.clone(),
+                    }
+                ))
                 .is_err()
         );
 
@@ -289,10 +299,10 @@ mod tests {
         // leaving 3 active 0.5x stages (levels 0, 1, 2 -> 0.125x total).
         let level3 = chain_ids[3];
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: level3,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let active_with_child_bypassed = render(editor.project());
         for (wet, dry_sample) in active_with_child_bypassed.iter().zip(dry.iter()) {
@@ -307,10 +317,10 @@ mod tests {
         // Bypassing the root passes dry input around the entire depth-8 suffix
         // while preserving every individual child power switch.
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: root,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let root_bypassed = render(editor.project());
         assert_eq!(root_bypassed, dry);

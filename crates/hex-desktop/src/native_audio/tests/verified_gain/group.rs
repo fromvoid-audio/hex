@@ -197,7 +197,9 @@ fn check(verified: bool) {
         ));
         h.settle_setup(&imported);
         let track = imported.state.project.tracks().last().unwrap().id();
-        let changed = h.run(Request::Edit(Command::Gain { track, gain }));
+        let changed = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain { track, gain },
+        )));
         h.settle_setup(&changed);
         ids.push(track);
         canonical = Some(changed);

@@ -107,23 +107,23 @@ fn worker_raw_import_and_midi_placement_carve_literal_pcm_and_saved_history() {
         let imported = if source_length < 1_000 {
             run(
                 &service,
-                Request::Edit(Command::TrimClip {
+                Request::Edit(Command::from(hex_project::ClipCommand::TrimClip {
                     clip: original,
                     start: 0,
                     duration: 1_000,
                     source_offset: 0,
                     source_length,
-                }),
+                })),
             )
         } else {
             imported
         };
         let replacement = if midi {
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_ratio(400, 4_000).unwrap(),
                 length: BeatTime::from_ratio(200, 4_000).unwrap(),
-            })
+            }))
         } else {
             Request::ImportToTrack {
                 path: files.wav("replacement.wav", 200, -4_096),
@@ -181,7 +181,12 @@ fn worker_raw_import_and_midi_placement_carve_literal_pcm_and_saved_history() {
         let saved = run(&service, Request::SaveNew(path.clone()));
         assert!(saved.save_complete);
         let original_bytes = fs::read(&path).unwrap();
-        run(&service, Request::Edit(Command::MasterGain { gain: 0.5 }));
+        run(
+            &service,
+            Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.5,
+            })),
+        );
         let opened = run(&service, Request::Open(path.clone()));
         assert!(opened.open_complete && opened.project_replaced);
         assert_eq!(opened.state.project, accepted.state.project);
@@ -202,7 +207,12 @@ fn worker_raw_import_and_midi_placement_carve_literal_pcm_and_saved_history() {
         let invalid = serde_json::to_vec_pretty(&document).unwrap();
         let bad = files.0.join("overlap.hex");
         fs::write(&bad, &invalid).unwrap();
-        run(&service, Request::Edit(Command::MasterGain { gain: 0.5 }));
+        run(
+            &service,
+            Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.5,
+            })),
+        );
         let working = run(&service, Request::Undo);
         assert!(working.state.can_redo);
         service.submit(Request::Open(bad.clone())).unwrap();
@@ -240,7 +250,7 @@ fn faster_global_tempo_crops_adjacent_audio_in_one_publication_and_roundtrip() {
     let track = imported.state.project.tracks()[0].id();
     let before = run(
         &service,
-        Request::Edit(Command::PlaceClip {
+        Request::Edit(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 1_000,
@@ -248,13 +258,13 @@ fn faster_global_tempo_crops_adjacent_audio_in_one_publication_and_roundtrip() {
             source_offset: 0,
             source_length: 1_000,
             looping: false,
-        }),
+        })),
     );
     let changed = run(
         &service,
-        Request::Edit(Command::SetProjectTempo {
+        Request::Edit(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(240_000_000).unwrap(),
-        }),
+        })),
     );
     assert!(changed.error.is_none(), "{:?}", changed.error);
     assert_eq!(changed.state.revision, before.state.revision + 1);
@@ -298,7 +308,12 @@ fn faster_global_tempo_crops_adjacent_audio_in_one_publication_and_roundtrip() {
     render(&redo);
     let path = files.0.join("adjacent-tempo.hex");
     assert!(run(&service, Request::SaveNew(path.clone())).save_complete);
-    run(&service, Request::Edit(Command::MasterGain { gain: 0.5 }));
+    run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        })),
+    );
     let reopened = run(&service, Request::Open(path));
     assert!(reopened.open_complete && reopened.project_replaced);
     assert_eq!(reopened.state.project, changed.state.project);
@@ -320,11 +335,11 @@ fn global_tempo_worker_publishes_natural_audio_onset_and_reopens_frozen_timing()
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     let moved = run(
         &service,
-        Request::Edit(Command::MoveClip {
+        Request::Edit(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 4_000,
-        }),
+        })),
     );
     let settings = default_audio_warp(
         moved.state.project.clip(clip).unwrap(),
@@ -334,23 +349,23 @@ fn global_tempo_worker_publishes_natural_audio_onset_and_reopens_frozen_timing()
     .unwrap();
     run(
         &service,
-        Request::Edit(Command::SetAudioClipWarp {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        }),
+        })),
     );
     let before = run(
         &service,
-        Request::Edit(Command::SetAudioClipWarp {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        }),
+        })),
     );
     let changed = run(
         &service,
-        Request::Edit(Command::SetProjectTempo {
+        Request::Edit(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        }),
+        })),
     );
     let audio = changed.state.project.clip(clip).unwrap();
     assert_eq!((audio.start(), audio.duration()), (8_000, 1_000));
@@ -383,9 +398,9 @@ fn global_tempo_worker_publishes_natural_audio_onset_and_reopens_frozen_timing()
     assert!(run(&service, Request::SaveNew(path.clone())).save_complete);
     run(
         &service,
-        Request::Edit(Command::SetProjectTempo {
+        Request::Edit(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(90_000_000).unwrap(),
-        }),
+        })),
     );
     let reopened = run(&service, Request::Open(path));
     assert!(reopened.open_complete && reopened.project_replaced);
@@ -411,10 +426,10 @@ fn selection_warp_is_one_worker_publication_with_per_source_settings_and_history
     let second = before.state.project.tracks()[1].clips()[0].id();
     let warped = run(
         &service,
-        Request::Edit(Command::EditClips {
+        Request::Edit(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![first, second],
             edit: ClipEdit::WarpEnabled { enabled: true },
-        }),
+        })),
     );
     assert_eq!(warped.state.revision, before.state.revision + 1);
     for (clip, frames) in [(first, 1_000), (second, 500)] {
@@ -437,10 +452,10 @@ fn selection_warp_is_one_worker_publication_with_per_source_settings_and_history
     assert_eq!(redo.state.project, warped.state.project);
     let natural = run(
         &service,
-        Request::Edit(Command::EditClips {
+        Request::Edit(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![first, second],
             edit: ClipEdit::WarpEnabled { enabled: false },
-        }),
+        })),
     );
     let expected = (0..1_000)
         .map(|frame| [if frame < 500 { 0.125 } else { 0.25 }; 2])
@@ -450,10 +465,10 @@ fn selection_warp_is_one_worker_publication_with_per_source_settings_and_history
     run(&service, Request::SaveNew(path.clone()));
     run(
         &service,
-        Request::Edit(Command::EditClips {
+        Request::Edit(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![first, second],
             edit: ClipEdit::Gain { millidb: -6_000 },
-        }),
+        })),
     );
     let opened = run(&service, Request::Open(path));
     assert_eq!(opened.state.project, natural.state.project);

@@ -3,21 +3,23 @@ use hex_project::{Command, DeviceComparison, DeviceVariant, Editor, Project};
 fn fixture() -> Project {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "retained.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     for _ in 0..3 {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
     }
     let mut snapshot = editor.project().snapshot();
@@ -57,43 +59,47 @@ fn fixture() -> Project {
 fn every_owner_and_unbound_source_roundtrips_without_cross_owner_parenting() {
     let mut editor = Editor::new(fixture(), 16).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let hex_project::Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     for _ in 0..2 {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_project::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::CreateNativeSource {
-            name: "retained".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap(); 2],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "retained".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap(); 2],
+                instrument_index: 0,
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.tracks[0].devices[1].parent = Some(snapshot.tracks[0].devices[0].id);
@@ -110,10 +116,10 @@ fn every_owner_and_unbound_source_roundtrips_without_cross_owner_parenting() {
     let parent = project.native_sources()[0].instrument().id();
     let mut bound = Editor::new(project, 4).unwrap();
     bound
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let bound = bound.project();
     assert_eq!(
@@ -227,26 +233,26 @@ fn authentic_flat_schema66_migrates_as_roots() {
 fn legacy_writers_accept_the_flat_control_but_refuse_serial_membership() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "flat".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::RenameTrack {
+        .execute(Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: "flat".into(),
-        })
+        }))
         .unwrap();
     for _ in 0..2 {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_project::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap();
     }
     let mut snapshot = editor.project().snapshot();

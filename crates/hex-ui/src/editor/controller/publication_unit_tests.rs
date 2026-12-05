@@ -308,9 +308,11 @@ fn rejected_unapplied_candidate_never_becomes_audible() {
 fn clip_preview_requires_exact_applied_revision_and_current_gesture() {
     let mut project = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Track(track) = project
-        .execute(hex_project::Command::AddTrack {
-            name: "source".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")

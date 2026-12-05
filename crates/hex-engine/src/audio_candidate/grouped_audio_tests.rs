@@ -14,12 +14,12 @@ fn fixture() -> (
     let mut media = BTreeMap::new();
     for (index, frames) in [64, 48, 32].into_iter().enumerate() {
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("source {index}"),
                 path: format!("{index}.wav").into(),
                 sample_rate: 48_000,
                 frames,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
@@ -55,16 +55,16 @@ fn fixture() -> (
     snapshot.tracks.truncate(1);
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: ids[0],
             operation: hex_project::AudioEventEdit::Delete { start: 11, end: 23 },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: ids[0],
             millidb: -1_777,
-        })
+        }))
         .unwrap();
     (editor, ids, media)
 }
@@ -145,7 +145,9 @@ fn native_group_constructor_seals_exact_pcm_and_control_cleanup_across_history()
     let expected = semantic(editor.project(), &media, 0);
     let untouched = editor.project().clip(ids[2]).unwrap().clone();
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(ids[..2].to_vec()))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(
+            ids[..2].to_vec(),
+        )))
         .unwrap()
     else {
         panic!("group")
@@ -182,7 +184,9 @@ fn native_group_constructor_seals_exact_pcm_and_control_cleanup_across_history()
 fn native_group_missing_child_refuses_and_preserves_collected_bank_for_control_cleanup() {
     let (mut editor, ids, media) = fixture();
     editor
-        .execute(Command::GroupClips(ids[..2].to_vec()))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(
+            ids[..2].to_vec(),
+        )))
         .unwrap();
     let quote = AudioCandidateReservationQuote::for_project(editor.project(), media.len()).unwrap();
     let limits = quote.storage_reservation(8_192).unwrap();
@@ -212,7 +216,9 @@ fn directed_finite_and_grouped_native_origins_quote_and_render_the_actual_output
         let (mut editor, ids, media) = fixture();
         let clip = if grouped {
             let Created::Clip(group) = editor
-                .execute(Command::GroupClips(ids[..2].to_vec()))
+                .execute(Command::from(hex_project::ClipCommand::GroupClips(
+                    ids[..2].to_vec(),
+                )))
                 .unwrap()
             else {
                 panic!("group");
@@ -222,13 +228,22 @@ fn directed_finite_and_grouped_native_origins_quote_and_render_the_actual_output
             ids[0]
         };
         let Created::Clip(tail) = editor
-            .execute(Command::SplitClip { clip, frame: 31 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 31,
+            }))
             .unwrap()
         else {
             panic!("split");
         };
-        editor.execute(Command::RemoveClip(tail)).unwrap();
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(tail)))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let expected_frames: u64 = editor
             .project()
             .tracks()
@@ -263,19 +278,19 @@ fn native_constructor_group_track_routes_resident_pcm_and_releases_custody() {
     let (mut editor, _, media) = fixture();
     let track = editor.project().tracks()[0].id();
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
     };
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: group,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let expected = semantic(editor.project(), &media, 0);
     let (mut cell, _, _) = candidate(editor.project(), &media);

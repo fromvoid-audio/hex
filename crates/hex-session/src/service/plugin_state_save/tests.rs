@@ -23,62 +23,64 @@ fn state(component: &[u8], controller: &[u8]) -> NativeDeviceState {
 fn fixture() -> Project {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Track(midi) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi");
     };
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     let original = state(b"original", b"original gui");
     for command in [
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: original.clone(),
-        },
-        Command::InsertInstrument {
+        }),
+        Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: midi,
             state: original.clone(),
-        },
-        Command::InsertReturnDevice {
+        }),
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track: bus,
             before: None,
             state: original.clone(),
-        },
-        Command::InsertMainDevice {
+        }),
+        Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: original.clone(),
-        },
+        }),
     ] {
         let Created::Device(device) = editor.execute(command).unwrap() else {
             panic!("device");
         };
         editor
-            .execute(Command::ReplaceDeviceComparison {
-                device,
-                state: original.clone(),
-                comparison: Some(DeviceComparison::new(
-                    DeviceVariant::B,
-                    state(b"inactive", b"inactive gui"),
-                )),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state: original.clone(),
+                    comparison: Some(DeviceComparison::new(
+                        DeviceVariant::B,
+                        state(b"inactive", b"inactive gui"),
+                    )),
+                },
+            ))
             .unwrap();
     }
     editor.project().clone()
@@ -143,12 +145,12 @@ fn export_capture_projects_live_state_without_editing_the_project() {
     }
     let mut editor = Editor::new(fixture(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "offline".into(),
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
@@ -198,11 +200,11 @@ fn save_projection_preserves_complete_model_comparison_and_host_trims() {
     let mut editor = Editor::new(fixture(), 8).unwrap();
     let track = editor.project().tracks()[1].id();
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap();
     let original = editor.project();
     let saved = project_with_captures(original.clone(), captures(original)).unwrap();
@@ -355,9 +357,11 @@ fn save_capture_refusal_preserves_existing_file_dirty_state_and_new_destination(
     assert!(event(&service).save_complete);
     let before = std::fs::read(&path).unwrap();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "authored".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "authored".into(),
+            },
+        )))
         .unwrap();
     let authored = event(&service);
     fail.store(true, Ordering::Release);
@@ -534,23 +538,27 @@ fn saved_reading_selection_keeps_raw_zero_and_excludes_base_and_host_targets() {
         DeviceAutomationTarget::HostInputGain,
     ] {
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.5).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: DeviceAutomationTarget::Vst3 { parameter: 7 },
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: 7 },
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
     let cancellation = RequestCancellation::new(
         Arc::new(AtomicBool::new(false)),
@@ -621,18 +629,18 @@ fn bounce_capture_uses_the_live_receiver_and_projects_only_the_isolated_instrume
     };
     let source = receiver.source_id().unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor track");
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let canonical = editor.project();
     let mut isolated = canonical.snapshot();
@@ -804,9 +812,9 @@ fn device_clipboard_capture_projects_live_vst3_state_across_all_owners_and_refus
         let mut target = Editor::new(project.clone(), 8).unwrap();
         let paste_owner = if device_id == midi_instrument {
             let Created::Track(dest_midi) = target
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "dest".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("dest midi track");
@@ -816,11 +824,11 @@ fn device_clipboard_capture_projects_live_vst3_state_across_all_owners_and_refus
             owner
         };
         target
-            .execute(Command::PasteDevices {
+            .execute(Command::from(hex_project::DeviceCommand::PasteDevices {
                 clipboard: Arc::new(clipboard),
                 owner: paste_owner,
                 before: None,
-            })
+            }))
             .unwrap();
         let pasted_device = match paste_owner {
             DeviceChainOwner::Track(id) if device_id == midi_instrument => {
@@ -1061,48 +1069,50 @@ fn clipboard_copy_cut_duplicate_preserve_live_vst3_state_and_keep_originals_on_c
     let initial = state(b"stale original", b"stale gui");
     let e = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        }),
+        })),
     );
     let audio_track = e.state.project.tracks()[0].id();
     let e = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        }),
+        })),
     );
     let midi_track = e.state.project.tracks()[1].id();
     let e = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi dest".into(),
-        }),
+        })),
     );
     let midi_dest = e.state.project.tracks()[2].id();
     let e = run(
         &service,
-        Request::Edit(Command::AddReturnTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        }),
+        })),
     );
     let return_track = e.state.project.return_tracks()[0].id();
 
     let e = run(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: audio_track,
             before: None,
             state: initial.clone(),
-        }),
+        })),
     );
     let track_effect = e.state.project.track(audio_track).unwrap().devices()[0].id();
     let e = run(
         &service,
-        Request::Edit(Command::InsertInstrument {
-            track: midi_track,
-            state: initial.clone(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: midi_track,
+                state: initial.clone(),
+            },
+        )),
     );
     let midi_instrument = e
         .state
@@ -1114,19 +1124,23 @@ fn clipboard_copy_cut_duplicate_preserve_live_vst3_state_and_keep_originals_on_c
         .id();
     let e = run(
         &service,
-        Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: initial.clone(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: initial.clone(),
+            },
+        )),
     );
     let return_effect = e.state.project.return_tracks()[0].devices()[0].id();
     let e = run(
         &service,
-        Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: initial.clone(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: initial.clone(),
+            },
+        )),
     );
     let main_effect = e.state.project.main_devices()[0].id();
 

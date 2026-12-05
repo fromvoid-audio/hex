@@ -11,58 +11,61 @@ fn independent() -> (Editor, TrackId, ClipId, ClipId) {
     let Created::Imported {
         track, clip: audio, ..
     } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "original audio".into(),
             path: "Media/Missing.WAV".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
-    e.execute(Command::EditAudioEvents {
+    e.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
         clip: audio,
         operation: AudioEventEdit::Split { at: 24_000 },
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetAudioClipPitch {
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
         clip: audio,
         cents: 100,
-    })
+    }))
     .unwrap();
     let Created::Track(midi_track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track")
     };
     let Created::Clip(midi) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi_track,
             start: beat(0),
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip: midi,
         start: beat(1),
         duration: beat(1),
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })
+    }))
     .unwrap();
     (e, track, audio, midi)
 }
 fn alias(e: &mut Editor, clip: ClipId) -> ClipId {
-    let Created::Clips { first, last } =
-        e.execute(Command::DuplicateAliasClips(vec![clip])).unwrap()
+    let Created::Clips { first, last } = e
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
+        .unwrap()
     else {
         panic!("alias")
     };
@@ -73,19 +76,19 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
     let (mut e, track, audio, midi) = independent();
     let audio_alias = alias(&mut e, audio);
     let midi_alias = alias(&mut e, midi);
-    e.execute(Command::SetClipFades {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipFades {
         clip: audio_alias,
         fade_in: 120,
         fade_out: 240,
-    })
+    }))
     .unwrap();
-    e.execute(Command::TrimClipEdge {
+    e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip: audio_alias,
         edge: hex_project::TrimEdge::Right,
         frame: 168_000,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip: midi_alias,
         source_length: beat(4),
         source_start: beat(1),
@@ -93,66 +96,74 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
         loop_end: beat(3),
         looping: true,
         length: beat(3),
-    })
+    }))
     .unwrap();
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(console_midi) = e
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "console midi".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "console midi".into(),
+                source_length: beat(4),
+            },
+        ))
         .unwrap()
     else {
         panic!("console midi")
     };
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip: console_midi,
         start: beat(1),
         duration: beat(1),
         pitch: 64,
         channel: 1,
         velocity: 110,
-    })
+    }))
     .unwrap();
-    e.execute(Command::DuplicateSessionCell {
-        track,
-        scene,
-        alias: true,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::DuplicateSessionCell {
+            track,
+            scene,
+            alias: true,
+        },
+    ))
     .unwrap();
     let Created::Scene(audio_scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "audio scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("audio scene")
     };
     // Console one-shot capability stays independent of Arrangement event roots.
     let asset = e.project().clip(audio).unwrap().asset();
-    e.execute(Command::CreateSessionAudioClip {
-        track,
-        scene: audio_scene,
-        name: "console audio".into(),
-        asset,
-        source_start: 100,
-        source_end: 24_000,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::CreateSessionAudioClip {
+            track,
+            scene: audio_scene,
+            name: "console audio".into(),
+            asset,
+            source_start: 100,
+            source_end: 24_000,
+        },
+    ))
     .unwrap();
-    e.execute(Command::DuplicateSessionCell {
-        track,
-        scene: audio_scene,
-        alias: true,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::DuplicateSessionCell {
+            track,
+            scene: audio_scene,
+            alias: true,
+        },
+    ))
     .unwrap();
     (e, audio, audio_alias, midi, midi_alias)
 }
@@ -203,8 +214,10 @@ fn complete_arrangement_console_aliases_roundtrip_with_local_windows_and_history
     assert!(crate::encode_schema20(&loaded).is_err());
     assert!(crate::encode_schema22(&loaded).is_err());
     let source = e.project().clone();
-    e.execute(Command::MakeClipsUnique(vec![audio_alias, midi_alias]))
-        .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::MakeClipsUnique(
+        vec![audio_alias, midi_alias],
+    )))
+    .unwrap();
     assert_eq!(decode(&encode(e.project()).unwrap()).unwrap(), *e.project());
     assert!(e.undo());
     let mut expected = source.snapshot();
@@ -438,12 +451,14 @@ fn strict_schema51_writer_migrates_complete_state_and_original_bytes_are_unchang
 fn aliases_coexist_with_native_sources_automation_crossfades_and_track_groups() {
     let (mut e, _, _, _, _) = fixture();
     let Created::Track(instrument) = e
-        .execute(Command::InsertTrackWithDevice {
-            name: "native source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "native source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument")
@@ -455,48 +470,54 @@ fn aliases_coexist_with_native_sources_automation_crossfades_and_track_groups() 
         .instrument()
         .unwrap()
         .id();
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter: hex_lattice_contract::ParameterId::from_static(7),
-        points: vec![hex_project::AutomationPoint {
-            beat: BeatTime::ZERO,
-            value: hex_project::AutomationValue::new(0.25).unwrap(),
-            outgoing: hex_project::AutomationInterpolation::Linear,
-        }],
-    })
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: hex_lattice_contract::ParameterId::from_static(7),
+            points: vec![hex_project::AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: hex_project::AutomationValue::new(0.25).unwrap(),
+                outgoing: hex_project::AutomationInterpolation::Linear,
+            }],
+        },
+    ))
     .unwrap();
     let Created::Imported { track, clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "crossfade".into(),
             path: "missing-crossfade.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
-    e.execute(Command::SetClipLooping {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip,
         looping: true,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetClipSourcePhase { clip, phase: 16 })
-        .unwrap();
-    e.execute(Command::CopyClipTo {
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 16 },
+    ))
+    .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::CopyClipTo {
         clip,
         track,
         start: 96_000,
-    })
+    }))
     .unwrap();
-    e.execute(Command::CreateArrangementFades {
-        range: hex_project::TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::CreateArrangementFades {
+            range: hex_project::TimeRange::new(vec![track], 92_000, 100_000).unwrap(),
+        },
+    ))
     .unwrap();
-    e.execute(Command::GroupTracks {
+    e.execute(Command::from(hex_project::TrackCommand::GroupTracks {
         tracks: hex_project::TrackSelectionIds::new(&[track, instrument]).unwrap(),
         name: "group".into(),
-    })
+    }))
     .unwrap();
     assert!(!e.project().snapshot().native_sources.is_empty());
     assert!(e.project().has_group_tracks());
@@ -514,7 +535,7 @@ fn grouped_audio_aliases_retain_child_roots_once_and_preserve_hierarchy() {
     let (mut e, track, audio, midi) = independent();
     let asset = e.project().clip(audio).unwrap().asset();
     let Created::Clip(second) = e
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 240_000,
@@ -522,21 +543,25 @@ fn grouped_audio_aliases_retain_child_roots_once_and_preserve_hierarchy() {
             source_offset: 24_000,
             source_length: 48_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("second")
     };
-    let Created::Clip(grouped) = e.execute(Command::GroupClips(vec![audio, second])).unwrap()
+    let Created::Clip(grouped) = e
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            audio, second,
+        ])))
+        .unwrap()
     else {
         panic!("grouped")
     };
     let copy = alias(&mut e, grouped);
-    e.execute(Command::SetClipFades {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipFades {
         clip: copy,
         fade_in: 12_000,
         fade_out: 24_000,
-    })
+    }))
     .unwrap();
     let midi_track = e
         .project()
@@ -545,10 +570,10 @@ fn grouped_audio_aliases_retain_child_roots_once_and_preserve_hierarchy() {
         .find(|t| t.midi_clips().iter().any(|c| c.id() == midi))
         .unwrap()
         .id();
-    e.execute(Command::GroupTracks {
+    e.execute(Command::from(hex_project::TrackCommand::GroupTracks {
         tracks: hex_project::TrackSelectionIds::new(&[track, midi_track]).unwrap(),
         name: "nested submix".into(),
-    })
+    }))
     .unwrap();
     let encoded = encode(e.project()).unwrap();
     let loaded = decode(&encoded).unwrap();

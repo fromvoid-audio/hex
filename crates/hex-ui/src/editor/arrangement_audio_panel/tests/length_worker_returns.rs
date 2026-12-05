@@ -63,18 +63,21 @@ fn fixture(
         service.submit(Request::Edit(command)).unwrap();
         next(&service)
     };
-    edit(Command::TrimClip {
+    edit(Command::from(hex_project::ClipCommand::TrimClip {
         clip,
         start: 0,
         duration: 24_000,
         source_offset: 12_000,
         source_length: 24_000,
-    });
-    edit(Command::SetClipLooping {
+    }));
+    edit(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip,
         looping: true,
-    });
-    edit(Command::SetAudioClipPitch { clip, cents: 123 });
+    }));
+    edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+        clip,
+        cents: 123,
+    }));
     let a = hex_engine::default_native_device_state(
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
     )
@@ -98,20 +101,22 @@ fn fixture(
         hex_lattice_contract::ParameterValue::Bool(!value),
     )
     .unwrap();
-    let inserted = edit(Command::InsertDevice {
+    let inserted = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: a.clone(),
-    });
+    }));
     let device = inserted.state.project.track(track).unwrap().devices()[0].id();
-    edit(Command::ReplaceDeviceComparison {
-        device,
-        state: a,
-        comparison: Some(hex_project::DeviceComparison::new(
-            hex_project::DeviceVariant::B,
-            b,
-        )),
-    });
+    edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceComparison {
+            device,
+            state: a,
+            comparison: Some(hex_project::DeviceComparison::new(
+                hex_project::DeviceVariant::B,
+                b,
+            )),
+        },
+    ));
     let scale = hex_tuning::Scale::new(
         7,
         *hex_tuning::Scale::default().cents(),
@@ -121,40 +126,44 @@ fn fixture(
         1300.0,
     )
     .unwrap();
-    edit(Command::SetTuning(
+    edit(Command::from(hex_project::TrackCommand::SetTuning(
         hex_tuning::ProjectTuning::new(true, scale, hex_tuning::Audition::default()).unwrap(),
-    ));
+    )));
     if let Some(mode) = mode {
-        edit(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::OuterEnd {
-                project_frame: 48_000,
+        edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::OuterEnd {
+                    project_frame: 48_000,
+                },
             },
-        });
+        ));
         if mode == AudioViewMode::Once {
-            edit(Command::SetClipLooping {
+            edit(Command::from(hex_project::ClipCommand::SetClipLooping {
                 clip,
                 looping: false,
-            });
+            }));
         }
         if phase > 0 {
-            edit(Command::TrimClipEdge {
+            edit(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 frame: phase,
-            });
-            edit(Command::MoveClip {
+            }));
+            edit(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 0,
-            });
+            }));
         }
-        let placed = edit(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::OuterEnd {
-                project_frame: length,
+        let placed = edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::OuterEnd {
+                    project_frame: length,
+                },
             },
-        });
+        ));
         let placement = placed
             .state
             .project
@@ -167,11 +176,11 @@ fn fixture(
         assert_eq!(placement.mode, mode);
         assert_eq!(placement.cycle_phase, phase);
     }
-    edit(Command::SetClipFades {
+    edit(Command::from(hex_project::ClipCommand::SetClipFades {
         clip,
         fade_in: length.min(100),
         fade_out: length.min(200),
-    });
+    }));
     let path = root.join("placed.hex");
     service.submit(Request::SaveNew(path.clone())).unwrap();
     let saved = next(&service);
@@ -219,20 +228,20 @@ fn length_steps(cx: &mut TestAppContext, mode: Option<AudioViewMode>, phase: u64
             old.duration() + 48
         };
         let expected = if mode.is_some() {
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::OuterEnd {
                     project_frame: old.start() + duration,
                 },
-            }
+            })
         } else {
-            Command::TrimClip {
+            Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: old.start(),
                 duration,
                 source_offset: old.source_offset(),
                 source_length: old.source_length(),
-            }
+            })
         };
         let mut oracle = Editor::new((*before.project).clone(), 16).unwrap();
         oracle.execute(expected).unwrap();

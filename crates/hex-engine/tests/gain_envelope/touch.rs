@@ -33,11 +33,13 @@ fn span(start: BeatTime, end: BeatTime, epoch: u64, values: &[(BeatTime, f32)]) 
 }
 fn splice(f: &mut Fixture, expected_epoch: u64, span: GainTouchSpan) {
     f.editor
-        .execute(Command::SpliceGainTouch {
-            track: f.track,
-            expected_epoch,
-            span,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceGainTouch {
+                track: f.track,
+                expected_epoch,
+                span,
+            },
+        ))
         .unwrap();
 }
 fn quarter(numerator: u64, denominator: u64) -> BeatTime {
@@ -215,28 +217,37 @@ fn touch_ramp_duration_scales_with_sample_rate() {
     for rate in [44_100, 48_000, 96_000] {
         let mut editor = Editor::new(Project::new(rate).unwrap(), 8).unwrap();
         let Created::Imported { track, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "source".into(),
-                path: "memory.wav".into(),
-                source_sample_rate: rate,
-                source_frames: 2048,
-                playback_frames: 2048,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "source".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: rate,
+                    source_frames: 2048,
+                    playback_frames: 2048,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
-        editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.0,
+            }))
+            .unwrap();
         let end = editor.project().tempo_map().frame_to_beat(1024).unwrap();
         let mut recorded = span(BeatTime::ZERO, end, 1, &[(BeatTime::ZERO, 0.8)]);
         recorded.context.sample_rate = rate;
         editor
-            .execute(Command::SpliceGainTouch {
-                track,
-                expected_epoch: 0,
-                span: recorded,
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SpliceGainTouch {
+                    track,
+                    expected_epoch: 0,
+                    span: recorded,
+                },
+            ))
             .unwrap();
         let preview = GainAutomationPreview::prepare(editor.project()).unwrap();
         let duration = u64::from(rate.div_ceil(200));
@@ -250,10 +261,10 @@ fn touch_ramp_duration_scales_with_sample_rate() {
 fn touch_read_preserves_tempo_split_base_ramps_and_adjacent_half_open_spans() {
     let mut f = fixture(72002);
     f.editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let base = vec![
         point(BeatTime::ZERO, 0.0, GainInterpolation::Linear),
@@ -374,10 +385,10 @@ fn touch_read_preserves_tempo_split_base_ramps_and_adjacent_half_open_spans() {
 fn touch_steps_share_frames_later_beat_wins_end_returns_static_and_collapsed_span_is_silent() {
     let mut f = fixture(16);
     f.editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: f.track,
             gain: 0.6,
-        })
+        }))
         .unwrap();
     let end = f.editor.project().tempo_map().frame_to_beat(4).unwrap();
     splice(
@@ -455,19 +466,19 @@ fn touch_gain_drives_track_and_post_fader_send_capture_once() {
     splice(&mut f, 0, span(start, end, 1, &[(start, 0.8)]));
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.track,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let r = revision(&f);
     let mut runtime = SessionPlayback::new_linear_arrangement_export(r).unwrap();
@@ -518,11 +529,11 @@ fn detached_effect_tail_freezes_touch_gain_and_current_splice_preserves_history(
     )
     .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let end = f.editor.project().tempo_map().frame_to_beat(8).unwrap();
     splice(
@@ -553,7 +564,11 @@ fn detached_effect_tail_freezes_touch_gain_and_current_splice_preserves_history(
     let mut expected = [[0.0; 2]; 12];
     oracle.render(&mut expected).unwrap();
     assert!(expected.iter().flatten().any(|value| value.abs() > 1e-6));
-    f.editor.execute(Command::RemoveTrack(f.track)).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            f.track,
+        )))
+        .unwrap();
     let mut next = SessionPlayback::new(revision(&f)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     let mut actual = [[0.0; 2]; 12];
@@ -584,23 +599,25 @@ fn session_source_launch_keeps_arrangement_touch_timing_instead_of_restarting_la
     splice(&mut f, 0, span(start, end, 1, &[(start, 0.8)]));
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = f
         .editor
-        .execute(Command::CreateSessionAudioClip {
-            track: f.track,
-            scene,
-            name: "session".into(),
-            asset: f.asset,
-            source_start: 0,
-            source_end: 32,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: f.track,
+                scene,
+                name: "session".into(),
+                asset: f.asset,
+                source_start: 0,
+                source_end: 32,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
@@ -786,11 +803,11 @@ fn armed_recording_clock_reports_actual_content_loop_pass() {
     use hex_engine::{PlaybackCommand, playback::Playback};
     let mut f = fixture(32);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 2,
             end: 4,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare_for_gain_recording(
@@ -835,11 +852,11 @@ fn detached_effect_tail_freezes_live_override_instead_of_static_zero() {
     )
     .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let armed = Arc::new(
         PreparedRevision::prepare_for_gain_recording(
@@ -876,7 +893,11 @@ fn detached_effect_tail_freezes_live_override_instead_of_static_zero() {
     let mut expected = [[0.0; 2]; 12];
     oracle.render(&mut expected).unwrap();
     assert!(expected.iter().flatten().any(|sample| sample.abs() > 1e-6));
-    f.editor.execute(Command::RemoveTrack(f.track)).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            f.track,
+        )))
+        .unwrap();
     let mut next = Playback::try_from_prepared_with_session(revision(&f)).unwrap();
     next.try_inherit_runtime_from(&mut old).unwrap();
     let mut actual = [[0.0; 2]; 12];
@@ -911,12 +932,14 @@ fn section_splices_preserve_linear_left_limits_and_relocated_touch_provenance() 
     let mut add = |name: &str, start, end| {
         let hex_project::Created::ArrangementSection(id) = f
             .editor
-            .execute(Command::AddArrangementSection {
-                name: name.into(),
-                color: ElementColor::Amber,
-                start: beat(start),
-                end: beat(end),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: name.into(),
+                    color: ElementColor::Amber,
+                    start: beat(start),
+                    end: beat(end),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")
@@ -929,10 +952,12 @@ fn section_splices_preserve_linear_left_limits_and_relocated_touch_provenance() 
     let old_preview = GainAutomationPreview::prepare(&old).unwrap();
     let permutation = old.preview_section_reorder(c, a).unwrap();
     f.editor
-        .execute(Command::ReorderSectionBefore {
-            section: c,
-            before: a,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::ReorderSectionBefore {
+                section: c,
+                before: a,
+            },
+        ))
         .unwrap();
     let new = f.editor.project();
     let preview = GainAutomationPreview::prepare(new).unwrap();

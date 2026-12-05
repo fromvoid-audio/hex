@@ -488,15 +488,17 @@ fn base_and_cleared_targets_restore_exact_sdk_values_beside_a_reading_ramp() {
 fn canonical_base_metadata_is_reserved_without_any_authored_lane() {
     let mut editor = hex_project::Editor::new(hex_project::Project::new(8000).unwrap(), 8).unwrap();
     editor
-        .execute(hex_project::Command::InsertMainDevice {
-            before: None,
-            state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::VST3_DEVICE_TYPE_ID,
-                1,
-                vec![1],
-            )
-            .unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                    1,
+                    vec![1],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let (bytes, rows) = candidate::quote_ordinary(editor.project()).unwrap();
     let capabilities = (0..MAX_POINTS as u32)

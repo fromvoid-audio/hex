@@ -11,37 +11,44 @@ fn paused_input_uses_private_track_return_and_main_history() {
         let mut f = fixture(&[delays, &[]], 512);
         let track = f.tracks[0];
         f.editor
-            .execute(Command::Gain { track, gain: 0.5 })
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.5,
+            }))
             .unwrap();
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         if compensated {
             f.editor
-                .execute(Command::InsertReturnDevice {
-                    return_track: bus,
-                    before: None,
-                    state: state(3).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: bus,
+                        before: None,
+                        state: state(3).unwrap(),
+                    },
+                ))
                 .unwrap();
             f.editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: state(2).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state(2).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         let revision = prepare(&f).unwrap();
@@ -103,19 +110,19 @@ fn paused_input_release_renders_a_wet_return_tail() {
     let track = f.tracks[0];
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "room".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     let state = REVERB_DEFINITION
         .patch_parameter(
@@ -125,11 +132,13 @@ fn paused_input_release_renders_a_wet_return_tail() {
         )
         .unwrap();
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -220,33 +229,38 @@ fn live_track_audio_matches_arrangement_through_effects_fader_and_send() {
             let mut f = fixture(&[delays, &[]], 512);
             let track = f.tracks[0];
             f.editor
-                .execute(Command::Gain { track, gain: 0.5 })
+                .execute(Command::from(hex_project::TrackCommand::Gain {
+                    track,
+                    gain: 0.5,
+                }))
                 .unwrap();
             let Created::ReturnTrack(bus) = f
                 .editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             f.editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: bus,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
             // The second route stays audible and must not receive the live input.
             let mut reference = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
             *f.media.values_mut().next().unwrap() =
                 crate::Audio::new(48000, vec![[0.0; 2]; 512]).unwrap();
             f.editor
-                .execute(Command::SetTrackInputMonitoring {
-                    track,
-                    mode: hex_project::InputMonitoring::In,
-                })
+                .execute(Command::from(
+                    hex_project::RoutingCommand::SetTrackInputMonitoring {
+                        track,
+                        mode: hex_project::InputMonitoring::In,
+                    },
+                ))
                 .unwrap();
             let mut live = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
             reference.apply(SessionPlaybackCommand::Play).unwrap();
@@ -285,9 +299,9 @@ fn invalid_live_blocks_are_silent_and_do_not_advance() {
     let track = f.tracks[0];
     let Created::Track(missing) = f
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "missing".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -369,20 +383,22 @@ fn invalid_live_blocks_are_silent_and_do_not_advance() {
 fn live_input_offsets_survive_an_arrangement_loop_inside_a_block() {
     let mut f = fixture(&[&[]], 512);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 400,
             enabled: true,
-        })
+        }))
         .unwrap();
     let track = f.tracks[0];
     let mut reference = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
     *f.media.values_mut().next().unwrap() = crate::Audio::new(48_000, vec![[0.0; 2]; 512]).unwrap();
     f.editor
-        .execute(Command::SetTrackInputMonitoring {
-            track,
-            mode: hex_project::InputMonitoring::In,
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track,
+                mode: hex_project::InputMonitoring::In,
+            },
+        ))
         .unwrap();
     let mut live = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
     reference.apply(SessionPlaybackCommand::Play).unwrap();
@@ -419,28 +435,30 @@ fn live_audio_follows_target_track_through_its_group() {
     let track = f.tracks[0];
     let Created::Track(group) = f
         .editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
     };
     f.editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: group,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let revision = prepare(&f).unwrap();
     let mut reference = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     *f.media.values_mut().next().unwrap() = crate::Audio::new(48_000, vec![[0.0; 2]; 512]).unwrap();
     f.editor
-        .execute(Command::SetTrackInputMonitoring {
-            track,
-            mode: hex_project::InputMonitoring::In,
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track,
+                mode: hex_project::InputMonitoring::In,
+            },
+        ))
         .unwrap();
     let mut live = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
     reference.apply(SessionPlaybackCommand::Play).unwrap();

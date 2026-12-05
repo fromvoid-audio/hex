@@ -55,18 +55,22 @@ pub(in crate::editor) fn first_open_fixture(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "held creation".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "held creation".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let track = event.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let clip = event.state.project.track(track).unwrap().midi_clips()[0].id();
@@ -395,10 +399,12 @@ fn held_creation_cancels_without_partial_edit_on_escape_focus_outside_and_stale_
                 cx.notify();
             }),
             "revision" => editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-                    track: v.selected_track.unwrap(),
-                    name: "changed".into()
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::RenameTrack {
+                        track: v.selected_track.unwrap(),
+                        name: "changed".into()
+                    }
+                ))));
             }),
             "zoom" => editor.update(&mut visual, |v, cx| {
                 v.midi_editor.piano_beat_span = BeatTime::from_quarters(2).unwrap();
@@ -615,15 +621,17 @@ fn zoomed_out_creation_continues_past_first_two_time_cells(cx: &mut TestAppConte
         let half = BeatTime::from_raw(BeatTime::ONE.raw() / 2);
         let arrangement = BeatTime::from_raw(BeatTime::ONE.raw() * 11 / 2);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-                clip,
-                source_length: half,
-                source_start: BeatTime::ZERO,
-                loop_start: BeatTime::ZERO,
-                loop_end: half,
-                looping: false,
-                length: arrangement,
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::SetMidiClipSource {
+                    clip,
+                    source_length: half,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: half,
+                    looping: false,
+                    length: arrangement,
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |v, cx| {

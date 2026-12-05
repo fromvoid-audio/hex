@@ -33,7 +33,7 @@ fn ordered_manual_base_capture_flushes_each_cohort_without_changing_the_live_lan
     let mut f = fixture_with_authored("processing", 2, 8, &[7]);
     let device = f.editor.project().main_devices()[0].id();
     f.editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
+        .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
             device,
             target: hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 },
             points: vec![hex_project::AutomationPoint {
@@ -41,7 +41,7 @@ fn ordered_manual_base_capture_flushes_each_cohort_without_changing_the_live_lan
                 value: hex_project::AutomationValue::new(0.5).unwrap(),
                 outgoing: hex_project::AutomationInterpolation::Step,
             }],
-        })
+        }))
         .unwrap();
     let root = f.control.native_candidate_root();
     let playback = compile(&f, true);
@@ -153,7 +153,7 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
     let mut f = fixture_with_authored("processing", 2, 8, &[7]);
     let device = f.editor.project().main_devices()[0].id();
     f.editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
+        .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
             device,
             target: hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 },
             points: vec![hex_project::AutomationPoint {
@@ -161,7 +161,7 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
                 value: hex_project::AutomationValue::new(0.5).unwrap(),
                 outgoing: hex_project::AutomationInterpolation::Step,
             }],
-        })
+        }))
         .unwrap();
     let canonical = f.editor.project().clone();
     let initial = f.control.native_source_prepared_state(f.binding).unwrap();
@@ -306,10 +306,10 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
     );
     let mut history = Editor::new(f.editor.project().clone(), 8).unwrap();
     history
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device,
             state: captured.clone(),
-        })
+        }))
         .unwrap();
     let approved = |history: &Editor| {
         f.control.native_source_approves_captured_state_on_control(
@@ -454,10 +454,10 @@ fn actual_ordinary_manual_base_capture_preserves_authored_pcm_and_recovers_scrat
     );
     let mut qualified_history = Editor::new(f.editor.project().clone(), 8).unwrap();
     qualified_history
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device,
             state: qualified.clone(),
-        })
+        }))
         .unwrap();
     assert_eq!(
         f.control

@@ -696,19 +696,19 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "track".into(),
                 path: "sample.wav".into(),
                 sample_rate: 48_000,
                 frames: 128,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: editor.project().tracks()[0].id(),
                 start: BeatTime::from_quarters(8).unwrap(),
                 length: BeatTime::from_quarters(1).unwrap(),
-            })
+            }))
             .unwrap();
         let mut snap = editor.project().snapshot();
         let prototype = snap.tracks[0].audio_clips_mut().unwrap()[0].clone();

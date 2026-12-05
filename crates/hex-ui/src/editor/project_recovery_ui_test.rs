@@ -105,9 +105,11 @@ fn unavailable_recovery_cancel_preserves_old_journal_and_confirm_starts_current_
     let mut visual = VisualTestContext::from_window(handle, cx);
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "working".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "working".into()
+            }
+        ))))
     });
     pump_recovery_failure(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
@@ -230,9 +232,11 @@ fn recovery_confirmation_rejects_changed_project_foreign_bytes_and_io_failure(
         let mut visual = VisualTestContext::from_window(handle, cx);
         pump(&editor, &mut visual);
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddTrack {
-                name: "working".into()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "working".into()
+                }
+            ))))
         });
         pump_recovery_failure(&editor, &mut visual);
         let action = visual
@@ -245,9 +249,11 @@ fn recovery_confirmation_rejects_changed_project_foreign_bytes_and_io_failure(
         match control {
             0 => {
                 editor.update(&mut visual, |view, _| {
-                    assert!(view.enqueue(Request::Edit(Command::AddTrack {
-                        name: "later edit".into()
-                    })))
+                    assert!(view.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::AddTrack {
+                            name: "later edit".into()
+                        }
+                    ))))
                 });
                 pump(&editor, &mut visual);
             }

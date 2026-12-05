@@ -18,14 +18,16 @@ const FADE: u64 = 128;
 fn revision(loop_region: Option<(u64, u64)>) -> Arc<PreparedRevision> {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "audible".into(),
-            path: "memory/audible.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 256,
-            playback_frames: 256,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "audible".into(),
+                path: "memory/audible.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 256,
+                playback_frames: 256,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
@@ -39,18 +41,20 @@ fn revision(loop_region: Option<(u64, u64)>) -> Arc<PreparedRevision> {
         )
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     if let Some((start, end)) = loop_region {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start,
                 end,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.0; 2]; 256]).unwrap())]);

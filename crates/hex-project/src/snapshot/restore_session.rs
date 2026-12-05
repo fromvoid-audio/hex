@@ -235,9 +235,9 @@ mod tests {
     fn sparse_scene_ids_across_word_boundaries_have_independent_cells() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         for _ in 0..crate::MAX_SCENES {

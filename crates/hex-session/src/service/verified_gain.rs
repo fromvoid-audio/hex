@@ -188,9 +188,9 @@ mod tests {
         );
         let before = send(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "gain".into(),
-            }),
+            })),
         );
         let track = before.state.project.tracks()[0].id();
         let key = GestureKey {

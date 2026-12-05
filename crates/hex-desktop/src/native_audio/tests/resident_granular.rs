@@ -39,9 +39,9 @@ fn long_plain_reverse_plays_raw_file_and_survives_history_and_reopen() {
     };
     play_level_at(&mut h, 1_024, 0.25);
 
-    let reversed = h.run(Request::Edit(hex_project::Command::ReverseClips(vec![
-        clip,
-    ])));
+    let reversed = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::ReverseClips(vec![clip]),
+    )));
     let assert_reversed_source = |event: &Event| {
         let canonical = event.state.canonical_audio_source.as_ref().unwrap();
         let AudioSourceBinding::VerifiedFile(after) = &canonical.sources()[&asset] else {
@@ -179,21 +179,27 @@ fn long_warp_off_uses_raw_pcm_and_reopens_with_authored_settings() {
         WarpMode::RePitch,
     )
     .unwrap();
-    h.run(Request::Edit(Command::SetAudioClipWarp {
-        clip,
-        settings: Some(settings.clone()),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings.clone()),
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let active = h.run(Request::Edit(Command::SetProjectTempo {
-        tempo: Tempo::new(90_000_000).unwrap(),
-    }));
+    let active = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetProjectTempo {
+            tempo: Tempo::new(90_000_000).unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     // 13,600 reads source frame 10,200 at 3/4 speed, before the sign change.
     play_level_at(&mut h, 13_600, 0.25);
-    let inactive = h.run(Request::Edit(Command::SetAudioClipWarp {
-        clip,
-        settings: None,
-    }));
+    let inactive = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: None,
+        },
+    )));
     let raw = &inactive
         .state
         .canonical_audio_source
@@ -262,10 +268,12 @@ fn long_warp_off_uses_raw_pcm_and_reopens_with_authored_settings() {
         .unwrap()
         .applied_revision
         .load(Acquire);
-    h.run(Request::Edit(Command::SetAudioClipWarp {
-        clip,
-        settings: Some(restored),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(restored),
+        },
+    )));
     h.applied(applied);
     play_level_at(&mut h, 13_600, 0.25);
 }
@@ -273,10 +281,10 @@ fn long_warp_off_uses_raw_pcm_and_reopens_with_authored_settings() {
 #[test]
 fn enabling_default_warp_on_long_file_publishes_pcm_and_preserves_history() {
     initial_long_warp_plays_and_preserves_history(20_000_000, |project, clip| {
-        hex_project::Command::SetAudioClipWarp {
+        hex_project::Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(project.audio_warp_settings_for_enable(clip).unwrap()),
-        }
+        })
     });
 }
 
@@ -284,10 +292,12 @@ fn enabling_default_warp_on_long_file_publishes_pcm_and_preserves_history() {
 fn directly_stretching_a_long_file_publishes_pcm_and_preserves_history() {
     use hex_project::{Command, TrimEdge};
     const END: u64 = 24_000_000;
-    initial_long_warp_plays_and_preserves_history(END, |_, clip| Command::StretchAudioClipEdge {
-        clip,
-        edge: TrimEdge::Right,
-        frame: END,
+    initial_long_warp_plays_and_preserves_history(END, |_, clip| {
+        Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
+            clip,
+            edge: TrimEdge::Right,
+            frame: END,
+        })
     });
 }
 
@@ -386,11 +396,13 @@ fn ordinary_long_granular(mode: hex_project::WarpMode) {
     });
     (applied, _) = h.applied(applied);
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let neutral = h.run(Request::Edit(hex_project::Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
+    let neutral = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let warp = hex_project::default_audio_warp(
         neutral.state.project.clip(clip).unwrap(),
@@ -398,10 +410,12 @@ fn ordinary_long_granular(mode: hex_project::WarpMode) {
         mode,
     )
     .unwrap();
-    let edited = h.run(Request::Edit(hex_project::Command::SetAudioClipWarp {
-        clip,
-        settings: Some(warp),
-    }));
+    let edited = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(warp),
+        },
+    )));
     assert!(
         edited
             .state
@@ -430,18 +444,22 @@ fn ordinary_long_granular(mode: hex_project::WarpMode) {
     h.run(Request::Redo);
     (applied, _) = h.applied(applied);
     play(&mut h);
-    let tempo_changed = h.run(Request::Edit(hex_project::Command::SetProjectTempo {
-        tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-    }));
+    let tempo_changed = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::SetProjectTempo {
+            tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     play(&mut h);
     let before = tempo_changed.state.project.clip(clip).unwrap();
     let end = before.duration() + 4_000_000;
-    let stretched = h.run(Request::Edit(hex_project::Command::StretchAudioClipEdge {
-        clip,
-        edge: hex_project::TrimEdge::Right,
-        frame: end,
-    }));
+    let stretched = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::StretchAudioClipEdge {
+            clip,
+            edge: hex_project::TrimEdge::Right,
+            frame: end,
+        },
+    )));
     let after = stretched.state.project.clip(clip).unwrap();
     assert_eq!(after.duration(), end);
     assert_eq!(after.asset(), before.asset());
@@ -479,10 +497,9 @@ fn ordinary_long_granular(mode: hex_project::WarpMode) {
         .applied_audio_source();
     fs::remove_file(path).unwrap();
     h.service
-        .submit(Request::Edit(hex_project::Command::SetAudioClipPitch {
-            clip,
-            cents: 300,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 300 },
+        )))
         .unwrap();
     let refused = h.next();
     assert!(

@@ -184,12 +184,12 @@ mod tests {
     fn inactive_fade_curve_settings_are_not_lost() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "long".into(),
                 path: "long.wav".into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture")
@@ -200,10 +200,15 @@ mod tests {
             .unwrap();
         assert!(fade.is_neutral());
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 700,
+            }))
             .unwrap();
         let project = editor.project();
         assert_eq!(
@@ -224,22 +229,22 @@ mod tests {
     fn long_pitch_fade_round_trips_full_state_and_rejects_malformed_rows() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "long".into(),
                 path: "long.wav".into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 1234,
                 fade_out: 5678,
-            })
+            }))
             .unwrap();
         let fade = editor
             .project()
@@ -252,34 +257,39 @@ mod tests {
             .unwrap()
             .with_curve_laws([hex_project::FadeCurveLaw::SmoothStep; 2]);
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 700,
+            }))
             .unwrap();
         let Created::Imported { clip: neutral, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "neutral".into(),
                 path: "neutral.wav".into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip: neutral,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: neutral,
                 cents: -700,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         assert_eq!(

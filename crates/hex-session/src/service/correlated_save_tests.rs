@@ -79,9 +79,11 @@ fn queued_edit_makes_captured_revision_stale_before_save() {
     };
     let path = files.0.join("must-not-save.hex");
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     service
         .submit_correlated_save(Request::SaveNew(path.clone()), identity)

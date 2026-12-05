@@ -9,39 +9,45 @@ fn deleting_a_releasing_analytic_instrument_cuts_its_voice_without_cutting_anoth
     const DRY: Frame = [0.125, -0.0625];
     let (mut editor, _, prepare) = resident_input(vec![DRY; 1024]);
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sine".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sine".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     let duration = editor.project().tempo_map().frame_to_beat(120).unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let old = prepare(editor.project());
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let next = prepare(editor.project());
     let mut reference = Playback::try_from_prepared_with_session(Arc::clone(&old)).unwrap();
     reference.apply(PlaybackCommand::Play);
@@ -154,12 +160,14 @@ fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocat
     const FADE: usize = 240;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sine".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sine".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track");
@@ -172,25 +180,25 @@ fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocat
         .unwrap()
         .id();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     let duration = editor.project().tempo_map().frame_to_beat(120).unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let table = Arc::new(hex_engine::SineTable::new());
     let prepare = |editor: &Editor| {
@@ -225,10 +233,10 @@ fn analytic_instrument_power_off_fades_an_already_releasing_note_without_allocat
     assert_ne!(expected[0], [0.0; 2]);
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let applied_revision = control.publish(prepare(&editor)).unwrap();
     let mut actual = [[1.0; 2]; FADE + 64];

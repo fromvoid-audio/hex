@@ -92,9 +92,11 @@ fn header_backspace_removes_tracks(cx: &mut TestAppContext, multiple: bool, key:
     let with_device = next(&service);
     let device = with_device.state.project.track(audio).unwrap().devices()[0].id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "midi".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let midi = event.state.project.tracks()[1].id();
@@ -264,7 +266,9 @@ fn toolbar_remove_keeps_single_track_semantics_after_header_selection_toggle(
             next(&service);
             for name in ["first", "focused"] {
                 service
-                    .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+                    .submit(Request::Edit(Command::from(
+                        hex_project::TrackCommand::AddTrack { name: name.into() },
+                    )))
                     .unwrap();
                 if name == "first" {
                     next(&service);
@@ -376,9 +380,11 @@ fn header_forward_delete_removes_track_and_keeps_previously_selected_clip(cx: &m
     let audio = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.track(audio).unwrap().clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "target".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let target = event.state.project.tracks()[1].id();

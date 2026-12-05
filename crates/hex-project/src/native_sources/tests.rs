@@ -3,11 +3,11 @@ use crate::{Editor, default_instrument_state};
 use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
 
 fn create(name: &str) -> Command {
-    Command::CreateNativeSource {
+    Command::from(crate::DeviceCommand::CreateNativeSource {
         name: name.into(),
         devices: vec![default_instrument_state().unwrap()],
         instrument_index: 0,
-    }
+    })
 }
 fn add(editor: &mut Editor, name: &str) -> SourceId {
     let Created::NativeSource(id) = editor.execute(create(name)).unwrap() else {
@@ -22,16 +22,18 @@ fn section_splices_update_touch_only_automation_on_a_shared_source_once() {
     let source = add(&mut editor, "shared");
     let tracks = ["first", "second"].map(|name| {
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack { name: name.into() })
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         track
     });
@@ -47,33 +49,39 @@ fn section_splices_update_touch_only_automation_on_a_shared_source_once() {
     let beat = |n| crate::BeatTime::from_quarters(n).unwrap();
     let touched = crate::AutomationValue::new(0.75).unwrap();
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device,
-            target,
-            vst3_class: None,
-            spans: vec![crate::DeviceAutomationTouchSpan {
-                start: beat(1),
-                end: beat(3),
-                steps: vec![crate::DeviceAutomationTouchStep {
-                    beat: beat(1),
-                    value: touched,
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class: None,
+                spans: vec![crate::DeviceAutomationTouchSpan {
+                    start: beat(1),
+                    end: beat(3),
+                    steps: vec![crate::DeviceAutomationTouchStep {
+                        beat: beat(1),
+                        value: touched,
+                    }],
                 }],
-            }],
-        })
+            },
+        ))
         .unwrap();
     let Created::ArrangementSection(section) = editor
-        .execute(Command::AddArrangementSection {
-            name: "shared section".into(),
-            color: crate::ElementColor::Cyan,
-            start: beat(0),
-            end: beat(4),
-        })
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "shared section".into(),
+                color: crate::ElementColor::Cyan,
+                start: beat(0),
+                end: beat(4),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
     };
     let Created::ArrangementSection(copy) = editor
-        .execute(Command::DuplicateArrangementSection(section))
+        .execute(Command::from(
+            crate::SectionCommand::DuplicateArrangementSection(section),
+        ))
         .unwrap()
     else {
         panic!("section copy")
@@ -96,7 +104,9 @@ fn section_splices_update_touch_only_automation_on_a_shared_source_once() {
     }
 
     editor
-        .execute(Command::DeleteArrangementSection(section))
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(section),
+        ))
         .unwrap();
     let section = editor.project().arrangement_section(copy).unwrap();
     assert_eq!((section.start(), section.end()), (beat(0), beat(4)));
@@ -111,7 +121,9 @@ fn section_splices_update_touch_only_automation_on_a_shared_source_once() {
     }
 
     editor
-        .execute(Command::DeleteArrangementSection(copy))
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(copy),
+        ))
         .unwrap();
     assert!(!editor.project().has_device_automation());
     for track in tracks {
@@ -125,29 +137,29 @@ fn section_splices_update_touch_only_automation_on_a_shared_source_once() {
 fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identities() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(crate::ClipCommand::AddAsset {
             path: "source-child.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "copy".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "complete source".into(),
             devices: vec![default_instrument_state().unwrap(); 5],
             instrument_index: 1,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -178,15 +190,17 @@ fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identitie
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device: child,
-            parameter: hex_lattice_contract::ParameterId::from_static(1),
-            points: vec![crate::AutomationPoint {
-                beat: crate::BeatTime::ZERO,
-                value: crate::AutomationValue::new(0.25).unwrap(),
-                outgoing: crate::AutomationInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device: child,
+                parameter: hex_lattice_contract::ParameterId::from_static(1),
+                points: vec![crate::AutomationPoint {
+                    beat: crate::BeatTime::ZERO,
+                    value: crate::AutomationValue::new(0.25).unwrap(),
+                    outgoing: crate::AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
     let mut project = editor.project().clone();
     let original = project.native_source(source).unwrap().clone();
@@ -233,22 +247,32 @@ fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identitie
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(copied.source_id())
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
-    editor.execute(Command::RemoveNativeSource(source)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            source,
+        )))
+        .unwrap();
     assert!(
-        editor.execute(Command::RemoveAsset(asset)).is_err(),
+        editor
+            .execute(Command::from(crate::ClipCommand::RemoveAsset(asset)))
+            .is_err(),
         "copied inactive child state retains its media"
     );
     editor
-        .execute(Command::RemoveNativeSource(copied.source_id()))
+        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            copied.source_id(),
+        )))
         .unwrap();
-    editor.execute(Command::RemoveAsset(asset)).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::RemoveAsset(asset)))
+        .unwrap();
 }
 #[test]
 fn inventory_retains_identity_and_edits_across_global_history_and_track_deletion() {
@@ -275,33 +299,39 @@ fn inventory_retains_identity_and_edits_across_global_history_and_track_deletion
         .with_output_gain_millidb(-6000)
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
             device,
             state: state.clone(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RenameNativeSource {
+        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
             source: first,
             name: "Kept Name".into(),
-        })
+        }))
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "temporary".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     assert_eq!(
         editor.project().native_source(first).unwrap().name(),
         "Kept Name"
     );
     assert_eq!(editor.project().device(device).unwrap().state(), &state);
     let kept = editor.project().native_sources().to_vec();
-    editor.execute(Command::RemoveNativeSource(first)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            first,
+        )))
+        .unwrap();
     assert_eq!(editor.project().native_sources()[0].id(), second);
     assert!(editor.undo());
     assert_eq!(editor.project().native_sources(), kept);
@@ -339,11 +369,11 @@ fn zero_user_sources_outlive_history_and_ids_never_rewind() {
 fn source_media_including_inactive_comparison_is_kept_until_explicit_removal() {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(crate::ClipCommand::AddAsset {
             path: "sample.wav".into(),
             sample_rate: 48000,
             frames: 16,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -363,17 +393,29 @@ fn source_media_including_inactive_comparison_is_kept_until_explicit_removal() {
         }])
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceComparison {
-            device,
-            state: default_instrument_state().unwrap(),
-            comparison: Some(crate::DeviceComparison::new(crate::DeviceVariant::A, state)),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceComparison {
+                device,
+                state: default_instrument_state().unwrap(),
+                comparison: Some(crate::DeviceComparison::new(crate::DeviceVariant::A, state)),
+            },
+        ))
         .unwrap();
     let before = editor.project().clone();
-    assert!(editor.execute(Command::RemoveAsset(asset)).is_err());
+    assert!(
+        editor
+            .execute(Command::from(crate::ClipCommand::RemoveAsset(asset)))
+            .is_err()
+    );
     assert_eq!(editor.project(), &before);
-    editor.execute(Command::RemoveNativeSource(source)).unwrap();
-    editor.execute(Command::RemoveAsset(asset)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            source,
+        )))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::RemoveAsset(asset)))
+        .unwrap();
     assert!(editor.undo());
     assert!(editor.undo());
     assert_eq!(editor.project().native_sources(), before.native_sources());
@@ -384,23 +426,23 @@ fn invalid_chain_media_and_preparation_refusals_leave_state_and_history_intact()
     add(&mut editor, "existing");
     let before = editor.project().clone();
     for command in [
-        Command::CreateNativeSource {
+        Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "empty".into(),
             devices: vec![],
             instrument_index: 0,
-        },
-        Command::CreateNativeSource {
+        }),
+        Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "bad index".into(),
             devices: vec![default_instrument_state().unwrap()],
             instrument_index: 1,
-        },
+        }),
         create("\n"),
-        Command::CreateNativeSource {
+        Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "too many".into(),
             devices: vec![default_instrument_state().unwrap(); MAX_SOURCE_DEVICES + 1],
             instrument_index: 0,
-        },
-        Command::CreateNativeSource {
+        }),
+        Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "missing media".into(),
             devices: vec![
                 default_instrument_state()
@@ -412,7 +454,7 @@ fn invalid_chain_media_and_preparation_refusals_leave_state_and_history_intact()
                     .unwrap(),
             ],
             instrument_index: 0,
-        },
+        }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &before);
@@ -452,9 +494,9 @@ fn retained_devices_share_the_existing_project_device_budget() {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
     let source = add(&mut editor, "template");
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "template".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -513,10 +555,10 @@ fn retained_devices_share_the_existing_project_device_budget() {
     let before = candidate.project().snapshot();
     assert_eq!(
         candidate
-            .execute(Command::InsertNestedDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent,
                 state: default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap_err(),
         Invalid("project device limit reached")
     );
@@ -527,10 +569,10 @@ fn retained_devices_share_the_existing_project_device_budget() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::InsertInstrument {
+            .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track: target,
                 state: default_instrument_state().unwrap()
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -544,9 +586,9 @@ fn independent_copy_refuses_source_and_identity_limits_before_changing_authored_
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let source = add(&mut editor, "template");
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "target".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")

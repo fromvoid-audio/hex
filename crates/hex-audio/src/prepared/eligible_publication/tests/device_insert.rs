@@ -94,25 +94,25 @@ fn check_outgoing_cold_file(case: ColdFile) {
     let first_track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Asset(next_asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "next-fade-source.wav".into(),
             sample_rate: 48_000,
             frames: 512,
-        })
+        }))
         .unwrap()
     else {
         panic!("next asset");
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "next".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("next track");
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset: next_asset,
             start: 96,
@@ -120,7 +120,7 @@ fn check_outgoing_cold_file(case: ColdFile) {
             source_offset: 0,
             source_length: 512,
             looping: false,
-        })
+        }))
         .unwrap();
     let launch_clip = matches!(case, ColdFile::SessionLaunch).then(|| {
         let Created::Scene(scene) = editor
@@ -132,14 +132,16 @@ fn check_outgoing_cold_file(case: ColdFile) {
             panic!("launch scene");
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track: first_track,
-                scene,
-                name: "next".into(),
-                asset: next_asset,
-                source_start: 0,
-                source_end: 512,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: first_track,
+                    scene,
+                    name: "next".into(),
+                    asset: next_asset,
+                    source_start: 0,
+                    source_end: 512,
+                },
+            ))
             .unwrap()
         else {
             panic!("launch clip");
@@ -187,14 +189,16 @@ fn check_outgoing_cold_file(case: ColdFile) {
     let mut limits = reservation(&mut owner);
     if full_cache {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state_for_class(
-                    hex_engine::NativeDeviceClass::Effect,
-                    hex_engine::DeviceTypeId::from_static("hex.limiter"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state_for_class(
+                        hex_engine::NativeDeviceClass::Effect,
+                        hex_engine::DeviceTypeId::from_static("hex.limiter"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         let quote = AudioCandidateEffects::with_host_definitions(&[], |effects| {
             Ok(effects.quote(editor.project(), metadata.len()).unwrap())
@@ -597,10 +601,12 @@ fn check_insert(insert: Insert) {
     )
     .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let quote = AudioCandidateEffects::with_host_definitions(&[], |effects| {
         Ok(effects.quote(editor.project(), 1).unwrap())

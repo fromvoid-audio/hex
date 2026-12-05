@@ -180,7 +180,9 @@ fn live_parameter_revision_keeps_track_and_return_gate_ramp_history() {
             )
             .expect("edited threshold");
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .expect("replace Gate state");
     }
     let snapshot = editor.project().snapshot();

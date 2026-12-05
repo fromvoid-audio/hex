@@ -13,7 +13,10 @@ fn trim_preview_requires_matching_accepted_processing_root(_cx: &mut TestAppCont
     let (project, _, _, clip) = crate::editor::clip_drag_ui_test::audio_project();
     let mut canonical = Editor::new(project, 8).unwrap();
     canonical
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     let original = canonical.project().clip(clip).unwrap().clone();
     let preview = original
@@ -111,7 +114,10 @@ fn trim_preview_requires_matching_accepted_processing_root(_cx: &mut TestAppCont
         .is_none()
     );
     canonical
-        .execute(Command::SetAudioClipPitch { clip, cents: 200 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 200,
+        }))
         .unwrap();
     let changed = canonical.project().clip(clip).unwrap();
     assert!(
@@ -151,30 +157,35 @@ fn resize_waveforms(cx: &mut TestAppContext, stretch: bool) {
             for edge in [TrimEdge::Left, TrimEdge::Right] {
                 let mut canonical = Editor::new(Project::new(rate).unwrap(), 16).unwrap();
                 let Created::Imported { track, asset, clip } = canonical
-                    .execute(Command::ImportAudioTrack {
+                    .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                         name: "sample".into(),
                         path: "waveform-regression.wav".into(),
                         sample_rate: rate,
                         frames,
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("sample import");
                 };
                 if looping {
                     canonical
-                        .execute(Command::SetClipLooping {
+                        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
                             clip,
                             looping: true,
-                        })
+                        }))
                         .unwrap();
                     canonical
-                        .execute(Command::SetClipSourcePhase { clip, phase: 701 })
+                        .execute(Command::from(
+                            hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 701 },
+                        ))
                         .unwrap();
                 }
                 if processing == "pitch with warp off" {
                     canonical
-                        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+                        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                            clip,
+                            cents: 137,
+                        }))
                         .unwrap();
                 } else if processing == "beats warp" {
                     let settings = default_audio_warp(
@@ -188,19 +199,19 @@ fn resize_waveforms(cx: &mut TestAppContext, stretch: bool) {
                     )
                     .unwrap();
                     canonical
-                        .execute(Command::SetAudioClipWarp {
+                        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                             clip,
                             settings: Some(settings),
-                        })
+                        }))
                         .unwrap();
                 }
                 // A partial source/crop, not just an edge-aligned complete asset.
                 canonical
-                    .execute(Command::TrimClipEdge {
+                    .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                         clip,
                         edge: TrimEdge::Left,
                         frame: 4_103,
-                    })
+                    }))
                     .unwrap();
                 let original = canonical.project().clone();
                 // Distinct bipolar and sparse stereo sample summaries, with silence
@@ -436,53 +447,60 @@ fn check_silent_left_prefix_through_ack(
             (track.id(), track.clips()[0].id())
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::MoveClip {
-                clip,
-                track,
-                start: 48_000
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::MoveClip {
+                    clip,
+                    track,
+                    start: 48_000
+                }
+            ))))
         });
         pump_move(&editor, &mut visual);
         if processed {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipSourceGain {
-                    clip,
-                    points: vec![hex_project::SourceGainPoint {
-                        frame: 0,
-                        gain_q16: hex_project::SOURCE_GAIN_UNITY
-                    }]
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipSourceGain {
+                        clip,
+                        points: vec![hex_project::SourceGainPoint {
+                            frame: 0,
+                            gain_q16: hex_project::SOURCE_GAIN_UNITY
+                        }]
+                    }
+                ))))
             });
             pump_move(&editor, &mut visual);
         }
         if processed {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipPitch {
-                    clip,
-                    cents: 137
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 137 }
+                ))))
             });
             pump_move(&editor, &mut visual);
         }
         if musical {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipMusical {
-                    clip,
-                    enabled: true
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipMusical {
+                        clip,
+                        enabled: true
+                    }
+                ))));
             });
             pump_move(&editor, &mut visual);
         }
         if once {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::ResizeAudioClipView {
-                    clip,
-                    operation: hex_project::AudioViewResizeOperation::CycleRange {
-                        start: 0,
-                        end: 72_000,
-                        looping: false,
-                    },
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: hex_project::AudioViewResizeOperation::CycleRange {
+                            start: 0,
+                            end: 72_000,
+                            looping: false,
+                        },
+                    }
+                ))))
             });
             pump_move(&editor, &mut visual);
         }
@@ -605,20 +623,22 @@ fn prefix_waveform_accepts_only_the_canonical_source_and_matching_prepared_exten
     let (project, track, _, clip) = crate::editor::clip_drag_ui_test::audio_project();
     let mut canonical = Editor::new(project, 16).unwrap();
     canonical
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 48_000,
-        })
+        }))
         .unwrap();
     canonical
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![hex_project::SourceGainPoint {
-                frame: 0,
-                gain_q16: 2 * hex_project::SOURCE_GAIN_UNITY,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![hex_project::SourceGainPoint {
+                    frame: 0,
+                    gain_q16: 2 * hex_project::SOURCE_GAIN_UNITY,
+                }],
+            },
+        ))
         .unwrap();
     let original = canonical.project().clip(clip).unwrap().clone();
     let tempo = canonical.project().tempo_map();
@@ -733,18 +753,18 @@ fn plain_lower_fade_prefix_uses_the_same_raw_source_mapping(_cx: &mut TestAppCon
     let (project, track, _, clip) = crate::editor::clip_drag_ui_test::audio_project();
     let mut canonical = Editor::new(project, 8).unwrap();
     canonical
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 48_000,
-        })
+        }))
         .unwrap();
     canonical
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 137,
             fade_out: 211,
-        })
+        }))
         .unwrap();
     let original = canonical.project().clip(clip).unwrap();
     let tempo = canonical.project().tempo_map();

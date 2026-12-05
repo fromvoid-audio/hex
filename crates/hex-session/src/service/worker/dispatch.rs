@@ -1107,7 +1107,9 @@ mod tests {
         let mut out = blank_outcome();
         let mut session = crate::Session::new(48_000, 16, 48_000).unwrap();
         let track_id = match session
-            .command(hex_project::Command::AddTrack { name: "t".into() })
+            .command(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "t".into() },
+            ))
             .unwrap()
         {
             hex_project::Created::Track(id) => id,

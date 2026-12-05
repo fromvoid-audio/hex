@@ -97,8 +97,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     .session
                     .uses_ordinary_worker_publication_for_command(&command)
                 && ctx.worker.media.resident_snapshot.is_none()
-                && (matches!(&command, Command::PasteDevices { .. })
-                    || resident_audio::device_insert::graph_edit_operation(&command).is_some()
+                && (matches!(
+                    command.as_device(),
+                    Some(hex_project::DeviceCommand::PasteDevices { .. })
+                ) || resident_audio::device_insert::graph_edit_operation(&command)
+                    .is_some()
                     || ctx.worker.doc.session.should_stage_verified_group_route(
                         &command,
                         ctx.worker
@@ -165,7 +168,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     || ctx.worker.media.resident_snapshot.is_some()) =>
         {
             let recoverable_edit = ctx.outcome.time_range_copy
-                || matches!(command, Command::ResizeAudioClipView { .. });
+                || matches!(
+                    (command).as_clip(),
+                    Some(hex_project::ClipCommand::ResizeAudioClipView { .. })
+                );
             let context = hex_engine::AudioSourceContext {
                 project_generation: ctx.worker.doc.project_generation,
                 editor_revision: ctx.worker.doc.revision.saturating_add(1),
@@ -329,9 +335,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::Edit(command)
             if ctx.outcome.private_sampler
-                || matches!(&command,
-                Command::BindTrackSource { source: Some(source), .. }
-                if ctx.worker.doc.session.project().native_source(*source).is_some_and(|definition|
+                || matches!(command.as_device(), Some(hex_project::DeviceCommand::BindTrackSource { source: Some(source), .. }) if ctx.worker.doc.session.project().native_source(*source).is_some_and(|definition|
                     hex_engine::native_device_resources::requires_private_sampler_state(definition.instrument().state()))) =>
         {
             let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
@@ -553,7 +557,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::Edit(command) => {
-            ctx.outcome.duplicate_complete = matches!(&command, Command::DuplicateClip(_));
+            ctx.outcome.duplicate_complete = matches!(
+                command.as_clip(),
+                Some(hex_project::ClipCommand::DuplicateClip(_))
+            );
             let finish = |source: &Project, target: &Project, prepared: &Arc<PreparedRevision>| {
                 let keyboard = prepare_tuning_input_publication(
                     source,

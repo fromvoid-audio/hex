@@ -79,34 +79,36 @@ fn fixture_with_target(
 ) -> (prepared::Control, prepared::Callback, Target) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "native input".into(),
-            path: "original-native-input.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "native input".into(),
+                path: "original-native-input.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
     };
     if bypassed {
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
     }
     if limiter {
@@ -119,10 +121,12 @@ fn fixture_with_target(
             )
             .unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     let revision = Arc::new(
@@ -881,38 +885,40 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let registry = hex_devices::native_instrument_registry().unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "held source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: registry
-                .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: registry
+                    .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("source track")
     };
     let length = hex_project::BeatTime::from_quarters(4).unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length,
-        })
+        }))
         .unwrap()
     else {
         panic!("held MIDI clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: length,
             pitch: 60,
             channel: 2,
             velocity: 96,
-        })
+        }))
         .unwrap();
     let instrument = editor.project().track(track).unwrap().instrument().unwrap();
     assert!(instrument.automation().is_empty());
@@ -926,10 +932,12 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
         )
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let id = hex_devices::fm4::device::parameter::carrier(1);
     let revision = Arc::new(

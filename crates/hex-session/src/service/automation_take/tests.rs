@@ -32,20 +32,20 @@ impl Drop for Files {
 fn fixture() -> (Project, DraftTarget, DraftProvenance) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "take source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     // Deliberately different from the captured section loop used below.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 1000,
             end: 2000,
             enabled: true,
-        })
+        }))
         .unwrap();
     (
         editor.project().clone(),

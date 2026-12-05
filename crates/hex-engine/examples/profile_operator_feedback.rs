@@ -167,10 +167,12 @@ fn run_retarget(
         };
 
         let setup_started = Instant::now();
-        editor.execute(Command::ReplaceDeviceState {
-            device: initial.instrument_ids[track_index],
-            state: profile_state(feedback, level, options.all_operators)?,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: initial.instrument_ids[track_index],
+                state: profile_state(feedback, level, options.all_operators)?,
+            },
+        ))?;
         let prepared = Arc::new(prepare_revision(
             editor.project(),
             table,

@@ -4,7 +4,9 @@ use super::*;
 fn rendered_harmonic_stroke_is_atomic_and_shift_preserves_other_columns(cx: &mut TestAppContext) {
     let (service, _, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .unwrap();
     let _ = receive_service_event(&service);
     service

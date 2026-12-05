@@ -53,29 +53,37 @@ pub fn reconcile_command_for_project(
     }
     match snapshot.target {
         GestureTarget::PluginParameter { .. } => Ok(None),
-        GestureTarget::TrackGain { track } => Ok(Some(Command::Gain {
-            track,
-            gain: track_gain_value(snapshot.value)?,
-        })),
-        GestureTarget::MainGain => Ok(Some(Command::MasterGain {
+        GestureTarget::TrackGain { track } => {
+            Ok(Some(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: track_gain_value(snapshot.value)?,
+            })))
+        }
+        GestureTarget::MainGain => Ok(Some(Command::from(hex_project::TrackCommand::MasterGain {
             gain: mix_value(snapshot.value, 0.0, 2.0)?,
-        })),
-        GestureTarget::TrackBalance { track } => Ok(Some(Command::Balance {
-            track,
-            balance: mix_value(snapshot.value, -1.0, 1.0)?,
-        })),
-        GestureTarget::ReturnGain { return_track } => Ok(Some(Command::ReturnGain {
-            return_track,
-            gain: mix_value(snapshot.value, 0.0, 2.0)?,
-        })),
+        }))),
+        GestureTarget::TrackBalance { track } => {
+            Ok(Some(Command::from(hex_project::TrackCommand::Balance {
+                track,
+                balance: mix_value(snapshot.value, -1.0, 1.0)?,
+            })))
+        }
+        GestureTarget::ReturnGain { return_track } => {
+            Ok(Some(Command::from(hex_project::TrackCommand::ReturnGain {
+                return_track,
+                gain: mix_value(snapshot.value, 0.0, 2.0)?,
+            })))
+        }
         GestureTarget::ReturnSend {
             track,
             return_track,
-        } => Ok(Some(Command::SetReturnSend {
-            track,
-            return_track,
-            gain: send_gain(snapshot.value)?,
-        })),
+        } => Ok(Some(Command::from(
+            hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track,
+                gain: send_gain(snapshot.value)?,
+            },
+        ))),
         GestureTarget::DeviceParameter { .. } | GestureTarget::DeviceParameterPair { .. } => {
             existing_device_command(project, snapshot).map(Some)
         }
@@ -211,7 +219,7 @@ fn manual_device_edit_for_project(
     manual_edit: bool,
 ) -> Command {
     if !manual_edit {
-        return Command::ReplaceDeviceState { device, state };
+        return Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state });
     }
     let mut targets: Vec<_> = parameters
         .into_iter()
@@ -227,13 +235,13 @@ fn manual_device_edit_for_project(
     targets.sort_unstable();
     targets.dedup();
     if targets.is_empty() {
-        Command::ReplaceDeviceState { device, state }
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state })
     } else {
-        Command::ManualDeviceEdit {
+        Command::from(hex_project::DeviceCommand::ManualDeviceEdit {
             device,
             state,
             targets,
-        }
+        })
     }
 }
 pub(crate) fn automation_target(

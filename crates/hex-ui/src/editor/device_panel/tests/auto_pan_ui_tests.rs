@@ -8,9 +8,11 @@ fn auto_pan_compact_controls_fit_track_and_return_and_share_edit_lifecycle(
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "auto pan track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "auto pan track".into(),
+            },
+        )))
         .expect("track");
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.expect("track result") else {
@@ -32,20 +34,24 @@ fn auto_pan_compact_controls_fit_track_and_return_and_share_edit_lifecycle(
         .state()
         .clone();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "auto pan return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "auto pan return".into(),
+            },
+        )))
         .expect("return track");
     let event = receive_service_event(&service);
     let Created::ReturnTrack(return_track) = event.created.expect("return result") else {
         panic!("return track")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .expect("return auto pan");
     let state = receive_service_event(&service).state;
     let return_device = state.project.return_tracks()[0].devices()[0].id();
@@ -220,7 +226,9 @@ fn auto_pan_compact_controls_fit_track_and_return_and_share_edit_lifecycle(
     }
 
     editor.update(cx, |view, cx| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device)
+        ))));
         cx.notify();
     });
     pump_until(&editor, cx, |view| {
@@ -287,7 +295,9 @@ fn auto_pan_compact_controls_fit_track_and_return_and_share_edit_lifecycle(
         );
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveReturnTrack(return_track))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveReturnTrack(return_track)
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -325,18 +335,22 @@ fn auto_pan_waveform_menu_track_return_cancel_commit_preview_history_and_reopen(
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device: return_device,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: return_device,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     assert!(receive_service_event(&service).error.is_none());
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let device = state.project.track(track).unwrap().devices()[0].id();
@@ -463,10 +477,12 @@ fn auto_pan_preview_uses_effective_pending_choice_without_processing_in_paint(
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let return_id = state.project.return_tracks()[0].id();
@@ -523,10 +539,12 @@ fn auto_pan_unchanged_render_reuses_provider_preview(cx: &mut TestAppContext) {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: original,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: original,
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -568,10 +586,12 @@ fn auto_pan_cache_pending_retirement_error_and_device_lifecycle(cx: &mut TestApp
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -690,10 +710,12 @@ fn auto_pan_cache_pending_retirement_error_and_device_lifecycle(cx: &mut TestApp
     )
     .unwrap();
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: utility
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: utility
+            }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.pending_requests.is_empty()
@@ -717,7 +739,9 @@ fn auto_pan_cache_pending_retirement_error_and_device_lifecycle(cx: &mut TestApp
         )
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device)
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.pending_requests.is_empty()

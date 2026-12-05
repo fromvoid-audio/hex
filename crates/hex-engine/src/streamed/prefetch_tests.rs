@@ -44,12 +44,12 @@ impl MediaPages for Pages {
 fn present_pages_prefetch_the_next_page_immediately_and_never_past_eof() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: RATE,
             frames: CLIP as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result");
@@ -157,34 +157,34 @@ fn timeline_horizon_prefetches_upcoming_clips_loop_wrap_and_clamps_short_looping
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: loop_end,
             enabled: true,
-        })
+        }))
         .unwrap();
 
     // Track 0: continuous stem longer than the loop region (pages 0..10).
     let Created::Track(track0) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "stem".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track0");
     };
     let Created::Asset(asset0) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "stem.wav".into(),
             sample_rate: RATE,
             frames: long_source,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset0");
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: track0,
             asset: asset0,
             start: 0,
@@ -192,30 +192,30 @@ fn timeline_horizon_prefetches_upcoming_clips_loop_wrap_and_clamps_short_looping
             source_offset: 0,
             source_length: long_source,
             looping: false,
-        })
+        }))
         .unwrap();
 
     // Track 1: upcoming clip entering mid-arrangement at `late_start`.
     let Created::Track(track1) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "late".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track1");
     };
     let Created::Asset(asset1) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "late.wav".into(),
             sample_rate: RATE,
             frames: 2 * page,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset1");
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: track1,
             asset: asset1,
             start: late_start,
@@ -223,30 +223,30 @@ fn timeline_horizon_prefetches_upcoming_clips_loop_wrap_and_clamps_short_looping
             source_offset: 0,
             source_length: 2 * page,
             looping: false,
-        })
+        }))
         .unwrap();
 
     // Track 2: short 64-frame looping clip to verify cycle clamping.
     let Created::Track(track2) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "short-loop".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track2");
     };
     let Created::Asset(asset2) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "short.wav".into(),
             sample_rate: RATE,
             frames: 64,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset2");
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: track2,
             asset: asset2,
             start: 0,
@@ -254,7 +254,7 @@ fn timeline_horizon_prefetches_upcoming_clips_loop_wrap_and_clamps_short_looping
             source_offset: 0,
             source_length: 64,
             looping: true,
-        })
+        }))
         .unwrap();
 
     let key0 = StreamSourceKey::new(32, asset0);

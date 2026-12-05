@@ -11,25 +11,25 @@ use std::{collections::BTreeMap, sync::Arc};
 fn fixture(on_return: bool) -> (Editor, hex_project::AssetId, hex_project::DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "original-impulse.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "impulse".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -37,36 +37,36 @@ fn fixture(on_return: bool) -> (Editor, hex_project::AssetId, hex_project::Devic
             source_offset: 0,
             source_length: 1,
             looping: false,
-        })
+        }))
         .unwrap();
     let state = REVERB_DEFINITION.default_state().unwrap();
     let command = if on_return {
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "room".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track: bus,
             before: None,
             state,
-        }
+        })
     } else {
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        }
+        })
     };
     let Created::Device(device) = editor.execute(command).unwrap() else {
         panic!("device");
@@ -100,7 +100,9 @@ fn reverb_track_and_return_edits_bypass_reorder_removal_and_history() {
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let changed = editor.project().snapshot();
         assert!(editor.undo());
@@ -108,10 +110,10 @@ fn reverb_track_and_return_edits_bypass_reorder_removal_and_history() {
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), changed);
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let mut bypassed = playback(editor.project(), asset);
         bypassed.apply(PlaybackCommand::Play);
@@ -120,41 +122,41 @@ fn reverb_track_and_return_edits_bypass_reorder_removal_and_history() {
         assert_eq!(out[0], expected);
         assert!(out[1..].iter().all(|f| *f == [0.0; 2]));
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: false,
-            })
+            }))
             .unwrap();
         let track = editor.project().tracks()[0].id();
         let state =
             hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
         let command = if on_return {
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: editor.project().return_tracks()[0].id(),
                 before: None,
                 state,
-            }
+            })
         } else {
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            }
+            })
         };
         let Created::Device(second) = editor.execute(command).unwrap() else {
             panic!("utility");
         };
         let command = if on_return {
-            Command::MoveReturnDevice {
+            Command::from(hex_project::DeviceCommand::MoveReturnDevice {
                 device: second,
                 before: Some(device),
-            }
+            })
         } else {
-            Command::MoveDevice {
+            Command::from(hex_project::DeviceCommand::MoveDevice {
                 device: second,
                 track,
                 before: Some(device),
-            }
+            })
         };
         editor.execute(command).unwrap();
         let devices = if on_return {
@@ -165,7 +167,11 @@ fn reverb_track_and_return_edits_bypass_reorder_removal_and_history() {
         assert_eq!(devices[0].id(), second);
         assert_eq!(devices[1].id(), device);
         let reordered = editor.project().snapshot();
-        editor.execute(Command::RemoveDevice(device)).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
         assert!(editor.project().device(device).is_none());
         assert!(editor.undo());
         assert_eq!(editor.project().snapshot(), reordered);
@@ -178,11 +184,11 @@ fn reverb_host_loop_continues_tank_while_seek_and_stop_reset_it() {
     for on_return in [false, true] {
         let (mut editor, asset, device) = fixture(on_return);
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 5000,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let mut host = playback(editor.project(), asset);
         host.apply(PlaybackCommand::Play);
@@ -243,7 +249,11 @@ fn reverb_removal_uses_host_track_and_return_tail_retirement() {
         reference.apply(PlaybackCommand::Play);
         render(&mut reference, 4000);
         let expected = render(&mut reference, 4000);
-        editor.execute(Command::RemoveDevice(device)).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
         let mut next = playback(editor.project(), asset);
         next.try_inherit_runtime_from(&mut old).unwrap();
         let out = render(&mut next, 4000);
@@ -270,15 +280,21 @@ fn frozen_track_and_return_removal_retains_bounded_history_until_stop() {
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: frozen,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: frozen,
+                },
+            ))
             .unwrap();
         let mut held = playback(editor.project(), asset);
         held.try_inherit_runtime_from(&mut initial).unwrap();
         render(&mut held, 4000);
-        editor.execute(Command::RemoveDevice(device)).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
         let mut removed = playback(editor.project(), asset);
         removed.try_inherit_runtime_from(&mut held).unwrap();
         let out = render(&mut removed, 48000);
@@ -302,23 +318,27 @@ fn serial_long_rooms_can_be_removed_within_the_shared_finite_tail_budget() {
             )
             .unwrap();
         let command = if on_return {
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: editor.project().return_tracks()[0].id(),
                 before: None,
                 state,
-            }
+            })
         } else {
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: editor.project().tracks()[0].id(),
                 before: None,
                 state,
-            }
+            })
         };
         editor.execute(command).unwrap();
         let mut old = playback(editor.project(), asset);
         old.apply(PlaybackCommand::Play);
         render(&mut old, 5000);
-        editor.execute(Command::RemoveDevice(device)).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
         let mut next = playback(editor.project(), asset);
         next.try_inherit_runtime_from(&mut old)
             .expect("serial finite room tails fit the shared horizon");

@@ -8,14 +8,16 @@ use hex_project::{
 fn fixture() -> (Editor, hex_project::TrackId, hex_project::DeviceId) {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "fm4 source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_devices::fm4::device::FM4_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4 source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_devices::fm4::device::FM4_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -28,11 +30,13 @@ fn fixture() -> (Editor, hex_project::TrackId, hex_project::DeviceId) {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(29),
-            points: vec![point(BeatTime::ZERO, 0.75)],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(29),
+                points: vec![point(BeatTime::ZERO, 0.75)],
+            },
+        ))
         .unwrap();
     (editor, track, device)
 }
@@ -77,11 +81,13 @@ fn production_source_admission_allows_oscillator_levels_phases_and_carriers() {
         ));
     }
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(1),
-            points: vec![point(BeatTime::ZERO, 0.5)],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(1),
+                points: vec![point(BeatTime::ZERO, 0.5)],
+            },
+        ))
         .unwrap();
     assert!(crate::device_automation::validate_project(editor.project()).is_err());
 }
@@ -98,24 +104,26 @@ fn admitted_effects_preserve_fm4_lanes_and_unbinding_leaves_them_dormant() {
         .automation()
         .to_vec();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: hex_devices::utility::UTILITY_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     assert!(crate::project_device_automation_target_supported(
         editor.project(),
@@ -126,10 +134,12 @@ fn admitted_effects_preserve_fm4_lanes_and_unbinding_leaves_them_dormant() {
     assert!(crate::compile::project(editor.project(), &std::collections::BTreeMap::new()).is_ok());
 
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     assert!(!crate::project_device_automation_target_supported(
         editor.project(),
@@ -161,28 +171,30 @@ fn fm4_automation_does_not_admit_an_unsupported_source_chain() {
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
-                name: "unsupported source".into(),
-                devices,
-                instrument_index,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "unsupported source".into(),
+                    devices,
+                    instrument_index,
+                },
+            ))
             .unwrap()
         else {
             panic!("retained source")
         };
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver");
         };
         let before = editor.project().clone();
-        let binding = editor.execute(Command::BindTrackSource {
+        let binding = editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        });
+        }));
         if instrument_index != 0 {
             assert_eq!(
                 binding.unwrap_err().0,

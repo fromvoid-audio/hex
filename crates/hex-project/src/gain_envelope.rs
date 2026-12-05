@@ -167,9 +167,9 @@ mod tests {
     fn point_edits_reuse_storage_and_move_both_sides_of_a_step() {
         let mut project = Project::new(48000).unwrap();
         let Created::Track(id) = project
-            .apply(crate::Command::AddTrack {
+            .apply(crate::Command::from(crate::TrackCommand::AddTrack {
                 name: "gain".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected a track")

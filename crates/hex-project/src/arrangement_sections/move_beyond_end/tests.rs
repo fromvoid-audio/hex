@@ -3,12 +3,12 @@ use super::*;
 use crate::Editor;
 
 fn command(section: SectionId, start: BeatTime) -> Command {
-    Command::MoveArrangementSectionBeyondEnd {
+    Command::from(crate::SectionCommand::MoveArrangementSectionBeyondEnd {
         section,
         start,
         gap_name: "gap".into(),
         gap_color: ElementColor::Rose,
-    }
+    })
 }
 
 fn geometry(sections: &[ArrangementSection]) -> Vec<(&str, ElementColor, BeatTime, BeatTime)> {
@@ -123,7 +123,9 @@ fn invalid_inputs_and_late_gap_allocation_refusal_preserve_complete_state() {
     let (mut editor, source) = fixture();
     let before = editor.project().snapshot();
     let mut bad_name = command(source, beat(12));
-    if let Command::MoveArrangementSectionBeyondEnd { gap_name, .. } = &mut bad_name {
+    if let Some(crate::SectionCommand::MoveArrangementSectionBeyondEnd { gap_name, .. }) =
+        bad_name.as_section_mut()
+    {
         gap_name.clear();
     }
     for edit in [

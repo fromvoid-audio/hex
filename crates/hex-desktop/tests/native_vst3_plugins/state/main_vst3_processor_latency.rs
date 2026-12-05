@@ -114,7 +114,9 @@ fn begin_live_removal(
 ) -> ResidentGraphSubmission {
     let (submitted, resume) = h.probe_next_submitted_device_insert();
     h.service
-        .submit(Request::Edit(Command::RemoveDevice(device)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device),
+        )))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
@@ -250,10 +252,12 @@ fn running_main_vst3_with_sdk_processor_latency_retires_worker_and_keeps_pass_ti
     let mut editor = hex_project::Editor::new(imported.state.project.as_ref().clone(), 8).unwrap();
     let kind = state.type_id();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("fixture VST3");

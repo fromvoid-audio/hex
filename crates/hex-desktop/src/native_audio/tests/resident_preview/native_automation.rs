@@ -48,12 +48,14 @@ fn verify_native_fm4_take(with_source_effect: bool) {
         hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
     )
     .unwrap();
-    let inserted = h.run(Request::Edit(Command::InsertTrackWithDevice {
-        name: "held fm4".into(),
-        before_track: None,
-        slot: TrackDeviceSlot::Instrument,
-        state,
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "held fm4".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state,
+        },
+    )));
     let Some(Created::Track(track)) = inserted.created else {
         panic!("source track")
     };
@@ -67,10 +69,10 @@ fn verify_native_fm4_take(with_source_effect: bool) {
             applied = h.applied(applied).0;
             event
         };
-        edit(Command::BindTrackSource {
+        edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        });
+        }));
         let utility = hex_engine::default_native_device_state(
             hex_engine::DeviceTypeId::from_static("hex.utility"),
         )
@@ -83,18 +85,20 @@ fn verify_native_fm4_take(with_source_effect: bool) {
             ParameterValue::Bool(true),
         )
         .unwrap();
-        edit(Command::InsertNestedDevice {
-            parent: device,
-            state: utility,
-        });
-        edit(Command::BindTrackSource {
+        edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: device,
+                state: utility,
+            },
+        ));
+        edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: receiver,
             source: Some(source_id),
-        });
-        let bound = edit(Command::BindTrackSource {
+        }));
+        let bound = edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source_id),
-        });
+        }));
         assert_eq!(
             bound
                 .state
@@ -106,23 +110,27 @@ fn verify_native_fm4_take(with_source_effect: bool) {
         );
     }
     let duration = BeatTime::from_quarters(4).unwrap();
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: duration,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: duration,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip")
     };
     applied = h.applied(applied).0;
-    let mut base = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration,
-        pitch: 60,
-        channel: 2,
-        velocity: 96,
-    }));
+    let mut base = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration,
+            pitch: 60,
+            channel: 2,
+            velocity: 96,
+        },
+    )));
     applied = h.applied(applied).0;
     let id = ParameterId::new(29).unwrap();
     let kind = DeviceAutomationTarget::Parameter(id);
@@ -137,11 +145,13 @@ fn verify_native_fm4_take(with_source_effect: bool) {
             device,
             kind
         ));
-        base = h.run(Request::Edit(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: kind,
-            points: vec![point],
-        }));
+        base = h.run(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: kind,
+                points: vec![point],
+            },
+        )));
         applied = h.applied(applied).0;
     }
     let instrument = base.state.project.device(device).unwrap();

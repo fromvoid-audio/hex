@@ -129,69 +129,79 @@ mod tests {
             .default_state(hex_devices::SINE_INSTRUMENT_TYPE_ID)
             .unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "synth".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: sine_state,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "synth".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: sine_state,
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene { name: "s1".into() })
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "s1".into(),
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip_1) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "c1".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "c1".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("clip 1")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clip_1,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let Created::Scene(scene_2) = editor
-            .execute(Command::AddScene { name: "s2".into() })
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "s2".into(),
+            }))
             .unwrap()
         else {
             panic!("scene 2")
         };
         let Created::SessionClip(clip_2) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene: scene_2,
-                name: "c2".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene: scene_2,
+                    name: "c2".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("clip 2")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: clip_2,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         (editor.project().clone(), track, scene, clip_1, clip_2)
     }
@@ -290,17 +300,19 @@ mod tests {
         // Refused command (unknown clip from a separate project) emits zero transitions.
         let mut other = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
         let Created::Track(other_track) = other
-            .execute(Command::AddMidiTrack { name: "x".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "x".into(),
+            }))
             .unwrap()
         else {
             panic!("other track")
         };
         let Created::Clip(unknown_clip) = other
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: other_track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("unknown clip")

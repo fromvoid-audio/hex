@@ -34,9 +34,9 @@ fn effect_bus_worker_main_and_return_use_selected_defaults_and_one_undo_redo() {
     receive(&service);
     let initial = run(
         &service,
-        Request::Edit(Command::AddReturnTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        }),
+        })),
     );
     let return_id = initial.state.project.return_tracks()[0].id();
     for destination in [
@@ -45,9 +45,9 @@ fn effect_bus_worker_main_and_return_use_selected_defaults_and_one_undo_redo() {
     ] {
         let before = run(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "empty".into(),
-            }),
+            })),
         )
         .state;
         let added = run(&service, insert(before.revision, destination));
@@ -92,17 +92,22 @@ fn effect_bus_worker_invalid_identity_target_anchor_and_stamps_are_atomic() {
     receive(&service);
     let returned = run(
         &service,
-        Request::Edit(Command::AddReturnTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "removed".into(),
-        }),
+        })),
     );
     let missing = returned.state.project.return_tracks()[0].id();
-    run(&service, Request::Edit(Command::RemoveReturnTrack(missing)));
+    run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            missing,
+        ))),
+    );
     let returned = run(
         &service,
-        Request::Edit(Command::AddReturnTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "live".into(),
-        }),
+        })),
     );
     let live = returned.state.project.return_tracks()[0].id();
     let before = run(
@@ -215,9 +220,9 @@ fn effect_bus_worker_refusal_does_not_finalize_an_unrelated_live_gesture() {
     receive(&service);
     let before = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "empty".into(),
-        }),
+        })),
     )
     .state;
     let key = GestureKey {
@@ -284,9 +289,9 @@ fn overdrive_track_return_main_parameters_history_and_file_roundtrip() {
     receive(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "overdrive".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let added = run(
@@ -302,9 +307,9 @@ fn overdrive_track_return_main_parameters_history_and_file_roundtrip() {
     let track_device = added.state.project.tracks()[0].devices()[0].id();
     let added = run(
         &service,
-        Request::Edit(Command::AddReturnTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "overdrive return".into(),
-        }),
+        })),
     );
     let return_id = added.state.project.return_tracks()[0].id();
     let mut devices = vec![track_device];
@@ -364,10 +369,10 @@ fn overdrive_track_return_main_parameters_history_and_file_roundtrip() {
         }
         let bypassed = run(
             &service,
-            Request::Edit(Command::SetDeviceBypass {
+            Request::Edit(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            }),
+            })),
         );
         assert!(bypassed.error.is_none(), "{:?}", bypassed.error);
         let undone = run(&service, Request::Undo);

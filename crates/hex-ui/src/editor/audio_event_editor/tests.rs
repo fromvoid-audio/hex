@@ -78,17 +78,21 @@ fn retained_source_selector_dispatches_and_acknowledges_event_activation(cx: &mu
         )
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::EditAudioEvents {
-            clip,
-            operation: AudioEventEdit::SetActive {
-                events: vec![1],
-                active: false
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetActive {
+                    events: vec![1],
+                    active: false
+                }
             }
-        })))
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::DuplicateClip(clip))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(clip)
+        ))))
     });
     pump(&editor, &mut visual);
     let (clips, revision) = editor.read_with(&visual, |view, _| {
@@ -245,17 +249,21 @@ fn nested_source_controls_reactivate_the_selected_inner_event(cx: &mut TestAppCo
         view.state.as_ref().unwrap().project.tracks()[0].clips()[0].id()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::EditAudioEvents {
-            clip,
-            operation: AudioEventEdit::SetActive {
-                events: vec![1],
-                active: false
-            },
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetActive {
+                    events: vec![1],
+                    active: false
+                },
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::DuplicateClip(clip))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(clip)
+        ))))
     });
     pump(&editor, &mut visual);
     let group = |editor: &gpui::Entity<super::super::EditorView>,
@@ -290,14 +298,20 @@ fn nested_source_controls_reactivate_the_selected_inner_event(cx: &mut TestAppCo
         clip.start() + clip.duration() + clip.duration() / 2
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ResizeAudioClipView {
-            clip: first,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame: end },
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: first,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: end
+                },
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::DuplicateClip(first))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(first)
+        ))))
     });
     pump(&editor, &mut visual);
     let outer = group(&editor, &mut visual);
@@ -543,21 +557,23 @@ fn play_start_marker_follows_clip_phase_and_viewport_without_editing(cx: &mut Te
         let prior = v.state.as_ref().unwrap();
         let mut model = hex_project::Editor::new(prior.project.as_ref().clone(), 8).unwrap();
         model
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: hex_project::AudioViewResizeOperation::CycleRange {
-                    start: 24_000,
-                    end: 48_000,
-                    looping: true,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::CycleRange {
+                        start: 24_000,
+                        end: 48_000,
+                        looping: true,
+                    },
                 },
-            })
+            ))
             .unwrap();
         model
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 frame: 6_000,
-            })
+            }))
             .unwrap();
         v.state = Some(std::sync::Arc::new(hex_session::service::ViewState {
             project: std::sync::Arc::new(model.project().clone()),
@@ -843,12 +859,14 @@ fn g_extracts_a_selected_audio_event_span_as_one_clip(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert!(visual.debug_bounds("audio-events-waveform").is_some());
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(hex_session::service::Request::Edit(
-            Command::EditAudioEvents {
-                clip,
-                operation: AudioEventEdit::Split { at: 48_000 },
-            },
-        )));
+        assert!(
+            view.enqueue(hex_session::service::Request::Edit(Command::from(
+                hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation: AudioEventEdit::Split { at: 48_000 },
+                }
+            ),))
+        );
     });
     super::super::drag::group_drag_ui_test::pump(&editor, &mut visual);
     visual.run_until_parked();
@@ -927,7 +945,9 @@ fn grouped_audio_hides_single_source_view_and_anchor_waveform_fallback(cx: &mut 
         )
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::DuplicateClip(clip))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(clip)
+        ))));
     });
     pump(&editor, &mut visual);
     let clips = editor.read_with(&visual, |view, _| {
@@ -1047,10 +1067,10 @@ fn event_move_preview_and_release_use_snapped_inner_coordinates(cx: &mut TestApp
         let state = view.state.as_ref().unwrap();
         let mut canonical = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 24000 },
-            })
+            }))
             .unwrap();
         let next = hex_session::service::ViewState {
             canonical_audio_source: None,
@@ -1107,17 +1127,17 @@ fn selecting_an_off_grid_event_without_dragging_never_moves_audio(cx: &mut TestA
         let state = view.state.as_ref().unwrap();
         let mut canonical = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 24000 },
-            })
+            }))
             .unwrap();
         canonical
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 17000,
-            })
+            }))
             .unwrap();
         view.state = Some(std::sync::Arc::new(hex_session::service::ViewState {
             canonical_audio_source: None,
@@ -1162,13 +1182,16 @@ fn copying_after_an_outer_cut_uses_only_the_visible_inner_event(cx: &mut TestApp
         let state = view.state.as_ref().unwrap();
         let mut canonical = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 24000 },
-            })
+            }))
             .unwrap();
         let hex_project::Created::Clip(right) = canonical
-            .execute(Command::SplitClip { clip, frame: 48000 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 48000,
+            }))
             .unwrap()
         else {
             panic!("fixture")
@@ -1246,22 +1269,25 @@ fn cropped_legacy_range_moves_stay_bounded_and_free_event_nudge_uses_canonical_p
         let state = view.state.as_ref().unwrap();
         let mut canonical = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 48000 },
-            })
+            }))
             .unwrap();
         let hex_project::Created::Clip(middle) = canonical
-            .execute(Command::SplitClip { clip, frame: 24000 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 24000,
+            }))
             .unwrap()
         else {
             panic!("split")
         };
         canonical
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip: middle,
                 frame: 72000,
-            })
+            }))
             .unwrap();
         view.state = Some(std::sync::Arc::new(hex_session::service::ViewState {
             canonical_audio_source: None,
@@ -1404,26 +1430,30 @@ fn pasted_group_waveform_reads_the_copied_child_when_source_offsets_coincide() {
     use std::{collections::BTreeMap, sync::Arc};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, track } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
     };
-    editor.execute(Command::DuplicateClip(clip)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap();
     let second = editor.project().track(track).unwrap().clips()[1].id();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: second,
             millidb: -12000,
-        })
+        }))
         .unwrap();
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(vec![clip, second]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            clip, second,
+        ])))
         .unwrap()
     else {
         panic!("group");
@@ -1472,12 +1502,12 @@ fn copied_event_waveform_skips_muted_and_partial_reads() {
     use std::{collections::BTreeMap, sync::Arc};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
@@ -1516,7 +1546,10 @@ fn copied_event_waveform_skips_muted_and_partial_reads() {
         },
     ] {
         editor
-            .execute(Command::EditAudioEvents { clip, operation })
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                clip,
+                operation,
+            }))
             .unwrap();
     }
     let canonical = editor.project().clip(clip).unwrap().audio_events();
@@ -1565,33 +1598,33 @@ fn moved_and_pasted_waveform_positions_read_event_composed_pcm() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 8).unwrap();
     let hex_project::Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "wave".into(),
             path: "wave.wav".into(),
             sample_rate: 48000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 20 },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Move {
                 event: 1,
                 start: 40,
             },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Paste {
                 at: 0,
@@ -1607,7 +1640,7 @@ fn moved_and_pasted_waveform_positions_read_event_composed_pcm() {
                     fade: None,
                 }],
             },
-        })
+        }))
         .unwrap();
     let frames: Vec<_> = (0..100).map(|i| [i as f32 / 100.0; 2]).collect();
     let media = BTreeMap::from([(
@@ -1670,10 +1703,10 @@ fn outer_trim_clamps_stale_cursor_range_and_hidden_selection(cx: &mut TestAppCon
         let mut canonical =
             hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 8).unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 24000 },
-            })
+            }))
             .unwrap();
         replace_event_project(view, canonical.project().clone(), 2);
         cx.notify();
@@ -1689,11 +1722,11 @@ fn outer_trim_clamps_stale_cursor_range_and_hidden_selection(cx: &mut TestAppCon
             hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 8).unwrap();
         let frame = canonical.project().clip(clip).unwrap().start() + 48000;
         canonical
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 frame,
-            })
+            }))
             .unwrap();
         replace_event_project(view, canonical.project().clone(), 3);
         cx.notify();
@@ -1740,22 +1773,25 @@ fn duplicate_and_clipboard_paste_refuse_beyond_visible_child(cx: &mut TestAppCon
         let mut canonical =
             hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 8).unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 24000 },
-            })
+            }))
             .unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Delete {
                     start: 60000,
                     end: 96000,
                 },
-            })
+            }))
             .unwrap();
         canonical
-            .execute(Command::SplitClip { clip, frame: 48000 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 48000,
+            }))
             .unwrap();
         replace_event_project(view, canonical.project().clone(), 2);
         cx.notify();
@@ -1934,14 +1970,16 @@ fn loop_brace_matches_retained_source_coordinates_during_zoom_and_pan(cx: &mut T
             hex_project::Editor::new(v.state.as_ref().unwrap().project.as_ref().clone(), 1)
                 .unwrap();
         model
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: hex_project::AudioViewResizeOperation::CycleRange {
-                    start: 24000,
-                    end: 48000,
-                    looping: true,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::CycleRange {
+                        start: 24000,
+                        end: 48000,
+                        looping: true,
+                    },
                 },
-            })
+            ))
             .unwrap();
         let prior = v.state.as_ref().unwrap();
         v.state = Some(std::sync::Arc::new(hex_session::service::ViewState {
@@ -2225,10 +2263,10 @@ fn option_drag_horizontally_from_event_top_edge_duplicates_without_changing_gain
         let state = view.state.as_ref().unwrap();
         let mut canonical = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
         canonical
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 24_000 },
-            })
+            }))
             .unwrap();
         let next = hex_session::service::ViewState {
             canonical_audio_source: None,
@@ -2533,7 +2571,7 @@ fn event_fade_shading_survives_idle_selection_and_viewport_repaints(cx: &mut Tes
     let (project, track, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     model
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetFade {
                 event: 1,
@@ -2545,7 +2583,7 @@ fn event_fade_shading_survives_idle_selection_and_viewport_repaints(cx: &mut Tes
                     .unwrap(),
                 ),
             },
-        })
+        }))
         .unwrap();
     let (window, editor) = super::super::clip_drag_ui_test::editor_window(
         cx,

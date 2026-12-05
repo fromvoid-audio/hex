@@ -306,17 +306,19 @@ mod tests {
     fn gesture(length: u64, viewport: Viewport) -> Gesture {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack { name: "pan".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "pan".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")

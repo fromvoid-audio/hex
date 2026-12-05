@@ -289,10 +289,12 @@ fn operator_supported_state_edit_retargets_live_history_and_joins_later_notes() 
         let instrument_id = source_project.tracks()[0].instrument().unwrap().id();
         let mut intermediate_editor = Editor::new(source_project.clone(), 4).unwrap();
         intermediate_editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument_id,
-                state: edited_state(0.48, 0.7, 0.6),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument_id,
+                    state: edited_state(0.48, 0.7, 0.6),
+                },
+            ))
             .unwrap();
         let intermediate_project = intermediate_editor.project().clone();
         let intermediate_revision = Arc::new(
@@ -313,10 +315,12 @@ fn operator_supported_state_edit_retargets_live_history_and_joins_later_notes() 
 
         let mut final_editor = Editor::new(intermediate_project, 4).unwrap();
         final_editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument_id,
-                state: edited_state(0.75, 0.9, 0.8),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument_id,
+                    state: edited_state(0.75, 0.9, 0.8),
+                },
+            ))
             .unwrap();
         // Deliberately prepare C from canonical B. The audio owner may still
         // have A, so C's target proof must be applicable to the actual runtime
@@ -470,10 +474,12 @@ fn unsupported_operator_state_edit_waits_for_committed_quiescence() {
             .unwrap();
         let mut editor = Editor::new(source.clone(), 4).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument_id,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument_id,
+                    state,
+                },
+            ))
             .unwrap();
         let candidate = Arc::new(
             PreparedRevision::prepare(
@@ -636,10 +642,12 @@ fn skipped_unsupported_operator_edit_uses_actual_source_law() {
     let edit = |base: &Project, state: hex_lattice_contract::NativeDeviceState| {
         let mut editor = Editor::new(base.clone(), 4).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument_id,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument_id,
+                    state,
+                },
+            ))
             .unwrap();
         editor.project().clone()
     };
@@ -1285,32 +1293,32 @@ fn linear_audio_only_export_omits_unused_banks_preserves_pcm_and_refuses_console
     // note spans or generator. It must not spend interactive release storage.
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Track(unbound) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "unbound".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: unbound,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let media = audio_media(project, &audio, &audio);
@@ -1402,24 +1410,26 @@ fn linear_receiverless_bound_source_uses_audio_only_quote_and_renders_silence() 
         .source_id()
         .unwrap();
     let Created::Track(sender) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sender".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: sender,
             source: Some(source),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     assert_eq!(editor.project().source_contributors(source).count(), 2);
     assert!(
@@ -1448,10 +1458,12 @@ fn linear_receiverless_bound_source_uses_audio_only_quote_and_renders_silence() 
     assert_eq!(output, [[0.0; 2]; 64]);
 
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: Some(receiver),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(receiver),
+            },
+        ))
         .unwrap();
     let prepared = revision(editor.project(), Arc::new(crate::SineTable::new()));
     let full = super::preroll::arrangement_runtime_storage_preflight_bytes(&prepared).unwrap();

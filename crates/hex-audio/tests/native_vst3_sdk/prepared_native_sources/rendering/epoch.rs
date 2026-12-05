@@ -40,20 +40,20 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
             );
             let state = control.native_source_prepared_state(second).unwrap();
             let command = match location {
-                0 => Command::InsertDevice {
+                0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: project.tracks()[0].id(),
                     before: None,
                     state,
-                },
-                1 => Command::InsertReturnDevice {
+                }),
+                1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: project.return_tracks()[0].id(),
                     before: None,
                     state,
-                },
-                _ => Command::InsertMainDevice {
+                }),
+                _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state,
-                },
+                }),
             };
             let mut editor = Editor::new(project, 8).unwrap();
             editor.execute(command).unwrap();

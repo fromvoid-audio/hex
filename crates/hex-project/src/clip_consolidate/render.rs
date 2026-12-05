@@ -15,9 +15,12 @@ impl Project {
         &self,
         command: &Command,
     ) -> Result<Option<BounceTarget>, Invalid> {
-        let (clips, range) = match command {
-            Command::GroupClips(ids) => (ids.clone(), None),
-            Command::GroupTimeRange(range) | Command::GroupTimeRangeOrCreate(range) => {
+        let (clips, range) = match command.as_clip() {
+            Some(crate::ClipCommand::GroupClips(ids)) => (ids.clone(), None),
+            Some(
+                crate::ClipCommand::GroupTimeRange(range)
+                | crate::ClipCommand::GroupTimeRangeOrCreate(range),
+            ) => {
                 range.validate(self)?;
                 let ids = self
                     .tracks()
@@ -211,25 +214,28 @@ pub(crate) fn commit(
         .ok_or(Invalid("audio grouping source missing"))?
         .clone();
     if let Some(range) = range {
-        project.apply(Command::WithLockedAutomation(Box::new(
-            Command::DeleteTimeRange {
-                range: range.clone(),
-            },
-        )))?;
+        project.apply(Command::from(
+            crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
+                crate::ClipCommand::DeleteTimeRange {
+                    range: range.clone(),
+                },
+            ))),
+        ))?;
     } else {
         for id in clips {
-            project.apply(Command::RemoveClip(*id))?;
+            project.apply(Command::from(crate::ClipCommand::RemoveClip(*id)))?;
         }
     }
-    let Created::Imported { clip, .. } = project.apply(Command::ImportPreparedAudioClip {
-        track: item.track,
-        start: item.start,
-        path: file.path.clone(),
-        source_sample_rate: project.sample_rate(),
-        source_frames: file.frames,
-        playback_frames: file.frames,
-        conversion_version: crate::IDENTITY_CONVERSION,
-    })?
+    let Created::Imported { clip, .. } =
+        project.apply(Command::from(crate::ClipCommand::ImportPreparedAudioClip {
+            track: item.track,
+            start: item.start,
+            path: file.path.clone(),
+            source_sample_rate: project.sample_rate(),
+            source_frames: file.frames,
+            playback_frames: file.frames,
+            conversion_version: crate::IDENTITY_CONVERSION,
+        }))?
     else {
         return Err(Invalid("grouped render was not adopted"));
     };

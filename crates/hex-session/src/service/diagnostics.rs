@@ -610,9 +610,9 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "fixture".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track fixture");
@@ -620,20 +620,20 @@ mod tests {
         let name = "私的な曲名🎵";
         let path = std::path::PathBuf::from("/private/秘密の録音🎵.wav");
         let requests = [
-            Request::Edit(Command::RenameTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::RenameTrack {
                 track,
                 name: name.into(),
-            }),
+            })),
             Request::ImportToTrack {
                 path: path.clone(),
                 track,
                 start: 123,
             },
             Request::SaveNew(path.clone()),
-            Request::Edit(Command::SetTrackTags {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track,
                 tags: vec![hex_project::TrackTag::new(name).unwrap()],
-            }),
+            })),
         ];
         let hooks = Hooks::default();
         let records = Arc::new(Mutex::new(Vec::new()));
@@ -686,24 +686,26 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "fixture.wav".into(),
                 sample_rate: 48_000,
                 frames: 16,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset fixture");
         };
         let name = "私的な曲名🎵";
-        let description = summary::request(&Request::Edit(Command::ImportExistingAudio {
-            asset,
-            placement: hex_project::ExistingAudioPlacement::NewTrack {
-                name: name.into(),
-                before_track: None,
-                start: 7,
+        let description = summary::request(&Request::Edit(Command::from(
+            hex_project::ClipCommand::ImportExistingAudio {
+                asset,
+                placement: hex_project::ExistingAudioPlacement::NewTrack {
+                    name: name.into(),
+                    before_track: None,
+                    start: 7,
+                },
             },
-        }));
+        )));
         assert_eq!(
             description.operation,
             Some("import_existing_audio_track_at")
@@ -737,9 +739,11 @@ mod tests {
             let _scope = observer.enter_ui_action(42);
             // An oversized private name produces a real refusal, not a mocked terminal.
             service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "private name /secret/path".repeat(100),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "private name /secret/path".repeat(100),
+                    },
+                )))
                 .unwrap();
         }
         let event = service
@@ -847,9 +851,11 @@ mod tests {
                 std::time::Instant::now() < deadline,
                 "request queue did not progress"
             );
-            match service.submit(Request::Edit(Command::AddTrack {
-                name: "fixture".into(),
-            })) {
+            match service.submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "fixture".into(),
+                },
+            ))) {
                 Ok(()) => admitted += 1,
                 Err(SubmitError::Full(_)) | Err(SubmitError::Busy(..)) => crate::test_wait::pause(),
                 Err(SubmitError::Closed(_)) => panic!("service closed"),
@@ -915,9 +921,11 @@ mod tests {
         let burst = 24_usize;
         for index in 0..burst {
             service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: format!("track {index}"),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: format!("track {index}"),
+                    },
+                )))
                 .unwrap();
         }
         for revision in 1..=(burst as u64) {

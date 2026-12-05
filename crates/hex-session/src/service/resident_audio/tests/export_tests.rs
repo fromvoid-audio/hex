@@ -17,9 +17,9 @@ fn run(service: &Service, request: Request) -> Event {
 fn load(service: &Service, path: &std::path::Path, request_id: u64, generation: u64) -> Event {
     let added = run(
         service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "source".into(),
-        }),
+        })),
     );
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
@@ -88,25 +88,25 @@ fn ordinary_export_source_remains_charged_through_new_cancel_and_physical_comple
         let track = loaded.state.project.tracks()[0].id();
         let placed = run(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::ONE,
-            }),
+            })),
         );
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("clip")
         };
         run(
             &service,
-            Request::Edit(Command::AddMidiNote {
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: hex_project::BeatTime::ZERO,
                 duration: hex_project::BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            }),
+            })),
         );
         let (started, entered) = mpsc::sync_channel(1);
         let (release, wait) = mpsc::sync_channel(1);

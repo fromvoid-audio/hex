@@ -40,12 +40,14 @@ fn scene(return_cut: Option<usize>) -> VectorMoveScene {
     .unwrap();
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(source) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("source instrument");
@@ -58,20 +60,20 @@ fn scene(return_cut: Option<usize>) -> VectorMoveScene {
         .unwrap()
         .id();
     let Created::Track(destination) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "destination".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("destination");
     };
     let mut place = |track| {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
@@ -82,14 +84,14 @@ fn scene(return_cut: Option<usize>) -> VectorMoveScene {
     let receiver_clip = place(destination);
     let note = |project: &Project, clip, frame: usize, frames: usize, pitch| {
         let tempo = project.tempo_map();
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: tempo.frame_to_beat(frame as u64).unwrap(),
             duration: tempo.frame_to_beat(frames as u64).unwrap(),
             pitch,
             channel: 0,
             velocity: 100,
-        }
+        })
     };
     let donor = note(editor.project(), donor_clip, 0, 1950, 57);
     let Created::Note(donor_note) = editor.execute(donor).unwrap() else {
@@ -109,7 +111,9 @@ fn scene(return_cut: Option<usize>) -> VectorMoveScene {
     let returned_reference = return_cut.map(|_| {
         let mut reference = Editor::new(editor.project().clone(), 8).unwrap();
         reference
-            .execute(Command::RemoveMidiNote(donor_note))
+            .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                donor_note,
+            )))
             .unwrap();
         reference.project().clone()
     });
@@ -118,9 +122,9 @@ fn scene(return_cut: Option<usize>) -> VectorMoveScene {
     let predating = note(editor.project(), receiver_clip, 128, 5_800, 84);
     editor.execute(predating).unwrap();
     editor
-        .execute(Command::SetTrackGains {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackGains {
             gains: vec![(source, 0.25), (destination, 0.75)],
-        })
+        }))
         .unwrap();
 
     let before = editor.project().clone();
@@ -140,11 +144,13 @@ fn scene(return_cut: Option<usize>) -> VectorMoveScene {
 
 fn move_vector(editor: &mut Editor, device: DeviceId, source: TrackId, destination: TrackId) {
     editor
-        .execute(Command::MoveTrackDevices {
-            source,
-            destination,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source,
+                destination,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+            },
+        ))
         .unwrap();
 }
 
@@ -287,7 +293,9 @@ fn direct_vector_move_cuts_the_filtered_donor_and_plays_new_receiver_notes() {
     // A simultaneous donor clip removal cannot use this exact move proof.
     let mut editor = Editor::new(scene.after, 8).unwrap();
     editor
-        .execute(Command::RemoveMidiClip(scene.donor_clip))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            scene.donor_clip,
+        )))
         .unwrap();
     let compound = prepare(editor.project(), &sine);
     let (_control, mut callback, _, receipt) = begin_quantized_playback_insert(

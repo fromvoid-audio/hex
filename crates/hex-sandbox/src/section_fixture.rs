@@ -27,12 +27,14 @@ impl Fixture {
             ("section 1", ElementColor::Cyan, 1, 5),
             ("section 2", ElementColor::Blue, 5, 9),
         ] {
-            let created = editor.execute(Command::AddArrangementSection {
-                name: name.into(),
-                color,
-                start: BeatTime::from_quarters(start)?,
-                end: BeatTime::from_quarters(end)?,
-            })?;
+            let created = editor.execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: name.into(),
+                    color,
+                    start: BeatTime::from_quarters(start)?,
+                    end: BeatTime::from_quarters(end)?,
+                },
+            ))?;
             if !matches!(created, Created::ArrangementSection(_)) {
                 return Err(Invalid("section fixture creation failed"));
             }
@@ -233,12 +235,12 @@ impl Fixture {
         } else {
             anchor.max(position)
         };
-        let command = Command::AddArrangementSection {
+        let command = Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: name.into(),
             color,
             start,
             end,
-        };
+        });
         // This fixture contains no audio resources. A disposable editor validates
         // the exact project command without changing the live fixture or history.
         let mut candidate = Editor::new(self.project().clone(), 1)?;
@@ -270,7 +272,10 @@ impl Fixture {
         if start == marker.start() {
             return Ok(None);
         }
-        let command = Command::MoveArrangementSectionMarker { section, start };
+        let command = Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
+            section,
+            start,
+        });
         let preview = project.preview_arrangement_section_edit(&command)?;
         Ok(Some(Plan {
             display: display(preview.sections()),
@@ -357,11 +362,11 @@ mod tests {
                 .unwrap();
             if marker_only {
                 assert!(
-                    matches!(plan.command, Command::ResizeArrangementSectionMarker { section, edge: TrimEdge::Left, .. } if section == id)
+                    matches!(plan.command.as_section(), Some(hex_project::SectionCommand::ResizeArrangementSectionMarker { section, edge: TrimEdge::Left, .. }) if *section == id)
                 );
             } else {
                 assert!(
-                    matches!(plan.command, Command::ResizeArrangementSectionEdge { section, edge: TrimEdge::Left, .. } if section == id)
+                    matches!(plan.command.as_section(), Some(hex_project::SectionCommand::ResizeArrangementSectionEdge { section, edge: TrimEdge::Left, .. }) if *section == id)
                 );
             }
             assert_eq!(fixture.project().snapshot(), before);
@@ -400,7 +405,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(
-                matches!(plan.command, Command::ResizeArrangementSectionMarker { boundary, .. } if boundary == expected)
+                matches!(plan.command.as_section(), Some(hex_project::SectionCommand::ResizeArrangementSectionMarker { boundary, .. }) if *boundary == expected)
             );
         }
         assert!(fixture.snapped_beat(f32::NAN, 0.0, 640.0, false).is_err());
@@ -425,7 +430,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            matches!(plan.command, Command::MoveArrangementSectionMarker { section, .. } if section == id)
+            matches!(plan.command.as_section(), Some(hex_project::SectionCommand::MoveArrangementSectionMarker { section, .. }) if *section == id)
         );
         let expected = plan.sections;
         fixture.commit(plan.command).unwrap();
@@ -494,7 +499,7 @@ mod tests {
                     .plan_paint(anchor, anchor, point_end, "new section", ElementColor::Cyan)
                     .unwrap();
                 assert!(
-                    matches!(plan.command, Command::AddArrangementSection { start, end, .. } if start == anchor && end == expected)
+                    matches!(plan.command.as_section(), Some(hex_project::SectionCommand::AddArrangementSection { start, end, .. }) if *start == anchor && *end == expected)
                 );
             }
         }
@@ -511,11 +516,13 @@ mod tests {
         let second = fixture.project().arrangement_sections()[1].id();
         let start = BeatTime::from_raw(5 * BeatTime::ONE.raw() + 1);
         fixture
-            .commit(Command::SetArrangementSectionRange {
-                section: second,
-                start,
-                end: BeatTime::from_quarters(9).unwrap(),
-            })
+            .commit(Command::from(
+                hex_project::SectionCommand::SetArrangementSectionRange {
+                    section: second,
+                    start,
+                    end: BeatTime::from_quarters(9).unwrap(),
+                },
+            ))
             .unwrap();
         let sections = fixture.project().arrangement_sections();
         assert_eq!(
@@ -539,11 +546,13 @@ mod tests {
         let id = fixture.project().arrangement_sections()[0].id();
         fixture
             .editor
-            .execute(Command::DuplicateArrangementSectionAt {
-                section: id,
-                target: id,
-                after: true,
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::DuplicateArrangementSectionAt {
+                    section: id,
+                    target: id,
+                    after: true,
+                },
+            ))
             .unwrap();
         let sections = fixture.project().arrangement_sections();
         assert_eq!(sections.len(), 3);

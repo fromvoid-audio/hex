@@ -28,18 +28,22 @@ fn check(location: usize) {
             before: None,
         }),
         1 => {
-            let bus = h.run(Request::Edit(hex_project::Command::AddReturnTrack {
-                name: "room".into(),
-            }));
+            let bus = h.run(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "room".into(),
+                },
+            )));
             let Some(hex_project::Created::ReturnTrack(bus)) = bus.created else {
                 panic!("return")
             };
             (applied, _) = h.applied(applied);
-            let sent = h.run(Request::Edit(hex_project::Command::SetReturnSend {
-                track,
-                return_track: bus,
-                gain: 1.0,
-            }));
+            let sent = h.run(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track: bus,
+                    gain: 1.0,
+                },
+            )));
             (applied, _) = h.applied(applied);
             h.run(Request::InsertEffectBusDevice {
                 project_generation: 0,
@@ -111,13 +115,17 @@ fn check(location: usize) {
     );
     for (request, bypassed) in [
         (
-            Request::Edit(hex_project::Command::ToggleDeviceBypass { device }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )),
             true,
         ),
         (Request::Undo, false),
         (Request::Redo, true),
         (
-            Request::Edit(hex_project::Command::ToggleDeviceBypass { device }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )),
             false,
         ),
     ] {

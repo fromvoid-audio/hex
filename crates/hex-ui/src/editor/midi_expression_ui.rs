@@ -566,11 +566,13 @@ impl EditorView {
                             if !view.edit_pending()
                                 && let Some(kind) = view.midi_editor.velocity.mode.clip_lane_kind()
                             {
-                                view.enqueue(Request::Edit(Command::SetMidiExpressionLane {
-                                    clip,
-                                    kind,
-                                    points: Vec::new(),
-                                }));
+                                view.enqueue(Request::Edit(Command::from(
+                                    hex_project::MidiCommand::SetMidiExpressionLane {
+                                        clip,
+                                        kind,
+                                        points: Vec::new(),
+                                    },
+                                )));
                             }
                             cx.stop_propagation();
                             cx.notify();
@@ -932,11 +934,9 @@ impl EditorView {
                 .unwrap_or(&[]);
             if is_remove {
                 if let Some(points) = remove_nearest_lane_point(existing, beat, hit_beats) {
-                    self.enqueue(Request::Edit(Command::SetMidiExpressionLane {
-                        clip,
-                        kind,
-                        points,
-                    }));
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::MidiCommand::SetMidiExpressionLane { clip, kind, points },
+                    )));
                 }
                 return;
             }
@@ -948,11 +948,9 @@ impl EditorView {
                 .first()
                 .map_or(0, hex_project::MidiNote::channel);
             let points = upsert_lane_point(existing, beat, channel, value, hit_beats);
-            self.enqueue(Request::Edit(Command::SetMidiExpressionLane {
-                clip,
-                kind,
-                points,
-            }));
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::SetMidiExpressionLane { clip, kind, points },
+            )));
         } else if mode.is_mpe_note_mode() && beat_span > 0 {
             let Some(clicked_beat) =
                 beat_for_x(local_x, width, beat_start, beat_span, source_length)
@@ -1047,12 +1045,12 @@ impl EditorView {
                     expression: updated_expr,
                     points: updated_points.clone(),
                 };
-                let command = Command::SetMidiNoteExpression {
+                let command = Command::from(hex_project::MidiCommand::SetMidiNoteExpression {
                     clip,
                     note: note_id,
                     expression: updated_expr,
                     points: updated_points,
-                };
+                });
                 self.submit_midi_drag_preview(clip, preview, command);
             }
         }

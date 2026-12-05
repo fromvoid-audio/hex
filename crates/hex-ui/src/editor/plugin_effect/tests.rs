@@ -6,17 +6,17 @@ use hex_project::{Command, Created, Editor, Project, TrackSelectionIds};
 fn resolve_plugin_destination_replaces_occupied_instruments_and_respects_track_ownership() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(empty_track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "empty".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("empty track");
     };
     let Created::Track(native_track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "native".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("native track");
@@ -27,10 +27,12 @@ fn resolve_plugin_destination_replaces_occupied_instruments_and_respects_track_o
     )
     .unwrap();
     let Created::Device(native_instrument) = editor
-        .execute(Command::InsertInstrument {
-            track: native_track,
-            state: sine,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: native_track,
+                state: sine,
+            },
+        ))
         .unwrap()
     else {
         panic!("native instrument");
@@ -42,23 +44,23 @@ fn resolve_plugin_destination_replaces_occupied_instruments_and_respects_track_o
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor");
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Track(vst3_track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "vst3".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("vst3 track");
@@ -70,25 +72,29 @@ fn resolve_plugin_destination_replaces_occupied_instruments_and_respects_track_o
     )
     .unwrap();
     let Created::Device(vst3_instrument) = editor
-        .execute(Command::InsertInstrument {
-            track: vst3_track,
-            state: vst3_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: vst3_track,
+                state: vst3_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("vst3 instrument");
     };
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[empty_track]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group");
     };
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("return");

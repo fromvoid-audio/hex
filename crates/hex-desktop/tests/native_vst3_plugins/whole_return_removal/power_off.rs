@@ -173,10 +173,12 @@ fn running_resident_return_power_off_waits_for_the_exact_cut_and_returns_the_wor
     for cancel in [true, false] {
         let next_wet = assert_aligned_wet(&h) + 0.0625 - 1.0;
         h.service
-            .submit(Request::Edit(Command::SetDeviceBypass {
-                device,
-                bypassed: true,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::SetDeviceBypass {
+                    device,
+                    bypassed: true,
+                },
+            )))
             .unwrap();
         let exact = queued_without_callback(&mut h, current, predecessor);
         original_worker(&h);
@@ -267,10 +269,12 @@ fn running_resident_return_power_off_waits_for_the_exact_cut_and_returns_the_wor
         assert_workerless_partition(&h, partition);
     }
 
-    let renamed = h.run(Request::Edit(Command::RenameTrack {
-        track,
-        name: "dry refresh".into(),
-    }));
+    let renamed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::RenameTrack {
+            track,
+            name: "dry refresh".into(),
+        },
+    )));
     assert_eq!(renamed.state.revision, powered_off.state.revision + 1);
     let deadline = Instant::now() + Duration::from_millis(400);
     let refreshed = loop {
@@ -407,10 +411,10 @@ fn reopen_saved_off_return() -> SavedOffHostedReturn {
 
     let mut editor = hex_project::Editor::new(captured_project, 8).unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off_project = editor.project();
     let off_path = files.0.join("saved-off-return.hex");
@@ -572,10 +576,10 @@ fn saved_off_resident_return_installs_a_fresh_worker_on_stopped_power_on() {
     assert!(!status(h).playing.load(Acquire));
     let predecessor = status(h).recording_source().unwrap();
     assert_eq!(status(h).paused_input_interval().unwrap().0, predecessor);
-    let command = Command::SetDeviceBypass {
+    let command = Command::from(hex_project::DeviceCommand::SetDeviceBypass {
         device,
         bypassed: false,
-    };
+    });
     let mut expected = hex_project::Editor::new(current.project.as_ref().clone(), 8).unwrap();
     expected.execute(command.clone()).unwrap();
 
@@ -690,10 +694,10 @@ fn running_saved_off_return_power_on_waits_for_consent_and_the_exact_receipt() {
     assert!(status(h).native_effect_source().is_none());
     assert_eq!(h.plugin_records.load(Acquire), 0);
 
-    let command = Command::SetDeviceBypass {
+    let command = Command::from(hex_project::DeviceCommand::SetDeviceBypass {
         device,
         bypassed: false,
-    };
+    });
     let mut expected = hex_project::Editor::new(current.project.as_ref().clone(), 8).unwrap();
     expected.execute(command.clone()).unwrap();
 
@@ -855,11 +859,13 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
     .unwrap();
     let mut ready_state = imported_bed;
     for _ in 0..2 {
-        ready_state = h.run(Request::Edit(Command::InsertDevice {
-            track: bed_track,
-            before: None,
-            state: limiter_state.clone(),
-        }));
+        ready_state = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track: bed_track,
+                before: None,
+                state: limiter_state.clone(),
+            },
+        )));
         assert!(ready_state.error.is_none(), "{:?}", ready_state.error);
         last_applied = h.applied(last_applied).0;
     }
@@ -905,10 +911,10 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
     assert_off_with_bed(h);
 
     let current = &ready_state.state;
-    let command = Command::SetDeviceBypass {
+    let command = Command::from(hex_project::DeviceCommand::SetDeviceBypass {
         device,
         bypassed: false,
-    };
+    });
     let mut expected = hex_project::Editor::new(current.project.as_ref().clone(), 8).unwrap();
     expected.execute(command.clone()).unwrap();
 

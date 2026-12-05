@@ -3,17 +3,17 @@ use crate::{Command, Created, DeviceId, Editor, Project};
 fn fixture(return_chain: bool) -> (Editor, Vec<DeviceId>, DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::ReturnTrack(other) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("other")
@@ -22,16 +22,16 @@ fn fixture(return_chain: bool) -> (Editor, Vec<DeviceId>, DeviceId) {
     for _ in 0..7 {
         let state = crate::default_instrument_state().unwrap();
         let command = if return_chain {
-            Command::InsertReturnDevice {
+            Command::from(crate::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state,
-            }
+            })
         } else {
-            Command::InsertMainDevice {
+            Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            }
+            })
         };
         let Created::Device(id) = editor.execute(command).unwrap() else {
             panic!("device")
@@ -39,11 +39,11 @@ fn fixture(return_chain: bool) -> (Editor, Vec<DeviceId>, DeviceId) {
         ids.push(id);
     }
     let Created::Device(foreign) = editor
-        .execute(Command::InsertReturnDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertReturnDevice {
             return_track: other,
             before: None,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("foreign")
@@ -72,9 +72,9 @@ fn fixture(return_chain: bool) -> (Editor, Vec<DeviceId>, DeviceId) {
 
 fn command(return_chain: bool, device: DeviceId, before: Option<DeviceId>) -> Command {
     if return_chain {
-        Command::MoveReturnDevice { device, before }
+        Command::from(crate::DeviceCommand::MoveReturnDevice { device, before })
     } else {
-        Command::MoveMainDevice { device, before }
+        Command::from(crate::DeviceCommand::MoveMainDevice { device, before })
     }
 }
 
@@ -143,7 +143,9 @@ fn own_span_policy_and_invalid_targets_preserve_state_and_history() {
             assert_eq!(editor.project().snapshot(), before);
             assert!(!editor.can_undo());
         }
-        editor.execute(Command::RemoveDevice(ids[6])).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveDevice(ids[6])))
+            .unwrap();
         let removed = editor.project().snapshot();
         assert!(
             editor

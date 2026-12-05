@@ -9,11 +9,17 @@ use std::time::Instant;
 fn running_main_off_requires_its_explicit_exact_command_input() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![1])
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: NativeDeviceState::new(
+                    hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                    1,
+                    vec![1],
+                )
                 .unwrap(),
-        })
+            },
+        ))
         .unwrap()
     else {
         panic!("Main fixture");
@@ -42,10 +48,10 @@ fn running_main_off_requires_its_explicit_exact_command_input() {
         },
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let selected = |project: &Project, context, preparing_edit, running_power_off| {
         ResidentEffectPreparation {
@@ -87,10 +93,10 @@ fn running_main_off_requires_its_explicit_exact_command_input() {
         None
     );
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: false,
-        })
+        }))
         .unwrap();
     assert_eq!(
         selected(editor.project(), candidate, true, Some(intent)),
@@ -102,11 +108,17 @@ fn running_main_off_requires_its_explicit_exact_command_input() {
 fn fresh_main_on_requires_the_explicit_power_input_and_unchanged_target() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![1])
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: NativeDeviceState::new(
+                    hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                    1,
+                    vec![1],
+                )
                 .unwrap(),
-        })
+            },
+        ))
         .unwrap()
     else {
         panic!("main");
@@ -188,13 +200,17 @@ fn fresh_main_on_requires_the_explicit_power_input_and_unchanged_target() {
         None
     );
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(selected(editor.project(), candidate, Some(intent)), None);
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     assert_eq!(selected(editor.project(), candidate, Some(intent)), None);
 }
 
@@ -204,10 +220,12 @@ fn only_the_sole_played_bypassed_main_is_a_saved_off_declaration() {
     let state =
         NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main");
@@ -232,25 +250,31 @@ fn only_the_sole_played_bypassed_main_is_a_saved_off_declaration() {
     };
     assert_eq!(selected(editor.project()), None);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(selected(editor.project()), Some(device.value()));
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "detached".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     assert_eq!(selected(editor.project()), None);
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     assert_eq!(selected(editor.project()), Some(device.value()));
 }
 
@@ -258,9 +282,9 @@ fn only_the_sole_played_bypassed_main_is_a_saved_off_declaration() {
 fn detached_hosted_instrument_keeps_authored_state_without_playback_membership() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track");
@@ -268,10 +292,12 @@ fn detached_hosted_instrument_keeps_authored_state_without_playback_membership()
     let state =
         NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument");
@@ -294,7 +320,11 @@ fn detached_hosted_instrument_keeps_authored_state_without_playback_membership()
         .plugin_device_bypassed(device.value())
     };
     assert_eq!(playback_bypass(editor.project()), Some(false));
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     assert_eq!(editor.project().device(device).unwrap().state(), &state);
     assert_eq!(playback_bypass(editor.project()), None);
     assert!(editor.undo());
@@ -312,7 +342,9 @@ fn retained_outcomes_keep_their_request_identity_and_order() {
         .recv_timeout(crate::test_wait::HANG_BOUND)
         .unwrap();
     service
-        .submit(Request::Edit(Command::AddTrack { name: "one".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "one".into() },
+        )))
         .unwrap();
     let second = service
         .events
@@ -553,34 +585,42 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: saved_effect_state([1; 16]),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: saved_effect_state([1; 16]),
+            },
+        ))
         .unwrap()
     else {
         panic!("plugin fixture");
     };
-    let automation = |value| Command::ReplaceDeviceAutomationTarget {
-        device,
-        target: DeviceAutomationTarget::Vst3 { parameter: 7 },
-        points: vec![AutomationPoint {
-            beat: BeatTime::ZERO,
-            value: AutomationValue::new(value).unwrap(),
-            outgoing: AutomationInterpolation::Step,
-        }],
+    let automation = |value| {
+        Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: 7 },
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(value).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        )
     };
     editor.execute(automation(0.5)).unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 1024,
             end: 4096,
             enabled: true,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
 
-    editor.execute(Command::ToggleLoopRegion).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleLoopRegion))
+        .unwrap();
     let keeps_worker = |old: &Project, new: &Project| {
         prepare(new).same_authored_plugin_program(&prepare(old), device.value(), Some(256))
     };
@@ -589,11 +629,11 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
     assert!(keeps_worker(&disabled, &before));
 
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 1024,
             enabled: true,
-        })
+        }))
         .unwrap();
     assert!(keeps_worker(&disabled, editor.project()));
 
@@ -601,11 +641,11 @@ fn toggling_a_compatible_loop_keeps_the_authored_effect_worker() {
     assert!(!keeps_worker(&disabled, editor.project()));
     assert!(editor.undo());
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 1025,
             enabled: true,
-        })
+        }))
         .unwrap();
     assert!(!keeps_worker(&disabled, editor.project()));
 }
@@ -619,33 +659,39 @@ fn plugin_source_selection_retains_base_lanes_as_well_as_reading_lanes() {
     let class = [1; 16];
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: saved_effect_state(class),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: saved_effect_state(class),
+            },
+        ))
         .unwrap()
     else {
         panic!("plugin fixture");
     };
     for parameter in [7, 11] {
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target: DeviceAutomationTarget::Vst3 { parameter },
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.5).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::Vst3 { parameter },
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: DeviceAutomationTarget::Vst3 { parameter: 7 },
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: 7 },
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
     let input = ResidentEffectPreparation {
         import_cancellation: None,
@@ -675,33 +721,35 @@ fn plugin_source_selection_retains_base_lanes_as_well_as_reading_lanes() {
     let first = editor.project().next_identity();
     let source = ModulationSourceId::new(first).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: source,
-                    color: Default::default(),
-                    enabled: false,
-                    state: hex_engine::lfo_modulator::Settings::default()
-                        .encode()
-                        .unwrap(),
-                }],
-                vec![DeviceModulationRoute {
-                    id: ModulationRouteId::new(first + 1).unwrap(),
-                    source,
-                    output: ModulationOutputId::MAIN,
-                    destination: ModulationDestination::Device {
-                        device_type: hex_plugin_state::TYPE_ID,
-                        target: DeviceAutomationTarget::Vst3 { parameter: 0 },
-                        vst3_class: Some(class),
-                    },
-                    amount: ModulationAmount::new(0.25).unwrap(),
-                    range: Default::default(),
-                    enabled: false,
-                }],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: source,
+                        color: Default::default(),
+                        enabled: false,
+                        state: hex_engine::lfo_modulator::Settings::default()
+                            .encode()
+                            .unwrap(),
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: ModulationRouteId::new(first + 1).unwrap(),
+                        source,
+                        output: ModulationOutputId::MAIN,
+                        destination: ModulationDestination::Device {
+                            device_type: hex_plugin_state::TYPE_ID,
+                            target: DeviceAutomationTarget::Vst3 { parameter: 0 },
+                            vst3_class: Some(class),
+                        },
+                        amount: ModulationAmount::new(0.25).unwrap(),
+                        range: Default::default(),
+                        enabled: false,
+                    }],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let projected = |project: &Project, reopen| {
         ResidentEffectPreparation {
@@ -748,7 +796,9 @@ fn worker_uses_negotiated_rate_and_keeps_cleanup_live_under_event_backpressure_a
     // notify native custody before waiting for its canonical event delivery.
     for name in ["one", "two"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .unwrap();
     }
     wait(|| observed.sources.lock().unwrap().len() == 3);
@@ -798,9 +848,11 @@ fn restart_is_generation_checked_worker_only_and_does_not_edit_canonical_state()
         .recv_timeout(crate::test_wait::HANG_BOUND)
         .unwrap();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let edited = service
         .events
@@ -886,9 +938,11 @@ fn failed_device_initialization_keeps_offline_canonical_edits_available() {
         Some("audio unavailable: device unavailable")
     );
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "offline".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "offline".into(),
+            },
+        )))
         .unwrap();
     let edited = service
         .events
@@ -964,8 +1018,10 @@ fn idle_sink_backs_off_while_requests_and_busy_sinks_keep_the_prompt_cadence() {
     // resets the grace window to BUSY_POLL_INTERVAL, and backs off again.
     for name in ["one", "two", "three"] {
         let start_index = idle_obs.waits.lock().unwrap().len();
-        idle.submit(Request::Edit(Command::AddTrack { name: name.into() }))
-            .unwrap();
+        idle.submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: name.into() },
+        )))
+        .unwrap();
         let event = idle
             .events
             .recv_timeout(crate::test_wait::HANG_BOUND)
@@ -1250,84 +1306,94 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
 
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track 1".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi track");
     };
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: vst_state(1),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: vst_state(1),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected track instrument");
     };
     let Created::Device(fx1) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: vst_state(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected first track effect");
     };
     let Created::Device(fx2) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: vst_state(3),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected second track effect");
     };
     let Created::ReturnTrack(ret) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return a".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected return track");
     };
     let Created::Device(ret_fx1) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: vst_state(4),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: vst_state(4),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected first return effect");
     };
     let Created::Device(ret_fx2) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: vst_state(5),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: vst_state(5),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected second return effect");
     };
     let Created::Device(main_fx1) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: vst_state(6),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: vst_state(6),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected first main effect");
     };
     let Created::Device(main_fx2) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: vst_state(7),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: vst_state(7),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected second main effect");
@@ -1336,10 +1402,10 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
 
     // Bypassing an upstream effect does not change ordered chain topology.
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: fx1,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(!prep(editor.project(), 2).upstream_chain_topology_changed(
         &prep(&baseline, 1),
@@ -1349,7 +1415,9 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
     assert!(editor.undo());
 
     // Removing a trailing effect leaves the upstream effect's prefix unchanged.
-    editor.execute(Command::RemoveDevice(fx2)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(fx2)))
+        .unwrap();
     assert!(!prep(editor.project(), 2).upstream_chain_topology_changed(
         &prep(&baseline, 1),
         PluginEffectDestination::Track(track),
@@ -1359,7 +1427,9 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
 
     // Removing an upstream Track effect changes the downstream effect's prefix,
     // while the Track's instrument itself has no upstream prefix.
-    editor.execute(Command::RemoveDevice(fx1)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(fx1)))
+        .unwrap();
     assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
         &prep(&baseline, 1),
         PluginEffectDestination::Track(track),
@@ -1373,7 +1443,11 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
     assert!(editor.undo());
 
     // Removing the Track instrument changes every downstream Track effect's prefix.
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
         &prep(&baseline, 1),
         PluginEffectDestination::Track(track),
@@ -1382,7 +1456,11 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
     assert!(editor.undo());
 
     // Removing an upstream Return effect changes the downstream Return effect's prefix.
-    editor.execute(Command::RemoveDevice(ret_fx1)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            ret_fx1,
+        )))
+        .unwrap();
     assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
         &prep(&baseline, 1),
         PluginEffectDestination::Return(ret),
@@ -1391,7 +1469,11 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
     assert!(editor.undo());
 
     // Removing an upstream Main effect changes the downstream Main effect's prefix.
-    editor.execute(Command::RemoveDevice(main_fx1)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            main_fx1,
+        )))
+        .unwrap();
     assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
         &prep(&baseline, 1),
         PluginEffectDestination::Main,

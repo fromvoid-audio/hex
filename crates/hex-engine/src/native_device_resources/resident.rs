@@ -473,11 +473,13 @@ mod tests {
         let mut result = None;
         for _ in 0..n {
             if let hex_project::Created::Asset(id) = p
-                .execute(hex_project::Command::AddAsset {
-                    path: "fixture.wav".into(),
-                    sample_rate: 8000,
-                    frames: 4,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::AddAsset {
+                        path: "fixture.wav".into(),
+                        sample_rate: 8000,
+                        frames: 4,
+                    },
+                ))
                 .unwrap()
             {
                 result = Some(id);
@@ -711,10 +713,12 @@ mod tests {
         ) -> Result<(), Invalid> {
             let commands = ["a.wav", "b.wav"]
                 .into_iter()
-                .map(|path| Command::ImportDeviceAsset {
-                    path: path.into(),
-                    sample_rate: 8000,
-                    frames: 4,
+                .map(|path| {
+                    Command::from(hex_project::DeviceCommand::ImportDeviceAsset {
+                        path: path.into(),
+                        sample_rate: 8000,
+                        frames: 4,
+                    })
                 })
                 .collect();
             let reservation = AudioStorageLedgerReservation {

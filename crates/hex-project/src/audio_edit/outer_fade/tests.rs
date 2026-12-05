@@ -8,12 +8,12 @@ use std::sync::Arc;
 fn repeated() -> (Clip, TempoMap) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "outer".into(),
             path: "outer.wav".into(),
             sample_rate: 48_000,
             frames: 19_174,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
@@ -40,33 +40,36 @@ fn replaces_a_plain_fade_after_the_first_retained_event_edit() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "event".into(),
             path: "event.wav".into(),
             sample_rate: 48_000,
             frames: 24,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let fade = ClipFade::new(24, 0, 16, 0).unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
+            clip,
+            fade,
+        }))
         .unwrap();
     let gain = ClipGain::new(-6_000).unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetGain { event: 1, gain },
-        })
+        }))
         .unwrap();
     let shortened = ClipFade::new(24, 0, 2, 0).unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope {
+        .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
             clip,
             fade: shortened,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let edited = project.clip(clip).unwrap();

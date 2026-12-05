@@ -130,9 +130,9 @@ mod tests {
     fn prior_schema_migrates_empty_and_tagged_project_round_trips_complete_state() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "drums".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -144,13 +144,13 @@ mod tests {
             original
         );
         editor
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track,
                 tags: vec![
                     TrackTag::new("Drums").unwrap(),
                     TrackTag::new("lowend").unwrap(),
                 ],
-            })
+            }))
             .unwrap();
         let tagged = editor.project();
         assert_eq!(
@@ -182,18 +182,18 @@ mod tests {
     fn malformed_or_noncanonical_assignments_refuse_without_rewriting_input() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "tagged".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track,
                 tags: vec![TrackTag::new("drums").unwrap()],
-            })
+            }))
             .unwrap();
         let valid = encode(editor.project()).unwrap();
         for tags in [

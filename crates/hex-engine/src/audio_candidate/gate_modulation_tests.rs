@@ -82,12 +82,12 @@ fn gate_modulation_keeps_the_detector_ordered_with_independent_and_opposing_rout
 fn check_gate_routes(ids: &[ParameterId]) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "gate".into(),
             path: "gate.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
@@ -100,11 +100,11 @@ fn check_gate_routes(ids: &[ParameterId]) {
         )
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect fixture");
@@ -184,10 +184,12 @@ fn check_gate_routes(ids: &[ParameterId]) {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank.clone(),
+            },
+        ))
         .unwrap();
 
     let dry = std::array::from_fn(|frame| {
@@ -211,7 +213,10 @@ fn check_gate_routes(ids: &[ParameterId]) {
     let effects = AudioCandidateEffects::new(&registry);
     for bypassed in [false, true] {
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let project = editor.project();
         let authored = project.device(device).unwrap();

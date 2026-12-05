@@ -16,17 +16,17 @@ use hex_project::{Created, Editor};
 fn make_project_with_utility_and_return() -> (Editor, TrackId, DeviceId, hex_project::ReturnId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "lead".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
     };
     let Created::ReturnTrack(ret) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "reverb".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected return track");
@@ -37,11 +37,11 @@ fn make_project_with_utility_and_return() -> (Editor, TrackId, DeviceId, hex_pro
     )
     .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected utility device");
@@ -179,32 +179,34 @@ fn mixed_capture_rejects_blocked_gain_and_invalid_timing_without_losing_the_phra
         Some(CAPTURE_TIME_ERROR)
     );
     editor
-        .execute(Command::SpliceGainTouch {
-            track,
-            expected_epoch: 0,
-            span: hex_project::GainTouchSpan {
-                source_start: BeatTime::ZERO,
-                start: BeatTime::ZERO,
-                end: BeatTime::ONE,
-                context: hex_project::GainTouchContext {
-                    recording_epoch: 1,
-                    project_generation: 0,
-                    canonical_revision: 1,
-                    audio_revision: 1,
-                    transport_epoch: 1,
-                    gesture_epoch: 1,
-                    gesture_serial: 1,
-                    sample_rate: 48_000,
-                    loop_pass: 0,
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceGainTouch {
+                track,
+                expected_epoch: 0,
+                span: hex_project::GainTouchSpan {
+                    source_start: BeatTime::ZERO,
+                    start: BeatTime::ZERO,
+                    end: BeatTime::ONE,
+                    context: hex_project::GainTouchContext {
+                        recording_epoch: 1,
+                        project_generation: 0,
+                        canonical_revision: 1,
+                        audio_revision: 1,
+                        transport_epoch: 1,
+                        gesture_epoch: 1,
+                        gesture_serial: 1,
+                        sample_rate: 48_000,
+                        loop_pass: 0,
+                    },
+                    steps: vec![hex_project::GainTouchStep {
+                        beat: BeatTime::ZERO,
+                        gain: 0.75,
+                        origin_beat: BeatTime::ZERO,
+                        source_sequence: 1,
+                    }],
                 },
-                steps: vec![hex_project::GainTouchStep {
-                    beat: BeatTime::ZERO,
-                    gain: 0.75,
-                    origin_beat: BeatTime::ZERO,
-                    source_sequence: 1,
-                }],
             },
-        })
+        ))
         .unwrap();
     assert!(build_capture_automation(editor.project(), &phrase, 0).is_err());
     assert!(editor.undo());
@@ -485,29 +487,33 @@ fn splice_preserves_existing_automation_outside_captured_range_and_reenables_bas
 
     // Pre-existing flat lane 0.2 across beats 0..8, currently overridden to Base.
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: target_kind,
-            points: vec![
-                AutomationPoint {
-                    beat: q(0),
-                    value: AutomationValue::new(0.2).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: q(8),
-                    value: AutomationValue::new(0.2).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: target_kind,
+                points: vec![
+                    AutomationPoint {
+                        beat: q(0),
+                        value: AutomationValue::new(0.2).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: q(8),
+                        value: AutomationValue::new(0.2).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: target_kind,
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: target_kind,
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
     assert!(
         !editor
@@ -690,15 +696,17 @@ fn dense_capture_thins_within_lane_budget_and_ignores_invalid_values() {
 fn captured_gain_preserves_both_endpoints_in_prepared_audio_frames() {
     let (mut editor, track, _, _) = make_project_with_utility_and_return();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track,
-            points: vec![GainPoint {
-                beat: BeatTime::from_quarters(8).unwrap(),
-                gain: 0.25,
-                incoming_gain: Some(0.125),
-                outgoing: GainInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track,
+                points: vec![GainPoint {
+                    beat: BeatTime::from_quarters(8).unwrap(),
+                    gain: 0.25,
+                    incoming_gain: Some(0.125),
+                    outgoing: GainInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     let mut buf = CaptureAutomationBuffer::new();
     for (frame, value) in [(48_000, 0.5), (96_000, 1.5)] {
@@ -727,10 +735,10 @@ fn stopped_capture_keeps_elapsed_time_across_a_tempo_change() {
     let (mut editor, track, _, _) = make_project_with_utility_and_return();
     let q = |n| BeatTime::from_quarters(n).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: q(4),
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut buf = CaptureAutomationBuffer::new();
     for (timestamp_ns, value) in [(0, 0.5), (1_000_000_000, 1.5), (2_000_000_000, 1.0)] {
@@ -902,7 +910,9 @@ fn a_single_move_on_a_dense_authored_lane_exceeds_the_inline_budget() {
         })
         .collect();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope { track, points })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope { track, points },
+        ))
         .unwrap();
     assert!(phrase.exceeds_inline_budget(editor.project(), 512));
     assert!(!phrase.exceeds_inline_budget(editor.project(), 513));
@@ -973,11 +983,11 @@ fn drag_normalization_checks_each_value_and_expires_with_the_project_or_device()
     let mut project = Arc::new(editor.project().clone());
     let state = project.device(device).unwrap().state().clone();
     let Created::Device(absent) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected device")
@@ -1008,9 +1018,9 @@ fn drag_normalization_checks_each_value_and_expires_with_the_project_or_device()
 fn altered_or_stale_automation_phrases_cannot_partially_capture_or_consume_history() {
     let (mut editor, track, _, _) = make_project_with_utility_and_return();
     let Created::Track(second) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -1051,7 +1061,11 @@ fn altered_or_stale_automation_phrases_cannot_partially_capture_or_consume_histo
         change(&mut invalid);
         assert!(build_capture_automation(editor.project(), &invalid, 0).is_err());
     }
-    editor.execute(Command::RemoveTrack(second)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            second,
+        )))
+        .unwrap();
     assert!(build_capture_automation(editor.project(), &phrase, 0).is_err());
     assert!(editor.undo());
     assert_eq!(
@@ -1070,12 +1084,18 @@ fn altered_or_stale_automation_phrases_cannot_partially_capture_or_consume_histo
 fn retired_targets_do_not_split_phrases_or_bridge_gaps() {
     let (mut editor, track, _, _) = make_project_with_utility_and_return();
     let Created::Track(retired) = editor
-        .execute(Command::AddTrack { name: "old".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "old".into(),
+        }))
         .unwrap()
     else {
         panic!("track")
     };
-    editor.execute(Command::RemoveTrack(retired)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            retired,
+        )))
+        .unwrap();
     let mut buffer = CaptureAutomationBuffer::new();
     let first = CaptureAutomationEvent {
         generation: 1,
@@ -1181,10 +1201,12 @@ fn captured_movements_follow_the_original_provider_across_replacement_and_undo()
     ] {
         if matches!(target, DeviceAutomationTarget::Vst3 { .. }) {
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: plugin(1),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: plugin(1),
+                    },
+                ))
                 .unwrap();
         }
         let project = Arc::new(editor.project().clone());
@@ -1201,10 +1223,12 @@ fn captured_movements_follow_the_original_provider_across_replacement_and_undo()
         assert_eq!(Arc::strong_count(&project), 1);
         let phrase = history.extract_latest_phrase(1, &project).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let changed = Arc::new(editor.project().clone());
         assert!(!history.has_capturable_automation(1, &changed));

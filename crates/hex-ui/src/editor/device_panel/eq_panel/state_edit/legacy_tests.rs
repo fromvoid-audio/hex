@@ -5,20 +5,20 @@ use hex_project::{Command, Created, DeviceComparisonAction, DeviceVariant, Edito
 fn legacy() -> (Editor, hex_project::DeviceId) {
     let mut e = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "legacy".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let state = hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap();
     let Created::Device(device) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -28,11 +28,11 @@ fn legacy() -> (Editor, hex_project::DeviceId) {
 #[test]
 fn eq8_upgrade_refuses_a_retained_comparison_before_emission() {
     let (mut e, device) = legacy();
-    e.execute(Command::CompareDevice {
+    e.execute(Command::from(hex_project::DeviceCommand::CompareDevice {
         device,
         expected: DeviceVariant::A,
         action: DeviceComparisonAction::Switch,
-    })
+    }))
     .unwrap();
     let state = hex_devices::eq8::EQ8_DEFINITION
         .patch_parameter(
@@ -41,8 +41,10 @@ fn eq8_upgrade_refuses_a_retained_comparison_before_emission() {
             ParameterValue::Float(0.5),
         )
         .unwrap();
-    e.execute(Command::ReplaceDeviceState { device, state })
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))
+    .unwrap();
     let before = e.project().snapshot();
     let entry = e.project().device(device).unwrap();
     let target = EqState::upgrade_legacy(entry.state(), e.project().next_identity())
@@ -113,15 +115,17 @@ fn command(
     reserved_ids: u64,
 ) -> Command {
     let d = e.project().device(device).unwrap();
-    Command::ReplaceDeviceStateWithIdentityReservation {
-        device,
-        expected_state: d.state().clone(),
-        expected_variant: d.active_variant(),
-        state,
-        automation,
-        expected_next_id: e.project().next_identity(),
-        reserved_ids,
-    }
+    Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+            device,
+            expected_state: d.state().clone(),
+            expected_variant: d.active_variant(),
+            state,
+            automation,
+            expected_next_id: e.project().next_identity(),
+            reserved_ids,
+        },
+    )
 }
 fn install(e: &mut Editor, device: hex_project::DeviceId, mut rows: Vec<DeviceAutomation>) {
     rows.sort_by_key(|row| row.target);
@@ -160,8 +164,10 @@ fn bells(e: &mut Editor, device: hex_project::DeviceId) {
         .unwrap()
         .with_output_gain_millidb(-3456)
         .unwrap();
-    e.execute(Command::ReplaceDeviceState { device, state })
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))
+    .unwrap();
 }
 #[test]
 fn every_bank_slot_field_host_metadata_touch_and_history_converts_atomically() {
@@ -314,8 +320,10 @@ fn ambiguous_kind_shelf_unknown_and_changed_mapping_refuse_without_mutation() {
                 let state = hex_devices::eq8::EQ8_DEFINITION
                     .patch_parameter(old, ParameterId::from_static(2), ParameterValue::Choice(1))
                     .unwrap();
-                e.execute(Command::ReplaceDeviceState { device, state })
-                    .unwrap();
+                e.execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))
+                .unwrap();
                 lane = row(Target::Parameter(ParameterId::from_static(5)), false);
             }
             _ => {}

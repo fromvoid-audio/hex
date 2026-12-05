@@ -760,19 +760,21 @@ mod tests {
             asset,
             clip: imported,
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "clip.wav".into(),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
-        editor.execute(Command::RemoveClip(imported)).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::RemoveClip(imported)))
+            .unwrap();
         let Created::Clip(audio) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -780,36 +782,36 @@ mod tests {
                 source_offset: 100,
                 source_length: 12_000,
                 looping: true,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio")
         };
         editor
-            .execute(Command::SetClipSourcePhase {
+            .execute(Command::from(crate::ClipCommand::SetClipSourcePhase {
                 clip: audio,
                 phase: 701,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip: audio,
                 fade_in: 1000,
                 fade_out: 2000,
-            })
+            }))
             .unwrap();
         let Created::Clip(midi) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(4),
                 length: beat(2),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi")
         };
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
                 clip: midi,
                 source_length: beat(4),
                 source_start: beat(1),
@@ -817,30 +819,30 @@ mod tests {
                 loop_end: beat(3),
                 looping: true,
                 length: beat(2),
-            })
+            }))
             .unwrap();
         for start in [BeatTime::ZERO, beat(1), beat(3)] {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(crate::MidiCommand::AddMidiNote {
                     clip: midi,
                     start,
                     duration: beat(1),
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(gap) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track: target,
                 asset,
                 start: 300_000,
@@ -848,7 +850,7 @@ mod tests {
                 source_offset: 0,
                 source_length: 12_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("gap")
@@ -884,16 +886,20 @@ mod tests {
         assert!(editor.project().capture_clips(&[]).is_err());
         assert!(editor.project().capture_clips(&[audio, audio]).is_err());
         let clipboard = Arc::new(editor.project().capture_clips(&[midi, audio]).unwrap());
-        editor.execute(Command::RemoveClip(audio)).unwrap();
-        editor.execute(Command::RemoveMidiClip(midi)).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::RemoveClip(audio)))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::MidiCommand::RemoveMidiClip(midi)))
+            .unwrap();
         let mut before = editor.project().snapshot();
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(crate::ClipCommand::PasteClips {
                 clipboard: Arc::clone(&clipboard),
                 track: target,
                 frame: 240_000,
                 insert: false,
-            })
+            }))
             .unwrap();
         let destination = editor.project().track(target).unwrap();
         let copy_audio = destination
@@ -926,12 +932,12 @@ mod tests {
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), after);
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(crate::ClipCommand::PasteClips {
                 clipboard,
                 track: target,
                 frame: 480_000,
                 insert: false,
-            })
+            }))
             .unwrap();
         let destination = editor.project().track(target).unwrap();
         let second_audio = destination
@@ -963,12 +969,12 @@ mod tests {
         let clipboard = Arc::new(project.capture_clips(&[audio, midi]).unwrap());
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(crate::ClipCommand::PasteClips {
                 clipboard,
                 track: target,
                 frame: 240_000,
                 insert: false,
-            })
+            }))
             .unwrap();
         let destination = editor.project().track(target).unwrap();
         let a = destination
@@ -990,26 +996,26 @@ mod tests {
     fn paste_midi_spacing(tempo_change: bool, starts: &[u64]) -> (BeatTime, Vec<BeatTime>) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(crate::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: crate::Tempo::new(117_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         if tempo_change {
             editor
-                .execute(Command::SetTempoPoint {
+                .execute(Command::from(crate::TrackCommand::SetTempoPoint {
                     beat: beat(18),
                     tempo: crate::Tempo::new(61_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let Created::Imported { track, clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "clip.wav".into(),
                 sample_rate: 48_000,
                 frames: 4_800,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
@@ -1017,11 +1023,11 @@ mod tests {
         let mut ids = vec![clip];
         for start in starts {
             let Created::Clip(midi) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                     track,
                     start: beat(*start),
                     length: beat(1),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("midi")
@@ -1030,9 +1036,9 @@ mod tests {
         }
         let clipboard = Arc::new(editor.project().capture_clips(&ids).unwrap());
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -1043,12 +1049,12 @@ mod tests {
             .beat_to_frame(beat(16))
             .unwrap();
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(crate::ClipCommand::PasteClips {
                 clipboard,
                 track: target,
                 frame,
                 insert: false,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let anchor = project.tempo_map().frame_to_beat(frame).unwrap();
@@ -1062,10 +1068,10 @@ mod tests {
     fn midi_paste_at_the_original_frame_keeps_the_authored_beat() {
         let (mut editor, _, target, _, midi, _) = fixture();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(crate::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: crate::Tempo::new(143_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let clipboard = Arc::new(editor.project().capture_clips(&[midi]).unwrap());
         let Content::Midi(original) = &clipboard.clips[0].content else {
@@ -1078,12 +1084,12 @@ mod tests {
             beat
         );
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(crate::ClipCommand::PasteClips {
                 clipboard,
                 track: target,
                 frame,
                 insert: false,
-            })
+            }))
             .unwrap();
         assert!(
             editor
@@ -1114,30 +1120,30 @@ mod tests {
         for insert in [false, true] {
             let (mut editor, source, target, audio, midi, _) = fixture();
             let Created::Track(other) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(crate::TrackCommand::AddTrack {
                     name: "other".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             editor
-                .execute(Command::MoveMidiClip {
+                .execute(Command::from(crate::MidiCommand::MoveMidiClip {
                     clip: midi,
                     track: other,
                     start: beat(4),
-                })
+                }))
                 .unwrap();
             let clipboard = Arc::new(editor.project().capture_clips(&[audio, midi]).unwrap());
             let target_before = editor.project().track(target).unwrap().clone();
             let mut before = editor.project().snapshot();
             editor
-                .execute(Command::PasteClips {
+                .execute(Command::from(crate::ClipCommand::PasteClips {
                     clipboard: Arc::clone(&clipboard),
                     track: target,
                     frame: if insert { 0 } else { 240_000 },
                     insert,
-                })
+                }))
                 .unwrap();
             assert_eq!(editor.project().track(target), Some(&target_before));
             assert_eq!(editor.project().track(source).unwrap().clips().len(), 2);
@@ -1149,12 +1155,12 @@ mod tests {
             let after = editor.project().snapshot();
             assert!(
                 editor
-                    .execute(Command::PasteClips {
+                    .execute(Command::from(crate::ClipCommand::PasteClips {
                         clipboard,
                         track: target,
                         frame: u64::MAX,
                         insert
-                    })
+                    }))
                     .is_err()
             );
             assert_eq!(editor.project().snapshot(), after);
@@ -1184,12 +1190,12 @@ mod tests {
         let (mut editor, _, target, audio, midi, gap) = fixture();
         let several = Arc::new(editor.project().capture_clips(&[audio, midi]).unwrap());
         let Created::Clips { first, last } = editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(crate::ClipCommand::PasteClips {
                 clipboard: several,
                 track: target,
                 frame: 240_000,
                 insert: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("several pasted clips report a clip range")
@@ -1227,12 +1233,12 @@ mod tests {
             .map(|c| c.id())
             .collect();
         let Created::Clip(clip) = editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(crate::ClipCommand::PasteClips {
                 clipboard: one,
                 track: target,
                 frame: 306_000,
                 insert: true,
-            })
+            }))
             .unwrap()
         else {
             panic!("one pasted clip reports Created::Clip")

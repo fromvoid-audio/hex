@@ -253,9 +253,10 @@ pub use session::{
 };
 pub mod timebase;
 pub use edit::{
-    CapturedNoteBatch, Command, Created, InstrumentAssetOwner, InstrumentLoadDestination,
-    InstrumentLoadPlacement, MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate,
-    TrackDeviceSlot,
+    AutomationCommand, CapturedNoteBatch, ClipCommand, Command, Created, DeviceCommand,
+    InstrumentAssetOwner, InstrumentLoadDestination, InstrumentLoadPlacement, MidiCommand,
+    MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate, RoutingCommand, SectionCommand,
+    TrackCommand, TrackDeviceSlot,
 };
 pub use history::{Editor, SampleRateHistoryAction, StagedProjectEdit, StagedProjectHistory};
 mod import_existing;
@@ -613,6 +614,13 @@ impl Clip {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CowContent<T>(Arc<T>);
 
+impl<T> CowContent<T> {
+    #[cfg(test)]
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl<T> From<T> for CowContent<T> {
     fn from(content: T) -> Self {
         Self(Arc::new(content))
@@ -920,11 +928,11 @@ pub struct Project {
     pub(crate) next_id: u64,
     pub(crate) assets: CowContent<BTreeMap<AssetId, Asset>>,
     pub(crate) tracks: Vec<Track>,
-    pub(crate) returns: Vec<ReturnTrack>,
+    pub(crate) returns: CowContent<Vec<ReturnTrack>>,
     pub(crate) session: CowContent<SessionGrid>,
     pub(crate) loop_region: Option<LoopRegion>,
     pub(crate) master_gain: f32,
-    pub(crate) main_devices: Vec<Device>,
+    pub(crate) main_devices: CowContent<Vec<Device>>,
     pub(crate) tempo_map: Arc<TempoMap>,
     pub(crate) meter_map: MeterMap,
     /// Assets whose media was missing when the project opened. This is runtime
@@ -957,11 +965,11 @@ impl Project {
             import_provenance: None,
             assets: CowContent::default(),
             tracks: Vec::new(),
-            returns: Vec::new(),
+            returns: CowContent::default(),
             session: CowContent::default(),
             loop_region: None,
             master_gain: 1.0,
-            main_devices: Vec::new(),
+            main_devices: CowContent::default(),
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: MeterMap::common_time(),
             offline_assets: Default::default(),
@@ -1077,10 +1085,10 @@ impl Project {
             .map(|t| t.id)
             .collect();
         for track in targets {
-            self.apply(Command::InsertInstrument {
+            self.apply(Command::from(crate::DeviceCommand::InsertInstrument {
                 track,
                 state: state.clone(),
-            })?;
+            }))?;
         }
         Ok(())
     }
@@ -1308,17 +1316,33 @@ impl Project {
         {
             return self.edit_source_device(source, id, edit);
         }
-        let device = self
+        if let Some(track_index) = self
             .tracks
-            .iter_mut()
-            // Check the owner before making its shared track payload mutable.
-            .filter(|track| track.owned_devices().any(|device| device.id == id))
-            .flat_map(Track::owned_devices_mut)
-            .chain(self.returns.iter_mut().flat_map(|t| t.devices.iter_mut()))
-            .chain(self.main_devices.iter_mut())
-            .find(|d| d.id == id)
-            .ok_or(Invalid("device no longer exists"))?;
-        edit(device)
+            .iter()
+            .position(|track| track.owned_devices().any(|device| device.id == id))
+        {
+            let device = self.tracks[track_index]
+                .owned_devices_mut()
+                .find(|device| device.id == id)
+                .ok_or(Invalid("device no longer exists"))?;
+            return edit(device);
+        }
+        if let Some(return_index) = self
+            .returns
+            .iter()
+            .position(|bus| bus.devices.iter().any(|device| device.id == id))
+        {
+            let device = self.returns[return_index]
+                .devices
+                .iter_mut()
+                .find(|device| device.id == id)
+                .ok_or(Invalid("device no longer exists"))?;
+            return edit(device);
+        }
+        if let Some(main_index) = self.main_devices.iter().position(|device| device.id == id) {
+            return edit(&mut self.main_devices[main_index]);
+        }
+        Err(Invalid("device no longer exists"))
     }
     pub(crate) fn clip_mut(&mut self, id: ClipId) -> Result<&mut Clip, Invalid> {
         self.tracks

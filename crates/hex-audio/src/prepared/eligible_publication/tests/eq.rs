@@ -23,11 +23,11 @@ fn sparse_eq_streamed_edits_install_and_undo_without_callback_allocations() {
     eq.add(Node::new(node, 1100.0, 0.0, 0).unwrap()).unwrap();
     let original = eq.encode().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: original.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("sparse EQ device")
@@ -88,10 +88,12 @@ fn sparse_eq_streamed_edits_install_and_undo_without_callback_allocations() {
     for (revision, gain) in [(1, 1.0), (2, 0.5), (3, 1.0)] {
         if revision == 2 {
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: changed.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: changed.clone(),
+                    },
+                ))
                 .unwrap();
         } else if revision == 3 {
             assert!(editor.undo());

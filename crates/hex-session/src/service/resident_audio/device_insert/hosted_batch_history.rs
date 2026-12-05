@@ -34,7 +34,10 @@ pub(super) fn stage(
     };
     let mut stripped = Editor::new(with.clone(), 2)?;
     if stripped
-        .execute(Command::RemoveDevices { owner, selected })
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevices {
+            owner,
+            selected,
+        }))
         .is_err()
     {
         return Ok(None);
@@ -44,7 +47,9 @@ pub(super) fn stage(
         && let Some(source) = with.track(track).and_then(|track| track.source_id())
         && without.native_source(source).is_none()
         && stripped
-            .execute(Command::RemoveNativeSource(source))
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveNativeSource(source),
+            ))
             .is_err()
     {
         return Ok(None);
@@ -228,24 +233,26 @@ mod tests {
     fn track_multi_device_vst3_removal_and_paste_stage_exact_history() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
         };
         editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: vst3_state(1),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: vst3_state(1),
+                },
+            ))
             .unwrap();
         let inst = editor
             .project()
@@ -255,21 +262,21 @@ mod tests {
             .unwrap()
             .id();
         let Created::Device(fx1) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: vst3_state(2),
-            })
+            }))
             .unwrap()
         else {
             panic!("fx1");
         };
         let Created::Device(kept) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: utility_state(),
-            })
+            }))
             .unwrap()
         else {
             panic!("kept");
@@ -282,10 +289,10 @@ mod tests {
             .capture_devices(DeviceChainOwner::Track(track), &selected)
             .unwrap();
         editor
-            .execute(Command::RemoveDevices {
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevices {
                 owner: DeviceChainOwner::Track(track),
                 selected,
-            })
+            }))
             .unwrap();
         let after_remove = editor.project().clone();
         assert_eq!(after_remove.track(track).unwrap().devices()[0].id(), kept);
@@ -293,11 +300,11 @@ mod tests {
 
         // Paste the captured VST3 instrument + effect back onto the empty track (creating a fresh source).
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(hex_project::DeviceCommand::PasteDevices {
                 clipboard: std::sync::Arc::new(clipboard),
                 owner: DeviceChainOwner::Track(track),
                 before: Some(kept),
-            })
+            }))
             .unwrap();
         let pasted = editor.project().clone();
         let (undo_paste, op) = stage(&mut editor, false)
@@ -336,85 +343,99 @@ mod tests {
     fn return_and_main_multi_device_vst3_removal_stage_and_compound_or_native_only_refuse() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack { name: "wet".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "wet".into(),
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         let Created::Device(r_vst) = editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: vst3_state(1),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: vst3_state(1),
+                },
+            ))
             .unwrap()
         else {
             panic!("return vst");
         };
         let Created::Device(r_native) = editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: utility_state(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: utility_state(),
+                },
+            ))
             .unwrap()
         else {
             panic!("return native");
         };
         let before_return_remove = editor.project().clone();
         editor
-            .execute(Command::RemoveDevices {
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevices {
                 owner: DeviceChainOwner::Return(bus),
                 selected: DeviceSelectionIds::new(&[r_vst, r_native]).unwrap(),
-            })
+            }))
             .unwrap();
         let after_return_remove = editor.project().clone();
         assert_batch_undo_and_redo(&mut editor, &before_return_remove, &after_return_remove);
 
         // Main chain with two VST3 effects.
         let Created::Device(m1) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: vst3_state(3),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: vst3_state(3),
+                },
+            ))
             .unwrap()
         else {
             panic!("m1");
         };
         let Created::Device(m2) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: vst3_state(4),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: vst3_state(4),
+                },
+            ))
             .unwrap()
         else {
             panic!("m2");
         };
         let before_main_remove = editor.project().clone();
         editor
-            .execute(Command::RemoveDevices {
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevices {
                 owner: DeviceChainOwner::Main,
                 selected: DeviceSelectionIds::new(&[m1, m2]).unwrap(),
-            })
+            }))
             .unwrap();
         let after_main_remove = editor.project().clone();
         assert_batch_undo_and_redo(&mut editor, &before_main_remove, &after_main_remove);
 
         // Compound edit (batch removal + tempo change) must be refused.
         let Created::Device(c1) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: vst3_state(5),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: vst3_state(5),
+                },
+            ))
             .unwrap()
         else {
             panic!("c1");
         };
         let Created::Device(c2) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: utility_state(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: utility_state(),
+                },
+            ))
             .unwrap()
         else {
             panic!("c2");
@@ -422,13 +443,13 @@ mod tests {
         editor
             .execute_many_prepared(
                 vec![
-                    Command::RemoveDevices {
+                    Command::from(hex_project::DeviceCommand::RemoveDevices {
                         owner: DeviceChainOwner::Main,
                         selected: DeviceSelectionIds::new(&[c1, c2]).unwrap(),
-                    },
-                    Command::SetProjectTempo {
+                    }),
+                    Command::from(hex_project::TrackCommand::SetProjectTempo {
                         tempo: hex_project::Tempo::new(131_000_000).unwrap(),
-                    },
+                    }),
                 ],
                 |_, _| Ok::<_, Invalid>(()),
             )
@@ -437,28 +458,32 @@ mod tests {
 
         // Pure native multi-device removal must not stage as hosted history.
         let Created::Device(n1) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: utility_state(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: utility_state(),
+                },
+            ))
             .unwrap()
         else {
             panic!("n1");
         };
         let Created::Device(n2) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: utility_state(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: utility_state(),
+                },
+            ))
             .unwrap()
         else {
             panic!("n2");
         };
         editor
-            .execute(Command::RemoveDevices {
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevices {
                 owner: DeviceChainOwner::Main,
                 selected: DeviceSelectionIds::new(&[n1, n2]).unwrap(),
-            })
+            }))
             .unwrap();
         assert!(stage(&mut editor, false).unwrap().is_none());
     }

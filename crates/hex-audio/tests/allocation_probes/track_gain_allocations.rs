@@ -54,28 +54,33 @@ fn soloed_muted_tracks_remain_audible_across_gain_handoffs_without_callback_allo
 fn gain_callback(mutable: bool, session: bool, solo_muted: bool) -> Result<(), Box<dyn Error>> {
     let rate = 48_000;
     let mut editor = Editor::new(Project::new(rate)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "held volume".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "held volume".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))?
     else {
         return Err("track".into());
     };
     let (clip, launch) = if session {
-        let Created::Scene(scene) = editor.execute(Command::AddScene {
-            name: "held cell".into(),
-        })?
+        let Created::Scene(scene) =
+            editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "held cell".into(),
+            }))?
         else {
             return Err("scene".into());
         };
-        let Created::SessionClip(clip) = editor.execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "sustain".into(),
-            source_length: BeatTime::from_quarters(16)?,
-        })?
+        let Created::SessionClip(clip) = editor.execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "sustain".into(),
+                source_length: BeatTime::from_quarters(16)?,
+            },
+        ))?
         else {
             return Err("session clip".into());
         };
@@ -87,24 +92,25 @@ fn gain_callback(mutable: bool, session: bool, solo_muted: bool) -> Result<(), B
             }),
         )
     } else {
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(16)?,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(16)?,
+            }))?
         else {
             return Err("clip".into());
         };
         (clip, None)
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(16)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     if mutable {
         let instrument = editor
             .project()
@@ -134,17 +140,22 @@ fn gain_callback(mutable: bool, session: bool, solo_muted: bool) -> Result<(), B
                 hex_lattice_contract::ParameterValue::Float(value),
             )?;
         }
-        editor.execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        ))?;
     }
     if solo_muted {
-        editor.execute(Command::Mute { track, muted: true })?;
-        editor.execute(Command::ToggleSolo {
+        editor.execute(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))?;
+        editor.execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track,
             exclusive: true,
-        })?;
+        }))?;
         assert!(editor.project().track(track).ok_or("track")?.muted());
     }
     let revision = prepare(&editor)?;
@@ -180,7 +191,10 @@ fn gain_callback(mutable: bool, session: bool, solo_muted: bool) -> Result<(), B
     assert!(output.iter().flatten().any(|v| v.abs() > 1e-5));
     control.reclaim();
     for gain in [0.0, 1.0, 2.0, 0.25, 0.0, 0.75] {
-        editor.execute(Command::Gain { track, gain })?;
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain,
+        }))?;
         let revision = prepare(&editor)?;
         let mut next = Playback::try_from_prepared_with_session(Arc::clone(&revision))?;
         next.try_inherit_runtime_from(&mut oracle)
@@ -220,7 +234,10 @@ fn gain_callback(mutable: bool, session: bool, solo_muted: bool) -> Result<(), B
     }
     // Let a final fade to zero finish, retaining the same allocation and
     // callback/reference checks used for the rapid retargets above.
-    editor.execute(Command::Gain { track, gain: 0.0 })?;
+    editor.execute(Command::from(hex_project::TrackCommand::Gain {
+        track,
+        gain: 0.0,
+    }))?;
     let revision = prepare(&editor)?;
     let mut next = Playback::try_from_prepared_with_session(Arc::clone(&revision))?;
     next.try_inherit_runtime_from(&mut oracle)

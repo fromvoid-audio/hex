@@ -7,18 +7,20 @@ fn resident_sink_opens_and_publishes_audible_retained_receiver() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Track(receiver) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track: receiver,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: receiver,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let source = editor
         .project()
@@ -27,38 +29,38 @@ fn resident_sink_opens_and_publishes_audible_retained_receiver() {
         .source_id()
         .unwrap();
     let hex_project::Created::Track(peer) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let hex_project::Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: peer,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.retained_source_paths.push(receiver.value());
@@ -347,15 +349,15 @@ fn opening_another_project_with_transformed_and_plain_clips_spills_plain_assets(
             },
         )
         .unwrap();
-        s.command(Command::SetAudioClipWarp {
+        s.command(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: warp_clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
-        s.command(Command::SetAudioClipPitch {
+        s.command(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: warp_clip,
             cents: 200,
-        })
+        }))
         .unwrap();
         hex_storage::save_new(&project_b_path, s.project()).unwrap();
     }

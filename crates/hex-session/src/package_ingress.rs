@@ -416,11 +416,11 @@ pub fn insert_discovered_package(
                     "package insert canceled · insertion slot is no longer available".to_owned(),
                 );
             }
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: destination.track,
                 before: destination.before_device,
                 state: default_state,
-            }
+            })
         }
         PackageCategory::Instrument => {
             if track.is_group() {
@@ -429,16 +429,16 @@ pub fn insert_discovered_package(
                 );
             }
             match (track.instrument(), destination.replace_instrument) {
-                (None, None) => Command::InsertInstrument {
+                (None, None) => Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track: destination.track,
                     state: default_state,
-                },
+                }),
                 (Some(existing), Some(expected)) if existing.id() == expected => {
-                    Command::ReplaceTrackInstrument {
+                    Command::from(hex_project::DeviceCommand::ReplaceTrackInstrument {
                         track: destination.track,
                         replacing: expected,
                         state: default_state,
-                    }
+                    })
                 }
                 (Some(_), None) => {
                     return Err(
@@ -733,9 +733,9 @@ mod tests {
         // Project tracks before Finder drop remain completely untouched by install.
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "lead".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");

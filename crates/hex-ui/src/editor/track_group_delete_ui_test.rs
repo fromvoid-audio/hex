@@ -8,10 +8,12 @@ use hex_project::{Command, TrackId, TrackSelectionIds};
 use hex_session::service::Request;
 fn group(visual: &mut VisualTestContext, editor: &Entity<EditorView>, ids: &[TrackId]) -> TrackId {
     editor.update(visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(ids).unwrap(),
-            name: "group".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(ids).unwrap(),
+                name: "group".into()
+            }
+        ))))
     });
     receive(visual, editor);
     editor.read_with(visual, |v, _| {

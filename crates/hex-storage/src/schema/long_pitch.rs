@@ -174,40 +174,42 @@ mod tests {
         let mut clips = Vec::new();
         for name in ["reverse", "pitch", "up"] {
             let Created::Imported { clip, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: name.into(),
                     path: format!("{name}.wav").into(),
                     sample_rate: 48_000,
                     frames: 20_000_000,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio fixture")
             };
             editor
-                .execute(Command::SetClipFades {
+                .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                     clip,
                     fade_in: 0,
                     fade_out: 0,
-                })
+                }))
                 .unwrap();
             clips.push(clip);
         }
         editor
-            .execute(Command::ReverseClips(vec![clips[0]]))
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clips[0],
+            ])))
             .unwrap();
         let base = editor.project().clone();
         editor
-            .execute(Command::SetAudioClipPitch {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: clips[1],
                 cents: -700,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: clips[2],
                 cents: 700,
-            })
+            }))
             .unwrap();
         (base, editor.project().clone(), clips[1].value())
     }

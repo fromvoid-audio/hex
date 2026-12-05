@@ -282,16 +282,18 @@ fn browser_moves_keep_open_document_and_relative_media_through_a_directory_alias
     std::os::unix::fs::symlink(&samples, &alias).unwrap();
     let mut document = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     document
-        .execute(Command::ImportPreparedAudioTrackAt {
-            name: "kit".into(),
-            before_track: None,
-            start: 0,
-            path: "file.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 24,
-            playback_frames: 24,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "kit".into(),
+                before_track: None,
+                start: 0,
+                path: "file.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 24,
+                playback_frames: 24,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap();
     let project_path = alias.join("set.hex");
     hex_storage::save_new(&project_path, document.project()).unwrap();

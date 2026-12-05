@@ -105,18 +105,18 @@ mod tests {
     fn fixture() -> (Project, TrackId, TrackId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(child) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "child".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("child");
         };
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[child]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group");
@@ -192,7 +192,9 @@ mod tests {
         assert!(Project::from_snapshot(misplaced).is_err());
 
         let mut editor = Editor::new(project.clone(), 8).unwrap();
-        editor.execute(Command::UngroupTrack(group)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::UngroupTrack(group)))
+            .unwrap();
         assert!(editor.project().track(group).is_none());
         assert_eq!(editor.project().track(child).unwrap().parent_group(), None);
         assert!(editor.undo());
@@ -209,10 +211,10 @@ mod tests {
         let mut editor = Editor::new(project, 8).unwrap();
         for without_clips in [false, true] {
             let Created::Tracks { first, .. } = editor
-                .execute(Command::DuplicateTracks {
+                .execute(Command::from(crate::TrackCommand::DuplicateTracks {
                     tracks: TrackSelectionIds::new(&[group]).unwrap(),
                     without_clips,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group copy");

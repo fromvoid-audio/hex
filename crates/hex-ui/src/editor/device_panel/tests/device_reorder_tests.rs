@@ -188,20 +188,26 @@ fn plain_drag_reorders_the_whole_selection_in_each_chain(cx: &mut TestAppContext
         };
         for _ in 0..if kind == 1 { 4 } else { 3 } {
             let command = match owner {
-                DevicePanelOwner::Track(track) => Command::InsertDevice {
-                    track,
-                    before: None,
-                    state: state_for_effect(),
-                },
-                DevicePanelOwner::Main => Command::InsertMainDevice {
-                    before: None,
-                    state: state_for_effect(),
-                },
-                DevicePanelOwner::Return(return_track) => Command::InsertReturnDevice {
-                    return_track,
-                    before: None,
-                    state: state_for_effect(),
-                },
+                DevicePanelOwner::Track(track) => {
+                    Command::from(hex_project::DeviceCommand::InsertDevice {
+                        track,
+                        before: None,
+                        state: state_for_effect(),
+                    })
+                }
+                DevicePanelOwner::Main => {
+                    Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state_for_effect(),
+                    })
+                }
+                DevicePanelOwner::Return(return_track) => {
+                    Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track,
+                        before: None,
+                        state: state_for_effect(),
+                    })
+                }
                 DevicePanelOwner::Source(_) => panic!("source view does not insert devices"),
             };
             service.submit(Request::Edit(command)).unwrap();
@@ -297,14 +303,16 @@ fn return_titles_reorder_with_undo_and_cancel_or_noop_without_history(cx: &mut T
     let (service, mut state, track, owner, first, _) = actor_return_utility_fixture();
     for _ in 0..2 {
         service
-            .submit(Request::Edit(Command::InsertReturnDevice {
-                return_track: owner,
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .expect("utility"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: owner,
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .expect("utility"),
+                },
+            )))
             .expect("add return effect");
         state = receive_service_event(&service).state;
     }
@@ -486,10 +494,12 @@ fn option_drag_copies_effects_on_return_and_main(cx: &mut TestAppContext) {
     let (service, state, track, return_id, return_device, _) = actor_return_utility_fixture();
     let utility = state.project.device(return_device).unwrap().state().clone();
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: utility,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility,
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let main_device = state.project.main_devices()[0].id();

@@ -5,9 +5,11 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "compressor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "compressor".into(),
+            },
+        )))
         .expect("track");
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.expect("track result") else {
@@ -29,20 +31,24 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         .state()
         .clone();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "compressor return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "compressor return".into(),
+            },
+        )))
         .expect("return track");
     let event = receive_service_event(&service);
     let Created::ReturnTrack(return_track) = event.created.expect("return result") else {
         panic!("return track")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .expect("return compressor");
     let state = receive_service_event(&service).state;
     let return_device = state.project.return_tracks()[0].devices()[0].id();
@@ -207,11 +213,11 @@ fn compressor_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
     .expect("state");
     let mut controller = Editor::new(project, 8).expect("editor");
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: original.clone(),
-        })
+        }))
         .expect("device");
     let device = controller.project().track(track).expect("track").devices()[0].id();
     let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
@@ -296,13 +302,15 @@ fn compressor_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
 fn removing_return_compressor_retires_preview_without_changing_owner(cx: &mut TestAppContext) {
     let (service, _, track, return_track, device, _) = actor_return_utility_fixture();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: hex_engine::default_native_device_state(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
-            )
-            .expect("compressor"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+                )
+                .expect("compressor"),
+            },
+        )))
         .expect("replace utility");
     let state = receive_service_event(&service).state;
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -316,7 +324,9 @@ fn removing_return_compressor_retires_preview_without_changing_owner(cx: &mut Te
         assert!(compressor_panel::cached_curve(view, device).is_some());
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device)
+        ))));
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.pending_requests.is_empty()
@@ -349,18 +359,22 @@ fn compressor_mix_track_and_return_real_gesture_cancel_history_and_save_open(
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device: return_device,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: return_device,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     assert!(receive_service_event(&service).error.is_none());
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let track_device = state.project.track(track).unwrap().devices()[0].id();
@@ -551,18 +565,22 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device: return_device,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: return_device,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     assert!(receive_service_event(&service).error.is_none());
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let device = state.project.track(track).unwrap().devices()[0].id();
@@ -689,7 +707,9 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     receive_service_event(&service);
     let add = |name: &str| {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .unwrap();
         let Some(Created::Track(track)) = receive_service_event(&service).created else {
             panic!("track")
@@ -701,11 +721,13 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     let second = add("Second Key");
     let blocked = add("Cyclic Key");
     service
-        .submit(Request::Edit(Command::SetAudioFeed {
-            source: hex_project::RoutingOwner::Track(receiver),
-            destination: blocked,
-            gain: 1.0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::RoutingCommand::SetAudioFeed {
+                source: hex_project::RoutingOwner::Track(receiver),
+                destination: blocked,
+                gain: 1.0,
+            },
+        )))
         .unwrap();
     assert!(receive_service_event(&service).error.is_none());
     service

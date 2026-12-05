@@ -432,31 +432,37 @@ pub(crate) fn group_position(position: ClipPosition) -> hex_project::ClipGroupPo
 
 pub(super) fn move_command(clip: ClipId, target_track: TrackId, position: ClipPosition) -> Command {
     match position {
-        ClipPosition::Audio { start, .. } => Command::MoveClipWithOverwrite {
-            clip,
-            track: target_track,
-            start,
-        },
-        ClipPosition::Midi { start, .. } => Command::MoveMidiClipWithOverwrite {
-            clip,
-            track: target_track,
-            start,
-        },
+        ClipPosition::Audio { start, .. } => {
+            Command::from(hex_project::ClipCommand::MoveClipWithOverwrite {
+                clip,
+                track: target_track,
+                start,
+            })
+        }
+        ClipPosition::Midi { start, .. } => {
+            Command::from(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
+                clip,
+                track: target_track,
+                start,
+            })
+        }
     }
 }
 
 pub(super) fn copy_command(clip: ClipId, target_track: TrackId, position: ClipPosition) -> Command {
     match position {
-        ClipPosition::Audio { start, .. } => Command::CopyClipTo {
+        ClipPosition::Audio { start, .. } => Command::from(hex_project::ClipCommand::CopyClipTo {
             clip,
             track: target_track,
             start,
-        },
-        ClipPosition::Midi { start, .. } => Command::CopyMidiClipTo {
-            clip,
-            track: target_track,
-            start,
-        },
+        }),
+        ClipPosition::Midi { start, .. } => {
+            Command::from(hex_project::MidiCommand::CopyMidiClipTo {
+                clip,
+                track: target_track,
+                start,
+            })
+        }
     }
 }
 
@@ -468,20 +474,24 @@ pub(super) fn move_to_new_track_command(
     gain: f32,
 ) -> Command {
     match position {
-        ClipPosition::Audio { start, .. } => Command::MoveClipToNewTrack {
-            initial_gain: Some(gain),
-            clip,
-            name,
-            before_track,
-            start,
-        },
-        ClipPosition::Midi { start, .. } => Command::MoveMidiClipToNewTrack {
-            initial_gain: Some(gain),
-            clip,
-            name,
-            before_track,
-            start,
-        },
+        ClipPosition::Audio { start, .. } => {
+            Command::from(hex_project::ClipCommand::MoveClipToNewTrack {
+                initial_gain: Some(gain),
+                clip,
+                name,
+                before_track,
+                start,
+            })
+        }
+        ClipPosition::Midi { start, .. } => {
+            Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
+                initial_gain: Some(gain),
+                clip,
+                name,
+                before_track,
+                start,
+            })
+        }
     }
 }
 
@@ -493,20 +503,24 @@ pub(super) fn copy_to_new_track_command(
     gain: f32,
 ) -> Command {
     match position {
-        ClipPosition::Audio { start, .. } => Command::CopyClipToNewTrack {
-            initial_gain: Some(gain),
-            clip,
-            name,
-            before_track,
-            start,
-        },
-        ClipPosition::Midi { start, .. } => Command::CopyMidiClipToNewTrack {
-            initial_gain: Some(gain),
-            clip,
-            name,
-            before_track,
-            start,
-        },
+        ClipPosition::Audio { start, .. } => {
+            Command::from(hex_project::ClipCommand::CopyClipToNewTrack {
+                initial_gain: Some(gain),
+                clip,
+                name,
+                before_track,
+                start,
+            })
+        }
+        ClipPosition::Midi { start, .. } => {
+            Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
+                initial_gain: Some(gain),
+                clip,
+                name,
+                before_track,
+                start,
+            })
+        }
     }
 }
 
@@ -540,11 +554,11 @@ mod tests {
         for edge in [super::ClipSnapEdge::Leading, super::ClipSnapEdge::Trailing] {
             let (mut editor, source, target, clip) = fixture();
             editor
-                .execute(Command::MoveClip {
+                .execute(Command::from(hex_project::ClipCommand::MoveClip {
                     clip,
                     track: source,
                     start: 15_137,
-                })
+                }))
                 .unwrap();
             let mut payload = drag(source, clip);
             payload.position = ClipPosition::Audio {
@@ -563,11 +577,11 @@ mod tests {
             let (mut editor, source, target, clip) = midi_fixture();
             let start = BeatTime::from_raw(BeatTime::ONE.raw() * 4 + 137);
             editor
-                .execute(Command::MoveMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
                     clip,
                     track: source,
                     start,
-                })
+                }))
                 .unwrap();
             let rounded = editor
                 .project()
@@ -625,33 +639,33 @@ mod tests {
     fn fixture() -> (Editor, TrackId, TrackId, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
         let Created::Track(source) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .expect("source track")
         else {
             panic!("source track id");
         };
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .expect("target track")
         else {
             panic!("target track id");
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "Media/Original.WAV".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .expect("asset")
         else {
             panic!("asset id");
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track: source,
                 asset,
                 start: 40,
@@ -659,7 +673,7 @@ mod tests {
                 source_offset: 5,
                 source_length: 80,
                 looping: true,
-            })
+            }))
             .expect("clip")
         else {
             panic!("clip id");
@@ -670,33 +684,33 @@ mod tests {
     fn midi_fixture() -> (Editor, TrackId, TrackId, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
         let Created::Track(source) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .expect("source track")
         else {
             panic!("source track id");
         };
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .expect("target track")
         else {
             panic!("target track id");
         };
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_quarters(4).expect("tempo beat"),
                 tempo: Tempo::new(60_000_000).expect("tempo"),
-            })
+            }))
             .expect("tempo point");
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: source,
                 start: BeatTime::from_quarters(4).expect("clip beat"),
                 length: BeatTime::from_quarters(4).expect("clip length"),
-            })
+            }))
             .expect("midi clip")
         else {
             panic!("midi clip id");
@@ -1005,14 +1019,13 @@ mod tests {
                 position: expected,
             })
         );
-        assert!(matches!(
-            move_command(clip, target, expected),
-            Command::MoveMidiClipWithOverwrite {
+        assert!(
+            matches!((move_command(clip, target, expected)).as_midi(), Some(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
                 clip: moved_clip,
                 track,
                 start
-            } if moved_clip == clip && track == target && start == BeatTime::from_quarters(4).expect("start")
-        ));
+            }) if moved_clip == clip && track == target && start == BeatTime::from_quarters(4).expect("start"))
+        );
         assert!(is_current(
             &payload,
             DropState {
@@ -1097,7 +1110,9 @@ mod tests {
         assert!(!is_current(&payload, stale_viewport));
 
         editor
-            .execute(Command::RemoveTrack(source))
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                source,
+            )))
             .expect("remove source");
         assert!(!is_current(
             &payload,
@@ -1114,7 +1129,7 @@ mod tests {
         let (mut editor, source, target, clip) = fixture();
         let payload = drag(source, clip);
         editor
-            .execute(Command::RemoveClip(clip))
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
             .expect("remove source clip");
         assert!(!is_current(
             &payload,
@@ -1131,7 +1146,9 @@ mod tests {
         let (mut editor, source, target, clip) = fixture();
         let payload = drag(source, clip);
         editor
-            .execute(Command::RemoveTrack(target))
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                target,
+            )))
             .expect("remove destination");
         assert!(!is_current(
             &payload,
@@ -1192,11 +1209,11 @@ mod tests {
             )
         };
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track: target,
                 start: 300,
-            })
+            }))
             .expect("move clip");
         let moved = editor.project().clone();
         let moved_clip = moved

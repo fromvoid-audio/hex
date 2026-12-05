@@ -29,19 +29,25 @@ fn build_rich_multi_feature_project() -> Project {
 
     // Feature 1: arrangement_locators (114)
     let Created::ArrangementLocator(loc) = editor
-        .execute(Command::AddArrangementLocator { frame: 48_000 })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 },
+        ))
         .unwrap()
     else {
         panic!("expected locator");
     };
     editor
-        .execute(Command::RenameArrangementLocator {
-            locator: loc,
-            name: Some("Chorus".into()),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::RenameArrangementLocator {
+                locator: loc,
+                name: Some("Chorus".into()),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::AddArrangementLocator { frame: 96_000 })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 96_000 },
+        ))
         .unwrap();
 
     // Track 1: scoped musical event (123) + outer S-curve fade (113 + 122)
@@ -50,42 +56,42 @@ fn build_rich_multi_feature_project() -> Project {
         clip: c_scoped,
         asset: short_asset,
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "vocals".into(),
             path: "vocals.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected imported clip");
     };
     editor
-        .execute(Command::SetTrackTags {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
             track: t1,
             tags: vec![TrackTag::new("lead").unwrap()],
-        })
+        }))
         .unwrap();
     for command in [
-        Command::SetAudioClipMusical {
+        Command::from(hex_project::ClipCommand::SetAudioClipMusical {
             clip: c_scoped,
             enabled: true,
-        },
-        Command::ResizeAudioClipView {
+        }),
+        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip: c_scoped,
             operation: AudioViewResizeOperation::ScopeRange {
                 start: beat,
                 end: 3 * beat,
                 looping: true,
             },
-        },
-        Command::EditAudioEvents {
+        }),
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: c_scoped,
             operation: AudioEventEdit::Place {
                 event: 1,
                 start: -(beat as i64),
             },
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
     }
@@ -94,20 +100,22 @@ fn build_rich_multi_feature_project() -> Project {
         .unwrap()
         .with_curve_laws([FadeCurveLaw::SmoothStep, FadeCurveLaw::Linear]);
     editor
-        .execute(Command::SetClipFadeEnvelope {
-            clip: c_scoped,
-            fade,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip: c_scoped,
+                fade,
+            },
+        ))
         .unwrap();
 
     // Track 1b: event_warp_sources (124)
     let Created::Imported { clip: c_warp, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "guitar".into(),
             path: "guitar.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected warp clip");
@@ -118,32 +126,32 @@ fn build_rich_multi_feature_project() -> Project {
         .unwrap();
     warp.insert_marker(24_000).unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: c_warp,
             settings: Some(warp.clone()),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: c_warp,
             operation: AudioEventEdit::Split { at: 2 * beat },
-        })
+        }))
         .unwrap();
     warp.move_marker(24_000, BeatTime::from_raw(beat + beat / 4))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: c_warp,
             operation: AudioEventEdit::SetRetainedWarp {
                 event: 1,
                 settings: warp,
             },
-        })
+        }))
         .unwrap();
 
     // Feature: silent_repeat (118) on a second clip on track 1
     let Created::Clip(c_repeat) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: t1,
             asset: short_asset,
             start: 600_000,
@@ -151,26 +159,30 @@ fn build_rich_multi_feature_project() -> Project {
             source_offset: 0,
             source_length: 24_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected repeat clip");
     };
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: c_repeat,
-            operation: AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 660_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: c_repeat,
+                operation: AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 660_000,
+                },
             },
-        })
+        ))
         .unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: c_repeat,
-            operation: AudioViewResizeOperation::CycleEnd {
-                project_frame: 630_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: c_repeat,
+                operation: AudioViewResizeOperation::CycleEnd {
+                    project_frame: 630_000,
+                },
             },
-        })
+        ))
         .unwrap();
 
     // Feature: long_reverse (116) on track 2
@@ -180,36 +192,40 @@ fn build_rich_multi_feature_project() -> Project {
         clip: c_rev,
         asset: long_asset,
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "stem-rev".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: long_frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected long clip");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: c_rev,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![c_rev])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            c_rev,
+        ])))
+        .unwrap();
 
     // Feature: long_pitch (117) on track 3
     let Created::Track(t3) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "stem-pitch".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
     };
     let Created::Clip(c_pitch) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: t3,
             asset: long_asset,
             start: 0,
@@ -217,28 +233,28 @@ fn build_rich_multi_feature_project() -> Project {
             source_offset: 0,
             source_length: long_frames,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected long pitch clip");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: c_pitch,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: c_pitch,
             cents: 200,
-        })
+        }))
         .unwrap();
 
     // Feature: coincident_automation (115) on a device on track 2
     let Created::Device(dev) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: t2,
             before: None,
             state: NativeDeviceState::new(
@@ -247,7 +263,7 @@ fn build_rich_multi_feature_project() -> Project {
                 vec![1, 2, 3],
             )
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected device");
@@ -263,54 +279,56 @@ fn build_rich_multi_feature_project() -> Project {
         outgoing: AutomationInterpolation::Step,
     };
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device: dev,
-            target: DeviceAutomationTarget::HostInputGain,
-            points: vec![p_in, p_out],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: dev,
+                target: DeviceAutomationTarget::HostInputGain,
+                points: vec![p_in, p_out],
+            },
+        ))
         .unwrap();
 
     // Feature: large_vst3_state (125) on track 3 (just above 512 KiB threshold)
     let vst3_payload = vec![0x5Au8; MAX_VST3_DEVICE_STATE_BYTES + 4096];
     let vst3_state = NativeDeviceState::new(hex_plugin_state::TYPE_ID, 1, vst3_payload).unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: t3,
             before: None,
             state: vst3_state,
-        })
+        }))
         .unwrap();
 
     // Add realistic arrangement density (16 tracks x 32 notes = 512 MIDI notes)
     for idx in 0..16 {
         let Created::Track(t) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("synth {idx}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected synth track");
         };
         let Created::Clip(mc) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: t,
                 start: BeatTime::from_raw(idx * 4 * beat),
                 length: BeatTime::from_raw(16 * beat),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected midi clip");
         };
         for step in 0..32 {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip: mc,
                     start: BeatTime::from_raw(step * (beat / 2)),
                     duration: BeatTime::from_raw(beat / 4),
                     pitch: 48 + ((step % 24) as u8),
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
     }
@@ -440,7 +458,9 @@ fn overwrite_consent_tracks_schema126_upgrade_and_preserves_original_bytes() {
     // Start with a historical schema 114 (single post-112 feature) file on disk
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     editor
-        .execute(Command::AddArrangementLocator { frame: 48_000 })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 },
+        ))
         .unwrap();
     let old_project = editor.project().clone();
     // Default saves with any post-112 feature now target schema 126 directly.
@@ -511,7 +531,9 @@ fn stacked_legacy_and_schema126_decode_to_identical_project() {
 fn single_post_112_feature_defaults_directly_to_schema126_and_matches_legacy() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     editor
-        .execute(Command::AddArrangementLocator { frame: 48_000 })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 },
+        ))
         .unwrap();
     let project = editor.project().clone();
     assert_eq!(post_112_feature_count(&project), 1);
@@ -541,74 +563,80 @@ fn single_post_112_feature_defaults_directly_to_schema126_and_matches_legacy() {
 fn schema127_round_trips_clip_cc_pitch_bend_and_per_note_mpe_expression() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "mpe synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi clip");
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 64,
             channel: 2,
             velocity: 110,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi note");
     };
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind: hex_project::MidiLaneKind::ControlChange(74),
-            points: vec![hex_project::MidiLanePoint {
-                beat: BeatTime::ONE,
-                channel: 0,
-                value: 96,
-            }],
-        })
-        .unwrap();
-    editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind: hex_project::MidiLaneKind::PitchBend,
-            points: vec![hex_project::MidiLanePoint {
-                beat: BeatTime::ZERO,
-                channel: 0,
-                value: -2048,
-            }],
-        })
-        .unwrap();
-    editor
-        .execute(Command::SetMidiNoteExpression {
-            clip,
-            note,
-            expression: hex_project::NoteExpression {
-                pitch_offset_cents: -150,
-                timbre: 80,
-                pressure: 64,
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: hex_project::MidiLaneKind::ControlChange(74),
+                points: vec![hex_project::MidiLanePoint {
+                    beat: BeatTime::ONE,
+                    channel: 0,
+                    value: 96,
+                }],
             },
-            points: vec![hex_project::NoteExpressionPoint {
-                offset: BeatTime::ONE,
-                pitch_offset_cents: 120,
-                timbre: 112,
-                pressure: 90,
-            }],
-        })
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: hex_project::MidiLaneKind::PitchBend,
+                points: vec![hex_project::MidiLanePoint {
+                    beat: BeatTime::ZERO,
+                    channel: 0,
+                    value: -2048,
+                }],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNoteExpression {
+                clip,
+                note,
+                expression: hex_project::NoteExpression {
+                    pitch_offset_cents: -150,
+                    timbre: 80,
+                    pressure: 64,
+                },
+                points: vec![hex_project::NoteExpressionPoint {
+                    offset: BeatTime::ONE,
+                    pitch_offset_cents: 120,
+                    timbre: 112,
+                    pressure: 90,
+                }],
+            },
+        ))
         .unwrap();
 
     let project = editor.project();
@@ -733,111 +761,121 @@ fn schema128_round_trip_and_older_schema_refusal() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack { name: "pad".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "pad".into(),
+        }))
         .unwrap()
     else {
         panic!("expected track");
     };
     let Created::ReturnTrack(ret) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "verb".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected return");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(DeviceTypeId::new("hex.utility").unwrap(), 1, vec![])
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected device");
     };
     let curve = AutomationInterpolation::Curve(CurveTension::from_millis(650).unwrap());
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::HostOutputGain,
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.1).unwrap(),
-                    outgoing: curve,
-                },
-                AutomationPoint {
-                    beat: BeatTime::from_quarters(4).unwrap(),
-                    value: AutomationValue::new(0.9).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.1).unwrap(),
+                        outgoing: curve,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::from_quarters(4).unwrap(),
+                        value: AutomationValue::new(0.9).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetTrackMixerAutomation {
-            track,
-            target: MixerLaneTarget::Balance,
-            points: vec![
-                MixerAutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: -0.75,
-                    outgoing: curve,
-                },
-                MixerAutomationPoint {
-                    beat: BeatTime::from_quarters(4).unwrap(),
-                    value: 0.75,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target: MixerLaneTarget::Balance,
+                points: vec![
+                    MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: -0.75,
+                        outgoing: curve,
+                    },
+                    MixerAutomationPoint {
+                        beat: BeatTime::from_quarters(4).unwrap(),
+                        value: 0.75,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetTrackMixerAutomation {
-            track,
-            target: MixerLaneTarget::Mute,
-            points: vec![
-                MixerAutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: 0.0,
-                    outgoing: AutomationInterpolation::Step,
-                },
-                MixerAutomationPoint {
-                    beat: BeatTime::from_quarters(2).unwrap(),
-                    value: 1.0,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target: MixerLaneTarget::Mute,
+                points: vec![
+                    MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: 0.0,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    MixerAutomationPoint {
+                        beat: BeatTime::from_quarters(2).unwrap(),
+                        value: 1.0,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetTrackMixerAutomation {
-            track,
-            target: MixerLaneTarget::Send(ret),
-            points: vec![
-                MixerAutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: 0.0,
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                MixerAutomationPoint {
-                    beat: BeatTime::from_quarters(4).unwrap(),
-                    value: 0.8,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target: MixerLaneTarget::Send(ret),
+                points: vec![
+                    MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: 0.0,
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    MixerAutomationPoint {
+                        beat: BeatTime::from_quarters(4).unwrap(),
+                        value: 0.8,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::FreezeTrack {
+        .execute(Command::from(hex_project::TrackCommand::FreezeTrack {
             track,
             path: "frozen/pad.wav".into(),
             start: 0,
             duration: 96_000,
             frames: 96_000,
-        })
+        }))
         .unwrap();
 
     let project = editor.project();
@@ -867,28 +905,34 @@ fn schema128_round_trip_and_older_schema_refusal() {
 fn schema129_track_io_routing_round_trips_and_rejects_downgrade() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(source) = editor
-        .execute(Command::AddTrack { name: "src".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "src".into(),
+        }))
         .unwrap()
     else {
         panic!("source track");
     };
     let Created::Track(bus) = editor
-        .execute(Command::AddTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("bus track");
     };
     editor
-        .execute(Command::SetTrackOutput {
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
             track: source,
             destination: hex_project::TrackOutputDestination::Track(bus),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTrackInputMonitoring {
-            track: bus,
-            mode: hex_project::InputMonitoring::In,
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track: bus,
+                mode: hex_project::InputMonitoring::In,
+            },
+        ))
         .unwrap();
 
     let project = editor.project();
@@ -923,26 +967,28 @@ fn schema129_track_io_routing_round_trips_and_rejects_downgrade() {
 fn schema_130_round_trips_scene_follow_actions_and_refuses_older_schema_downgrade() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Scene(s1) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "intro".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene 1");
     };
     let Created::Scene(s2) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "verse".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene 2");
     };
     editor
-        .execute(Command::SetSceneFollowAction {
-            scene: s1,
-            action: hex_project::SceneFollowAction::NextScene { after_bars: 2 },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSceneFollowAction {
+                scene: s1,
+                action: hex_project::SceneFollowAction::NextScene { after_bars: 2 },
+            },
+        ))
         .unwrap();
 
     let project = editor.project();
@@ -978,20 +1024,22 @@ fn schema_130_round_trips_scene_follow_actions_and_refuses_older_schema_downgrad
 fn schema_131_round_trips_linked_scene_placements_migrates_legacy_and_refuses_downgrade() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Scene(chorus) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "chorus".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     editor
-        .execute(Command::AddArrangementSection {
-            name: "intro".into(),
-            color: hex_project::ElementColor::Gray,
-            start: hex_project::BeatTime::ZERO,
-            end: hex_project::BeatTime::from_quarters(8).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "intro".into(),
+                color: hex_project::ElementColor::Gray,
+                start: hex_project::BeatTime::ZERO,
+                end: hex_project::BeatTime::from_quarters(8).unwrap(),
+            },
+        ))
         .unwrap();
     // Save historical project without linked scenes -> stays below schema 131 and decodes with linked_scene = None.
     let historical_bytes = crate::encode(editor.project()).unwrap();
@@ -1002,23 +1050,27 @@ fn schema_131_round_trips_linked_scene_placements_migrates_legacy_and_refuses_do
 
     // Add two linked placements of `chorus`.
     let Created::ArrangementSection(first) = editor
-        .execute(Command::PlaceLinkedScene {
-            scene: chorus,
-            start: hex_project::BeatTime::from_quarters(8).unwrap(),
-            end: hex_project::BeatTime::from_quarters(16).unwrap(),
-            color: hex_project::ElementColor::Blue,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::PlaceLinkedScene {
+                scene: chorus,
+                start: hex_project::BeatTime::from_quarters(8).unwrap(),
+                end: hex_project::BeatTime::from_quarters(16).unwrap(),
+                color: hex_project::ElementColor::Blue,
+            },
+        ))
         .unwrap()
     else {
         panic!("first linked");
     };
     let Created::ArrangementSection(second) = editor
-        .execute(Command::PlaceLinkedScene {
-            scene: chorus,
-            start: hex_project::BeatTime::from_quarters(24).unwrap(),
-            end: hex_project::BeatTime::from_quarters(32).unwrap(),
-            color: hex_project::ElementColor::Rose,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::PlaceLinkedScene {
+                scene: chorus,
+                start: hex_project::BeatTime::from_quarters(24).unwrap(),
+                end: hex_project::BeatTime::from_quarters(32).unwrap(),
+                color: hex_project::ElementColor::Rose,
+            },
+        ))
         .unwrap()
     else {
         panic!("second linked");
@@ -1088,31 +1140,35 @@ fn unified_schema_feature_table_is_sorted_complete_and_blocks_legacy_encoders() 
     // 2. M9 MIDI expression refuses encode_schema22 and encode_schema20.
     let mut midi_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = midi_editor
-        .execute(Command::AddTrack { name: "mpe".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "mpe".into(),
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Clip(clip) = midi_editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     midi_editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind: hex_project::MidiLaneKind::ControlChange(1),
-            points: vec![hex_project::MidiLanePoint {
-                beat: hex_project::BeatTime::ZERO,
-                channel: 0,
-                value: 96,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: hex_project::MidiLaneKind::ControlChange(1),
+                points: vec![hex_project::MidiLanePoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    channel: 0,
+                    value: 96,
+                }],
+            },
+        ))
         .unwrap();
     assert!(crate::encode_schema22(midi_editor.project()).is_err());
     assert!(crate::encode_schema20(midi_editor.project()).is_err());
@@ -1120,21 +1176,21 @@ fn unified_schema_feature_table_is_sorted_complete_and_blocks_legacy_encoders() 
     // 3. M9 automation curves / track freeze refuse encode_schema22 and encode_schema20.
     let mut freeze_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(ftrack) = freeze_editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "frozen".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     freeze_editor
-        .execute(Command::FreezeTrack {
+        .execute(Command::from(hex_project::TrackCommand::FreezeTrack {
             track: ftrack,
             path: "frozen.wav".into(),
             start: 0,
             duration: 128,
             frames: 128,
-        })
+        }))
         .unwrap();
     assert!(crate::encode_schema22(freeze_editor.project()).is_err());
     assert!(crate::encode_schema20(freeze_editor.project()).is_err());
@@ -1142,16 +1198,20 @@ fn unified_schema_feature_table_is_sorted_complete_and_blocks_legacy_encoders() 
     // 4. M9 track I/O routing refuses encode_schema22 and encode_schema20.
     let mut io_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(iotrack) = io_editor
-        .execute(Command::AddTrack { name: "io".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "io".into(),
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     io_editor
-        .execute(Command::SetTrackInputMonitoring {
-            track: iotrack,
-            mode: hex_project::InputMonitoring::In,
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track: iotrack,
+                mode: hex_project::InputMonitoring::In,
+            },
+        ))
         .unwrap();
     assert!(crate::encode_schema22(io_editor.project()).is_err());
     assert!(crate::encode_schema20(io_editor.project()).is_err());
@@ -1188,9 +1248,9 @@ fn schema_132_round_trips_track_midi_processors_migrates_legacy_and_refuses_down
     // Legacy schema 63 project opens cleanly with no MIDI processor.
     let mut legacy_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(legacy_track) = legacy_editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "legacy".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("legacy track");
@@ -1212,27 +1272,29 @@ fn schema_132_round_trips_track_midi_processors_migrates_legacy_and_refuses_down
     // Schema 132 project with track MIDI processor + bypass + instrument round-trips completely.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "pitch-track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Device(proc_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: pitch_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("midi processor");
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: proc_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
 
     let project = editor.project();
@@ -1271,28 +1333,30 @@ fn schema_133_round_trips_device_output_routes_preserves_schema_132_and_refuses_
     // A Schema 132 project without device_output_routes stays at Schema 132 on save and opens cleanly.
     let mut legacy_editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(inst_track) = legacy_editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "drums".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "drums".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track");
     };
     let Created::Track(kick_track) = legacy_editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "kick".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("kick track");
     };
     let Created::ReturnTrack(room_return) = legacy_editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "room".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("room return");
@@ -1316,25 +1380,31 @@ fn schema_133_round_trips_device_output_routes_preserves_schema_132_and_refuses_
         .unwrap()
         .id();
     legacy_editor
-        .execute(Command::SetDeviceOutputRoute {
-            device,
-            bus_index: 1,
-            destination: Some(DeviceOutputDestination::Track(kick_track)),
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetDeviceOutputRoute {
+                device,
+                bus_index: 1,
+                destination: Some(DeviceOutputDestination::Track(kick_track)),
+            },
+        ))
         .unwrap();
     legacy_editor
-        .execute(Command::SetDeviceOutputRoute {
-            device,
-            bus_index: 3,
-            destination: Some(DeviceOutputDestination::Return(room_return)),
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetDeviceOutputRoute {
+                device,
+                bus_index: 3,
+                destination: Some(DeviceOutputDestination::Return(room_return)),
+            },
+        ))
         .unwrap();
     legacy_editor
-        .execute(Command::SetDeviceOutputRoute {
-            device,
-            bus_index: 0,
-            destination: Some(DeviceOutputDestination::Main),
-        })
+        .execute(Command::from(
+            hex_project::RoutingCommand::SetDeviceOutputRoute {
+                device,
+                bus_index: 0,
+                destination: Some(DeviceOutputDestination::Main),
+            },
+        ))
         .unwrap();
 
     let project = legacy_editor.project();
@@ -1396,19 +1466,19 @@ fn schema_134_round_trips_auto_first_section_migrates_legacy_and_refuses_downgra
     // Adding a clip creates active section 1, which also round-trips on schema 134.
     let mut editor = Editor::new(armed, 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "lead".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(5).unwrap(),
-        })
+        }))
         .unwrap();
     let active = editor.project().clone();
     let auto_id = active.arrangement_sections()[0].id();
@@ -1433,11 +1503,11 @@ fn schema_134_round_trips_auto_first_section_migrates_legacy_and_refuses_downgra
     // Reopened project continues auto-sizing when clips grow.
     let mut reopened = Editor::new(decoded, 8).unwrap();
     reopened
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(8).unwrap(),
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(
         reopened.project().arrangement_sections()[0].end(),
@@ -1469,29 +1539,31 @@ fn schema_135_migrates_legacy_untyped_focal_ranges_and_refuses_downgrade() {
     // Build a valid schema-135 historical document with untyped track_focal_ranges.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::MarkType(mt) = editor
-        .execute(Command::AddMarkType {
+        .execute(Command::from(hex_project::TrackCommand::AddMarkType {
             name: "foundation".into(),
             color: ElementColor::Orange,
-        })
+        }))
         .unwrap()
     else {
         panic!("mark type");
     };
     editor
-        .execute(Command::ToggleTrackFocalRange {
-            tracks: vec![track],
-            start: BeatTime::from_quarters(4).unwrap(),
-            end: BeatTime::from_quarters(12).unwrap(),
-            mark_type: hex_project::FocalMarkTarget::Existing(mt),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleTrackFocalRange {
+                tracks: vec![track],
+                start: BeatTime::from_quarters(4).unwrap(),
+                end: BeatTime::from_quarters(12).unwrap(),
+                mark_type: hex_project::FocalMarkTarget::Existing(mt),
+            },
+        ))
         .unwrap();
 
     // Synthesize an exact historical schema 135 JSON payload from a manifest base.
@@ -1535,9 +1607,9 @@ fn schema_135_migrates_legacy_untyped_focal_ranges_and_refuses_downgrade() {
     // Historical projects without focal ranges migrate cleanly with empty mark types & ranges.
     let mut legacy_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(legacy_track) = legacy_editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "bass".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("legacy track");
@@ -1562,27 +1634,27 @@ fn schema_137_round_trips_track_mark_types_refuses_downgrade_and_rejects_malform
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "lead".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::MarkType(foundation) = editor
-        .execute(Command::AddMarkType {
+        .execute(Command::from(hex_project::TrackCommand::AddMarkType {
             name: "foundation".into(),
             color: ElementColor::Orange,
-        })
+        }))
         .unwrap()
     else {
         panic!("foundation");
     };
     let Created::MarkType(motion) = editor
-        .execute(Command::AddMarkType {
+        .execute(Command::from(hex_project::TrackCommand::AddMarkType {
             name: "motion".into(),
             color: ElementColor::Green,
-        })
+        }))
         .unwrap()
     else {
         panic!("motion");
@@ -1607,20 +1679,24 @@ fn schema_137_round_trips_track_mark_types_refuses_downgrade_and_rejects_malform
 
     // Paint adjacent ranges of different mark types.
     editor
-        .execute(Command::ToggleTrackFocalRange {
-            tracks: vec![track],
-            start: BeatTime::from_quarters(0).unwrap(),
-            end: BeatTime::from_quarters(4).unwrap(),
-            mark_type: FocalMarkTarget::Existing(foundation),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleTrackFocalRange {
+                tracks: vec![track],
+                start: BeatTime::from_quarters(0).unwrap(),
+                end: BeatTime::from_quarters(4).unwrap(),
+                mark_type: FocalMarkTarget::Existing(foundation),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::ToggleTrackFocalRange {
-            tracks: vec![track],
-            start: BeatTime::from_quarters(4).unwrap(),
-            end: BeatTime::from_quarters(8).unwrap(),
-            mark_type: FocalMarkTarget::Existing(motion),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleTrackFocalRange {
+                tracks: vec![track],
+                start: BeatTime::from_quarters(4).unwrap(),
+                end: BeatTime::from_quarters(8).unwrap(),
+                mark_type: FocalMarkTarget::Existing(motion),
+            },
+        ))
         .unwrap();
 
     let project = editor.project().clone();
@@ -1682,25 +1758,25 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "guitar".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("guitar.wav"),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -1708,7 +1784,7 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
             source_offset: 0,
             source_length: 48_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
@@ -1718,7 +1794,9 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
         .with_endpoint_floors(350, 725)
         .unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade: lifted })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade: lifted },
+        ))
         .unwrap();
     let project = editor.project().clone();
     assert_eq!(
@@ -1760,23 +1838,25 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
     // Projects without lifted floors stay compatible with earlier schemas and reopen with [0, 0].
     let mut legacy = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(legacy_track) = legacy
-        .execute(Command::AddTrack { name: "vox".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "vox".into(),
+        }))
         .unwrap()
     else {
         panic!("legacy track");
     };
     let Created::Asset(legacy_asset) = legacy
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("vox.wav"),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("legacy asset");
     };
     let Created::Clip(legacy_clip) = legacy
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: legacy_track,
             asset: legacy_asset,
             start: 0,
@@ -1784,17 +1864,17 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
             source_offset: 0,
             source_length: 48_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("legacy clip");
     };
     legacy
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: legacy_clip,
             fade_in: 4_000,
             fade_out: 4_000,
-        })
+        }))
         .unwrap();
     assert!(
         crate::schema_version_for(legacy.project()) < crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
@@ -1811,9 +1891,9 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
 fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "keys".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track");
@@ -1825,7 +1905,9 @@ fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
     )
     .unwrap();
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap()
     else {
         panic!("instrument");
@@ -1856,10 +1938,12 @@ fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument,
-            modulation,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument,
+                modulation,
+            },
+        ))
         .unwrap();
 
     let project = editor.project().clone();
@@ -1893,9 +1977,9 @@ fn schema_139_round_trips_clap_opaque_state_undo_redo_future_version_and_refuses
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "clap fx".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("audio track");
@@ -1914,11 +1998,11 @@ fn schema_139_round_trips_clap_opaque_state_undo_redo_future_version_and_refuses
     })
     .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: initial_state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clap device");
@@ -1931,10 +2015,12 @@ fn schema_139_round_trips_clap_opaque_state_undo_redo_future_version_and_refuses
     })
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: updated_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: updated_state.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().device(device).unwrap().state(),
@@ -1959,11 +2045,11 @@ fn schema_139_round_trips_clap_opaque_state_undo_redo_future_version_and_refuses
     )
     .unwrap();
     let Created::Device(future_device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: future_state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("future clap device");

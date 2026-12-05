@@ -6,38 +6,40 @@ fn beat(n: u64) -> BeatTime {
 fn midi() -> (Editor, TrackId, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: beat(0),
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     (editor, track, clip)
 }
 fn duplicate(editor: &mut Editor, clip: ClipId) -> ClipId {
     let Created::Clips { first, last } = editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+            vec![clip],
+        )))
         .unwrap()
     else {
         panic!("alias")
@@ -54,7 +56,9 @@ fn grouping_linked_midi_clips_preserves_the_unselected_alias() {
     let source = before.clip_alias(surviving).unwrap();
 
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(vec![first, second]))
+        .execute(Command::from(crate::ClipCommand::GroupClips(vec![
+            first, second,
+        ])))
         .unwrap()
     else {
         panic!("grouped midi clip");
@@ -89,14 +93,14 @@ fn midi_alias_content_local_settings_unique_and_original_deletion_round_trip() {
         &editor.project().midi_source(alias).unwrap().content
     ));
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: alias,
             start: beat(2),
             duration: beat(1),
             pitch: 64,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().midi_clip(original).unwrap().notes(),
@@ -109,7 +113,7 @@ fn midi_alias_content_local_settings_unique_and_original_deletion_round_trip() {
     );
     assert!(editor.redo());
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip: alias,
             source_length: beat(4),
             source_start: beat(1),
@@ -117,22 +121,28 @@ fn midi_alias_content_local_settings_unique_and_original_deletion_round_trip() {
             loop_end: beat(3),
             looping: true,
             length: beat(3),
-        })
+        }))
         .unwrap();
     assert!(!editor.project().midi_clip(original).unwrap().looping());
     let start = editor.project().midi_clip(original).unwrap().start();
     editor
-        .execute(Command::ApplyClipSettingsToAliases(alias))
+        .execute(Command::from(
+            crate::ClipCommand::ApplyClipSettingsToAliases(alias),
+        ))
         .unwrap();
     assert_eq!(editor.project().midi_clip(original).unwrap().start(), start);
     assert!(editor.project().midi_clip(original).unwrap().looping());
     let snapshot = editor.project().snapshot();
     assert_eq!(snapshot.aliases.sources.len(), 1);
     assert_eq!(Project::from_snapshot(snapshot).unwrap(), *editor.project());
-    editor.execute(Command::RemoveMidiClip(original)).unwrap();
+    editor
+        .execute(Command::from(crate::MidiCommand::RemoveMidiClip(original)))
+        .unwrap();
     assert_eq!(editor.project().midi_clip(alias).unwrap().notes().len(), 2);
     editor
-        .execute(Command::MakeClipsUnique(vec![alias]))
+        .execute(Command::from(crate::ClipCommand::MakeClipsUnique(vec![
+            alias,
+        ])))
         .unwrap();
     assert_eq!(editor.project().clip_alias(alias), None);
     assert!(editor.project().snapshot().aliases.sources.is_empty());
@@ -143,41 +153,41 @@ fn midi_alias_content_local_settings_unique_and_original_deletion_round_trip() {
 fn console_alias_uses_empty_cell_and_shared_notes_with_atomic_history() {
     let (mut editor, track, _) = midi();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(original) = editor
-        .execute(Command::CreateSessionMidiClip {
+        .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
             track,
             scene,
             name: "cell".into(),
             source_length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("cell")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: original,
             start: beat(1),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     let Created::SessionClip(alias) = editor
-        .execute(Command::DuplicateSessionCell {
+        .execute(Command::from(crate::ClipCommand::DuplicateSessionCell {
             track,
             scene,
             alias: true,
-        })
+        }))
         .unwrap()
     else {
         panic!("alias cell")
@@ -186,14 +196,14 @@ fn console_alias_uses_empty_cell_and_shared_notes_with_atomic_history() {
     assert_eq!(projected.aliases, editor.project().clip_aliases_snapshot());
     assert_eq!(editor.project().scenes().len(), before.scenes().len() + 1);
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: alias,
             start: beat(2),
             duration: beat(1),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor
@@ -223,22 +233,22 @@ fn ordered_batch_edits_through_siblings_share_one_result() {
     let (_, ()) = editor
         .execute_many_prepared::<_, crate::Invalid>(
             vec![
-                Command::AddMidiNote {
+                Command::from(crate::MidiCommand::AddMidiNote {
                     clip: original,
                     start: beat(2),
                     duration: beat(1),
                     pitch: 62,
                     channel: 0,
                     velocity: 100,
-                },
-                Command::AddMidiNote {
+                }),
+                Command::from(crate::MidiCommand::AddMidiNote {
                     clip: alias,
                     start: beat(3),
                     duration: beat(1),
                     pitch: 64,
                     channel: 0,
                     velocity: 100,
-                },
+                }),
             ],
             |_, _| Ok(()),
         )
@@ -265,14 +275,14 @@ fn closed_midi_alias_provenance_retains_every_peer_and_refuses_tampering() {
     let before = editor.project().clone();
     editor
         .execute_midi_prepared_transition::<_, crate::Invalid>(
-            Command::AddMidiNote {
+            Command::from(crate::MidiCommand::AddMidiNote {
                 clip: alias,
                 start: beat(2),
                 duration: beat(1),
                 pitch: 64,
                 channel: 0,
                 velocity: 100,
-            },
+            }),
             |_, _| Ok(()),
         )
         .unwrap();
@@ -302,7 +312,7 @@ fn closed_midi_alias_provenance_retains_every_peer_and_refuses_tampering() {
     let before_delete = editor.project().clone();
     editor
         .execute_midi_prepared_transition::<_, crate::Invalid>(
-            Command::RemoveMidiClip(original),
+            Command::from(crate::MidiCommand::RemoveMidiClip(original)),
             |_, _| Ok(()),
         )
         .unwrap();
@@ -318,12 +328,12 @@ fn closed_midi_alias_provenance_retains_every_peer_and_refuses_tampering() {
 fn audio_alias_relative_pitch_local_fades_and_clock_changes_keep_positions() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
@@ -343,11 +353,11 @@ fn audio_alias_relative_pitch_local_fades_and_clock_changes_keep_positions() {
     assert_eq!(converted.clip(clip).unwrap().duration(), 88_200);
     assert_eq!(editor.project().clip(clip).unwrap().duration(), 96_000);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip: alias,
             fade_in: 100,
             fade_out: 200,
-        })
+        }))
         .unwrap();
     assert!(
         editor
@@ -358,10 +368,10 @@ fn audio_alias_relative_pitch_local_fades_and_clock_changes_keep_positions() {
             .is_neutral()
     );
     editor
-        .execute(Command::EditClips {
+        .execute(Command::from(crate::ClipCommand::EditClips {
             clips: vec![clip, alias],
             edit: crate::ClipEdit::PitchBy { cents: 100 },
-        })
+        }))
         .unwrap();
     for id in [clip, alias] {
         assert_eq!(
@@ -381,16 +391,16 @@ fn audio_alias_relative_pitch_local_fades_and_clock_changes_keep_positions() {
         .map(|id| editor.project().clip(*id).unwrap().start())
         .collect();
     editor
-        .execute(Command::SetAudioClipMusical {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
             clip: alias,
             enabled: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: false,
-        })
+        }))
         .unwrap();
     for (id, position) in [clip, alias].into_iter().zip(positions) {
         let result = editor.project().clip(id).unwrap();
@@ -410,15 +420,15 @@ fn audio_alias_relative_pitch_local_fades_and_clock_changes_keep_positions() {
 fn midi_left_extension_preserves_repeating_reversed_peer_occurrences_and_volume() {
     let (mut editor, track, original) = midi();
     editor
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(crate::MidiCommand::MoveMidiClip {
             clip: original,
             track,
             start: beat(4),
-        })
+        }))
         .unwrap();
     let alias = duplicate(&mut editor, original);
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip: alias,
             source_length: beat(4),
             source_start: beat(0),
@@ -426,11 +436,13 @@ fn midi_left_extension_preserves_repeating_reversed_peer_occurrences_and_volume(
             loop_end: beat(3),
             looping: true,
             length: beat(4),
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![alias])).unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
+        .execute(Command::from(crate::ClipCommand::ReverseClips(vec![alias])))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
             clip: alias,
             volume: crate::MidiClipVolume::new(
                 vec![
@@ -446,7 +458,7 @@ fn midi_left_extension_preserves_repeating_reversed_peer_occurrences_and_volume(
                 beat(4),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let read = |project: &Project| {
         let clip = project.midi_clip(alias).unwrap();
@@ -488,11 +500,11 @@ fn midi_left_extension_preserves_repeating_reversed_peer_occurrences_and_volume(
     };
     let before = read(editor.project());
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(crate::MidiCommand::TrimMidiClipEdge {
             clip: original,
             edge: crate::TrimEdge::Left,
             beat: beat(3),
-        })
+        }))
         .unwrap();
     assert_eq!(read(editor.project()), before);
     assert_eq!(
@@ -517,36 +529,36 @@ fn midi_left_extension_preserves_repeating_reversed_peer_occurrences_and_volume(
 fn audio_aliases_share_one_clock_transform_across_distinct_tempo_segments() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: crate::AudioEventEdit::Split { at: 24_000 },
-        })
+        }))
         .unwrap();
     let alias = duplicate(&mut editor, clip);
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(crate::ClipCommand::TrimClipEdge {
             clip: alias,
             edge: crate::TrimEdge::Right,
             frame: 168_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip: alias,
             fade_in: 128,
             fade_out: 256,
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.tempo_points = vec![
@@ -561,10 +573,10 @@ fn audio_aliases_share_one_clock_transform_across_distinct_tempo_segments() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let a = editor.project().clip(clip).unwrap();
     let b = editor.project().clip(alias).unwrap();
@@ -586,7 +598,7 @@ fn alias_refusal_and_malformed_snapshots_preserve_ids_and_history() {
     let (mut editor, _, original) = midi();
     let before = editor.project().clone();
     let refused = editor.execute_prepared::<(), crate::Invalid>(
-        Command::DuplicateAliasClips(vec![original]),
+        Command::from(crate::ClipCommand::DuplicateAliasClips(vec![original])),
         |_| Err(crate::Invalid("fixture admission refusal")),
     );
     assert!(refused.is_err());
@@ -650,10 +662,10 @@ fn unrelated_edits_retain_effective_source_identity_for_every_alias() {
     let first = Arc::clone(&editor.project().midi_clip(original).unwrap().source);
     let second = Arc::clone(&editor.project().midi_clip(alias).unwrap().source);
     editor
-        .execute(Command::RenameTrack {
+        .execute(Command::from(crate::TrackCommand::RenameTrack {
             track,
             name: "renamed".into(),
-        })
+        }))
         .unwrap();
     assert!(Arc::ptr_eq(
         &first,
@@ -670,9 +682,9 @@ fn explicit_snapshot_projection_keeps_surviving_alias_content_and_drops_unused_s
     let (mut editor, _, original) = midi();
     let alias = duplicate(&mut editor, original);
     let Created::Track(other) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "unlinked".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -721,10 +733,10 @@ fn profile_alias_gain_history() {
     for index in 0..430 {
         let start = std::time::Instant::now();
         editor
-            .execute(Command::Gain {
+            .execute(Command::from(crate::TrackCommand::Gain {
                 track,
                 gain: if index % 2 == 0 { 0.5 } else { 1.0 },
-            })
+            }))
             .unwrap();
         std::hint::black_box(editor.project());
         if index >= 30 {
@@ -750,50 +762,56 @@ fn conversion_section_delete_and_overwrite_detach_members_and_keep_the_project_r
             "convert" => {
                 let frames = editor.project().midi_bounce_range(original).unwrap().1;
                 editor
-                    .execute(Command::ConvertMidiClipToAudio {
+                    .execute(Command::from(crate::ClipCommand::ConvertMidiClipToAudio {
                         clip: original,
                         path: std::env::temp_dir().join("hex-alias-bounce.wav"),
                         frames,
-                    })
+                    }))
                     .unwrap();
             }
             "delete section" => {
                 let Created::ArrangementSection(section) = editor
-                    .execute(Command::AddArrangementSection {
-                        name: "intro".into(),
-                        color: crate::ElementColor::Rose,
-                        start: beat(0),
-                        end: beat(4),
-                    })
+                    .execute(Command::from(
+                        crate::SectionCommand::AddArrangementSection {
+                            name: "intro".into(),
+                            color: crate::ElementColor::Rose,
+                            start: beat(0),
+                            end: beat(4),
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("section")
                 };
                 editor
-                    .execute(Command::DeleteArrangementSection(section))
+                    .execute(Command::from(
+                        crate::SectionCommand::DeleteArrangementSection(section),
+                    ))
                     .unwrap();
             }
             _ => {
                 editor
-                    .execute(Command::PlaceMidiClipWithOverwrite {
-                        track,
-                        start: beat(0),
-                        length: beat(4),
-                    })
+                    .execute(Command::from(
+                        crate::MidiCommand::PlaceMidiClipWithOverwrite {
+                            track,
+                            start: beat(0),
+                            length: beat(4),
+                        },
+                    ))
                     .unwrap();
             }
         }
         Project::from_snapshot(editor.project().snapshot())
             .unwrap_or_else(|error| panic!("{case}: reopen refused: {error:?}"));
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip: alias,
                 start: beat(2),
                 duration: beat(1),
                 pitch: 64,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap_or_else(|error| panic!("{case}: sibling edit refused: {error:?}"));
         Project::from_snapshot(editor.project().snapshot())
             .unwrap_or_else(|error| panic!("{case}: reopen after edit refused: {error:?}"));
@@ -805,31 +823,31 @@ fn alias_at_destination_preserves_originals_and_has_one_history_step() {
     use crate::ClipGroupPosition;
     let (mut editor, source_track, midi) = midi();
     let Created::Track(target) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(replaced) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: target,
             start: beat(8),
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("destination clip")
     };
     let mut before = editor.project().snapshot();
     let Created::Clips { first: alias, last } = editor
-        .execute(Command::DuplicateAliasClipsAt {
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
             clips: vec![midi],
             anchor: midi,
             track: target,
             position: ClipGroupPosition::Midi(beat(8)),
-        })
+        }))
         .unwrap()
     else {
         panic!("alias")
@@ -859,14 +877,14 @@ fn alias_at_destination_preserves_originals_and_has_one_history_step() {
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), after);
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: alias,
             start: beat(2),
             duration: beat(1),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().midi_clip(midi).unwrap().notes(),
@@ -886,12 +904,12 @@ fn alias_at_refuses_overlapping_originals_and_invalid_destinations_atomically() 
     ] {
         assert!(
             editor
-                .execute(Command::DuplicateAliasClipsAt {
+                .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
                     clips: vec![clip],
                     anchor: clip,
                     track: target,
                     position: ClipGroupPosition::Midi(position),
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
@@ -903,32 +921,32 @@ fn audio_alias_at_other_track_shares_content_without_moving_original() {
     use crate::ClipGroupPosition;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     let Created::Track(target) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let mut before = editor.project().snapshot();
     let Created::Clips { first: alias, .. } = editor
-        .execute(Command::DuplicateAliasClipsAt {
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
             clips: vec![clip],
             anchor: clip,
             track: target,
             position: ClipGroupPosition::Audio(96_000),
-        })
+        }))
         .unwrap()
     else {
         panic!("alias")
@@ -960,12 +978,12 @@ fn alias_to_new_track_is_atomic_for_audio_and_midi() {
         } else {
             let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
             let Created::Imported { clip, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                     name: "audio".into(),
                     path: "source.wav".into(),
                     sample_rate: 48_000,
                     frames: 48_000,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio")
@@ -979,12 +997,14 @@ fn alias_to_new_track_is_atomic_for_audio_and_midi() {
             ClipGroupPosition::Audio(96_000)
         };
         let mut before = editor.project().snapshot();
-        let command = |gain| Command::DuplicateAliasClipToNewTrack {
-            initial_gain: Some(gain),
-            clip: original,
-            name: "new track".into(),
-            before_track: Some(first_track),
-            position,
+        let command = |gain| {
+            Command::from(crate::ClipCommand::DuplicateAliasClipToNewTrack {
+                initial_gain: Some(gain),
+                clip: original,
+                name: "new track".into(),
+                before_track: Some(first_track),
+                position,
+            })
         };
         for invalid in [f32::NAN, f32::INFINITY, -0.1, 2.1] {
             assert!(editor.execute(command(invalid)).is_err());
@@ -1034,13 +1054,15 @@ fn alias_to_new_track_refuses_bad_anchor_or_position_without_mutation() {
     ] {
         assert!(
             editor
-                .execute(Command::DuplicateAliasClipToNewTrack {
-                    initial_gain: None,
-                    clip,
-                    name: "new".into(),
-                    before_track: anchor,
-                    position,
-                })
+                .execute(Command::from(
+                    crate::ClipCommand::DuplicateAliasClipToNewTrack {
+                        initial_gain: None,
+                        clip,
+                        name: "new".into(),
+                        before_track: anchor,
+                        position,
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
@@ -1052,21 +1074,23 @@ fn alias_to_new_track_respects_track_capacity_without_mutation() {
     let (mut editor, _, clip) = midi();
     while editor.project().tracks().len() < crate::MAX_TRACKS {
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap();
     }
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::DuplicateAliasClipToNewTrack {
-                initial_gain: None,
-                clip,
-                name: "new".into(),
-                before_track: None,
-                position: crate::ClipGroupPosition::Midi(beat(8)),
-            })
+            .execute(Command::from(
+                crate::ClipCommand::DuplicateAliasClipToNewTrack {
+                    initial_gain: None,
+                    clip,
+                    name: "new".into(),
+                    before_track: None,
+                    position: crate::ClipGroupPosition::Midi(beat(8)),
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -1078,7 +1102,7 @@ fn midi_note_extent_edits_keep_linked_content_and_independent_playback_windows()
     let (mut editor, _, original) = midi();
     let alias = duplicate(&mut editor, original);
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip: alias,
             source_length: beat(4),
             source_start: beat(1),
@@ -1086,7 +1110,7 @@ fn midi_note_extent_edits_keep_linked_content_and_independent_playback_windows()
             loop_end: beat(3),
             looping: true,
             length: beat(3),
-        })
+        }))
         .unwrap();
     let volume = MidiClipVolume::new(
         vec![
@@ -1097,10 +1121,10 @@ fn midi_note_extent_edits_keep_linked_content_and_independent_playback_windows()
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
+        .execute(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
             clip: alias,
             volume: volume.clone(),
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     let note = before.midi_source(original).unwrap().notes()[0].id();
@@ -1113,11 +1137,13 @@ fn midi_note_extent_edits_keep_linked_content_and_independent_playback_windows()
         velocity: 100,
     };
     editor
-        .execute(Command::UpdateMidiNotesWithSourcePrefix {
-            clip: original,
-            prefix: beat(1),
-            notes: vec![update(BeatTime::ZERO)],
-        })
+        .execute(Command::from(
+            crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                clip: original,
+                prefix: beat(1),
+                notes: vec![update(BeatTime::ZERO)],
+            },
+        ))
         .unwrap();
     let after = editor.project().clone();
     let original_source = after.midi_source(original).unwrap();
@@ -1154,10 +1180,12 @@ fn midi_note_extent_edits_keep_linked_content_and_independent_playback_windows()
     assert_eq!(editor.project(), &after);
 
     editor
-        .execute(Command::UpdateMidiNotesWithSourceExtent {
-            clip: alias,
-            notes: vec![update(beat(8))],
-        })
+        .execute(Command::from(
+            crate::MidiCommand::UpdateMidiNotesWithSourceExtent {
+                clip: alias,
+                notes: vec![update(beat(8))],
+            },
+        ))
         .unwrap();
     let updated = editor.project().midi_source(original).unwrap();
     let linked = editor.project().midi_source(alias).unwrap();
@@ -1181,7 +1209,9 @@ fn unique_reserves_all_note_identities_before_detaching_in_selection_order() {
     assert_eq!(limited, before);
     let next = editor.project().next_id;
     editor
-        .execute(Command::MakeClipsUnique(vec![second, first]))
+        .execute(Command::from(crate::ClipCommand::MakeClipsUnique(vec![
+            second, first,
+        ])))
         .unwrap();
     let project = editor.project();
     assert_eq!(
@@ -1205,10 +1235,10 @@ fn unique_reserves_all_note_identities_before_detaching_in_selection_order() {
 fn reconciliation_rebinds_equal_but_independently_owned_content() {
     let (mut editor, track, first) = midi();
     let second = duplicate(&mut editor, first);
-    let mut command = Command::RenameTrack {
+    let mut command = Command::from(crate::TrackCommand::RenameTrack {
         track,
         name: "new".into(),
-    };
+    });
     let plan = crate::clip_alias_edit::Plan::capture(editor.project(), &mut command).unwrap();
     let mut candidate = editor.project().clone();
     let source = candidate.midi_source_mut(second).unwrap();
@@ -1231,14 +1261,16 @@ fn metadata_edits_share_the_link_inventory_until_membership_changes() {
     let second = duplicate(&mut editor, first);
     let before = editor.project().clone();
     editor
-        .execute(Command::RenameTrack {
+        .execute(Command::from(crate::TrackCommand::RenameTrack {
             track,
             name: "new".into(),
-        })
+        }))
         .unwrap();
     assert!(Arc::ptr_eq(&before.aliases, &editor.project().aliases));
     editor
-        .execute(Command::MakeClipsUnique(vec![second]))
+        .execute(Command::from(crate::ClipCommand::MakeClipsUnique(vec![
+            second,
+        ])))
         .unwrap();
     assert!(!Arc::ptr_eq(&before.aliases, &editor.project().aliases));
     assert!(before.clip_alias(second).is_some());
@@ -1251,40 +1283,42 @@ fn metadata_edits_share_the_link_inventory_until_membership_changes() {
 fn repeated_console_audio_links_keep_one_source_after_restore() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "test.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(first) = editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            crate::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("cell")
     };
     for _ in 0..2 {
         let Created::SessionClip(copy) = editor
-            .execute(Command::DuplicateSessionCell {
+            .execute(Command::from(crate::ClipCommand::DuplicateSessionCell {
                 track,
                 scene,
                 alias: true,
-            })
+            }))
             .unwrap()
         else {
             panic!("copy")
@@ -1293,13 +1327,15 @@ fn repeated_console_audio_links_keep_one_source_after_restore() {
         assert_eq!(editor.project().clip_alias(copy), Some(source));
     }
     editor
-        .execute(Command::RenameClip {
+        .execute(Command::from(crate::ClipCommand::RenameClip {
             clip: first,
             name: "linked".into(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ApplyClipSettingsToAliases(first))
+        .execute(Command::from(
+            crate::ClipCommand::ApplyClipSettingsToAliases(first),
+        ))
         .unwrap();
     for cell in &editor.project().session.cells {
         let crate::SessionCellContent::Audio(clip) = &cell.content else {
@@ -1319,21 +1355,23 @@ fn mixed_linked_pitch_edit_skips_midi_and_charges_audio_once() {
     let (mut editor, _, note_clip) = midi();
     let midi_peer = duplicate(&mut editor, note_clip);
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "test.wav".into(),
             sample_rate: 48_000,
             frames: 24_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     let audio_peer = duplicate(&mut editor, clip);
     let before = editor.project().clone();
-    let pitch = |clips| Command::EditClips {
-        clips,
-        edit: crate::ClipEdit::PitchBy { cents: 100 },
+    let pitch = |clips| {
+        Command::from(crate::ClipCommand::EditClips {
+            clips,
+            edit: crate::ClipEdit::PitchBy { cents: 100 },
+        })
     };
     editor
         .execute(pitch(vec![note_clip, clip, midi_peer, audio_peer]))

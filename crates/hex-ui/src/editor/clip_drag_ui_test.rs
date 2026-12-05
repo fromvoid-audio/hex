@@ -33,40 +33,40 @@ pub(super) fn midi_project() -> (
 ) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let Created::Track(source) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "midi source".into(),
-        })
+        }))
         .expect("source track")
     else {
         panic!("track result")
     };
     let Created::Track(target) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .expect("target track")
     else {
         panic!("track result")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(4).expect("length"),
-        })
+        }))
         .expect("place midi clip")
     else {
         panic!("clip result")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("add note");
     (editor.project().clone(), source, target, clip)
 }
@@ -570,9 +570,11 @@ pub(super) fn upper_rail_fixture_with_service(
     let imported = upper_rail_next(&service);
     setup.acknowledge_import(&imported, &wav);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "untouched target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "untouched target".into(),
+            },
+        )))
         .unwrap();
     let event = upper_rail_next(&service);
     let handle = *cx.add_window(|_, _| Empty);
@@ -775,12 +777,12 @@ fn check_long_stretch_to_painted_endpoint(
     const SOURCE: u64 = 20_000_000;
     let mut project = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = project
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: SOURCE,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture import");
@@ -793,10 +795,10 @@ fn check_long_stretch_to_painted_endpoint(
         )
         .unwrap();
         project
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            })
+            }))
             .unwrap();
     }
     let before = project.project().snapshot();
@@ -844,10 +846,9 @@ fn check_long_stretch_to_painted_endpoint(
     let command = editor.read_with(&visual, |view, _| {
         view.test_probes.last_enqueued_edit.clone().unwrap()
     });
-    assert!(matches!(
-        command,
-        Command::StretchAudioClipEdge { clip: id, .. } if id == clip
-    ));
+    assert!(
+        matches!((command).as_clip(), Some(hex_project::ClipCommand::StretchAudioClipEdge { clip: id, .. }) if id == clip)
+    );
     project.execute(command).unwrap();
     assert_eq!(project.project().clip(clip), Some(&painted));
     assert!(project.undo());
@@ -993,22 +994,25 @@ fn assert_drag_handoff_at_grab(
         pump_move(&editor, visual);
     };
     edit(
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "third".into(),
-        },
+        }),
         &mut visual,
     );
     if midi[0] {
-        edit(Command::RemoveClip(audio), &mut visual);
+        edit(
+            Command::from(hex_project::ClipCommand::RemoveClip(audio)),
+            &mut visual,
+        );
     } else if grab_fraction.is_some() {
         edit(
-            Command::TrimClip {
+            Command::from(hex_project::ClipCommand::TrimClip {
                 clip: audio,
                 start: 0,
                 duration: 84_000,
                 source_offset: 0,
                 source_length: 84_000,
-            },
+            }),
             &mut visual,
         );
     }
@@ -1016,7 +1020,7 @@ fn assert_drag_handoff_at_grab(
     for (index, is_midi) in midi.iter().copied().enumerate() {
         let clip = if is_midi {
             edit(
-                Command::PlaceMidiClip {
+                Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track: tracks[index],
                     start: BeatTime::from_quarters(2 * index as u64).unwrap(),
                     length: if grab_fraction.is_some() {
@@ -1024,7 +1028,7 @@ fn assert_drag_handoff_at_grab(
                     } else {
                         BeatTime::ONE
                     },
-                },
+                }),
                 &mut visual,
             );
             let clip = editor.read_with(&visual, |v, _| {
@@ -1038,14 +1042,14 @@ fn assert_drag_handoff_at_grab(
                     .id()
             });
             edit(
-                Command::AddMidiNote {
+                Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                },
+                }),
                 &mut visual,
             );
             clip
@@ -1053,11 +1057,11 @@ fn assert_drag_handoff_at_grab(
             audio
         } else {
             edit(
-                Command::CopyClipTo {
+                Command::from(hex_project::ClipCommand::CopyClipTo {
                     clip: audio,
                     track: tracks[index],
                     start: 48_000,
-                },
+                }),
                 &mut visual,
             );
             editor.read_with(&visual, |v, _| {
@@ -1079,7 +1083,7 @@ fn assert_drag_handoff_at_grab(
                 let project = &v.state.as_ref().unwrap().project;
                 if *midi {
                     let item = project.midi_clip(*clip).unwrap();
-                    Command::MoveMidiClip {
+                    Command::from(hex_project::MidiCommand::MoveMidiClip {
                         clip: *clip,
                         track: project
                             .tracks()
@@ -1090,10 +1094,10 @@ fn assert_drag_handoff_at_grab(
                         start: BeatTime::from_raw(
                             item.start().raw() + BeatTime::ONE.raw() / 3 + 137,
                         ),
-                    }
+                    })
                 } else {
                     let item = project.clip(*clip).unwrap();
-                    Command::MoveClip {
+                    Command::from(hex_project::ClipCommand::MoveClip {
                         clip: *clip,
                         track: project
                             .tracks()
@@ -1102,7 +1106,7 @@ fn assert_drag_handoff_at_grab(
                             .unwrap()
                             .id(),
                         start: item.start() + 15_137,
-                    }
+                    })
                 }
             });
             edit(command, &mut visual);
@@ -2063,14 +2067,14 @@ fn rendered_midi_left_trim_keeps_source_note_timeline_position(cx: &mut TestAppC
     let (project, source, _, clip) = midi_project();
     let mut editor_model = Editor::new(project, 8).expect("editable project");
     editor_model
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_quarters(2).expect("note start"),
             duration: BeatTime::ONE,
             pitch: 72,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .expect("second source note");
     let project = editor_model.project().clone();
     let (_, midi_preview) =
@@ -2280,9 +2284,9 @@ fn vertical_drag_scroll_invalidates_old_rows_before_fast_release(cx: &mut TestAp
     let mut project_editor = Editor::new(project, 8).expect("project editor");
     for index in 0..24 {
         let result = project_editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("add track");
         assert!(matches!(result, Created::Track(_)));
     }
@@ -2380,9 +2384,9 @@ fn vertical_drag_scroll_retargets_stationary_clip_before_release(cx: &mut TestAp
     let mut project_editor = Editor::new(project, 8).expect("project editor");
     for index in 0..24 {
         let result = project_editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("add track");
         assert!(matches!(result, Created::Track(_)));
     }
@@ -2494,11 +2498,7 @@ fn vertical_drag_scroll_retargets_stationary_clip_before_release(cx: &mut TestAp
             .last_enqueued_edit
             .clone()
             .expect("one release edit");
-        assert!(matches!(
-            &command,
-            Command::MoveClipWithOverwrite { clip: moved, track, .. }
-                if *moved == clip && *track == new_track
-        ));
+        assert!(matches!(command.as_clip(), Some(hex_project::ClipCommand::MoveClipWithOverwrite { clip: moved, track, .. }) if *moved == clip && *track == new_track));
         command
     });
     let mut history = Editor::new(original.clone(), 8).expect("undo fixture");
@@ -2570,11 +2570,11 @@ fn rendered_move_real_refusal_retires_only_its_matching_fifo_terminal(cx: &mut T
         // explicitly invalid extent to the REAL worker through the same owner.
         // Production release never fabricates this invalid command.
         let drag = v.interaction.active_clip_drag.take().unwrap();
-        let invalid = Command::MoveClipWithOverwrite {
+        let invalid = Command::from(hex_project::ClipCommand::MoveClipWithOverwrite {
             clip,
             track,
             start: u64::MAX,
-        };
+        });
         v.pending_clip_move = Some(super::pending_clip_move::Pending::new(
             drag,
             invalid.clone(),

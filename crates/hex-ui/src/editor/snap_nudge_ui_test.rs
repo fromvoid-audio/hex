@@ -110,25 +110,31 @@ fn snap_nudge_worker_history_keeps_source_and_other_tracks(cx: &mut TestAppConte
         let service = Service::new(48_000, 16, 16).unwrap();
         next(&service);
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "source".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "source".into(),
+                },
+            )))
             .unwrap();
         let track = next(&service).state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "other".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "other".into(),
+                },
+            )))
             .unwrap();
         next(&service);
         let mut _temp_wav = None;
         if midi {
             service
-                .submit(Request::Edit(Command::PlaceMidiClip {
-                    track,
-                    start: BeatTime::ONE,
-                    length: BeatTime::from_quarters(4).unwrap(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track,
+                        start: BeatTime::ONE,
+                        length: BeatTime::from_quarters(4).unwrap(),
+                    },
+                )))
                 .unwrap();
         } else {
             let wav_file = crate::test_temp::TestTempFile::new("hex-snap-nudge", "wav");

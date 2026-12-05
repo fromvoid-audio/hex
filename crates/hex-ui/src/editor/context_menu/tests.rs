@@ -10,10 +10,12 @@ fn stale_group_delete_action_cannot_remove_newer_project_tracks(cx: &mut TestApp
     use hex_project::TrackSelectionIds;
     let (mut visual, editor, ids) = live_tracks(cx, 1, false);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&ids).unwrap(),
-            name: "group".into(),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&ids).unwrap(),
+                name: "group".into(),
+            }
+        ))))
     });
     receive(&mut visual, &editor);
     let group = editor.read_with(&visual, |view, _| {
@@ -42,9 +44,11 @@ fn stale_group_delete_action_cannot_remove_newer_project_tracks(cx: &mut TestApp
         })
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "newer track".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "newer track".into()
+            }
+        ))))
     });
     receive(&mut visual, &editor);
     let before = editor.read_with(&visual, |view, _| {
@@ -79,9 +83,11 @@ fn stale_group_action_cannot_edit_newer_project(cx: &mut TestAppContext) {
         })
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "newer track".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "newer track".into()
+            }
+        ))))
     });
     receive(&mut visual, &editor);
     let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
@@ -318,10 +324,10 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
     let (project, track, _, clip) = audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     model
-        .execute(Command::SetTrackColor {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: ElementColor::Orange,
-        })
+        }))
         .unwrap();
     let project = model.project().clone();
     let directory = ColorTestDirectory::new();
@@ -504,12 +510,12 @@ fn context_rename_uses_clicked_ordinary_or_return_identity_and_real_history(
     for return_target in [false, true] {
         let (mut visual, editor, environment, _) = fixture(cx);
         for command in [
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "target".into(),
-            },
-            Command::AddReturnTrack {
+            }),
+            Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            },
+            }),
         ] {
             editor.update(&mut visual, |view, _| {
                 assert!(view.enqueue(Request::Edit(command)))
@@ -638,9 +644,11 @@ fn context_rename_stale_revision_deleted_target_and_replaced_document_are_noops(
         for control in 0..3 {
             let (mut visual, editor, _environment, _) = fixture(cx);
             editor.update(&mut visual, |view, _| {
-                assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-                    name: "return".into()
-                })))
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddReturnTrack {
+                        name: "return".into()
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
             let (track, return_id) = editor.read_with(&visual, |view, _| {
@@ -671,9 +679,14 @@ fn context_rename_stale_revision_deleted_target_and_replaced_document_are_noops(
                     .clone()
             });
             let request = match control {
-                0 => Request::Edit(Command::Gain { track, gain: 0.5 }),
-                1 if return_target => Request::Edit(Command::RemoveReturnTrack(return_id)),
-                1 => Request::Edit(Command::RemoveTrack(track)),
+                0 => Request::Edit(Command::from(hex_project::TrackCommand::Gain {
+                    track,
+                    gain: 0.5,
+                })),
+                1 if return_target => Request::Edit(Command::from(
+                    hex_project::TrackCommand::RemoveReturnTrack(return_id),
+                )),
+                1 => Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(track))),
                 _ => Request::NewWithAudioMode {
                     mode: hex_session::DocumentAudioMode::Resident,
                     reservation: None,
@@ -898,9 +911,11 @@ fn return_insertion_refuses_stale_menu_and_capacity_consumed_after_open(cx: &mut
     });
     for index in 0..hex_project::MAX_RETURN_TRACKS - 1 {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-                name: format!("return {index}")
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: format!("return {index}")
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }
@@ -920,9 +935,11 @@ fn return_insertion_refuses_stale_menu_and_capacity_consumed_after_open(cx: &mut
     });
     // The last slot is consumed while this menu's generation stays current.
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-            name: "last slot".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "last slot".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let full = editor.read_with(&visual, |view, _| {
@@ -950,11 +967,13 @@ fn alias_menu_applies_local_settings_and_refuses_captured_stale_action(cx: &mut 
         (view.selected_track.unwrap(), view.selected_clip.unwrap())
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetClipFades {
-            clip: alias,
-            fade_in: 120,
-            fade_out: 240
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip: alias,
+                fade_in: 120,
+                fade_out: 240
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let placements = editor.read_with(&visual, |view, _| {
@@ -1024,10 +1043,12 @@ fn alias_menu_applies_local_settings_and_refuses_captured_stale_action(cx: &mut 
             .clone()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-            track,
-            name: "later".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "later".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |view, _| {

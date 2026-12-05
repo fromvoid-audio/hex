@@ -133,9 +133,11 @@ fn write_wav(path: &Path, rate: u32, frames: &[Frame]) {
 
 fn load_sampler_track(service: &Service, wav: &Path) -> (Event, hex_project::TrackId, DeviceId) {
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "sampler".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "sampler".into(),
+            },
+        )))
         .unwrap();
     let added = event(service);
     assert!(added.error.is_none(), "{:?}", added.error);
@@ -220,11 +222,13 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         .and_then(|s| s.with_output_gain_millidb(state_a.output_gain_millidb()))
         .unwrap();
     project1
-        .submit(Request::Edit(Command::ReplaceDeviceComparison {
-            device: root1,
-            state: state_a.clone(),
-            comparison: Some(DeviceComparison::new(DeviceVariant::A, inactive_b)),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceComparison {
+                device: root1,
+                state: state_a.clone(),
+                comparison: Some(DeviceComparison::new(DeviceVariant::A, inactive_b)),
+            },
+        )))
         .unwrap();
     let compared_ev = event(&project1);
     assert!(compared_ev.error.is_none(), "{:?}", compared_ev.error);
@@ -233,33 +237,35 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
     let mod_source1 = ModulationSourceId::new(next_id).unwrap();
     let mod_route1 = ModulationRouteId::new(next_id + 1).unwrap();
     project1
-        .submit(Request::Edit(Command::ReplaceDeviceModulation {
-            device: root1,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: mod_source1,
-                    color: ElementColor::Cyan,
-                    enabled: true,
-                    state: hex_engine::macro_modulator::Settings { value: 0.7 }
-                        .encode()
-                        .unwrap(),
-                }],
-                vec![DeviceModulationRoute {
-                    id: mod_route1,
-                    source: mod_source1,
-                    output: ModulationOutputId::MAIN,
-                    destination: ModulationDestination::Device {
-                        device_type: state_a.type_id(),
-                        target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
-                        vst3_class: None,
-                    },
-                    amount: ModulationAmount::new(0.2).unwrap(),
-                    range: ModulationRange::default(),
-                    enabled: true,
-                }],
-            )
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: root1,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: mod_source1,
+                        color: ElementColor::Cyan,
+                        enabled: true,
+                        state: hex_engine::macro_modulator::Settings { value: 0.7 }
+                            .encode()
+                            .unwrap(),
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: mod_route1,
+                        source: mod_source1,
+                        output: ModulationOutputId::MAIN,
+                        destination: ModulationDestination::Device {
+                            device_type: state_a.type_id(),
+                            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                            vst3_class: None,
+                        },
+                        amount: ModulationAmount::new(0.2).unwrap(),
+                        range: ModulationRange::default(),
+                        enabled: true,
+                    }],
+                )
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let authored1 = event(&project1);
     assert!(authored1.error.is_none(), "{:?}", authored1.error);
@@ -306,24 +312,30 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         .unwrap();
     for index in 0..4 {
         project2
-            .submit(Request::Edit(Command::AddMidiTrack {
-                name: format!("offset-{index}"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: format!("offset-{index}"),
+                },
+            )))
             .unwrap();
         assert!(event(&project2).error.is_none());
     }
     project2
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "target-a".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "target-a".into(),
+            },
+        )))
         .unwrap();
     let track2_a_ev = event(&project2);
     assert!(track2_a_ev.error.is_none());
     let track2_a = track2_a_ev.state.project.tracks().last().unwrap().id();
     project2
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "target-b".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "target-b".into(),
+            },
+        )))
         .unwrap();
     let track2_b_ev = event(&project2);
     assert!(track2_b_ev.error.is_none());
@@ -406,18 +418,22 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
     // 2. Bind a second track to the same retained native source, clear its modulation,
     // then load the saved unit preset onto the shared source root.
     project2
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: track2_b,
-            source: Some(source2),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: track2_b,
+                source: Some(source2),
+            },
+        )))
         .unwrap();
     let shared_ev = event(&project2);
     assert!(shared_ev.error.is_none(), "{:?}", shared_ev.error);
     project2
-        .submit(Request::Edit(Command::ReplaceDeviceModulation {
-            device: root2,
-            modulation: DeviceModulation::default(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: root2,
+                modulation: DeviceModulation::default(),
+            },
+        )))
         .unwrap();
     let stripped = event(&project2);
     assert!(stripped.error.is_none(), "{:?}", stripped.error);
@@ -496,9 +512,11 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
     let operator_type = DeviceTypeId::from_static("hex.instrument.operator");
     let utility_type = DeviceTypeId::from_static("hex.utility");
     project1
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "op-src".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "op-src".into(),
+            },
+        )))
         .unwrap();
     let op_track_ev = event(&project1);
     let op_track1 = op_track_ev.state.project.tracks().last().unwrap().id();
@@ -524,10 +542,12 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         hex_engine::default_native_device_state_for_class(NativeDeviceClass::Effect, utility_type)
             .unwrap();
     project1
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: op_root1,
-            state: utility_state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: op_root1,
+                state: utility_state,
+            },
+        )))
         .unwrap();
     let op_child_ev = event(&project1);
     assert!(op_child_ev.error.is_none(), "{:?}", op_child_ev.error);
@@ -535,10 +555,12 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         panic!("expected operator nested child");
     };
     project1
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device: op_child1,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device: op_child1,
+                bypassed: true,
+            },
+        )))
         .unwrap();
     let op_authored = event(&project1);
     assert!(op_authored.error.is_none());
@@ -579,10 +601,12 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         .instrument()
         .id();
     project2
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: op_t2b,
-            source: Some(op_source2),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: op_t2b,
+                source: Some(op_source2),
+            },
+        )))
         .unwrap();
     let op_shared2 = event(&project2);
     assert!(op_shared2.error.is_none(), "{:?}", op_shared2.error);
@@ -674,9 +698,11 @@ fn media_unit_failures_and_legacy_loads_retain_project_history_and_good_files() 
         .set_device_defaults_directory(app_data.clone())
         .unwrap();
     project2
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "refused".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "refused".into(),
+            },
+        )))
         .unwrap();
     let ready2 = event(&project2);
     let track2 = ready2.state.project.tracks()[0].id();
@@ -750,39 +776,47 @@ fn media_unit_failures_and_legacy_loads_retain_project_history_and_good_files() 
         hex_engine::default_native_device_state_for_class(NativeDeviceClass::Effect, utility_type)
             .unwrap();
     legacy_service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "legacy".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "legacy".into(),
+            },
+        )))
         .unwrap();
     let t_ev = event(&legacy_service);
     let track = t_ev.state.project.tracks()[0].id();
     legacy_service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: factory_utility
-                .clone()
-                .with_input_gain_millidb(600)
-                .unwrap()
-                .with_output_gain_millidb(-1200)
-                .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: factory_utility
+                    .clone()
+                    .with_input_gain_millidb(600)
+                    .unwrap()
+                    .with_output_gain_millidb(-1200)
+                    .unwrap(),
+            },
+        )))
         .unwrap();
     let Created::Device(root_fx) = event(&legacy_service).created.unwrap() else {
         panic!("root fx");
     };
     legacy_service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device: root_fx,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device: root_fx,
+                bypassed: true,
+            },
+        )))
         .unwrap();
     assert!(event(&legacy_service).error.is_none());
     legacy_service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: root_fx,
-            state: factory_utility.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: root_fx,
+                state: factory_utility.clone(),
+            },
+        )))
         .unwrap();
     let child_ev = event(&legacy_service);
     let Created::Device(child_fx) = child_ev.created.unwrap() else {

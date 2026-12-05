@@ -21,10 +21,10 @@ fn phased_frame_fixture() -> (hex_project::Project, OwnedAudioInputs, [crate::Fr
     let mut editor = Editor::new(project, 8).unwrap();
     for cents in [1, 0] {
         editor
-            .execute(Command::SetAudioClipPitch {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: clip_id,
                 cents,
-            })
+            }))
             .unwrap();
     }
     let mut snapshot = editor.project().snapshot();
@@ -147,14 +147,17 @@ fn unreserved_compiled_fade_and_nonzero_phase_refuse_before_native_pcm() {
     let clip = project.tracks()[0].clips()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 100,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let input = AudioArrangementInput::new(project, 11, bank).with_audio_clip_inventory();

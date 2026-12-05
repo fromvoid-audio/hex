@@ -5,12 +5,14 @@ use hex_project::{
 
 fn track(editor: &mut Editor) -> TrackId {
     let Created::Track(id) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -25,40 +27,42 @@ fn audio_inputs_validate_the_combined_graph_and_history_without_reusing_ids() {
     let b = track(&mut editor);
     let c = track(&mut editor);
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(a),
             destination: b,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     let id = editor.project().audio_feeds()[0].id();
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(a),
             destination: b,
             gain: 2.0,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().audio_feeds()[0].id(), id);
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: b,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Return(bus),
             destination: c,
             gain: 0.75,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     for (source, destination, gain) in [
@@ -70,11 +74,11 @@ fn audio_inputs_validate_the_combined_graph_and_history_without_reusing_ids() {
     ] {
         assert!(
             editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                     source,
                     destination,
                     gain
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -82,30 +86,30 @@ fn audio_inputs_validate_the_combined_graph_and_history_without_reusing_ids() {
     // Adding a send after a legal Return input must also revalidate the graph.
     assert!(
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: c,
                 return_track: bus,
                 gain: 1.0
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(a),
             destination: b,
             gain: 0.0,
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     assert_eq!(editor.project(), &before);
     assert!(editor.redo());
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(a),
             destination: b,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     assert!(
         editor
@@ -119,11 +123,17 @@ fn audio_inputs_validate_the_combined_graph_and_history_without_reusing_ids() {
             > id.value()
     );
     let with_routes = editor.project().clone();
-    editor.execute(Command::RemoveTrack(b)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(b)))
+        .unwrap();
     assert_eq!(editor.project().audio_feeds().len(), 1);
     assert!(editor.undo());
     assert_eq!(editor.project(), &with_routes);
-    editor.execute(Command::RemoveReturnTrack(bus)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            bus,
+        )))
+        .unwrap();
     assert_eq!(editor.project().audio_feeds().len(), 1);
     assert!(editor.project().track(b).unwrap().sends().is_empty());
 }
@@ -136,71 +146,77 @@ fn midi_bus_selection_supports_source_only_tracks_root_resolution_and_fanout() {
     let c = track(&mut editor);
     let d = track(&mut editor);
     editor
-        .execute(Command::RemoveInstrument { track: a })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: a },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: b,
             source: Some(a),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: c,
             source: Some(b),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: d,
             source: Some(a),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().midi_source_track(c), a);
     assert_eq!(editor.project().midi_source_track(d), a);
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::RemoveInstrument { track: b })
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track: b }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     assert!(
         editor
-            .execute(Command::SetMidiSource {
+            .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
                 destination: b,
                 source: Some(c)
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     assert!(
         editor
-            .execute(Command::SetMidiSource {
+            .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
                 destination: a,
                 source: Some(b)
-            })
+            }))
             .is_err()
     );
     let id = editor.project().midi_routes()[0].id();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: b,
             source: Some(d),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().midi_routes()[0].id(), id);
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: b,
             source: None,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().midi_source_track(b), b);
     assert!(editor.undo());
     assert_eq!(editor.project().midi_source_track(c), a);
     let with_routes = editor.project().clone();
-    editor.execute(Command::RemoveTrack(a)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(a)))
+        .unwrap();
     assert_eq!(editor.project().midi_routes().len(), 2);
     assert_eq!(editor.project().midi_source_track(c), d);
     assert!(editor.undo());
@@ -265,39 +281,43 @@ fn return_feed_mutation_checks_feedback_through_track_input_and_send() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let a = track(&mut editor);
     let Created::ReturnTrack(x) = editor
-        .execute(Command::AddReturnTrack { name: "x".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "x".into(),
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     let Created::ReturnTrack(y) = editor
-        .execute(Command::AddReturnTrack { name: "y".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "y".into(),
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Return(y),
             destination: a,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: a,
             return_track: x,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                 source: x,
                 destination: y,
                 gain: 1.0
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -316,20 +336,20 @@ fn compressor_sidechain_uses_combined_cycle_checks_and_history() {
     )
     .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: receiver,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("compressor")
     };
     let original = editor.project().clone();
-    let connect = Command::SetSidechain {
+    let connect = Command::from(hex_project::RoutingCommand::SetSidechain {
         device,
         source: Some(source),
-    };
+    });
     editor.execute(connect.clone()).unwrap();
     let connected = editor.project().clone();
     assert_eq!(
@@ -342,26 +362,34 @@ fn compressor_sidechain_uses_combined_cycle_checks_and_history() {
     assert_eq!(editor.project(), &connected);
 
     for command in [
-        Command::SetSidechain {
+        Command::from(hex_project::RoutingCommand::SetSidechain {
             device,
             source: Some(receiver),
-        },
-        Command::SetAudioFeed {
+        }),
+        Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(receiver),
             destination: source,
             gain: 1.0,
-        },
+        }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &connected);
     }
 
-    editor.execute(Command::RemoveTrack(source)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            source,
+        )))
+        .unwrap();
     assert!(editor.project().sidechains().is_empty());
     assert!(editor.execute(connect).is_err());
     assert!(editor.undo());
     assert_eq!(editor.project(), &connected);
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     assert!(editor.project().sidechains().is_empty());
     assert!(editor.undo());
     assert_eq!(editor.project(), &connected);

@@ -3,26 +3,26 @@ use crate::{Command, Created, Device, DeviceChainOwner, DeviceId, Editor, Projec
 fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument")
     };
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
@@ -36,20 +36,22 @@ fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, DeviceId) {
     for _ in 0..7 {
         let state = crate::default_instrument_state().unwrap();
         let command = match owner {
-            DeviceChainOwner::Main => Command::InsertMainDevice {
+            DeviceChainOwner::Main => Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
-            DeviceChainOwner::Return(return_track) => Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state,
-            },
-            DeviceChainOwner::Track(track) => Command::InsertDevice {
+            }),
+            DeviceChainOwner::Return(return_track) => {
+                Command::from(crate::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                })
+            }
+            DeviceChainOwner::Track(track) => Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
         };
         let Created::Device(id) = editor.execute(command).unwrap() else {
             panic!("effect")
@@ -105,10 +107,10 @@ fn attaching_and_detaching_preserve_complete_units_and_instrument_adjacent_membe
             let before = editor.project().snapshot();
             let authored = editor.project().devices().cloned().collect::<Vec<_>>();
             editor
-                .execute(Command::ReparentDevice {
+                .execute(Command::from(crate::DeviceCommand::ReparentDevice {
                     device: ids[moving],
                     parent: parent.map(|i| ids[i]),
-                })
+                }))
                 .unwrap();
             assert_eq!(
                 chain(editor.project(), owner)
@@ -145,16 +147,16 @@ fn reparent_refusals_and_unchanged_membership_preserve_project_and_redo() {
         let (mut editor, owner, ids, instrument) = fixture(kind);
         let state = crate::default_instrument_state().unwrap();
         let foreign_command = if kind == 0 {
-            Command::InsertReturnDevice {
+            Command::from(crate::DeviceCommand::InsertReturnDevice {
                 return_track: editor.project().return_tracks()[0].id(),
                 before: None,
                 state,
-            }
+            })
         } else {
-            Command::InsertMainDevice {
+            Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            }
+            })
         };
         let Created::Device(foreign) = editor.execute(foreign_command).unwrap() else {
             panic!("foreign")
@@ -172,7 +174,10 @@ fn reparent_refusals_and_unchanged_membership_preserve_project_and_redo() {
         ] {
             assert!(
                 editor
-                    .execute(Command::ReparentDevice { device, parent })
+                    .execute(Command::from(crate::DeviceCommand::ReparentDevice {
+                        device,
+                        parent
+                    }))
                     .is_err()
             );
             assert_eq!(editor.project().snapshot(), before);
@@ -180,10 +185,10 @@ fn reparent_refusals_and_unchanged_membership_preserve_project_and_redo() {
         }
         let reached = std::cell::Cell::new(false);
         let refused: Result<_, crate::Invalid> = editor.execute_prepared(
-            Command::ReparentDevice {
+            Command::from(crate::DeviceCommand::ReparentDevice {
                 device: ids[4],
                 parent: Some(ids[0]),
-            },
+            }),
             |candidate| {
                 reached.set(true);
                 assert_eq!(candidate.device(ids[4]).unwrap().parent(), Some(ids[0]));
@@ -194,11 +199,13 @@ fn reparent_refusals_and_unchanged_membership_preserve_project_and_redo() {
         assert!(reached.get());
         assert_eq!(editor.project().snapshot(), before);
         assert!(!editor.can_undo());
-        editor.execute(Command::RemoveDevice(ids[6])).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveDevice(ids[6])))
+            .unwrap();
         assert!(editor.undo());
         assert!(editor.can_redo());
         for (device, parent) in [(ids[1], Some(ids[0])), (ids[0], None)] {
-            let command = Command::ReparentDevice { device, parent };
+            let command = Command::from(crate::DeviceCommand::ReparentDevice { device, parent });
             assert_eq!(command.clip_scope(), crate::ClipCommandScope::Unrelated);
             editor.execute(command).unwrap();
             assert!(editor.can_redo());
@@ -233,10 +240,10 @@ fn reparent_refusals_and_unchanged_membership_preserve_project_and_redo() {
         let mut editor = Editor::new(Project::from_snapshot(deep.clone()).unwrap(), 16).unwrap();
         assert!(
             editor
-                .execute(Command::ReparentDevice {
+                .execute(Command::from(crate::DeviceCommand::ReparentDevice {
                     device: leaf,
                     parent: Some(parent)
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), deep);
@@ -252,14 +259,14 @@ fn nested_insertion_initializes_banks_at_the_parent_end_in_one_history_edge() {
             let before = editor.project().snapshot();
             let state = crate::default_instrument_state().unwrap();
             let comparison = crate::DeviceComparison::new(crate::DeviceVariant::B, state.clone());
-            let command = Command::InsertNestedDevice {
+            let command = Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: ids[parent],
                 state,
-            };
+            });
             assert_eq!(command.clip_scope(), crate::ClipCommandScope::Unrelated);
-            let command = Command::InitializeDevice(Box::new(
+            let command = Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
                 crate::DeviceInitialization::new(command, Some(comparison.clone())).unwrap(),
-            ));
+            )));
             let Created::Device(child) = editor.execute(command).unwrap() else {
                 panic!("child")
             };
@@ -301,10 +308,10 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
         let before = editor.project().snapshot();
         assert!(
             editor
-                .execute(Command::InsertNestedDevice {
+                .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                     parent: DeviceId(u64::MAX),
                     state: crate::default_instrument_state().unwrap(),
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
@@ -314,10 +321,10 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
         let mut source_editor =
             Editor::new(Project::from_snapshot(before.clone()).unwrap(), 16).unwrap();
         let Created::Device(child) = source_editor
-            .execute(Command::InsertNestedDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: instrument,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source child")
@@ -336,10 +343,10 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
 
         let reached = std::cell::Cell::new(false);
         let refused: Result<_, crate::Invalid> = editor.execute_prepared(
-            Command::InsertNestedDevice {
+            Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: ids[0],
                 state: crate::default_instrument_state().unwrap(),
-            },
+            }),
             |candidate| {
                 reached.set(true);
                 assert_eq!(chain(candidate, owner).len(), 8);
@@ -351,15 +358,17 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
         assert!(reached.get());
         assert_eq!(editor.project().snapshot(), before);
         assert!(!editor.can_undo());
-        editor.execute(Command::RemoveDevice(ids[6])).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveDevice(ids[6])))
+            .unwrap();
         assert!(editor.undo());
         assert!(editor.can_redo());
         assert!(
             editor
-                .execute(Command::InsertNestedDevice {
+                .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                     parent: DeviceId(u64::MAX),
                     state: crate::default_instrument_state().unwrap()
-                })
+                }))
                 .is_err()
         );
         assert!(editor.can_redo());
@@ -397,10 +406,10 @@ fn nested_insertion_refusals_preserve_ids_history_and_parent_state() {
                 Editor::new(Project::from_snapshot(limited.clone()).unwrap(), 16).unwrap();
             assert!(
                 editor
-                    .execute(Command::InsertNestedDevice {
+                    .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                         parent,
                         state: crate::default_instrument_state().unwrap()
-                    })
+                    }))
                     .is_err()
             );
             assert_eq!(editor.project().snapshot(), limited);

@@ -9,14 +9,16 @@ fn fixture() -> (Editor, hex_project::DeviceId) {
     let registry = hex_devices::native_instrument_registry().unwrap();
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: registry
-                .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: registry
+                    .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -30,11 +32,13 @@ fn fixture() -> (Editor, hex_project::DeviceId) {
         .id();
     for operator in 1..=4 {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: hex_devices::fm4::device::parameter::carrier(operator),
-                points: vec![point(BeatTime::ZERO, 0.0), point(BeatTime::ONE, 1.0)],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: hex_devices::fm4::device::parameter::carrier(operator),
+                    points: vec![point(BeatTime::ZERO, 0.0), point(BeatTime::ONE, 1.0)],
+                },
+            ))
             .unwrap();
     }
     (editor, device)
@@ -132,11 +136,13 @@ fn four_carrier_program_uses_canonical_mapping_touch_base_and_content_clock() {
     assert_eq!(block.value_at(carrier, 8), Some(ParameterValue::Float(1.0)));
     assert_eq!(program.values.block(None, 9).value_at(carrier, 2), None);
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device: id,
-            target: DeviceAutomationTarget::Parameter(carrier),
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device: id,
+                target: DeviceAutomationTarget::Parameter(carrier),
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
     let base = compile(&editor, id).unwrap().unwrap();
     let block = base.values.block(Some(&Clock), 9);
@@ -188,11 +194,13 @@ fn real_factory_grants_refuse_other_parameters_and_host_targets() {
     ] {
         let (mut editor, id) = fixture();
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device: id,
-                target,
-                points: vec![point(BeatTime::ZERO, 0.5)],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: id,
+                    target,
+                    points: vec![point(BeatTime::ZERO, 0.5)],
+                },
+            ))
             .unwrap();
         assert!(compile(&editor, id).is_err());
     }
@@ -204,18 +212,18 @@ fn shared_contributors_compile_only_the_receiver_and_unbound_tracks_compile_noth
     let first = editor.project().tracks()[0].id();
     let source = editor.project().track(first).unwrap().source_id().unwrap();
     let Created::Track(second) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: second,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let registry = hex_devices::native_instrument_registry().unwrap();
     let tuning = hex_lattice::TuningTable::default();
@@ -254,10 +262,10 @@ fn shared_contributors_compile_only_the_receiver_and_unbound_tracks_compile_noth
     assert_eq!(bytes, programs[0].values.storage_bytes().unwrap());
     for track in [first, second] {
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: None,
-            })
+            }))
             .unwrap();
     }
     assert!(
@@ -338,18 +346,18 @@ fn ordinary_construction_quote_counts_shared_receiving_program_once() {
             assert!(revision.session().instrument_automation_storage_bytes() > 0);
             assert!(revision.session().instrument_automation_storage_bytes() <= expected);
             let Created::Track(contributor) = editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "contributor".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             editor
-                .execute(Command::BindTrackSource {
+                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track: contributor,
                     source: Some(source),
-                })
+                }))
                 .unwrap();
             assert_eq!(
                 construction_bytes(editor.project(), None).unwrap(),
@@ -377,11 +385,13 @@ fn ordinary_construction_quote_counts_shared_receiving_program_once() {
             let (mut plain, id) = fixture();
             for operator in 1..=4 {
                 plain
-                    .execute(Command::ReplaceDeviceAutomation {
-                        device: id,
-                        parameter: hex_devices::fm4::device::parameter::carrier(operator),
-                        points: vec![],
-                    })
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                            device: id,
+                            parameter: hex_devices::fm4::device::parameter::carrier(operator),
+                            points: vec![],
+                        },
+                    ))
                     .unwrap();
             }
             assert!(
@@ -409,32 +419,38 @@ fn native_quote_does_not_charge_opaque_foreign_source_programs() {
     let (mut editor, device) = fixture();
     for operator in 1..=4 {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: hex_devices::fm4::device::parameter::carrier(operator),
-                points: vec![],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: hex_devices::fm4::device::parameter::carrier(operator),
+                    points: vec![],
+                },
+            ))
             .unwrap();
     }
     // Unknown foreign payloads remain generic project state. The foreign owner
     // separately validates/quotes them; native quotation must not reinterpret it.
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::VST3_DEVICE_TYPE_ID,
-                1,
-                vec![1],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                    1,
+                    vec![1],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(29),
-            points: vec![point(BeatTime::ZERO, 0.5)],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(29),
+                points: vec![point(BeatTime::ZERO, 0.5)],
+            },
+        ))
         .unwrap();
     assert_eq!(construction_bytes(editor.project(), None).unwrap(), 0);
 }
@@ -519,12 +535,14 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "carrier fixture".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: original.clone(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "carrier fixture".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: original.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -538,55 +556,61 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
         .id();
     let length = BeatTime::from_quarters(1).unwrap();
     let Created::Clip(arrangement) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length,
-        })
+        }))
         .unwrap()
     else {
         panic!("arrangement clip");
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "a".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "a".into(),
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     let Created::SessionClip(session) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session clip".into(),
-            source_length: length,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session clip".into(),
+                source_length: length,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip");
     };
     for clip in [arrangement, session] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: length,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     // Each lane starts at canonical 0.25 in its own normalized domain.
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ids[1],
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(automation).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ids[1],
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(automation).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
 
     let next = editor.project().next_identity();
@@ -616,9 +640,11 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
         range: ModulationRange::default(),
         enabled: true,
     });
-    let edit = |routes: [DeviceModulationRoute; 2]| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(vec![slot.clone()], routes.to_vec()).unwrap(),
+    let edit = |routes: [DeviceModulationRoute; 2]| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(vec![slot.clone()], routes.to_vec()).unwrap(),
+        })
     };
     let table = Arc::new(crate::SineTable::new());
     let prepare = |project: &hex_project::Project| {
@@ -650,7 +676,10 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
 
     let source_id = editor.project().track(track).unwrap().source_id().unwrap();
     editor
-        .execute_prepared(Command::RemoveInstrument { track }, prepare)
+        .execute_prepared(
+            Command::from(hex_project::DeviceCommand::RemoveInstrument { track }),
+            prepare,
+        )
         .unwrap();
     let detached = editor.project();
     assert!(detached.track(track).unwrap().instrument().is_none());
@@ -667,10 +696,10 @@ fn exercise_saved_fm4_routes(targets: Fm4RouteTargets) {
     );
     editor
         .execute_prepared(
-            Command::BindTrackSource {
+            Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source_id),
-            },
+            }),
             prepare,
         )
         .unwrap();
@@ -874,12 +903,14 @@ fn check_saved_fm4_note_event_source(
     let authored = state(0.0);
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "note event fm4".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: authored.clone(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "note event fm4".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: authored.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("FM4 track");
@@ -892,11 +923,11 @@ fn check_saved_fm4_note_event_source(
         .unwrap()
         .id();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("MIDI clip");
@@ -904,22 +935,22 @@ fn check_saved_fm4_note_event_source(
     let beat = |frame| BeatTime::from_ratio(frame as u64, 24_000).unwrap();
     for (frame, pitch) in [(0, 60), (SECOND, 64)] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(frame),
                 duration: beat(note_length),
                 pitch,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     let Created::Device(effect) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("Utility effect");
@@ -940,10 +971,10 @@ fn check_saved_fm4_note_event_source(
     assert!(
         editor
             .execute_prepared(
-                Command::ReplaceDeviceModulation {
+                Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
                     device: effect,
                     modulation: DeviceModulation::new(vec![slot.clone()], vec![]).unwrap(),
-                },
+                }),
                 prepare,
             )
             .is_err()
@@ -964,10 +995,10 @@ fn check_saved_fm4_note_event_source(
     };
     let (_, revision) = editor
         .execute_prepared(
-            Command::ReplaceDeviceModulation {
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
                 device,
                 modulation: DeviceModulation::new(vec![slot], vec![route]).unwrap(),
-            },
+            }),
             prepare,
         )
         .unwrap();

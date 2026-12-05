@@ -134,19 +134,23 @@ fn verify_streamed_effect(location: EffectRoute, after: AfterPlayback) {
             PluginEffectDestination::Track(track),
         ),
         EffectRoute::Return => {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "effect".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "effect".into(),
+                },
+            )));
             (applied, _) = h.applied(applied);
             let Some(Created::ReturnTrack(bus)) = added.created else {
                 panic!("return")
             };
             let state = h
-                .run(Request::Edit(Command::SetReturnSend {
-                    track,
-                    return_track: bus,
-                    gain: 0.5,
-                }))
+                .run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetReturnSend {
+                        track,
+                        return_track: bus,
+                        gain: 0.5,
+                    },
+                )))
                 .state;
             (applied, _) = h.applied(applied);
             (state, PluginEffectDestination::Return(bus))
@@ -386,11 +390,13 @@ fn verify_scope_resize_overlaps_pause(h: &mut ResidentHarness, applied: u64) {
         );
     }
 
-    let first = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 4096,
-        end: 7168,
-        enabled: true,
-    }));
+    let first = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 4096,
+            end: 7168,
+            enabled: true,
+        },
+    )));
     assert!(first.error.is_none(), "{:?}", first.error);
     assert_eq!(status(h).0, applied);
     assert!(
@@ -415,11 +421,13 @@ fn verify_scope_resize_overlaps_pause(h: &mut ResidentHarness, applied: u64) {
     };
     assert!(paused_position >= 4992, "pause must preserve the playhead");
 
-    let next = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 4096,
-        end: 8192,
-        enabled: true,
-    }));
+    let next = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 4096,
+            end: 8192,
+            enabled: true,
+        },
+    )));
     assert!(next.error.is_none(), "{:?}", next.error);
     assert_eq!(next.state.revision, first.state.revision + 1);
     assert_eq!(

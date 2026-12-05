@@ -31,28 +31,28 @@ fn closed_limiter_matches_registry_for_fixed_and_automated_layouts() {
             for main in [false, true] {
                 let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
                 let Created::Imported { track, asset, .. } = editor
-                    .execute(Command::ImportAudioTrack {
+                    .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                         name: "limiter".into(),
                         path: "limiter.wav".into(),
                         sample_rate: RATE,
                         frames: FRAMES as u64,
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("audio fixture")
                 };
                 let state = DEFINITION.default_state().unwrap();
                 let command = if main {
-                    Command::InsertMainDevice {
+                    Command::from(hex_project::DeviceCommand::InsertMainDevice {
                         before: None,
                         state,
-                    }
+                    })
                 } else {
-                    Command::InsertDevice {
+                    Command::from(hex_project::DeviceCommand::InsertDevice {
                         track,
                         before: None,
                         state,
-                    }
+                    })
                 };
                 let Created::Device(device) = editor.execute(command).unwrap() else {
                     panic!("limiter fixture")
@@ -60,21 +60,26 @@ fn closed_limiter_matches_registry_for_fixed_and_automated_layouts() {
                 if let Some(id) = target {
                     let change = editor.project().tempo_map().frame_to_beat(256).unwrap();
                     editor
-                        .execute(Command::ReplaceDeviceAutomationTarget {
-                            device,
-                            target: DeviceAutomationTarget::Parameter(id),
-                            points: [(BeatTime::ZERO, 0.0), (change, 1.0)]
-                                .map(|(beat, value)| AutomationPoint {
-                                    beat,
-                                    value: AutomationValue::new(value).unwrap(),
-                                    outgoing: AutomationInterpolation::Step,
-                                })
-                                .to_vec(),
-                        })
+                        .execute(Command::from(
+                            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                                device,
+                                target: DeviceAutomationTarget::Parameter(id),
+                                points: [(BeatTime::ZERO, 0.0), (change, 1.0)]
+                                    .map(|(beat, value)| AutomationPoint {
+                                        beat,
+                                        value: AutomationValue::new(value).unwrap(),
+                                        outgoing: AutomationInterpolation::Step,
+                                    })
+                                    .to_vec(),
+                            },
+                        ))
                         .unwrap();
                 }
                 editor
-                    .execute(Command::SetDeviceBypass { device, bypassed })
+                    .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                        device,
+                        bypassed,
+                    }))
                     .unwrap();
                 let expected = RefCell::new(None);
                 compare_native_and_sealed_pcm::<FRAMES>(editor.project(), asset, &audio, |pcm| {

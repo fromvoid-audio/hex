@@ -768,34 +768,34 @@ fn sampler_menu_captures_stale_target_and_correlates_cancel_without_duplicate_lo
             let state = view.state.as_ref().unwrap();
             let mut model = Editor::new((*state.project).clone(), 4).unwrap();
             model
-                .execute(Command::InsertInstrument {
+                .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track: tracks[0],
                     state: hex_engine::default_native_device_state_for_class(
                         hex_engine::NativeDeviceClass::Instrument,
                         hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sampler"),
                     )
                     .unwrap(),
-                })
+                }))
                 .unwrap();
             let Created::Clip(clip) = model
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track: tracks[0],
                     start: hex_project::BeatTime::ZERO,
                     length: hex_project::BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
             };
             model
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: hex_project::BeatTime::ZERO,
                     duration: hex_project::BeatTime::ONE,
                     pitch: 60,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
             view.state = Some(Arc::new(ViewState {
                 canonical_audio_source: None,

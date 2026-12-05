@@ -278,18 +278,20 @@ fn saved_vector_upgrade_cannot_authorize_another_instrument() {
     settings.mod_matrix.quality_upgraded_from_legacy = true;
     let add = |editor: &mut Editor| {
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "keys".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: settings.to_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: settings.to_state().unwrap(),
+                },
+            ))
             .unwrap();
     };
     add(&mut editor);

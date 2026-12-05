@@ -1,7 +1,9 @@
 //! Native pointer trim gesture state and bounded canonical dispatch.
 use super::{EditorView, ViewState, drag::LaneBounds, viewport::Viewport};
 use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px};
-use hex_project::{BeatTime, Clip, Command, MidiClip, Project, TrackId, TrimEdge};
+use hex_project::{
+    BeatTime, Clip, ClipCommand, Command, MidiClip, MidiCommand, Project, TrackId, TrimEdge,
+};
 use hex_session::service::Request;
 use std::{
     cell::{Cell, RefCell},
@@ -249,45 +251,48 @@ enum ResizeCommand {
 
 impl ResizeCommand {
     fn from_request(request: &Request) -> Option<Self> {
-        match request {
-            Request::Edit(Command::ResizeAudioClipView { clip, operation }) => {
-                Some(Self::AudioLoop {
+        let Request::Edit(command) = request else {
+            return None;
+        };
+        match command {
+            Command::Clip(cmd) => match cmd.as_ref() {
+                ClipCommand::ResizeAudioClipView { clip, operation } => Some(Self::AudioLoop {
                     clip: *clip,
                     operation: *operation,
-                })
-            }
-            Request::Edit(Command::ResizeMidiClipView { clip, operation }) => {
-                Some(Self::MidiLoop {
-                    clip: *clip,
-                    operation: *operation,
-                })
-            }
-            Request::Edit(Command::StretchAudioClipEdge { clip, edge, frame }) => {
-                Some(Self::Audio {
+                }),
+                ClipCommand::StretchAudioClipEdge { clip, edge, frame } => Some(Self::Audio {
                     clip: *clip,
                     edge: *edge,
                     frame: *frame,
                     stretch: true,
-                })
-            }
-            Request::Edit(Command::TrimClipEdge { clip, edge, frame }) => Some(Self::Audio {
-                clip: *clip,
-                edge: *edge,
-                frame: *frame,
-                stretch: false,
-            }),
-            Request::Edit(Command::TrimMidiClipEdge { clip, edge, beat }) => Some(Self::Midi {
-                clip: *clip,
-                edge: *edge,
-                beat: *beat,
-                stretch: false,
-            }),
-            Request::Edit(Command::StretchMidiClipEdge { clip, edge, beat }) => Some(Self::Midi {
-                clip: *clip,
-                edge: *edge,
-                beat: *beat,
-                stretch: true,
-            }),
+                }),
+                ClipCommand::TrimClipEdge { clip, edge, frame } => Some(Self::Audio {
+                    clip: *clip,
+                    edge: *edge,
+                    frame: *frame,
+                    stretch: false,
+                }),
+                _ => None,
+            },
+            Command::Midi(cmd) => match cmd.as_ref() {
+                MidiCommand::ResizeMidiClipView { clip, operation } => Some(Self::MidiLoop {
+                    clip: *clip,
+                    operation: *operation,
+                }),
+                MidiCommand::TrimMidiClipEdge { clip, edge, beat } => Some(Self::Midi {
+                    clip: *clip,
+                    edge: *edge,
+                    beat: *beat,
+                    stretch: false,
+                }),
+                MidiCommand::StretchMidiClipEdge { clip, edge, beat } => Some(Self::Midi {
+                    clip: *clip,
+                    edge: *edge,
+                    beat: *beat,
+                    stretch: true,
+                }),
+                _ => None,
+            },
             _ => None,
         }
     }

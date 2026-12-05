@@ -234,9 +234,9 @@ mod tests {
 
         // Adding an empty track does not create a section yet.
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -249,11 +249,11 @@ mod tests {
 
         // Placing a 3-beat MIDI clip creates section 1 rounded up to 1 full bar (4 beats).
         let Created::Clip(clip1) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: q(0),
                 length: q(3),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
@@ -286,16 +286,20 @@ mod tests {
 
         // Renaming and recoloring keep auto-sizing active without losing user choices.
         editor
-            .execute(Command::RenameArrangementSection {
-                section: auto_id,
-                name: "intro".into(),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::RenameArrangementSection {
+                    section: auto_id,
+                    name: "intro".into(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetArrangementSectionColor {
-                section: auto_id,
-                color: ElementColor::Rose,
-            })
+            .execute(Command::from(
+                crate::SectionCommand::SetArrangementSectionColor {
+                    section: auto_id,
+                    color: ElementColor::Rose,
+                },
+            ))
             .unwrap();
         assert_eq!(
             editor.project().auto_first_section(),
@@ -304,11 +308,11 @@ mod tests {
 
         // Adding a clip at beat 8..13 grows section 1 to bar 4 (beat 16) while preserving name/color.
         let Created::Clip(clip2) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: q(8),
                 length: q(5),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip2");
@@ -323,11 +327,15 @@ mod tests {
         assert_eq!(section.end(), q(16));
 
         // Removing clip2 shrinks section 1 back to 1 bar (beat 4).
-        editor.execute(Command::RemoveMidiClip(clip2)).unwrap();
+        editor
+            .execute(Command::from(crate::MidiCommand::RemoveMidiClip(clip2)))
+            .unwrap();
         assert_eq!(editor.project().arrangement_sections()[0].end(), q(4));
 
         // Removing the last clip removes the automatic section and returns to Armed.
-        editor.execute(Command::RemoveMidiClip(clip1)).unwrap();
+        editor
+            .execute(Command::from(crate::MidiCommand::RemoveMidiClip(clip1)))
+            .unwrap();
         assert!(editor.project().arrangement_sections().is_empty());
         assert_eq!(
             editor.project().auto_first_section(),
@@ -344,35 +352,35 @@ mod tests {
     fn respects_meter_changes_and_audio_clips_and_ignores_session_clips() {
         let mut editor = armed_editor();
         editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(crate::TrackCommand::SetMeterPoint {
                 beat: q(0),
                 meter: Meter::new(3, 4).unwrap(),
-            })
+            }))
             .unwrap();
         // Console/Session scene + clip must not trigger an Arrangement section.
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "drums".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(crate::ClipCommand::AddScene {
                 name: "scene 1".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         editor
-            .execute(Command::CreateSessionMidiClip {
+            .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
                 track,
                 scene,
                 name: "cell".into(),
                 source_length: q(4),
-            })
+            }))
             .unwrap();
         assert!(editor.project().arrangement_sections().is_empty());
         assert_eq!(
@@ -382,12 +390,12 @@ mod tests {
 
         // Audio clip of 1.5s at 120 BPM = 3 beats = exact 1 bar in 3/4.
         editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "audio".into(),
                 path: "loop.wav".into(),
                 sample_rate: 48_000,
                 frames: 72_000,
-            })
+            }))
             .unwrap();
         let [section] = editor.project().arrangement_sections() else {
             panic!("auto section");
@@ -397,10 +405,10 @@ mod tests {
 
         // Meter change to 4/4 at beat 0 grows the existing 3-beat clip to a 4-beat bar.
         editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(crate::TrackCommand::SetMeterPoint {
                 beat: q(0),
                 meter: Meter::COMMON_TIME,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().arrangement_sections()[0].end(), q(4));
     }
@@ -409,25 +417,27 @@ mod tests {
     fn manual_section_deletion_and_edits_lock_out_auto_sizing() {
         let mut editor = armed_editor();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "keys".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: q(0),
                 length: q(4),
-            })
+            }))
             .unwrap();
         let auto_id = editor.project().arrangement_sections()[0].id();
 
         // Manual marker removal transitions to Manual and stays gone on later clip edits.
         editor
-            .execute(Command::RemoveArrangementSection(auto_id))
+            .execute(Command::from(
+                crate::SectionCommand::RemoveArrangementSection(auto_id),
+            ))
             .unwrap();
         assert!(editor.project().arrangement_sections().is_empty());
         assert_eq!(
@@ -435,11 +445,11 @@ mod tests {
             AutoFirstSection::Manual
         );
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: q(4),
                 length: q(4),
-            })
+            }))
             .unwrap();
         assert!(editor.project().arrangement_sections().is_empty());
 
@@ -451,22 +461,24 @@ mod tests {
             AutoFirstSection::Active(auto_id)
         );
         editor
-            .execute(Command::ResizeArrangementSectionMarker {
-                section: auto_id,
-                edge: TrimEdge::Right,
-                boundary: q(8),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::ResizeArrangementSectionMarker {
+                    section: auto_id,
+                    edge: TrimEdge::Right,
+                    boundary: q(8),
+                },
+            ))
             .unwrap();
         assert_eq!(
             editor.project().auto_first_section(),
             AutoFirstSection::Manual
         );
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: q(12),
                 length: q(4),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().arrangement_sections()[0].end(), q(8));
     }
@@ -475,19 +487,19 @@ mod tests {
     fn snapshot_validates_auto_first_section_invariants() {
         let mut editor = armed_editor();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "bass".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: q(0),
                 length: q(4),
-            })
+            }))
             .unwrap();
         let snap = editor.project().snapshot();
         assert_eq!(
@@ -508,19 +520,19 @@ mod tests {
     fn audio_clip_edits_sync_auto_first_section_when_armed_or_active() {
         let mut editor = armed_editor();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Asset(asset) = editor
-            .execute(Command::ImportDeviceAsset {
+            .execute(Command::from(crate::DeviceCommand::ImportDeviceAsset {
                 path: "loop.wav".into(),
                 sample_rate: 48_000,
                 frames: 48_000 * 4,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset");
@@ -528,7 +540,7 @@ mod tests {
         // At 120 bpm and 48 kHz, 1 beat = 24,000 frames; 1 bar (4 beats) = 96,000 frames.
         // Placing a 2-beat audio clip at beat 0 must create Section 1 ending at bar 1 (4 beats).
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -536,7 +548,7 @@ mod tests {
                 source_offset: 0,
                 source_length: 48_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
@@ -550,26 +562,28 @@ mod tests {
 
         // Moving the clip to beat 4..6 grows Section 1 to bar 2 (8 beats).
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(crate::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 96_000,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().arrangement_sections()[0].end(), q(8));
 
         // Trimming back into bar 1 shrinks Section 1 to 4 beats.
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(crate::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 0,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().arrangement_sections()[0].end(), q(4));
 
         // Removing the clip removes Section 1 and re-arms auto_first_section.
-        editor.execute(Command::RemoveClip(clip)).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         assert!(editor.project().arrangement_sections().is_empty());
         assert_eq!(
             editor.project().auto_first_section(),

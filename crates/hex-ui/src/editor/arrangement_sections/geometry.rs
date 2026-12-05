@@ -222,10 +222,12 @@ impl EditorView {
 }
 
 pub(super) fn copied_section_source(command: &Command) -> Option<SectionId> {
-    match command {
-        Command::DuplicateArrangementSectionAt { section, .. }
-        | Command::AppendArrangementSectionCopy { section, .. } => Some(*section),
-        Command::ReplaceArrangementSection {
+    match command.as_section()? {
+        hex_project::SectionCommand::DuplicateArrangementSectionAt { section, .. }
+        | hex_project::SectionCommand::AppendArrangementSectionCopy { section, .. } => {
+            Some(*section)
+        }
+        hex_project::SectionCommand::ReplaceArrangementSection {
             source, copy: true, ..
         } => Some(*source),
         _ => None,
@@ -366,27 +368,31 @@ pub(super) fn section_preview_span(
 }
 
 pub(super) fn same_command(a: &Command, b: &Command) -> bool {
+    let (Some(a), Some(b)) = (a.as_section(), b.as_section()) else {
+        return false;
+    };
+    use hex_project::SectionCommand;
     match (a, b) {
         (
-            Command::ReplaceArrangementSection {
+            SectionCommand::ReplaceArrangementSection {
                 source: a,
                 target: at,
                 copy: ac,
             },
-            Command::ReplaceArrangementSection {
+            SectionCommand::ReplaceArrangementSection {
                 source: b,
                 target: bt,
                 copy: bc,
             },
         ) => (a, at, ac) == (b, bt, bc),
         (
-            Command::AppendArrangementSectionCopy {
+            SectionCommand::AppendArrangementSectionCopy {
                 section: a,
                 start: at,
                 gap_name: an,
                 gap_color: ac,
             },
-            Command::AppendArrangementSectionCopy {
+            SectionCommand::AppendArrangementSectionCopy {
                 section: b,
                 start: bt,
                 gap_name: bn,
@@ -394,13 +400,13 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         )
         | (
-            Command::MoveArrangementSectionBeyondEnd {
+            SectionCommand::MoveArrangementSectionBeyondEnd {
                 section: a,
                 start: at,
                 gap_name: an,
                 gap_color: ac,
             },
-            Command::MoveArrangementSectionBeyondEnd {
+            SectionCommand::MoveArrangementSectionBeyondEnd {
                 section: b,
                 start: bt,
                 gap_name: bn,
@@ -408,13 +414,13 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => (a, at, an, ac) == (b, bt, bn, bc),
         (
-            Command::PasteArrangementSection {
+            SectionCommand::PasteArrangementSection {
                 clipboard: a,
                 at: aa,
                 gap_name: an,
                 gap_color: ac,
             },
-            Command::PasteArrangementSection {
+            SectionCommand::PasteArrangementSection {
                 clipboard: b,
                 at: ba,
                 gap_name: bn,
@@ -422,25 +428,25 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => Arc::ptr_eq(a, b) && (aa, an, ac) == (ba, bn, bc),
         (
-            Command::DuplicateArrangementSectionAt {
+            SectionCommand::DuplicateArrangementSectionAt {
                 section: a,
                 target: at,
                 after: aa,
             },
-            Command::DuplicateArrangementSectionAt {
+            SectionCommand::DuplicateArrangementSectionAt {
                 section: b,
                 target: bt,
                 after: ba,
             },
         ) => (a, at, aa) == (b, bt, ba),
         (
-            Command::AddArrangementSection {
+            SectionCommand::AddArrangementSection {
                 name: a,
                 color: ac,
                 start: as_,
                 end: ae,
             },
-            Command::AddArrangementSection {
+            SectionCommand::AddArrangementSection {
                 name: b,
                 color: bc,
                 start: bs,
@@ -448,99 +454,99 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => (a, ac, as_, ae) == (b, bc, bs, be),
         (
-            Command::SetArrangementSectionRange {
+            SectionCommand::SetArrangementSectionRange {
                 section: a,
                 start: as_,
                 end: ae,
             },
-            Command::SetArrangementSectionRange {
+            SectionCommand::SetArrangementSectionRange {
                 section: b,
                 start: bs,
                 end: be,
             },
         ) => (a, as_, ae) == (b, bs, be),
         (
-            Command::ResizeArrangementSectionMarker {
+            SectionCommand::ResizeArrangementSectionMarker {
                 section: a,
                 edge: ae,
                 boundary: ab,
             },
-            Command::ResizeArrangementSectionMarker {
+            SectionCommand::ResizeArrangementSectionMarker {
                 section: b,
                 edge: be,
                 boundary: bb,
             },
         ) => (a, ae, ab) == (b, be, bb),
         (
-            Command::MoveArrangementSectionMarker {
+            SectionCommand::MoveArrangementSectionMarker {
                 section: a,
                 start: as_,
             },
-            Command::MoveArrangementSectionMarker {
+            SectionCommand::MoveArrangementSectionMarker {
                 section: b,
                 start: bs,
             },
         ) => (a, as_) == (b, bs),
         (
-            Command::ReorderSectionBefore {
+            SectionCommand::ReorderSectionBefore {
                 section: a,
                 before: at,
             },
-            Command::ReorderSectionBefore {
+            SectionCommand::ReorderSectionBefore {
                 section: b,
                 before: bt,
             },
         ) => (a, at) == (b, bt),
         (
-            Command::RenameArrangementSection {
+            SectionCommand::RenameArrangementSection {
                 section: a,
                 name: an,
             },
-            Command::RenameArrangementSection {
+            SectionCommand::RenameArrangementSection {
                 section: b,
                 name: bn,
             },
         ) => (a, an) == (b, bn),
         (
-            Command::SetArrangementSectionColor {
+            SectionCommand::SetArrangementSectionColor {
                 section: a,
                 color: ac,
             },
-            Command::SetArrangementSectionColor {
+            SectionCommand::SetArrangementSectionColor {
                 section: b,
                 color: bc,
             },
         ) => (a, ac) == (b, bc),
         (
-            Command::ReorderSectionAfter {
+            SectionCommand::ReorderSectionAfter {
                 section: a,
                 after: at,
             },
-            Command::ReorderSectionAfter {
+            SectionCommand::ReorderSectionAfter {
                 section: b,
                 after: bt,
             },
         ) => (a, at) == (b, bt),
         (
-            Command::ResizeArrangementSection {
+            SectionCommand::ResizeArrangementSection {
                 section: a,
                 edge: ae,
                 length: al,
             },
-            Command::ResizeArrangementSection {
+            SectionCommand::ResizeArrangementSection {
                 section: b,
                 edge: be,
                 length: bl,
             },
         ) => (a, ae, al) == (b, be, bl),
         (
-            Command::ResizeArrangementSectionBoundary {
+            SectionCommand::ResizeArrangementSectionBoundary {
                 left: a,
                 right: b,
                 boundary: c,
                 marker_only: d,
             },
-            Command::ResizeArrangementSectionBoundary {
+            SectionCommand::ResizeArrangementSectionBoundary {
                 left: x,
                 right: y,
                 boundary: z,
@@ -548,30 +554,34 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => (a, b, c, d) == (x, y, z, w),
         (
-            Command::ResizeArrangementSectionEdge {
+            SectionCommand::ResizeArrangementSectionEdge {
                 section: a,
                 edge: b,
                 boundary: c,
             },
-            Command::ResizeArrangementSectionEdge {
+            SectionCommand::ResizeArrangementSectionEdge {
                 section: x,
                 edge: y,
                 boundary: z,
             },
         ) => (a, b, c) == (x, y, z),
-        (Command::DeleteArrangementSection(a), Command::DeleteArrangementSection(b))
-        | (Command::DuplicateArrangementSection(a), Command::DuplicateArrangementSection(b)) => {
-            a == b
-        }
         (
-            Command::DeleteArrangementTime {
+            SectionCommand::DeleteArrangementSection(a),
+            SectionCommand::DeleteArrangementSection(b),
+        )
+        | (
+            SectionCommand::DuplicateArrangementSection(a),
+            SectionCommand::DuplicateArrangementSection(b),
+        ) => a == b,
+        (
+            SectionCommand::DeleteArrangementTime {
                 start: as_,
                 end: ae,
             },
-            Command::DeleteArrangementTime { start: bs, end: be },
+            SectionCommand::DeleteArrangementTime { start: bs, end: be },
         ) => (as_, ae) == (bs, be),
         (
-            Command::DuplicateArrangementTime {
+            SectionCommand::DuplicateArrangementTime {
                 start: as_,
                 end: ae,
                 name: an,
@@ -579,7 +589,7 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
                 gap_name: agn,
                 gap_color: agc,
             },
-            Command::DuplicateArrangementTime {
+            SectionCommand::DuplicateArrangementTime {
                 start: bs,
                 end: be,
                 name: bn,
@@ -589,7 +599,7 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => (as_, ae, an, ac, agn, agc) == (bs, be, bn, bc, bgn, bgc),
         (
-            Command::InsertArrangementTime {
+            SectionCommand::InsertArrangementTime {
                 start: as_,
                 length: al,
                 name: an,
@@ -597,7 +607,7 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
                 gap_name: agn,
                 gap_color: agc,
             },
-            Command::InsertArrangementTime {
+            SectionCommand::InsertArrangementTime {
                 start: bs,
                 length: bl,
                 name: bn,
@@ -607,26 +617,32 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => (as_, al, an, ac, agn, agc) == (bs, bl, bn, bc, bgn, bgc),
         (
-            Command::SplitArrangementSection { section: a, at: aa },
-            Command::SplitArrangementSection { section: b, at: ba },
+            SectionCommand::SplitArrangementSection { section: a, at: aa },
+            SectionCommand::SplitArrangementSection { section: b, at: ba },
         ) => (a, aa) == (b, ba),
         (
-            Command::PlaceLinkedScene {
+            SectionCommand::PlaceLinkedScene {
                 scene: a,
                 start: as_,
                 end: ae,
                 color: ac,
             },
-            Command::PlaceLinkedScene {
+            SectionCommand::PlaceLinkedScene {
                 scene: b,
                 start: bs,
                 end: be,
                 color: bc,
             },
         ) => (a, as_, ae, ac) == (b, bs, be, bc),
-        (Command::UnlinkSectionScene(a), Command::UnlinkSectionScene(b)) => a == b,
-        (Command::MergeArrangementSections(a), Command::MergeArrangementSections(b)) => a == b,
-        (Command::RemoveArrangementSection(a), Command::RemoveArrangementSection(b)) => a == b,
+        (SectionCommand::UnlinkSectionScene(a), SectionCommand::UnlinkSectionScene(b)) => a == b,
+        (
+            SectionCommand::MergeArrangementSections(a),
+            SectionCommand::MergeArrangementSections(b),
+        ) => a == b,
+        (
+            SectionCommand::RemoveArrangementSection(a),
+            SectionCommand::RemoveArrangementSection(b),
+        ) => a == b,
         _ => false,
     }
 }
@@ -639,23 +655,27 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
         let hex_project::Created::ArrangementSection(a) = editor
-            .execute(Command::AddArrangementSection {
-                name: "a".into(),
-                color: ElementColor::Cyan,
-                start: BeatTime::from_quarters(0).unwrap(),
-                end: BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "a".into(),
+                    color: ElementColor::Cyan,
+                    start: BeatTime::from_quarters(0).unwrap(),
+                    end: BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("section a");
         };
         let hex_project::Created::ArrangementSection(b) = editor
-            .execute(Command::AddArrangementSection {
-                name: "b".into(),
-                color: ElementColor::Green,
-                start: BeatTime::from_quarters(4).unwrap(),
-                end: BeatTime::from_quarters(8).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "b".into(),
+                    color: ElementColor::Green,
+                    start: BeatTime::from_quarters(4).unwrap(),
+                    end: BeatTime::from_quarters(8).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("section b");
@@ -667,16 +687,20 @@ mod tests {
     fn copied_section_source_extracts_only_copy_commands() {
         let (id, _) = two_section_ids();
         assert_eq!(
-            copied_section_source(&Command::AppendArrangementSectionCopy {
-                section: id,
-                start: BeatTime::from_quarters(8).unwrap(),
-                gap_name: "gap".into(),
-                gap_color: ElementColor::Cyan,
-            }),
+            copied_section_source(&Command::from(
+                hex_project::SectionCommand::AppendArrangementSectionCopy {
+                    section: id,
+                    start: BeatTime::from_quarters(8).unwrap(),
+                    gap_name: "gap".into(),
+                    gap_color: ElementColor::Cyan,
+                }
+            )),
             Some(id)
         );
         assert_eq!(
-            copied_section_source(&Command::DeleteArrangementSection(id)),
+            copied_section_source(&Command::from(
+                hex_project::SectionCommand::DeleteArrangementSection(id)
+            )),
             None
         );
     }
@@ -684,9 +708,11 @@ mod tests {
     #[test]
     fn same_command_distinguishes_section_edit_variants() {
         let (first, second) = two_section_ids();
-        let a = Command::DeleteArrangementSection(first);
-        let b = Command::DeleteArrangementSection(first);
-        let c = Command::DeleteArrangementSection(second);
+        let a = Command::from(hex_project::SectionCommand::DeleteArrangementSection(first));
+        let b = Command::from(hex_project::SectionCommand::DeleteArrangementSection(first));
+        let c = Command::from(hex_project::SectionCommand::DeleteArrangementSection(
+            second,
+        ));
         assert!(same_command(&a, &b));
         assert!(!same_command(&a, &c));
     }

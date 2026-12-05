@@ -42,9 +42,9 @@ fn span(start: u64, end: u64, epoch: u64, events: &[(u64, f32)]) -> GainTouchSpa
 fn fixture() -> (Editor, crate::TrackId) {
     let mut e = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(id) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "touch".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -180,10 +180,10 @@ fn endpoints_and_fragment_costs_are_charged_before_replacement() {
 #[test]
 fn refused_commands_never_prepare_mutate_history_clear_redo_or_consume_ids() {
     let (mut e, id) = fixture();
-    e.execute(Command::Gain {
+    e.execute(Command::from(crate::TrackCommand::Gain {
         track: id,
         gain: 0.5,
-    })
+    }))
     .unwrap();
     assert!(e.undo());
     let before = e.project().clone();
@@ -191,11 +191,11 @@ fn refused_commands_never_prepare_mutate_history_clear_redo_or_consume_ids() {
     let mut invalid = span(10, 20, 1, &[(10, 1.0)]);
     invalid.context.sample_rate = 44100;
     let result: Result<_, Invalid> = e.execute_prepared(
-        Command::SpliceGainTouch {
+        Command::from(crate::AutomationCommand::SpliceGainTouch {
             track: id,
             expected_epoch: 0,
             span: invalid,
-        },
+        }),
         |_| {
             called = true;
             Ok(())
@@ -227,15 +227,18 @@ fn epoch_only_history_persists_high_water_and_removal_restores_owner_value() {
     snapshot.tracks[0].gain_touch_epoch = 7;
     let project = Project::from_snapshot(snapshot).unwrap();
     let mut e = Editor::new(project.clone(), 16).unwrap();
-    e.execute(Command::ClearTrackGainEnvelope { track: id })
-        .unwrap();
+    e.execute(Command::from(
+        crate::AutomationCommand::ClearTrackGainEnvelope { track: id },
+    ))
+    .unwrap();
     assert_eq!(
         e.project().track(id).unwrap().gain_lane().recording_epoch(),
         7
     );
     assert!(e.undo());
     assert_eq!(e.project(), &project);
-    e.execute(Command::RemoveTrack(id)).unwrap();
+    e.execute(Command::from(crate::TrackCommand::RemoveTrack(id)))
+        .unwrap();
     assert!(e.undo());
     assert_eq!(e.project(), &project);
     assert!(e.redo());
@@ -251,14 +254,14 @@ fn unsupported_fixture_transforms_refuse_without_losing_complete_lane() {
         .unwrap();
     let snapshot = project.snapshot();
     for cmd in [
-        Command::ReplaceTrackGainEnvelope {
+        Command::from(crate::AutomationCommand::ReplaceTrackGainEnvelope {
             track: id,
             points: vec![point(0, 1.0)],
-        },
-        Command::Gain {
+        }),
+        Command::from(crate::TrackCommand::Gain {
             track: id,
             gain: 1.0,
-        },
+        }),
     ] {
         let mut editor = Editor::new(project.clone(), 16).unwrap();
         assert!(editor.stage_preview(cmd.clone()).is_err());
@@ -266,7 +269,9 @@ fn unsupported_fixture_transforms_refuse_without_losing_complete_lane() {
         assert_eq!(editor.project().snapshot(), snapshot);
     }
     let mut editor = Editor::new(project.clone(), 16).unwrap();
-    editor.execute(Command::RemoveTrack(id)).unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(id)))
+        .unwrap();
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot(), snapshot);
 }
@@ -302,18 +307,20 @@ fn tiny_distinct_beats_remain_authored_without_frame_quantization() {
 fn splice_clear_and_history_adopt_the_complete_lane_and_keep_epoch_high_water() {
     let (mut editor, id) = fixture();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track: id,
-            points: vec![point(0, 0.2), point(100, 0.8)],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: id,
+                points: vec![point(0, 0.2), point(100, 0.8)],
+            },
+        ))
         .unwrap();
     let base = editor.project().track(id).unwrap().gain_envelope().to_vec();
     editor
-        .execute(Command::SpliceGainTouch {
+        .execute(Command::from(crate::AutomationCommand::SpliceGainTouch {
             track: id,
             expected_epoch: 0,
             span: span(20, 80, 1, &[(20, 1.1), (50, 0.3)]),
-        })
+        }))
         .unwrap();
     let recorded = editor.project().snapshot();
     assert_eq!(editor.project().track(id).unwrap().gain_envelope(), base);
@@ -339,7 +346,9 @@ fn splice_clear_and_history_adopt_the_complete_lane_and_keep_epoch_high_water() 
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), recorded);
     editor
-        .execute(Command::ClearTrackGainEnvelope { track: id })
+        .execute(Command::from(
+            crate::AutomationCommand::ClearTrackGainEnvelope { track: id },
+        ))
         .unwrap();
     assert!(
         editor
@@ -373,11 +382,11 @@ fn splice_clear_and_history_adopt_the_complete_lane_and_keep_epoch_high_water() 
     stale.context.gesture_serial = 2;
     assert!(
         editor
-            .execute(Command::SpliceGainTouch {
+            .execute(Command::from(crate::AutomationCommand::SpliceGainTouch {
                 track: id,
                 expected_epoch: 1,
                 span: stale
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), recorded);
@@ -408,11 +417,11 @@ fn splice_refuses_project_weighted_overflow_before_candidate_preparation() {
     let mut editor = Editor::new(project.clone(), 1).unwrap();
     let mut prepared = false;
     let result = editor.execute_prepared(
-        Command::SpliceGainTouch {
+        Command::from(crate::AutomationCommand::SpliceGainTouch {
             track,
             expected_epoch: 0,
             span: span(10, 20, 1, &[(10, 0.5)]),
-        },
+        }),
         |_| {
             prepared = true;
             Ok::<(), Invalid>(())
@@ -431,11 +440,13 @@ fn two_loop_passes_splice_as_one_undo_step_with_later_pass_winning_overlap() {
     let mut later = span(15, 25, 2, &[(15, 0.8), (20, 1.1)]);
     later.context.loop_pass = 1;
     editor
-        .execute(Command::SpliceGainTouchBatch {
-            track,
-            expected_epoch: 0,
-            spans: vec![span(10, 20, 1, &[(10, 0.3)]), later],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceGainTouchBatch {
+                track,
+                expected_epoch: 0,
+                spans: vec![span(10, 20, 1, &[(10, 0.3)]), later],
+            },
+        ))
         .unwrap();
     let recorded = editor.project().snapshot();
     let lane = editor.project().track(track).unwrap().gain_lane();
@@ -460,11 +471,13 @@ fn two_loop_passes_splice_as_one_undo_step_with_later_pass_winning_overlap() {
     ] {
         assert!(
             editor
-                .execute(Command::SpliceGainTouchBatch {
-                    track,
-                    expected_epoch,
-                    spans
-                })
+                .execute(Command::from(
+                    crate::AutomationCommand::SpliceGainTouchBatch {
+                        track,
+                        expected_epoch,
+                        spans
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), recorded);
@@ -478,16 +491,18 @@ fn later_pass_capacity_refusal_leaves_original_lane_history_and_redo_intact() {
     snapshot.tracks[0].gain_envelope = (0..1021).map(|i| point(i, 1.0)).collect();
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     editor
-        .execute(Command::ClearTrackGainEnvelope { track })
+        .execute(Command::from(
+            crate::AutomationCommand::ClearTrackGainEnvelope { track },
+        ))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     let mut prepared = false;
-    let command = Command::SpliceGainTouchBatch {
+    let command = Command::from(crate::AutomationCommand::SpliceGainTouchBatch {
         track,
         expected_epoch: 0,
         spans: vec![span(10, 20, 1, &[(10, 0.3)]), span(30, 40, 2, &[(30, 0.8)])],
-    };
+    });
     let mut candidate = editor.project().clone();
     assert!(candidate.apply(command.clone()).is_err());
     assert_eq!(candidate.snapshot(), before);

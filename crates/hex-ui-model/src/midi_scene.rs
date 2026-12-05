@@ -428,20 +428,20 @@ mod tests {
     fn fixture(count: usize, stagger: bool) -> (Project, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .expect("track")
         else {
             panic!("track result")
         };
         let clip_beats = if count > 600 { 256 } else { 4 };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(8).expect("start"),
                 length: BeatTime::from_quarters(clip_beats).expect("length"),
-            })
+            }))
             .expect("clip")
         else {
             panic!("clip result")

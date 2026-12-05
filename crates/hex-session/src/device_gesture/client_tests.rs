@@ -5,9 +5,9 @@ fn device() -> DeviceId {
     let mut session = Session::new(48_000, 4, 0).unwrap();
     let (track, _) = session
         .command_prepared_revision(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: "test".into(),
-            },
+            }),
             None,
         )
         .unwrap();
@@ -19,11 +19,11 @@ fn device() -> DeviceId {
     let state = hex_engine::default_native_device_state(type_id).unwrap();
     let (created, _) = session
         .command_prepared_revision(
-            hex_project::Command::InsertDevice {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             None,
         )
         .unwrap();
@@ -126,9 +126,9 @@ fn stranded_commit_overlays_released_pair_values_while_refused_cancel_stays_unre
     let mut session = Session::new(48_000, 4, 0).unwrap();
     let (track, _) = session
         .command_prepared_revision(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: "eq-track".into(),
-            },
+            }),
             None,
         )
         .unwrap();
@@ -150,11 +150,11 @@ fn stranded_commit_overlays_released_pair_values_while_refused_cancel_stays_unre
     let state = eq.encode().unwrap();
     let (created, _) = session
         .command_prepared_revision(
-            hex_project::Command::InsertDevice {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             None,
         )
         .unwrap();
@@ -424,9 +424,9 @@ fn paired_commit_is_atomic_and_undoes_as_one_state_change() {
     let mut session = Session::new(48_000, 4, 0).unwrap();
     let (created_track, _) = session
         .command_prepared_revision(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: "test".into(),
-            },
+            }),
             None,
         )
         .unwrap();
@@ -437,11 +437,11 @@ fn paired_commit_is_atomic_and_undoes_as_one_state_change() {
     let state = hex_engine::default_native_device_state(eq8_type).unwrap();
     let (created_device, prepared) = session
         .command_prepared_revision(
-            hex_project::Command::InsertDevice {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             None,
         )
         .unwrap();
@@ -677,9 +677,9 @@ fn paired_worker_skips_unchanged_pair_until_change_rebase_or_owner_loss() {
     let mut session = Session::new(48_000, 4, 0).unwrap();
     let (hex_project::Created::Track(track), _) = session
         .command_prepared_revision(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: "pair dedup".into(),
-            },
+            }),
             None,
         )
         .unwrap()
@@ -690,11 +690,11 @@ fn paired_worker_skips_unchanged_pair_until_change_rebase_or_owner_loss() {
         hex_engine::default_native_device_state(DeviceTypeId::new("hex.eq8").unwrap()).unwrap();
     let (hex_project::Created::Device(device), prepared) = session
         .command_prepared_revision(
-            hex_project::Command::InsertDevice {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             None,
         )
         .unwrap()
@@ -768,7 +768,10 @@ fn paired_worker_skips_unchanged_pair_until_change_rebase_or_owner_loss() {
 
     // Canonical edit (different PreparedRevision) forces preparation even for same pair.
     let (_, prepared_after_mute) = session
-        .command_prepared_revision(hex_project::Command::ToggleMute(track), Some(&prepared))
+        .command_prepared_revision(
+            hex_project::Command::from(hex_project::TrackCommand::ToggleMute(track)),
+            Some(&prepared),
+        )
         .unwrap();
     let after_canonical = machine.handle(
         &mut session,

@@ -87,9 +87,9 @@ mod tests {
         let mut session = Session::new(48_000, 4, 0).expect("session");
         let (hex_project::Created::Track(track), _) = session
             .command_prepared_revision(
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "synth".into(),
-                },
+                }),
                 None,
             )
             .expect("track")

@@ -25,19 +25,19 @@ fn numeric_sampler_fixture(
     cx.update(super::super::bind_editor_keys);
     let mut authored = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = authored
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(asset) = authored
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -46,17 +46,19 @@ fn numeric_sampler_fixture(
         hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(4, asset)
             .unwrap();
     let Created::Device(device) = authored
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap()
     else {
         panic!("device")
     };
     let Created::Clip(clip) = authored
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -96,7 +98,9 @@ fn unrelated_edit_preserves_sampler_numeric_text_and_valid_commit(cx: &mut TestA
             .unwrap();
         assert!(control.edit_state.is_editing());
         assert_eq!(control.entity.read(cx).display_text(), "invalid");
-        assert!(!view.enqueue(Request::Edit(Command::Mute { track, muted: true })));
+        assert!(!view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Mute { track, muted: true }
+        ))));
         let generation = view.project_generation;
         let revision = view.state.as_ref().unwrap().revision;
         assert!(!view.enqueue(Request::GainLane {
@@ -123,12 +127,12 @@ fn unrelated_edit_preserves_sampler_numeric_text_and_valid_commit(cx: &mut TestA
         assert!(!view.enqueue(Request::EditArrangementSection {
             project_generation: generation,
             revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "section".into(),
                 color: hex_project::ElementColor::Cyan,
                 start: hex_project::BeatTime::ZERO,
                 end: hex_project::BeatTime::ONE,
-            },
+            }),
         }));
         view.duplicate_selected();
         assert!(!view.duplicate_intent.is_pending());
@@ -216,7 +220,9 @@ fn unrelated_edit_refuses_during_sampler_drag_and_release_commits(cx: &mut TestA
                 .gesture
                 .is_some()
         );
-        assert!(!view.enqueue(Request::Edit(Command::Mute { track, muted: true })));
+        assert!(!view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Mute { track, muted: true }
+        ))));
         assert_eq!(view.worker_requests_pending, 0);
     });
     visual.simulate_mouse_up(moved, gpui::MouseButton::Left, gpui::Modifiers::default());
@@ -231,29 +237,29 @@ fn unrelated_edit_refuses_during_sampler_drag_and_release_commits(cx: &mut TestA
 fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut TestAppContext) {
     let mut authored = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = authored
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(asset) = authored
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Asset(other_asset) = authored
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "other.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     else {
         panic!("other asset")
@@ -262,20 +268,22 @@ fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut Te
         hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(4, asset)
             .unwrap();
     let Created::Device(device) = authored
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap()
     else {
         panic!("device")
     };
     let Created::Device(neighbor) = authored
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("neighbor")
@@ -311,7 +319,9 @@ fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut Te
             }
             let mut editor = Editor::new(project, 16).unwrap();
             editor
-                .execute(Command::ReplaceDeviceState { device, state })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))
                 .unwrap();
             project = editor.project().clone();
         }
@@ -586,10 +596,12 @@ fn scalar_sampler_preview_survives_repaints_until_matching_terminal(cx: &mut Tes
         .unwrap();
         let mut model = Editor::new((*installed.project).clone(), 16).unwrap();
         model
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: patched,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: patched,
+                },
+            ))
             .unwrap();
         installed.project = Arc::new(model.project().clone());
         event.sampler_edit_complete = Some(pending.request_id);

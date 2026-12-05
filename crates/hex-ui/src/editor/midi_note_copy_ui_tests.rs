@@ -30,20 +30,22 @@ fn notes(
 fn authored(editor: &Entity<super::EditorView>, visual: &mut VisualTestContext, clip: ClipId) {
     editor.update(&mut *visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [(0.5, 60, 37), (1.5, 64, 93)]
-                    .into_iter()
-                    .map(|(start, pitch, velocity)| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::from_raw((start * BeatTime::ONE.raw() as f64) as u64),
-                        duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                        pitch,
-                        channel: 2,
-                        velocity
-                    })
-                    .collect()
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [(0.5, 60, 37), (1.5, 64, 93)]
+                        .into_iter()
+                        .map(|(start, pitch, velocity)| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::from_raw((start * BeatTime::ONE.raw() as f64) as u64),
+                            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                            pitch,
+                            channel: 2,
+                            velocity
+                        })
+                        .collect()
+                }
+            )))
         )
     });
     pump(editor, visual);
@@ -331,21 +333,23 @@ fn console_copy_keeps_arrangement_isolated_and_invalid_empty_requests_do_not_edi
     authored(&editor, &mut visual, arrangement);
     let original = notes(&editor, &visual, arrangement);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "copy scene".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "copy scene".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let clip = editor.update(&mut visual, |v, cx| {
@@ -447,14 +451,16 @@ fn copy_collision_keeps_left_prefix_and_focus_or_real_revision_cancels_preview(
 ) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
-            duration: BeatTime::from_quarters(2).unwrap(),
-            pitch: 60,
-            channel: 2,
-            velocity: 93
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
+                duration: BeatTime::from_quarters(2).unwrap(),
+                pitch: 60,
+                channel: 2,
+                velocity: 93
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let original = notes(&editor, &visual, clip)[0].clone();
@@ -478,14 +484,16 @@ fn copy_collision_keeps_left_prefix_and_focus_or_real_revision_cancels_preview(
     visual.simulate_mouse_down(down, MouseButton::Left, alt);
     visual.simulate_mouse_move(end, Some(MouseButton::Left), alt);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 72,
-            channel: 0,
-            velocity: 64
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 72,
+                channel: 0,
+                velocity: 64
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let after_external =

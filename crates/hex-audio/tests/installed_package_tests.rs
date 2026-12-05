@@ -851,9 +851,9 @@ fn four_stateful_stock_effects_pass_static_oracle_odd_blocks_schema_history_and_
     // 2. Save/reopen & Undo/Redo history with all 4 packaged effects on one track.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(ProjectCommand::AddTrack {
+        .execute(ProjectCommand::from(hex_project::TrackCommand::AddTrack {
             name: "cohort".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -861,11 +861,13 @@ fn four_stateful_stock_effects_pass_static_oracle_odd_blocks_schema_history_and_
     let mut inserted_ids = Vec::new();
     for def in &defs {
         let Created::Device(id) = editor
-            .execute(ProjectCommand::InsertDevice {
-                track,
-                before: None,
-                state: def.default_state().unwrap(),
-            })
+            .execute(ProjectCommand::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: def.default_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device");
@@ -1166,17 +1168,21 @@ fn eq_and_eq8_packages_pass_biquad_oracle_curve_schema_stale_band_refusal_and_ze
         // Save/reopen round-trip & zero callback allocations.
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(ProjectCommand::AddTrack { name: "eq".into() })
+            .execute(ProjectCommand::from(hex_project::TrackCommand::AddTrack {
+                name: "eq".into(),
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Device(dev_id) = editor
-            .execute(ProjectCommand::InsertDevice {
-                track,
-                before: None,
-                state: state.clone(),
-            })
+            .execute(ProjectCommand::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: state.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device");
@@ -1450,18 +1456,20 @@ fn vector_operator_and_fm4_instrument_packages_pass_odd_blocks_expression_tails_
         // Save/reopen & Undo/Redo round-trip.
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(ProjectCommand::AddTrack {
+            .execute(ProjectCommand::from(hex_project::TrackCommand::AddTrack {
                 name: display.into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Device(dev_id) = editor
-            .execute(ProjectCommand::InsertInstrument {
-                track,
-                state: state.clone(),
-            })
+            .execute(ProjectCommand::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: state.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("instrument");
@@ -1670,21 +1678,25 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
     // and Source B (16 kHz original, 64 frames).
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Asset(asset_a) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "source-a-24k.wav".into(),
-            sample_rate: 24_000,
-            frames: 32,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "source-a-24k.wav".into(),
+                sample_rate: 24_000,
+                frames: 32,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset a");
     };
     let Created::Asset(asset_b) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "source-b-16k.wav".into(),
-            sample_rate: 16_000,
-            frames: 64,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "source-b-16k.wav".into(),
+                sample_rate: 16_000,
+                frames: 64,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset b");
@@ -1735,53 +1747,55 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
     };
 
     let Created::Track(inst_track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "pkg-res".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track: inst_track,
-            state: make_res_state(asset_a),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: inst_track,
+                state: make_res_state(asset_a),
+            },
+        ))
         .unwrap();
     let Created::Clip(midi_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: inst_track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     // Note spanning BeatTime::ONE so frames 0..32 are pure sustained PCM matching the oracle.
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
 
     // Also place an Arrangement audio clip referencing the exact SAME AssetId (`asset_a`)
     // at project rate (48 kHz) to prove original-rate device PCM stays independent of clip derivatives.
     let Created::Track(audio_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "clip-deriv".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("audio track");
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio_track,
             asset: asset_a,
             start: 0,
@@ -1789,7 +1803,7 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
             source_offset: 0,
             source_length: 64,
             looping: false,
-        })
+        }))
         .unwrap();
     let clip_deriv_pcm = vec![[0.05f32, 0.05f32]; 64];
     let mut media = BTreeMap::new();
@@ -1897,13 +1911,17 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
 
     // Generation B (rebind instrument slot 1 to Source B at 22.05 kHz).
     editor
-        .execute(Command::RemoveInstrument { track: inst_track })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: inst_track },
+        ))
         .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track: inst_track,
-            state: make_res_state(asset_b),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: inst_track,
+                state: make_res_state(asset_b),
+            },
+        ))
         .unwrap();
     let res_b = PreparedDeviceResources::prepare_on_control_with_registry(
         &store,
@@ -1932,13 +1950,17 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
 
     // Generation C (resource-free destination: Sine package with 0 asset references!).
     editor
-        .execute(Command::RemoveInstrument { track: inst_track })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: inst_track },
+        ))
         .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track: inst_track,
-            state: sine_def.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: inst_track,
+                state: sine_def.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     let res_c = PreparedDeviceResources::prepare_on_control_with_registry(
         &store,
@@ -2186,39 +2208,41 @@ fn sampler_native_package_empty_loaded_ab_replacement_save_reopen_and_zero_alloc
     // 1. Default empty sampler creation: renders exact silence with 0 asset references.
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track");
     };
     let empty_state = sampler_def.default_state().unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: empty_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: empty_state.clone(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
 
     let mut store = ResidentDeviceAssets::default();
@@ -2255,21 +2279,25 @@ fn sampler_native_package_empty_loaded_ab_replacement_save_reopen_and_zero_alloc
 
     // 2. First load (Sample A at 48 kHz) with trim start=0.25 (frame 16), loop enabled, gain=0.5.
     let Created::Asset(asset_a) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "kick_a.wav".into(),
-            sample_rate: 48_000,
-            frames: 64,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "kick_a.wav".into(),
+                sample_rate: 48_000,
+                frames: 64,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset a");
     };
     let Created::Asset(asset_b) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "snare_b.wav".into(),
-            sample_rate: 48_000,
-            frames: 64,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "snare_b.wav".into(),
+                sample_rate: 48_000,
+                frames: 64,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset b");
@@ -2336,12 +2364,18 @@ fn sampler_native_package_empty_loaded_ab_replacement_save_reopen_and_zero_alloc
         Some(DeviceContractError::AssetResourcesUnavailable)
     );
 
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state_a.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state_a.clone(),
+            },
+        ))
         .unwrap();
 
     // Save/reopen round-trip preserving exact PackageIdentityEnvelope + asset_references!
@@ -2408,12 +2442,18 @@ fn sampler_native_package_empty_loaded_ab_replacement_save_reopen_and_zero_alloc
             asset: DeviceAssetKey::new(asset_b.value()).unwrap(),
         }])
         .unwrap();
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state_b.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state_b.clone(),
+            },
+        ))
         .unwrap();
     let res_b = PreparedDeviceResources::prepare_on_control_with_registry(
         &store,

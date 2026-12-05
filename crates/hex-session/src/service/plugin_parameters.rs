@@ -134,13 +134,15 @@ mod tests {
         let service = Service::new(48_000, 8, 8_000_000).unwrap();
         next_event(&service);
         service
-            .submit(Request::Edit(hex_project::Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_engine::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            }))
+            .submit(Request::Edit(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_engine::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            )))
             .unwrap();
         let edited = next_event(&service);
         let hex_project::Created::Device(device) = edited.created.unwrap() else {

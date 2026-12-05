@@ -4,9 +4,11 @@ use super::*;
 fn resident_return_deletion_keeps_canonical_history_until_exact_install() {
     let (service, fixture, _) = service();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
         .unwrap();
     let before = receive(&service);
     assert!(before.request_complete);
@@ -15,7 +17,9 @@ fn resident_return_deletion_keeps_canonical_history_until_exact_install() {
     };
     let original = fixture.lock().unwrap().active;
     service
-        .submit(Request::Edit(Command::RemoveReturnTrack(bus)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveReturnTrack(bus),
+        )))
         .unwrap();
     let pending = receive(&service);
     assert!(!pending.request_complete);

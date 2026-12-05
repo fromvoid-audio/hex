@@ -123,12 +123,12 @@ mod tests {
         const SIGNAL: [f32; 2] = [0.25, -0.125];
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "audio".into(),
                 path: "memory/audio.wav".into(),
                 sample_rate: RATE,
                 frames: 2048,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio");
@@ -136,13 +136,13 @@ mod tests {
         let mut first = None;
         for _ in 0..2 {
             let Created::Device(device) = editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: hex_devices::utility::UTILITY_DEFINITION
                         .default_state()
                         .unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("utility");
@@ -151,19 +151,19 @@ mod tests {
         }
         let group_destination = grouped.then(|| {
             let Created::Track(inner) = editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                     name: "inner".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group");
             };
             let Created::Track(outer) = editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: hex_project::TrackSelectionIds::new(&[inner]).unwrap(),
                     name: "outer".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group");
@@ -172,42 +172,48 @@ mod tests {
         });
         let session_clip = session.then(|| {
             let clip = editor.project().track(track).unwrap().clips()[0].id();
-            editor.execute(Command::RemoveClip(clip)).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+                .unwrap();
             let Created::Scene(scene) = editor
-                .execute(Command::AddScene {
+                .execute(Command::from(hex_project::ClipCommand::AddScene {
                     name: "scene".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene");
             };
             let Created::SessionClip(clip) = editor
-                .execute(Command::CreateSessionAudioClip {
-                    track,
-                    scene,
-                    name: "session".into(),
-                    asset,
-                    source_start: 0,
-                    source_end: 2048,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track,
+                        scene,
+                        name: "session".into(),
+                        asset,
+                        source_start: 0,
+                        source_end: 2048,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("session clip");
             };
             let Created::Scene(second_scene) = editor
-                .execute(Command::AddScene {
+                .execute(Command::from(hex_project::ClipCommand::AddScene {
                     name: "second".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene");
             };
             editor
-                .execute(Command::DuplicateSessionAudioCell {
-                    track,
-                    from_scene: scene,
-                    to_scene: second_scene,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::DuplicateSessionAudioCell {
+                        track,
+                        from_scene: scene,
+                        to_scene: second_scene,
+                    },
+                ))
                 .unwrap();
             clip
         });
@@ -219,11 +225,11 @@ mod tests {
         let before_project = grouped.then(|| editor.project().clone());
         let before = prepare(editor.project());
         editor
-            .execute(Command::ReorderDevices {
+            .execute(Command::from(hex_project::DeviceCommand::ReorderDevices {
                 owner: DeviceChainOwner::Track(track),
                 selected: DeviceSelectionIds::new(&[first.unwrap()]).unwrap(),
                 before: None,
-            })
+            }))
             .unwrap();
         let after = prepare(editor.project());
         if let Some(before_project) = &before_project {
@@ -287,13 +293,13 @@ mod tests {
         if grouped {
             let mut rerouted = Editor::new(editor.project().clone(), 8).unwrap();
             rerouted
-                .execute(Command::ReparentTracks {
+                .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
                     tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                     destination: hex_project::TrackDestination {
                         parent_group: group_destination,
                         before: None,
                     },
-                })
+                }))
                 .unwrap();
             let rerouted = prepare(rerouted.project());
             assert!(
@@ -307,10 +313,12 @@ mod tests {
             group_refusals.push(rerouted);
             let mut delayed = Editor::new(editor.project().clone(), 8).unwrap();
             delayed
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+                    },
+                ))
                 .unwrap();
             let delayed = prepare(delayed.project());
             assert!(delayed.arrangement().main_latency_frames() > 0);
@@ -318,19 +326,24 @@ mod tests {
         }
         let changed_source = session_clip.map(|clip| {
             editor
-                .execute(Command::SetSessionAudioClipSource {
-                    clip,
-                    asset,
-                    source_start: 1,
-                    source_end: 2048,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetSessionAudioClipSource {
+                        clip,
+                        asset,
+                        source_start: 1,
+                        source_end: 2048,
+                    },
+                ))
                 .unwrap();
             prepare(editor.project())
         });
         let missing_source = session_clip.map(|clip| {
             let scene = after.session().audio_clip(clip).unwrap().scene;
             editor
-                .execute(Command::ClearSessionCell { track, scene })
+                .execute(Command::from(hex_project::ClipCommand::ClearSessionCell {
+                    track,
+                    scene,
+                }))
                 .unwrap();
             prepare(editor.project())
         });

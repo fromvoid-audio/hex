@@ -82,29 +82,33 @@ fn originals(view: &EditorView) -> Vec<GroupNote> {
 fn randomizer_selected_only_exact_history_roundtrip_and_playback(cx: &mut TestAppContext) {
     let (mut visual, editor, environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track: view.selected_track.unwrap(),
-            state: hex_project::default_instrument_state().unwrap()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
         assert!(
-            view.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [1, 64, 127]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, velocity)| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::from_raw(BeatTime::ONE.raw() * (i as u64 + 1) / 2),
-                        duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                        pitch: 60 + i as u8,
-                        channel: 2,
-                        velocity,
-                    })
-                    .collect()
-            }))
+            view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [1, 64, 127]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, velocity)| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::from_raw(BeatTime::ONE.raw() * (i as u64 + 1) / 2),
+                            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                            pitch: 60 + i as u8,
+                            channel: 2,
+                            velocity,
+                        })
+                        .collect()
+                }
+            )))
         );
     });
     pump(&editor, &mut visual);
@@ -193,29 +197,33 @@ fn randomizer_bounds_determinism_and_stale_or_empty_selection_refuse(cx: &mut Te
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         assert!(
-            view.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [60, 64]
-                    .into_iter()
-                    .map(|pitch| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::ONE,
-                        pitch,
-                        channel: 0,
-                        velocity: 1
-                    })
-                    .collect()
-            }))
+            view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [60, 64]
+                        .into_iter()
+                        .map(|pitch| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::ONE,
+                            pitch,
+                            channel: 0,
+                            velocity: 1
+                        })
+                        .collect()
+                }
+            )))
         )
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: view.selected_track.unwrap(),
-            start: BeatTime::from_quarters(8).unwrap(),
-            length: BeatTime::ONE
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: view.selected_track.unwrap(),
+                start: BeatTime::from_quarters(8).unwrap(),
+                length: BeatTime::ONE
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
@@ -356,10 +364,12 @@ fn randomizer_bounds_determinism_and_stale_or_empty_selection_refuse(cx: &mut Te
     editor.update(&mut visual, |view, _| {
         view.midi_editor.velocity_randomize.seed = 0;
         let captured = view.velocity_random_context().unwrap();
-        assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-            track: view.selected_track.unwrap(),
-            name: "pending randomizer guard".into()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: view.selected_track.unwrap(),
+                name: "pending randomizer guard".into()
+            }
+        ))));
         view.randomize_selected_velocities(captured);
         assert_eq!(
             view.midi_editor.velocity_randomize.seed, 0,
@@ -373,20 +383,24 @@ fn randomizer_bounds_determinism_and_stale_or_empty_selection_refuse(cx: &mut Te
 fn randomizer_console_selection_uses_its_own_source(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, arrangement) = fixture(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-            clip: arrangement,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 3,
-            velocity: 1
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: arrangement,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 3,
+                velocity: 1
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddScene {
-            name: "randomizer scene".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "randomizer scene".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |view, _| {
@@ -400,12 +414,12 @@ fn randomizer_console_selection_uses_its_own_source(cx: &mut TestAppContext) {
             .id()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let session = editor.update(&mut visual, |view, cx| {

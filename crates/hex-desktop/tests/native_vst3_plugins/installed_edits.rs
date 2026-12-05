@@ -125,9 +125,11 @@ fn fourth_installed_instrument_lane_accepts_repeated_arrangement_edits() {
     );
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "keys".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "keys".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -285,9 +287,11 @@ fn stopped_diva_history_case(interrupt: Option<bool>) {
     );
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "keys".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "keys".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -537,9 +541,11 @@ fn distinct_instrument_parameters_commit_and_read_back_while_playing() {
     );
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "installed edit test".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "installed edit test".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };

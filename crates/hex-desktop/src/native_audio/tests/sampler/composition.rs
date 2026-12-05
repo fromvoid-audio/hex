@@ -29,21 +29,25 @@ fn sampler_composition_current_arrange_console_history_and_save_roundtrip() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (files, mut h, track, device, initial) = gain::current(12);
     let original = initial.project.track(track).unwrap().midi_clips()[0].id();
-    let empty = edit(&mut h, &initial, Command::RemoveMidiClip(original));
+    let empty = edit(
+        &mut h,
+        &initial,
+        Command::from(hex_project::MidiCommand::RemoveMidiClip(original)),
+    );
     let placed = edit(
         &mut h,
         &empty,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        },
+        }),
     );
     let clip = placed.project.track(track).unwrap().midi_clips()[0].id();
     let notes = edit(
         &mut h,
         &placed,
-        Command::AddMidiNotes {
+        Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![hex_project::MidiNoteInsert {
                 active: true,
@@ -53,7 +57,7 @@ fn sampler_composition_current_arrange_console_history_and_save_roundtrip() {
                 channel: 0,
                 velocity: 127,
             }],
-        },
+        }),
     );
     gain::original_pcm(&mut h);
     let gain = history::complete(
@@ -64,14 +68,14 @@ fn sampler_composition_current_arrange_console_history_and_save_roundtrip() {
     let low = edit(
         &mut h,
         &gain,
-        Command::UpdateMidiNote {
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 48,
             channel: 0,
             velocity: 127,
-        },
+        }),
     );
     h.audio
         .as_mut()
@@ -106,15 +110,19 @@ fn sampler_composition_current_arrange_console_history_and_save_roundtrip() {
         Request::SamplerEdit(SamplerEdit::History(history::history(&gain_again, true))),
     );
     assert_eq!(low_again.project, low.project);
-    let scene = edit(&mut h, &low_again, Command::AddScene { name: "new".into() });
+    let scene = edit(
+        &mut h,
+        &low_again,
+        Command::from(hex_project::ClipCommand::AddScene { name: "new".into() }),
+    );
     let id = scene.project.scenes()[0].id();
     let copied = edit(
         &mut h,
         &scene,
-        Command::CopyArrangementMidiToSession {
+        Command::from(hex_project::ClipCommand::CopyArrangementMidiToSession {
             source: clip,
             scene: id,
-        },
+        }),
     );
     let Some(hex_project::SessionCellContent::Midi(cell)) = copied.project.session_cell(track, id)
     else {
@@ -124,10 +132,10 @@ fn sampler_composition_current_arrange_console_history_and_save_roundtrip() {
     let removed = edit(
         &mut h,
         &copied,
-        Command::RemoveMidiNotes {
+        Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip: cell,
             notes: vec![copied.project.midi_source(cell).unwrap().notes()[0].id()],
-        },
+        }),
     );
     assert!(
         removed
@@ -140,17 +148,17 @@ fn sampler_composition_current_arrange_console_history_and_save_roundtrip() {
     let cleared = edit(
         &mut h,
         &removed,
-        Command::ClearSessionCell { track, scene: id },
+        Command::from(hex_project::ClipCommand::ClearSessionCell { track, scene: id }),
     );
     let created = edit(
         &mut h,
         &cleared,
-        Command::CreateSessionMidiClip {
+        Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
             track,
             scene: id,
             name: "fresh".into(),
             source_length: BeatTime::ONE,
-        },
+        }),
     );
     assert!(matches!(
         created.project.session_cell(track, id),
@@ -174,7 +182,7 @@ fn sampler_composition_stale_playing_cancel_seal_budget_and_noop_preserve_curren
     let (_files, mut h, track, _, before) = gain::current(12);
     let clip = before.project.track(track).unwrap().midi_clips()[0].id();
     let note = before.project.midi_source(clip).unwrap().notes()[0].id();
-    let command = || Command::RemoveMidiNote(note);
+    let command = || Command::from(hex_project::MidiCommand::RemoveMidiNote(note));
     for case in 0..4 {
         let mut i = intent(&before, command());
         match case {
@@ -193,14 +201,14 @@ fn sampler_composition_stale_playing_cancel_seal_budget_and_noop_preserve_curren
         gain::unchanged(&before, &refused);
     }
     let old = h.audio.as_ref().unwrap().control.output_identity();
-    let noop = Command::UpdateMidiNote {
+    let noop = Command::from(hex_project::MidiCommand::UpdateMidiNote {
         note,
         start: BeatTime::ZERO,
         duration: BeatTime::ONE,
         pitch: 60,
         channel: 0,
         velocity: 127,
-    };
+    });
     let no = h.run(Request::SamplerEdit(SamplerEdit::Midi(intent(
         &before, noop,
     ))));
@@ -255,7 +263,7 @@ fn sampler_composition_stale_playing_cancel_seal_budget_and_noop_preserve_curren
     let note = before.project.midi_source(clip).unwrap().notes()[0].id();
     h.run(Request::SamplerEdit(SamplerEdit::Midi(intent(
         &before,
-        Command::RemoveMidiNote(note),
+        Command::from(hex_project::MidiCommand::RemoveMidiNote(note)),
     ))));
     h.render();
     let refused = h.next();

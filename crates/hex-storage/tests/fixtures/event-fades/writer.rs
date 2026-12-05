@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Vec<_>>();
     let mut editor = Editor::new(project, 32)?;
     if !ids.is_empty() {
-        editor.execute(Command::ReverseClips(ids))?;
+        editor.execute(Command::from(hex_project::ClipCommand::ReverseClips(ids)))?;
     }
     let bytes = hex_storage::encode(editor.project())?;
     if hex_storage::decode(&bytes)?.snapshot() != editor.project().snapshot() {

@@ -58,11 +58,13 @@ fn width_gesture(automated: bool, dc_remove: bool) {
         hex_engine::DeviceTypeId::from_static("hex.utility"),
     )
     .unwrap();
-    let inserted = h.run(Request::Edit(hex_project::Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    }));
+    let inserted = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    )));
     let Some(hex_project::Created::Device(device)) = inserted.created else {
         panic!("utility")
     };
@@ -76,8 +78,8 @@ fn width_gesture(automated: bool, dc_remove: bool) {
         (applied, _) = h.applied(applied);
     }
     if automated {
-        h.run(Request::Edit(
-            hex_project::Command::ReplaceDeviceAutomation {
+        h.run(Request::Edit(hex_project::Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
                 parameter: ParameterId::from_static(2),
                 points: vec![hex_project::AutomationPoint {
@@ -86,7 +88,7 @@ fn width_gesture(automated: bool, dc_remove: bool) {
                     outgoing: hex_project::AutomationInterpolation::Linear,
                 }],
             },
-        ));
+        )));
         (applied, _) = h.applied(applied);
     }
     h.audio

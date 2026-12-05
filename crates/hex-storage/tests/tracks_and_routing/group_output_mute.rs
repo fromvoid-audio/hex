@@ -10,50 +10,52 @@ fn fixture() -> (Project, TrackId, TrackId) {
     let Created::Imported {
         track: child, clip, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("source");
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track: child,
             start: 48_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 24_000,
-        })
+        }))
         .unwrap();
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[child]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group");
     };
     editor
-        .execute(Command::SetTrackTags {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
             track: group,
             tags: vec![TrackTag::new("bounced").unwrap()],
-        })
+        }))
         .unwrap();
     (editor.project().clone(), group, child)
 }
@@ -152,23 +154,27 @@ fn larger_inactive_vst3_state_selects_schema75_and_preserves_group_mutes() {
     let large = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![255; 150_545]).unwrap();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: small.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: small.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main effect");
     };
     editor
-        .execute(Command::ReplaceDeviceComparison {
-            device,
-            state: small,
-            comparison: Some(hex_project::DeviceComparison::new(
-                hex_project::DeviceVariant::A,
-                large,
-            )),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceComparison {
+                device,
+                state: small,
+                comparison: Some(hex_project::DeviceComparison::new(
+                    hex_project::DeviceVariant::A,
+                    large,
+                )),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(hex_storage::schema_version_for(project), 75);

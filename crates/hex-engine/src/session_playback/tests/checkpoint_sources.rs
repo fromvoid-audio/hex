@@ -12,18 +12,18 @@ fn shared_source_fixture() -> (
     let source = base.tracks()[0].source_id().unwrap();
     let mut editor = Editor::new(base, 32).unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "checkpoint contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor track")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
 

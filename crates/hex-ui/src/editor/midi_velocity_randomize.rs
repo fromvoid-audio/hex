@@ -82,10 +82,12 @@ impl EditorView {
             Ok(Some(notes)) => {
                 self.finish_live_midi_marquees();
                 self.cancel_midi_note_gesture();
-                if self.enqueue(Request::Edit(Command::UpdateMidiNotes {
-                    clip: captured.clip,
-                    notes,
-                })) {
+                if self.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::UpdateMidiNotes {
+                        clip: captured.clip,
+                        notes,
+                    },
+                ))) {
                     self.midi_editor.velocity_randomize.seed = seed;
                 }
             }

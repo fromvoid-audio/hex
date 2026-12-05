@@ -16,18 +16,18 @@ fn unread_paste_observation_retains_the_newest_contiguous_state() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let placed = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("placed clip")
@@ -65,20 +65,20 @@ fn clip_paste_and_insert_events_report_created_clips() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let mut clips = Vec::new();
     for start in [0, 1] {
         let placed = run(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(start).unwrap(),
                 length: BeatTime::ONE,
-            }),
+            })),
         );
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("placed clip")
@@ -131,9 +131,9 @@ fn cut_clips_captures_and_removes_atomically_supports_paste_undo_and_refuses_inv
     next_event(&service);
     let source = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        }),
+        })),
     )
     .state
     .project
@@ -141,9 +141,9 @@ fn cut_clips_captures_and_removes_atomically_supports_paste_undo_and_refuses_inv
         .id();
     let target = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        }),
+        })),
     )
     .state
     .project
@@ -153,11 +153,11 @@ fn cut_clips_captures_and_removes_atomically_supports_paste_undo_and_refuses_inv
     for start in [0, 2] {
         let placed = run(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: source,
                 start: BeatTime::from_quarters(start).unwrap(),
                 length: BeatTime::ONE,
-            }),
+            })),
         );
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("placed clip")
@@ -229,7 +229,9 @@ fn paste_time_range_into_fills_selection_reports_births_and_noops_when_unaligned
     for name in ["a", "b", "c"] {
         let added = run(
             &service,
-            Request::Edit(Command::AddTrack { name: name.into() }),
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            })),
         );
         let Some(Created::Track(track)) = added.created else {
             panic!("track")
@@ -239,11 +241,11 @@ fn paste_time_range_into_fills_selection_reports_births_and_noops_when_unaligned
     let (t1, t2, t3) = (tracks[0], tracks[1], tracks[2]);
     let c1 = match run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: t1,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     )
     .created
     {
@@ -252,11 +254,11 @@ fn paste_time_range_into_fills_selection_reports_births_and_noops_when_unaligned
     };
     let c2 = match run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: t2,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     )
     .created
     {
@@ -301,9 +303,9 @@ fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
     next_event(&service);
     let track = match run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "lead".into(),
-        }),
+        })),
     )
     .created
     {
@@ -312,11 +314,11 @@ fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
     };
     run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(2).unwrap(),
-        }),
+        })),
     );
     let points = vec![
         hex_project::GainPoint {
@@ -334,10 +336,12 @@ fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
     ];
     let seeded = run(
         &service,
-        Request::Edit(Command::ReplaceTrackGainEnvelope {
-            track,
-            points: points.clone(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track,
+                points: points.clone(),
+            },
+        )),
     );
     assert_eq!(
         seeded.state.project.track(track).unwrap().gain_envelope(),

@@ -185,38 +185,38 @@ mod tests {
         let mut f = fixture(&[&[3, 5], &[], &[]], 32);
         let Created::Track(group) = f
             .editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&f.tracks[..2]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
         };
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         for command in [
-            Command::SetReturnSend {
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: group,
                 return_track: bus,
                 gain: 1.0,
-            },
-            Command::InsertReturnDevice {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state: state(4).unwrap(),
-            },
-            Command::InsertMainDevice {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state(7).unwrap(),
-            },
+            }),
         ] {
             f.editor.execute(command).unwrap();
         }
@@ -247,26 +247,32 @@ mod tests {
             let state = state(delay).unwrap();
             let kind = state.type_id();
             let command = match owner {
-                ProcessorChainOwner::Track(id) => Command::InsertDevice {
-                    track: f
-                        .tracks
-                        .iter()
-                        .copied()
-                        .chain([group])
-                        .find(|track| track.value() == id)
-                        .unwrap(),
-                    before: None,
-                    state,
-                },
-                ProcessorChainOwner::Return(_) => Command::InsertReturnDevice {
-                    return_track: bus,
-                    before: None,
-                    state,
-                },
-                ProcessorChainOwner::Main => Command::InsertMainDevice {
-                    before: None,
-                    state,
-                },
+                ProcessorChainOwner::Track(id) => {
+                    Command::from(hex_project::DeviceCommand::InsertDevice {
+                        track: f
+                            .tracks
+                            .iter()
+                            .copied()
+                            .chain([group])
+                            .find(|track| track.value() == id)
+                            .unwrap(),
+                        before: None,
+                        state,
+                    })
+                }
+                ProcessorChainOwner::Return(_) => {
+                    Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: bus,
+                        before: None,
+                        state,
+                    })
+                }
+                ProcessorChainOwner::Main => {
+                    Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state,
+                    })
+                }
                 ProcessorChainOwner::Source(_) => unreachable!("fixture owner"),
             };
             let Created::Device(device) = f.editor.execute(command).unwrap() else {
@@ -328,10 +334,12 @@ mod tests {
     fn append_follows_generator_merge_and_retained_printed_processing_branch() {
         let mut f = fixture(&[&[3]], 8);
         f.editor
-            .execute(Command::InsertInstrument {
-                track: f.tracks[0],
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: f.tracks[0],
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let revision = prepare(&f).unwrap();
         let mut project = (**revision.arrangement()).clone();

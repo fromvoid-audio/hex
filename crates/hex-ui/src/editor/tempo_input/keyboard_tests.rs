@@ -276,10 +276,12 @@ fn sample_bpm_uses_same_arrow_policy_and_actual_canonical_history(cx: &mut TestA
             hex_project::WarpMode::RePitch,
         )
         .unwrap();
-        assert!(view.enqueue(Request::Edit(Command::SetAudioClipWarp {
-            clip,
-            settings: Some(settings)
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings)
+            }
+        ))));
         cx.notify();
     });
     pump(&editor, &mut visual);

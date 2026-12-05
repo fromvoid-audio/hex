@@ -14,47 +14,56 @@ use std::{collections::BTreeMap, sync::Arc};
 fn saved_touch_ramp_renders_without_callback_allocation() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "touch".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 1024,
-            playback_frames: 1024,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "touch".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 1024,
+                playback_frames: 1024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
-    editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.0,
+        }))
+        .unwrap();
     let end = editor.project().tempo_map().frame_to_beat(512).unwrap();
     editor
-        .execute(Command::SpliceGainTouch {
-            track,
-            expected_epoch: 0,
-            span: GainTouchSpan {
-                source_start: BeatTime::ZERO,
-                start: BeatTime::ZERO,
-                end,
-                context: GainTouchContext {
-                    recording_epoch: 1,
-                    project_generation: 0,
-                    canonical_revision: 1,
-                    audio_revision: 1,
-                    transport_epoch: 1,
-                    gesture_epoch: 1,
-                    gesture_serial: 1,
-                    sample_rate: 48_000,
-                    loop_pass: 0,
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceGainTouch {
+                track,
+                expected_epoch: 0,
+                span: GainTouchSpan {
+                    source_start: BeatTime::ZERO,
+                    start: BeatTime::ZERO,
+                    end,
+                    context: GainTouchContext {
+                        recording_epoch: 1,
+                        project_generation: 0,
+                        canonical_revision: 1,
+                        audio_revision: 1,
+                        transport_epoch: 1,
+                        gesture_epoch: 1,
+                        gesture_serial: 1,
+                        sample_rate: 48_000,
+                        loop_pass: 0,
+                    },
+                    steps: vec![GainTouchStep {
+                        beat: BeatTime::ZERO,
+                        gain: 0.8,
+                        origin_beat: BeatTime::ZERO,
+                        source_sequence: 1,
+                    }],
                 },
-                steps: vec![GainTouchStep {
-                    beat: BeatTime::ZERO,
-                    gain: 0.8,
-                    origin_beat: BeatTime::ZERO,
-                    source_sequence: 1,
-                }],
             },
-        })
+        ))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -116,26 +125,28 @@ fn long_native_device_touch_replays_late_steps_without_callback_allocation() {
     const FRAMES: u64 = (COUNT + 1) * STRIDE;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "long recorded device touch".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: FRAMES,
-            playback_frames: FRAMES,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "long recorded device touch".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: FRAMES,
+                playback_frames: FRAMES,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("media source")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_devices::utility::UTILITY_DEFINITION
                 .default_state()
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility")
@@ -153,12 +164,14 @@ fn long_native_device_touch_replays_late_steps_without_callback_allocation() {
             .collect(),
     };
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device,
-            target: DeviceAutomationTarget::Parameter(hex_devices::utility::parameter::MUTE),
-            vst3_class: None,
-            spans: vec![span],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target: DeviceAutomationTarget::Parameter(hex_devices::utility::parameter::MUTE),
+                vst3_class: None,
+                spans: vec![span],
+            },
+        ))
         .unwrap();
     let media = BTreeMap::from([(
         asset,

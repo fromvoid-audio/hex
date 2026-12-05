@@ -81,19 +81,21 @@ fn check(case: usize, block: usize) {
     const FADE: usize = 40;
     let mut editor = Editor::new(Project::new(8000).unwrap(), 32).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "memory/release.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "memory/release.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset");
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -118,7 +120,9 @@ fn check(case: usize, block: usize) {
         }])
         .unwrap();
     editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     let device = editor
         .project()
@@ -150,11 +154,11 @@ fn check(case: usize, block: usize) {
     }
     let receiver_state = state.clone();
     let Created::Device(receiver_effect) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver effect");
@@ -168,83 +172,85 @@ fn check(case: usize, block: usize) {
             )
             .unwrap();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap();
     }
     let Created::Track(unrelated) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "unrelated".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("unrelated");
     };
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: unrelated,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     if case == 5 {
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "shared return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         for (track, gain) in [(track, 0.5), (unrelated, 0.25)] {
             editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: bus,
                     gain,
-                })
+                }))
                 .unwrap();
         }
     }
     if case == 6 {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
     }
     let Created::Clip(other_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: unrelated,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: other_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 67,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
@@ -269,36 +275,36 @@ fn check(case: usize, block: usize) {
         (&mut oracle_editor, oracle_gate),
     ] {
         target
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: gate,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         target
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: future,
                 duration,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     if let Some(fresh) = &mut fresh_editor {
         fresh
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: future,
                 duration,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     let mut store = ResidentDeviceAssets::default();
@@ -393,7 +399,10 @@ fn check(case: usize, block: usize) {
     };
     for (bypassed, count) in [(true, first_off), (false, 13), (true, 7), (false, 13)] {
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let (revision, resources) = prepare(editor.project(), &store);
         let previous_revision = control

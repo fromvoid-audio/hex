@@ -147,12 +147,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             oracle_source = source;
         }
         paths.push(path.clone());
-        let result = editor.execute(Command::ImportAudioTrack {
+        let result = editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: format!("source {index:03}"),
             path: path.clone(),
             sample_rate: RATE,
             frames: SOURCE_FRAMES as u64,
-        })?;
+        }))?;
         let asset = match result {
             Created::Imported { asset, .. } => asset,
             other => return Err(format!("unexpected fixture import result: {other:?}").into()),

@@ -7,7 +7,9 @@ fn window(
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack { name: "eq8".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "eq8".into() },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.unwrap() else {

@@ -28,32 +28,32 @@ fn source_quote_keeps_unused_note_capacity_and_shared_clone_backing() {
 fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi clip");
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 60,
             channel: 1,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected midi note");
@@ -61,7 +61,7 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
 
     // Set CC1 and PitchBend lanes (out-of-order input gets canonically sorted).
     editor
-        .execute(Command::SetMidiExpressionLane {
+        .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
             clip,
             kind: MidiLaneKind::ControlChange(1),
             points: vec![
@@ -76,10 +76,10 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
                     value: 32,
                 },
             ],
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiExpressionLane {
+        .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
             clip,
             kind: MidiLaneKind::PitchBend,
             points: vec![MidiLanePoint {
@@ -87,7 +87,7 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
                 channel: 0,
                 value: 4096,
             }],
-        })
+        }))
         .unwrap();
     // Set per-note MPE expression + time-varying point.
     let expr = NoteExpression {
@@ -102,12 +102,12 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
         pressure: 100,
     }];
     editor
-        .execute(Command::SetMidiNoteExpression {
+        .execute(Command::from(crate::MidiCommand::SetMidiNoteExpression {
             clip,
             note,
             expression: expr,
             points: curve.clone(),
-        })
+        }))
         .unwrap();
 
     let source = editor.project().midi_source(clip).unwrap();
@@ -126,7 +126,7 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
     // Strict validation refuses out-of-range CC, bend, channel, beat, and note-expression values.
     assert!(
         editor
-            .execute(Command::SetMidiExpressionLane {
+            .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
                 clip,
                 kind: MidiLaneKind::ControlChange(128),
                 points: vec![MidiLanePoint {
@@ -134,12 +134,12 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
                     channel: 0,
                     value: 10,
                 }],
-            })
+            }))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::SetMidiExpressionLane {
+            .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
                 clip,
                 kind: MidiLaneKind::ControlChange(1),
                 points: vec![MidiLanePoint {
@@ -147,12 +147,12 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
                     channel: 0,
                     value: 128,
                 }],
-            })
+            }))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::SetMidiExpressionLane {
+            .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
                 clip,
                 kind: MidiLaneKind::PitchBend,
                 points: vec![MidiLanePoint {
@@ -160,12 +160,12 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
                     channel: 0,
                     value: 0,
                 }],
-            })
+            }))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::SetMidiNoteExpression {
+            .execute(Command::from(crate::MidiCommand::SetMidiNoteExpression {
                 clip,
                 note,
                 expression: NoteExpression {
@@ -174,12 +174,12 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
                     pressure: 0,
                 },
                 points: Vec::new(),
-            })
+            }))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::SetMidiNoteExpression {
+            .execute(Command::from(crate::MidiCommand::SetMidiNoteExpression {
                 clip,
                 note,
                 expression: NoteExpression::default(),
@@ -189,7 +189,7 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
                     timbre: 64,
                     pressure: 0,
                 }],
-            })
+            }))
             .is_err()
     );
 
@@ -214,32 +214,32 @@ fn clip_cc_pitch_bend_and_note_expression_validate_and_undo_redo_cleanly() {
 fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_prefix_and_split() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "mpe-edits".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(8).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     let Created::Note(note_a) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_quarters(1).unwrap(),
             duration: BeatTime::from_quarters(4).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note a");
@@ -259,7 +259,7 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
         },
     ];
     editor
-        .execute(Command::SetMidiNoteExpression {
+        .execute(Command::from(crate::MidiCommand::SetMidiNoteExpression {
             clip,
             note: note_a,
             expression: NoteExpression {
@@ -268,10 +268,10 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
                 pressure: 10,
             },
             points: curve,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiExpressionLane {
+        .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
             clip,
             kind: MidiLaneKind::ControlChange(1),
             points: vec![
@@ -286,13 +286,13 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
                     value: 96,
                 },
             ],
-        })
+        }))
         .unwrap();
 
     // 1. SetMidiClipSource must refuse shrinking source_length below an expression lane point.
     assert!(
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: BeatTime::from_quarters(6).unwrap(),
                 source_start: BeatTime::ZERO,
@@ -300,12 +300,12 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
                 loop_end: BeatTime::from_quarters(6).unwrap(),
                 looping: false,
                 length: BeatTime::from_quarters(6).unwrap(),
-            })
+            }))
             .is_err()
     );
     // Shrinking to 7 quarters keeps the beat-6 point valid and round-trips through snapshot.
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             source_length: BeatTime::from_quarters(7).unwrap(),
             source_start: BeatTime::ZERO,
@@ -313,7 +313,7 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
             loop_end: BeatTime::from_quarters(7).unwrap(),
             looping: false,
             length: BeatTime::from_quarters(7).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(
         Project::from_snapshot(editor.project().snapshot()).unwrap(),
@@ -322,7 +322,7 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
 
     // 2. Shortening note_a via UpdateMidiNotes clips out-of-range expression points.
     editor
-        .execute(Command::UpdateMidiNotes {
+        .execute(Command::from(crate::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![MidiNoteUpdate {
                 note: note_a,
@@ -332,7 +332,7 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
                 channel: 0,
                 velocity: 100,
             }],
-        })
+        }))
         .unwrap();
     let points_after_shorten = editor.project().midi_source(clip).unwrap().notes()[0]
         .expression_points()
@@ -349,7 +349,7 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
 
     // 3. Same-pitch overwrite (retain_gates) clips expression points on the trimmed earlier note.
     editor
-        .execute(Command::SetMidiNoteExpression {
+        .execute(Command::from(crate::MidiCommand::SetMidiNoteExpression {
             clip,
             note: note_a,
             expression: NoteExpression::default(),
@@ -367,17 +367,17 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
                     pressure: 20,
                 },
             ],
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_quarters(2).unwrap(),
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap();
     let trimmed = editor
         .project()
@@ -396,11 +396,11 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
 
     // 4. Stretching the clip scales expression lanes and note expression points.
     editor
-        .execute(Command::StretchMidiClipEdge {
+        .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: crate::TrimEdge::Right,
             beat: BeatTime::from_quarters(14).unwrap(),
-        })
+        }))
         .unwrap();
     let stretched = editor.project().midi_source(clip).unwrap();
     let cc1 = stretched
@@ -420,18 +420,20 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
 
     // 5. Prefix-shifted negative authoring shifts expression lanes consistently.
     editor
-        .execute(Command::UpdateMidiNotesWithSourcePrefix {
-            clip,
-            prefix: BeatTime::from_quarters(2).unwrap(),
-            notes: vec![MidiNoteUpdate {
-                note: note_a,
-                start: BeatTime::from_quarters(1).unwrap(),
-                duration: BeatTime::from_quarters(2).unwrap(),
-                pitch: 60,
-                channel: 0,
-                velocity: 100,
-            }],
-        })
+        .execute(Command::from(
+            crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                clip,
+                prefix: BeatTime::from_quarters(2).unwrap(),
+                notes: vec![MidiNoteUpdate {
+                    note: note_a,
+                    start: BeatTime::from_quarters(1).unwrap(),
+                    duration: BeatTime::from_quarters(2).unwrap(),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }],
+            },
+        ))
         .unwrap();
     let prefixed = editor.project().midi_source(clip).unwrap();
     let cc1 = prefixed
@@ -446,10 +448,10 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
 
     // 6. Splitting the clip preserves in-range note expression points and lane points on right.
     let Created::Clip(right_clip) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(crate::MidiCommand::SplitMidiClip {
             clip,
             beat: BeatTime::from_quarters(3).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("right split clip");
@@ -473,26 +475,26 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
 fn oversized_split_controller_expansion_preserves_project_ids() {
     let mut project = Project::new(48_000).unwrap();
     let Created::Track(track) = project
-        .apply(Command::AddTrack {
+        .apply(Command::from(crate::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let length = BeatTime::from_quarters(MAX_MIDI_EXPRESSION_POINTS as u64 + 2).unwrap();
     let Created::Clip(clip) = project
-        .apply(Command::PlaceMidiClip {
+        .apply(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     project
-        .apply(Command::SetMidiClipSource {
+        .apply(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             length,
             source_start: BeatTime::ZERO,
@@ -500,10 +502,10 @@ fn oversized_split_controller_expansion_preserves_project_ids() {
             loop_start: BeatTime::ZERO,
             loop_end: BeatTime::ONE,
             looping: true,
-        })
+        }))
         .unwrap();
     project
-        .apply(Command::SetMidiExpressionLane {
+        .apply(Command::from(crate::MidiCommand::SetMidiExpressionLane {
             clip,
             kind: MidiLaneKind::PitchBend,
             points: vec![MidiLanePoint {
@@ -511,14 +513,14 @@ fn oversized_split_controller_expansion_preserves_project_ids() {
                 channel: 0,
                 value: 100,
             }],
-        })
+        }))
         .unwrap();
     let before = project.snapshot();
     let error = project
-        .apply(Command::SplitMidiClip {
+        .apply(Command::from(crate::MidiCommand::SplitMidiClip {
             clip,
             beat: BeatTime::ONE,
-        })
+        }))
         .unwrap_err();
     assert_eq!(error.0, "midi split expression point limit reached");
     assert_eq!(project.snapshot(), before);

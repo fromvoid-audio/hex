@@ -56,9 +56,11 @@ fn loaded_resident_export_case(frame_limit: u64) {
     let mut h = ResidentHarness::with_frame_limit(frame_limit);
     h.next();
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -85,23 +87,27 @@ fn loaded_resident_export_case(frame_limit: u64) {
         .instrument()
         .unwrap()
         .id();
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let imported = h.run(Request::ImportToNewTrack {
         path: audio_file.wav(48_000, 512),
@@ -128,32 +134,40 @@ fn loaded_resident_export_case(frame_limit: u64) {
         .find(|entry| !entry.clips().is_empty())
         .unwrap()
         .id();
-    h.run(Request::Edit(Command::Gain {
-        track: audio,
-        gain: 0.5,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::Gain {
+            track: audio,
+            gain: 0.5,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let returned = h.run(Request::Edit(Command::AddReturnTrack {
-        name: "bus".into(),
-    }));
+    let returned = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddReturnTrack { name: "bus".into() },
+    )));
     let Some(Created::ReturnTrack(bus)) = returned.created else {
         panic!("return")
     };
     (applied, _) = h.applied(applied);
     for (track, gain) in [(track, 0.5), (audio, 0.25)] {
-        h.run(Request::Edit(Command::SetReturnSend {
-            track,
-            return_track: bus,
-            gain,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track: bus,
+                gain,
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
-    h.run(Request::Edit(Command::ReturnGain {
-        return_track: bus,
-        gain: 0.5,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::ReturnGain {
+            return_track: bus,
+            gain: 0.5,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let gained = h.run(Request::Edit(Command::MasterGain { gain: 0.5 }));
+    let gained = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::MasterGain { gain: 0.5 },
+    )));
     (applied, _) = h.applied(applied);
     // Metadata-only alias: the report uses current authored revision while the actual compiler
     // Arc/scope remains the one accepted before this identical A/B switch.
@@ -350,11 +364,13 @@ fn streamed_long_repitch_export_matches_resident_prefix() {
             .any(|source| matches!(source, hex_session::AudioSourceBinding::VerifiedFile(_)));
         assert_eq!(has_stream, streamed);
         let clip = imported.state.project.tracks()[0].clips()[0].id();
-        let neutral = h.run(Request::Edit(Command::SetClipFades {
-            clip,
-            fade_in: 0,
-            fade_out: 0,
-        }));
+        let neutral = h.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        )));
         (applied, _) = h.applied(applied);
         let warp = hex_project::default_audio_warp(
             neutral.state.project.clip(clip).unwrap(),
@@ -362,14 +378,18 @@ fn streamed_long_repitch_export_matches_resident_prefix() {
             hex_project::WarpMode::RePitch,
         )
         .unwrap();
-        h.run(Request::Edit(Command::SetAudioClipWarp {
-            clip,
-            settings: Some(warp),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(warp),
+            },
+        )));
         (applied, _) = h.applied(applied);
-        h.run(Request::Edit(Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(240_000_000).unwrap(),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(240_000_000).unwrap(),
+            },
+        )));
         h.applied(applied);
         if streamed {
             let existing = output.with_file_name("existing-output.wav");
@@ -458,16 +478,17 @@ fn streamed_long_pitch_fade_export_matches_resident_prefix() {
             .any(|source| matches!(source, hex_session::AudioSourceBinding::VerifiedFile(_)));
         assert_eq!(has_stream, streamed);
         let clip = imported.state.project.tracks()[0].clips()[0].id();
-        h.run(Request::Edit(Command::SetClipFades {
-            clip,
-            fade_in: 2048,
-            fade_out: 0,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 2048,
+                fade_out: 0,
+            },
+        )));
         (applied, _) = h.applied(applied);
-        h.run(Request::Edit(Command::SetAudioClipPitch {
-            clip,
-            cents: 700,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 },
+        )));
         h.applied(applied);
         if streamed {
             let existing = output.with_file_name("existing-output.wav");

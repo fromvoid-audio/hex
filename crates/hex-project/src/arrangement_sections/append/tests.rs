@@ -4,12 +4,12 @@ use crate::Editor;
 use super::super::test_support::{beat, fixture};
 
 fn command(source: SectionId, start: BeatTime) -> Command {
-    Command::AppendArrangementSectionCopy {
+    Command::from(crate::SectionCommand::AppendArrangementSectionCopy {
         section: source,
         start,
         gap_name: "gap".into(),
         gap_color: ElementColor::Rose,
-    }
+    })
 }
 
 fn geometry(sections: &[ArrangementSection]) -> Vec<(&str, ElementColor, BeatTime, BeatTime)> {
@@ -112,7 +112,9 @@ fn invalid_append_preserves_the_complete_project_and_history() {
     let (mut editor, source) = fixture();
     let before = editor.project().snapshot();
     let mut invalid_name = command(source, beat(12));
-    if let Command::AppendArrangementSectionCopy { gap_name, .. } = &mut invalid_name {
+    if let Some(crate::SectionCommand::AppendArrangementSectionCopy { gap_name, .. }) =
+        invalid_name.as_section_mut()
+    {
         gap_name.clear();
     }
     for edit in [

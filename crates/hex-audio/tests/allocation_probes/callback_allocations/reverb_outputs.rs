@@ -11,48 +11,52 @@ fn reverb_output_automation_callback_publication_history_and_save_reopen()
 }
 fn reverb_output_case(retain_frozen: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "reverb_outputs automation".into(),
             path: "memory/reverb_outputs.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 3) as u64,
             playback_frames: (BLOCK * 3) as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("expected audio track".into());
     };
-    let Created::Device(device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state: {
-            use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
-            let mut state = hex_engine::default_native_device_state(REVERB_TYPE_ID)?;
-            for parameter in [p::LO_CUT, p::HI_CUT, p::HIGH, p::LOW] {
-                state = hex_devices::reverb::REVERB_DEFINITION.patch_parameter(
-                    &state,
-                    parameter,
-                    ParameterValue::Bool(true),
-                )?;
-            }
-            state
-        },
-    })?
+    let Created::Device(device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: {
+                use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+                let mut state = hex_engine::default_native_device_state(REVERB_TYPE_ID)?;
+                for parameter in [p::LO_CUT, p::HI_CUT, p::HIGH, p::LOW] {
+                    state = hex_devices::reverb::REVERB_DEFINITION.patch_parameter(
+                        &state,
+                        parameter,
+                        ParameterValue::Bool(true),
+                    )?;
+                }
+                state
+            },
+        }))?
     else {
         return Err("expected reverb_outputs".into());
     };
     let media = BTreeMap::from([(asset, Audio::new(RATE, vec![[0.0001, -0.0001]; BLOCK * 3])?)]);
     let lane = |value| -> Result<Command, hex_project::Invalid> {
-        Ok(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: p::DRY_WET,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(value)?,
-                outgoing: AutomationInterpolation::Linear,
-            }],
-        })
+        Ok(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p::DRY_WET,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(value)?,
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            },
+        ))
     };
     editor.execute(lane(0.0)?)?; // the existing mix ramp reaches fully dry.
     let table = Arc::new(SineTable::new());
@@ -93,7 +97,9 @@ fn reverb_output_case(retain_frozen: bool) -> Result<(), Box<dyn Error>> {
             ParameterValue::Float(25.0),
         )?
     };
-    editor.execute(Command::ReplaceDeviceState { device, state })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))?;
     // Change controls at sample density. Keep predelay within the short
     // source so the recorded decay touch reaches an excited feedback network.
     let end = editor
@@ -134,22 +140,32 @@ fn reverb_output_case(retain_frozen: bool) -> Result<(), Box<dyn Error>> {
         p::REFLECT,
         p::DIFFUSE,
     ] {
-        editor.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(if parameter == p::PREDELAY { 0.0 } else { 0.1 })?,
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: end,
-                    value: AutomationValue::new(if parameter == p::PREDELAY { 0.01 } else { 0.9 })?,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })?;
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(if parameter == p::PREDELAY {
+                            0.0
+                        } else {
+                            0.1
+                        })?,
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: end,
+                        value: AutomationValue::new(if parameter == p::PREDELAY {
+                            0.01
+                        } else {
+                            0.9
+                        })?,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))?;
     }
     // Native recorded touches carry no VST3 class stamp in schema79.
     // Exercise the current take command, history and half-open fallback before
@@ -170,25 +186,27 @@ fn reverb_output_case(retain_frozen: bool) -> Result<(), Box<dyn Error>> {
         .automation_lane(p::DECAY)
         .ok_or("missing decay lane")?
         .value_at(finish);
-    editor.execute(Command::SpliceDeviceAutomationTouch {
-        device,
-        target: hex_project::DeviceAutomationTarget::Parameter(p::DECAY),
-        vst3_class: None,
-        spans: vec![hex_project::DeviceAutomationTouchSpan {
-            start,
-            end: finish,
-            steps: vec![
-                hex_project::DeviceAutomationTouchStep {
-                    beat: start,
-                    value: AutomationValue::new(0.75)?,
-                },
-                hex_project::DeviceAutomationTouchStep {
-                    beat: middle,
-                    value: AutomationValue::new(0.25)?,
-                },
-            ],
-        }],
-    })?;
+    editor.execute(Command::from(
+        hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+            device,
+            target: hex_project::DeviceAutomationTarget::Parameter(p::DECAY),
+            vst3_class: None,
+            spans: vec![hex_project::DeviceAutomationTouchSpan {
+                start,
+                end: finish,
+                steps: vec![
+                    hex_project::DeviceAutomationTouchStep {
+                        beat: start,
+                        value: AutomationValue::new(0.75)?,
+                    },
+                    hex_project::DeviceAutomationTouchStep {
+                        beat: middle,
+                        value: AutomationValue::new(0.25)?,
+                    },
+                ],
+            }],
+        },
+    ))?;
     let lane = editor
         .project()
         .device(device)
@@ -254,19 +272,21 @@ fn reverb_output_case(retain_frozen: bool) -> Result<(), Box<dyn Error>> {
         let hex_project::DeviceAutomationTarget::Parameter(parameter) = target else {
             return Err("expected provider lane".into());
         };
-        editor.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: if retain_frozen && parameter == p::FREEZE {
-                vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(1.0)?,
-                    outgoing: AutomationInterpolation::Step,
-                }]
-            } else {
-                vec![]
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: if retain_frozen && parameter == p::FREEZE {
+                    vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(1.0)?,
+                        outgoing: AutomationInterpolation::Step,
+                    }]
+                } else {
+                    vec![]
+                },
             },
-        })?;
+        ))?;
     }
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
@@ -276,7 +296,9 @@ fn reverb_output_case(retain_frozen: bool) -> Result<(), Box<dyn Error>> {
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().all(|s| s.is_finite()));
     control.reclaim();
-    editor.execute(Command::RemoveDevice(device))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),

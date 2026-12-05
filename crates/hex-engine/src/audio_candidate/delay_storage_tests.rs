@@ -17,12 +17,12 @@ fn sealed_delay_retains_the_original_stereo_echo_law() {
     const FRAMES: usize = 259;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "impulse".into(),
             path: "delay-impulse.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
@@ -39,11 +39,11 @@ fn sealed_delay_retains_the_original_stereo_echo_law() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let mut input = vec![[0.0; 2]; FRAMES];
     input[0] = [0.5, -0.25];
@@ -190,22 +190,22 @@ fn delay_with_square_modulation(
 ) -> (Editor, AssetId) {
     let mut editor = Editor::new(Project::new(rate).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "delay modulation".into(),
             path: "delay-modulation.wav".into(),
             sample_rate: rate,
             frames: frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("delay fixture");
@@ -254,7 +254,9 @@ fn delay_with_square_modulation(
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     assert_eq!(editor.project().device(device).unwrap().state(), &state);
 

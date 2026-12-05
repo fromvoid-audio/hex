@@ -6,12 +6,12 @@ const Q32: i128 = 1_i128 << 32;
 fn raw_fixture() -> (Editor, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "unchanged.wav".into(),
             sample_rate: 44_100,
             frames: 88_200,
-        })
+        }))
         .unwrap()
     else {
         panic!()
@@ -50,19 +50,21 @@ fn canonical_marker_source_inverse_retains_piecewise_shape_and_loop_cycles() {
         BeatTime::ONE.raw() / 2
     );
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase { clip, phase: 701 })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 701 },
+        ))
         .unwrap();
     let domain = &editor
         .project()
@@ -88,10 +90,10 @@ fn canonical_marker_source_inverse_retains_piecewise_shape_and_loop_cycles() {
 fn new_raw_stretch_maps_source_peaks_at_tempo_points_without_old_bitmap_distortion() {
     let (mut editor, clip) = raw_fixture();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_raw(2 * BeatTime::ONE.raw()),
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let original = project.clip(clip).unwrap();

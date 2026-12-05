@@ -59,10 +59,10 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
     let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
         cx,
         vec![
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            },
-            Command::AddArrangementLocator { frame: 48_000 },
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 }),
         ],
         false,
         true,
@@ -322,10 +322,12 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     .unwrap();
     let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
         cx,
-        vec![Command::InsertMainDevice {
-            before: None,
-            state: reverb,
-        }],
+        vec![Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: reverb,
+            },
+        )],
         false,
         true,
         Some(recovery.clone()),
@@ -618,10 +620,12 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
     .unwrap();
     let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
         cx,
-        vec![Command::InsertMainDevice {
-            before: None,
-            state: reverb,
-        }],
+        vec![Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: reverb,
+            },
+        )],
         false,
         true,
         Some(recovery.clone()),
@@ -867,9 +871,9 @@ fn refused_locator_rename_retains_draft_for_retry(cx: &mut TestAppContext) {
     let (_files, window, editor, _) = fixture(cx);
     let mut visual = VisualTestContext::from_window(window, cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddArrangementLocator {
-            frame: 48_000
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 }
+        ))));
         let event = next_terminal(view);
         assert!(event.error.is_none());
         view.receive(event);
@@ -1260,8 +1264,9 @@ fn refused_and_replaced_locator_adds_release_their_previews(cx: &mut TestAppCont
             receipt: Receipt::new(view.project_generation),
             frame,
         });
-        view.pending_requests
-            .push_back(Request::Edit(Command::AddArrangementLocator { frame }));
+        view.pending_requests.push_back(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame },
+        )));
         view.locators.review_frames.insert(frame);
         view.receive(replacement);
         assert!(view.locators.review_frames.is_empty());
@@ -1290,13 +1295,13 @@ fn locator_click_uses_the_captured_grid_only_while_playing(cx: &mut TestAppConte
     let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
         cx,
         vec![
-            Command::SetLoopRegion {
+            Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: region.start(),
                 end: region.end(),
                 enabled: true,
-            },
-            Command::AddArrangementLocator { frame: 23_960 },
-            Command::AddArrangementLocator { frame: 48_000 },
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 23_960 }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 }),
         ],
         false,
         true,
@@ -1446,7 +1451,9 @@ fn locator_shortcuts_navigate_stopped_and_running_without_stealing_text_focus(
         cx,
         [1_000, 2_000, 3_000]
             .into_iter()
-            .map(|frame| Command::AddArrangementLocator { frame })
+            .map(|frame| {
+                Command::from(hex_project::SectionCommand::AddArrangementLocator { frame })
+            })
             .collect(),
     );
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
@@ -1795,9 +1802,9 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
     });
 
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddArrangementLocator {
-            frame: 1_000_000
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 1_000_000 }
+        ))))
     });
     pump_move(&editor, &mut visual);
     let hidden = editor.read_with(&visual, |view, _| {
@@ -1834,10 +1841,10 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
     let fixture = super::super::worker_ui_fixture::open(
         cx,
         vec![
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            },
-            Command::AddArrangementLocator { frame: 24_000 },
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 24_000 }),
         ],
     );
     let editor = &fixture.editor;

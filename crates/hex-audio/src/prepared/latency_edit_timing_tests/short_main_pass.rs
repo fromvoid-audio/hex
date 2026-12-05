@@ -72,14 +72,16 @@ fn terminal_main_limiter_keeps_two_resident_tracks_aligned_until_stop() {
     let mut media = BTreeMap::new();
     for (index, pcm) in sources.iter().enumerate() {
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: format!("dry input {index}"),
-                path: format!("memory/dry-{index}.wav").into(),
-                source_sample_rate: RATE,
-                source_frames: FRAMES as u64,
-                playback_frames: FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: format!("dry input {index}"),
+                    path: format!("memory/dry-{index}.wav").into(),
+                    source_sample_rate: RATE,
+                    source_frames: FRAMES as u64,
+                    playback_frames: FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("resident dry track");
@@ -94,16 +96,22 @@ fn terminal_main_limiter_keeps_two_resident_tracks_aligned_until_stop() {
         )
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("default Main limiter");
     };
     let before = prepare(editor.project());
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     let after = prepare(editor.project());
     assert_eq!(before.arrangement().main_latency_frames(), DELAY as u32);
     assert_eq!(after.arrangement().main_latency_frames(), 0);
@@ -154,10 +162,10 @@ fn terminal_main_limiter_keeps_two_resident_tracks_aligned_until_stop() {
         panic!("two dry tracks");
     };
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: sibling.id(),
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let (control, mut callback, predecessor, receipt) =
         begin_insert_with_pending_track(before, prepare(editor.project()), None, CUT);
@@ -194,14 +202,16 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
     let mut tracks = Vec::new();
     for index in 0..4 {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: format!("track {index}"),
-                path: format!("memory/multi-{index}.wav").into(),
-                source_sample_rate: RATE,
-                source_frames: FRAMES as u64,
-                playback_frames: FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: format!("track {index}"),
+                    path: format!("memory/multi-{index}.wav").into(),
+                    source_sample_rate: RATE,
+                    source_frames: FRAMES as u64,
+                    playback_frames: FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -214,33 +224,37 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
         );
     }
     let Created::ReturnTrack(ret) = editor
-        .execute(Command::AddReturnTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: tracks[0],
             return_track: ret,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: tracks[1],
             before: None,
             state: hex_devices::utility::UTILITY_DEFINITION
                 .default_state()
                 .unwrap(),
-        })
+        }))
         .unwrap();
     // Multi-device Main chain: EQ8 + 3.0 ms Limiter (144 frames).
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     let limiter = &hex_devices::limiter::DEFINITION;
     let limiter_3ms = limiter
@@ -251,10 +265,12 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
         )
         .unwrap();
     let Created::Device(main_limiter) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: limiter_3ms,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: limiter_3ms,
+            },
+        ))
         .unwrap()
     else {
         panic!("main limiter");
@@ -268,7 +284,11 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
     };
     let before = prepare(editor.project());
     assert_eq!(before.arrangement().main_latency_frames(), 144);
-    editor.execute(Command::RemoveDevice(main_limiter)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            main_limiter,
+        )))
+        .unwrap();
     let after_remove = prepare(editor.project());
     assert_eq!(after_remove.arrangement().main_latency_frames(), 0);
 
@@ -295,10 +315,12 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
     // 2. Inserting a 1.5 ms (72-frame) Limiter fits inside the active 144-frame pass floor
     //    and installs continuously while keeping total output latency pinned at 144 frames.
     let Created::Device(_) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: limiter.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: limiter.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("1.5ms limiter");
@@ -351,16 +373,22 @@ fn terminal_inline_stage(
         .collect();
     let (mut editor, _, prepare) = resident_input_at_rate(pcm.clone(), sample_rate);
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("terminal Main stage");
     };
     let before = prepare(editor.project());
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     let after = prepare(editor.project());
     assert_eq!(
         before.arrangement().main_latency_frames(),

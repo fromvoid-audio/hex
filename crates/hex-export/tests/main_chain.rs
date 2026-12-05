@@ -43,25 +43,25 @@ struct Fixture {
 fn fixture(compensated: bool) -> Fixture {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/main-order.wav".into(),
             sample_rate: 48_000,
             frames: 320,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -69,38 +69,38 @@ fn fixture(compensated: bool) -> Fixture {
             source_offset: 0,
             source_length: 320,
             looping: false,
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     if compensated {
         let Created::ReturnTrack(destination) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "feed".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                 source: bus,
                 destination,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
     }
     let state = hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.saturator"))
@@ -112,12 +112,18 @@ fn fixture(compensated: bool) -> Fixture {
     )
     .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     Fixture {
         editor,
         media: BTreeMap::from([(asset, Audio::new(48_000, vec![[0.6, -0.6]; 320]).unwrap())]),
@@ -144,7 +150,11 @@ fn main_oracle(compensated: bool, frames: usize) -> Vec<[f32; 2]> {
     let mut raw = fixture(compensated);
     let main = raw.editor.project().main_devices()[0].id();
     let state = raw.editor.project().main_devices()[0].state().clone();
-    raw.editor.execute(Command::RemoveDevice(main)).unwrap();
+    raw.editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            main,
+        )))
+        .unwrap();
     let mut session = SessionPlayback::new(prepared(&raw)).unwrap();
     session.apply(SessionPlaybackCommand::Play).unwrap();
     let mut sum = vec![[0.0; 2]; 320];
@@ -155,25 +165,25 @@ fn main_oracle(compensated: bool, frames: usize) -> Vec<[f32; 2]> {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/main-oracle.wav".into(),
             sample_rate: 48_000,
             frames: 320,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "oracle".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -181,16 +191,20 @@ fn main_oracle(compensated: bool, frames: usize) -> Vec<[f32; 2]> {
             source_offset: 0,
             source_length: 320,
             looping: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let oracle = Fixture {
         editor,
         media: BTreeMap::from([(asset, Audio::new(48_000, sum).unwrap())]),
@@ -341,13 +355,16 @@ fn main_bypass_and_remove_restore_raw_sum_with_exact_undo_redo() {
     let original = f.editor.project().snapshot();
     for (command, latency) in [
         (
-            Command::SetDeviceBypass {
+            Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: main,
                 bypassed: true,
-            },
+            }),
             MAIN_SATURATOR_LATENCY,
         ),
-        (Command::RemoveDevice(main), 0),
+        (
+            Command::from(hex_project::DeviceCommand::RemoveDevice(main)),
+            0,
+        ),
     ] {
         f.editor.execute(command).unwrap();
         let changed = f.editor.project().snapshot();
@@ -375,7 +392,9 @@ fn controlled_range_export_reconstructs_stateful_main_history_from_zero() {
     for compensated in [false, true] {
         let mut f = fixture(compensated);
         let old = f.editor.project().main_devices()[0].id();
-        f.editor.execute(Command::RemoveDevice(old)).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(old)))
+            .unwrap();
         let state = hex_engine::patch_native_device_parameter(
             &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
                 .unwrap(),
@@ -384,10 +403,12 @@ fn controlled_range_export_reconstructs_stateful_main_history_from_zero() {
         )
         .unwrap();
         f.editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         let prepared = prepared(&f);
         assert!(prepared.arrangement_seek_requires_preroll());

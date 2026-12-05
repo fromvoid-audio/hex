@@ -1161,10 +1161,12 @@ fn touch() -> Touch {
     let state =
         hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("utility fixture did not create a device");
@@ -1414,9 +1416,9 @@ mod tests {
     ) {
         let mut editor_model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(audio_track) = editor_model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("audio track");

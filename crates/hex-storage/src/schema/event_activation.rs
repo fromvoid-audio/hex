@@ -168,27 +168,29 @@ mod tests {
     fn inactive_audio_aliases_round_trip_without_losing_shared_content() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetActive {
                     events: vec![1],
                     active: false,
                 },
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::DuplicateAliasClips(vec![clip]))
+            .execute(Command::from(
+                hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+            ))
             .unwrap();
         let expected = editor.project().snapshot();
         let historical = encode(editor.project()).unwrap();
@@ -213,21 +215,21 @@ mod tests {
     fn previous_schema_migrates_audio_events_active() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 50 },
-            })
+            }))
             .unwrap();
         let old = super::super::note_activation::encode(editor.project()).unwrap();
         assert_eq!(old["version"], 56);
@@ -248,27 +250,27 @@ mod tests {
     fn retains_scoped_inactive_events_and_refuses_damaged_inventories() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { track, asset, clip } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetActive {
                     events: vec![1],
                     active: false,
                 },
-            })
+            }))
             .unwrap();
         let Created::Clip(second) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 150,
@@ -276,19 +278,21 @@ mod tests {
                 source_offset: 0,
                 source_length: 100,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("placement")
         };
         editor
-            .execute(Command::SetClipActive {
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip: second,
                 active: false,
-            })
+            }))
             .unwrap();
         let Created::Clip(group) = editor
-            .execute(Command::GroupClips(vec![clip, second]))
+            .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+                clip, second,
+            ])))
             .unwrap()
         else {
             panic!("group")

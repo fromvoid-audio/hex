@@ -80,11 +80,13 @@ fn play(h: &ResidentHarness, blocks: usize) -> (u64, u64) {
 }
 
 fn set_loop(h: &mut ResidentHarness, applied: u64, start: u64, end: u64) -> u64 {
-    h.run(Request::Edit(hex_project::Command::SetLoopRegion {
-        start,
-        end,
-        enabled: true,
-    }));
+    h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start,
+            end,
+            enabled: true,
+        },
+    )));
     h.applied(applied).0
 }
 
@@ -98,9 +100,9 @@ fn scope_resize_waits_for_the_previous_graph_and_returns_a_terminal_on_timeout()
     h.run(Request::Import(files.wav(48_000, 32_768)));
     let (applied, _) = h.applied(applied);
     let applied = set_loop(&mut h, applied, 0, 16_384);
-    let pending = h.run(Request::Edit(hex_project::Command::MasterGain {
-        gain: 0.5,
-    }));
+    let pending = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::MasterGain { gain: 0.5 },
+    )));
     let status = h.audio.as_ref().unwrap().status().unwrap();
     assert!(status.publication_in_flight());
     assert_eq!(
@@ -109,11 +111,13 @@ fn scope_resize_waits_for_the_previous_graph_and_returns_a_terminal_on_timeout()
         "leave the earlier graph queued in the actual callback",
     );
     let resize = || {
-        Request::Edit(hex_project::Command::SetLoopRegion {
-            start: 0,
-            end: 8_192,
-            enabled: true,
-        })
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 8_192,
+                enabled: true,
+            },
+        ))
     };
 
     h.service.submit(resize()).unwrap();
@@ -140,7 +144,9 @@ fn scope_resize_waits_for_the_previous_graph_and_returns_a_terminal_on_timeout()
     );
     // A toggle uses the same wait while the resized graph is still queued.
     h.service
-        .submit(Request::Edit(hex_project::Command::ToggleLoopRegion))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::ToggleLoopRegion,
+        )))
         .unwrap();
     let (resized, metadata) = h.applied(previous);
     assert_eq!(metadata.context.editor_revision, edited.state.revision);

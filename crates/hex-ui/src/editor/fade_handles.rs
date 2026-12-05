@@ -6,7 +6,7 @@ use gpui::{
     Context, Div, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Window,
     canvas, div, point, prelude::*, px, relative, rgba,
 };
-use hex_project::{Clip, ClipFade, ClipId, Command, TrackId, TrimEdge};
+use hex_project::{Clip, ClipCommand, ClipFade, ClipId, Command, TrackId, TrimEdge};
 use hex_session::service::Request;
 use std::rc::Rc;
 
@@ -563,19 +563,21 @@ impl EditorView {
                     .is_some_and(|clip| clip != drag.clip.as_ref()))
         {
             let command = match (drag.handle, drag.trim_frame) {
-                (Handle::InBottom | Handle::OutBottom, Some(frame)) => Command::TrimClipFadeEdge {
-                    clip: drag.clip.id(),
-                    edge: if drag.handle == Handle::InBottom {
-                        TrimEdge::Left
-                    } else {
-                        TrimEdge::Right
-                    },
-                    frame,
-                },
-                _ => Command::SetClipFadeEnvelope {
+                (Handle::InBottom | Handle::OutBottom, Some(frame)) => {
+                    Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
+                        clip: drag.clip.id(),
+                        edge: if drag.handle == Handle::InBottom {
+                            TrimEdge::Left
+                        } else {
+                            TrimEdge::Right
+                        },
+                        frame,
+                    })
+                }
+                _ => Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
                     clip: drag.clip.id(),
                     fade: drag.preview,
-                },
+                }),
             };
             self.interaction.pending_fade = Some(PendingFade {
                 receipt: super::pending_edit::Receipt::new(self.project_generation),
@@ -1004,19 +1006,22 @@ impl PendingFade {
             })
     }
     fn matches(&self, request: &Request) -> bool {
+        let Request::Edit(Command::Clip(right)) = request else {
+            return false;
+        };
         self.receipt.is_queued()
-            && match (&self.command, request) {
+            && match (self.command.as_clip(), right.as_ref()) {
                 (
-                    Command::SetClipFadeEnvelope { clip, fade },
-                    Request::Edit(Command::SetClipFadeEnvelope { clip: c, fade: f }),
+                    Some(ClipCommand::SetClipFadeEnvelope { clip, fade }),
+                    ClipCommand::SetClipFadeEnvelope { clip: c, fade: f },
                 ) => (clip, fade) == (c, f),
                 (
-                    Command::TrimClipFadeEdge { clip, edge, frame },
-                    Request::Edit(Command::TrimClipFadeEdge {
+                    Some(ClipCommand::TrimClipFadeEdge { clip, edge, frame }),
+                    ClipCommand::TrimClipFadeEdge {
                         clip: c,
                         edge: e,
                         frame: f,
-                    }),
+                    },
                 ) => (clip, edge, frame) == (c, e, f),
                 _ => false,
             }

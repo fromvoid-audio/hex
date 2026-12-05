@@ -198,12 +198,12 @@ mod tests {
 
     fn instrument(editor: &mut Editor) -> TrackId {
         let Created::Track(id) = editor
-            .execute(Command::InsertTrackWithDevice {
+            .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
                 name: "track".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture track")
@@ -217,7 +217,9 @@ mod tests {
         let mut returns = Vec::new();
         for name in ["a", "b"] {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: name.into() })
+                .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("fixture return")
@@ -225,18 +227,18 @@ mod tests {
             returns.push(id);
         }
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
                 source: returns[0],
                 destination: returns[1],
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
                 source: RoutingOwner::Return(returns[1]),
                 destination: track,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         (editor, track, returns[0])
     }
@@ -274,19 +276,19 @@ mod tests {
         // Exercise the precommit candidate directly, rather than relying on
         // Editor's final batch validation to reject before reaching this query.
         candidate
-            .apply(Command::SetReturnSend {
+            .apply(Command::from(crate::TrackCommand::SetReturnSend {
                 track,
                 return_track,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         matches_snapshot_guard(&candidate, Err(Invalid("routing cycles are unsupported")));
         candidate
-            .apply(Command::SetReturnSend {
+            .apply(Command::from(crate::TrackCommand::SetReturnSend {
                 track,
                 return_track,
                 gain: 0.0,
-            })
+            }))
             .unwrap();
         matches_snapshot_guard(&candidate, Ok(()));
     }
@@ -296,25 +298,27 @@ mod tests {
         let (mut editor, source, _) = fixture();
         let destination = instrument(&mut editor);
         editor
-            .execute(Command::SetMidiSource {
+            .execute(Command::from(crate::RoutingCommand::SetMidiSource {
                 destination,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let mut candidate = editor.project().clone();
         matches_snapshot_guard(&candidate, Ok(()));
         candidate
-            .apply(Command::RemoveInstrument { track: destination })
+            .apply(Command::from(crate::DeviceCommand::RemoveInstrument {
+                track: destination,
+            }))
             .unwrap();
         matches_snapshot_guard(
             &candidate,
             Err(Invalid("midi destination requires an instrument")),
         );
         candidate
-            .apply(Command::SetMidiSource {
+            .apply(Command::from(crate::RoutingCommand::SetMidiSource {
                 destination,
                 source: None,
-            })
+            }))
             .unwrap();
         matches_snapshot_guard(&candidate, Ok(()));
     }

@@ -7,32 +7,32 @@ fn main_render_error_closes_transaction_for_immediate_handoff_and_retry() {
     use hex_project::{Command, Created, Editor};
     let mut edit = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(source) = edit
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
     };
     let Created::Track(target) = edit
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("target")
     };
     let Created::Asset(asset) = edit
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/rollback.wav".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
-    edit.execute(Command::PlaceClip {
+    edit.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track: source,
         asset,
         start: 0,
@@ -40,18 +40,20 @@ fn main_render_error_closes_transaction_for_immediate_handoff_and_retry() {
         source_offset: 0,
         source_length: 128,
         looping: false,
-    })
+    }))
     .unwrap();
-    edit.execute(Command::SetAudioFeed {
+    edit.execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
         source: hex_project::RoutingOwner::Track(source),
         destination: target,
         gain: 0.5,
-    })
+    }))
     .unwrap();
-    edit.execute(Command::InsertMainDevice {
-        before: None,
-        state: owned_delay::state(17).unwrap(),
-    })
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: owned_delay::state(17).unwrap(),
+        },
+    ))
     .unwrap();
     let definitions: [&dyn hex_lattice::NativeDeviceDefinition; 1] = [&owned_delay::DEFINITION];
     let registry = hex_lattice::NativeDeviceRegistry::new(&definitions).unwrap();
@@ -109,14 +111,16 @@ fn global_main_audition_cancellation_preserves_normal_pcm_after_restart() {
     use hex_project::{Command, Created, Editor};
     let mut edit = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { asset, .. } = edit
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "signal".into(),
-            path: "memory/audition.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 2048,
-            playback_frames: 2048,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "signal".into(),
+                path: "memory/audition.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 2048,
+                playback_frames: 2048,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
@@ -143,10 +147,12 @@ fn global_main_audition_cancellation_preserves_normal_pcm_after_restart() {
     )
     .unwrap();
     let Created::Device(device) = edit
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")

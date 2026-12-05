@@ -103,9 +103,11 @@ fn interactive_seek_worker_handles_stateful_arrangement_candidate() {
     let service = Service::new(48_000, 4, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "stateful seek".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "stateful seek".into(),
+            },
+        )))
         .expect("add track");
     let track_event = next_event(&service);
     assert!(track_event.error.is_none());
@@ -133,9 +135,11 @@ fn interactive_seek_worker_handles_stateful_arrangement_candidate() {
     let installed = next_event(&service);
     assert!(installed.error.is_none());
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "stateful return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "stateful return".into(),
+            },
+        )))
         .expect("add return");
     let return_added = next_event(&service);
     let return_track = return_added.state.project.return_tracks()[0].id();
@@ -143,11 +147,13 @@ fn interactive_seek_worker_handles_stateful_arrangement_candidate() {
         hex_lattice_contract::DeviceTypeId::new("hex.utility").expect("utility type id");
     let state = hex_engine::default_native_device_state(utility_id).expect("default utility state");
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state,
+            },
+        )))
         .expect("insert return effect");
     let return_device_added = next_event(&service);
     assert!(return_device_added.error.is_none());
@@ -162,11 +168,13 @@ fn interactive_seek_worker_handles_stateful_arrangement_candidate() {
     let return_filter_enabled = next_event(&service);
     assert!(return_filter_enabled.error.is_none());
     service
-        .submit(Request::Edit(Command::SetReturnSend {
-            track,
-            return_track,
-            gain: 0.5,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track,
+                gain: 0.5,
+            },
+        )))
         .expect("route track to return");
     let installed = next_event(&service);
     assert!(installed.error.is_none());
@@ -224,7 +232,9 @@ fn keyboard_multitrack_copy_pastes_to_original_tracks_after_topology_change() {
     let mut tracks = Vec::new();
     for name in ["source a", "source b", "current target"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .expect("add track");
         let event = next_event(&service);
         tracks.push(event.state.project.tracks().last().expect("track").id());
@@ -234,11 +244,13 @@ fn keyboard_multitrack_copy_pastes_to_original_tracks_after_topology_change() {
     };
     for track in [*source_a, *source_b] {
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::ZERO,
-                length: hex_project::BeatTime::from_quarters(4).expect("length"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::ZERO,
+                    length: hex_project::BeatTime::from_quarters(4).expect("length"),
+                },
+            )))
             .expect("place source clip");
         next_event(&service);
     }
@@ -249,10 +261,12 @@ fn keyboard_multitrack_copy_pastes_to_original_tracks_after_topology_change() {
         .expect("copy rows");
     assert!(next_event(&service).error.is_none());
     service
-        .submit(Request::Edit(Command::InsertTrack {
-            name: "intervening".into(),
-            before_track: Some(*source_b),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrack {
+                name: "intervening".into(),
+                before_track: Some(*source_b),
+            },
+        )))
         .expect("insert between clipboard rows");
     let inserted = match next_event(&service).created {
         Some(Created::Track(track)) => track,
@@ -331,7 +345,9 @@ fn keyboard_single_row_paste_uses_current_target_track() {
     let mut tracks = Vec::new();
     for name in ["source", "target"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .expect("add track");
         let event = next_event(&service);
         tracks.push(event.state.project.tracks().last().expect("track").id());
@@ -340,11 +356,13 @@ fn keyboard_single_row_paste_uses_current_target_track() {
         panic!("expected two tracks")
     };
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track: *source,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(4).expect("length"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: *source,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).expect("length"),
+            },
+        )))
         .expect("source clip");
     next_event(&service);
     service
@@ -395,7 +413,9 @@ fn keyboard_multitrack_cut_ripple_inserts_on_original_rows_only() {
     let mut tracks = Vec::new();
     for name in ["source a", "source b", "current target"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .expect("add track");
         let event = next_event(&service);
         tracks.push(event.state.project.tracks().last().expect("track").id());
@@ -406,21 +426,25 @@ fn keyboard_multitrack_cut_ripple_inserts_on_original_rows_only() {
     for track in [*source_a, *source_b] {
         for (start, length) in [(0, 4), (8, 1)] {
             service
-                .submit(Request::Edit(Command::PlaceMidiClip {
-                    track,
-                    start: hex_project::BeatTime::from_quarters(start).expect("start"),
-                    length: hex_project::BeatTime::from_quarters(length).expect("length"),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track,
+                        start: hex_project::BeatTime::from_quarters(start).expect("start"),
+                        length: hex_project::BeatTime::from_quarters(length).expect("length"),
+                    },
+                )))
                 .expect("place source clip");
             next_event(&service);
         }
     }
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track: *target,
-            start: hex_project::BeatTime::from_quarters(8).expect("target start"),
-            length: hex_project::BeatTime::from_quarters(1).expect("target length"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: *target,
+                start: hex_project::BeatTime::from_quarters(8).expect("target start"),
+                length: hex_project::BeatTime::from_quarters(1).expect("target length"),
+            },
+        )))
         .expect("place target clip");
     next_event(&service);
     service
@@ -431,10 +455,12 @@ fn keyboard_multitrack_cut_ripple_inserts_on_original_rows_only() {
     let cut = next_event(&service);
     assert!(cut.error.is_none());
     service
-        .submit(Request::Edit(Command::InsertTrack {
-            name: "intervening".into(),
-            before_track: Some(*source_b),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrack {
+                name: "intervening".into(),
+                before_track: Some(*source_b),
+            },
+        )))
         .expect("insert between clipboard rows");
     let inserted = match next_event(&service).created {
         Some(Created::Track(track)) => track,
@@ -589,7 +615,9 @@ fn export_keeps_edit_worker_responsive_and_returns_captured_revision_separately(
         )) if matches!(*request, Request::Export(_))
     ));
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .expect("submit edit while rendering");
     let edited = next_event(&service);
     assert!(edited.request_complete);
@@ -897,39 +925,47 @@ fn midi_edge_resize_compiles_before_commit_and_undo_restores_source_window() {
     let _initial = next_event(&service);
     let beat = |n| hex_project::BeatTime::from_quarters(n).expect("small beat");
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "keys".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "keys".into(),
+            },
+        )))
         .expect("track");
     let added = next_event(&service);
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: beat(4),
-            length: beat(8),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: beat(4),
+                length: beat(8),
+            },
+        )))
         .expect("clip");
     let placed = next_event(&service);
     let clip = placed.state.project.tracks()[0].midi_clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: beat(4),
-            duration: beat(1),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: beat(4),
+                duration: beat(1),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("note");
     let before = next_event(&service);
     let original = before.state.project.midi_clip(clip).expect("clip").clone();
     service
-        .submit(Request::Edit(Command::TrimMidiClipEdge {
-            clip,
-            edge: hex_project::TrimEdge::Left,
-            beat: beat(7),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::TrimMidiClipEdge {
+                clip,
+                edge: hex_project::TrimEdge::Left,
+                beat: beat(7),
+            },
+        )))
         .expect("resize");
     let resized = next_event(&service);
     assert!(resized.error.is_none());
@@ -968,54 +1004,64 @@ fn rejected_loop_expansion_preserves_committed_graph_revision_dirty_state_and_re
     assert!(initial.playback.is_some());
 
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "keys".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "keys".into(),
+            },
+        )))
         .expect("add instrument track");
     let track_state = next_event(&service);
     let track = track_state.state.project.tracks()[0].id();
 
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(4).expect("arrangement length"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).expect("arrangement length"),
+            },
+        )))
         .expect("place midi clip");
     let clip_state = next_event(&service);
     let clip = clip_state.state.project.tracks()[0].midi_clips()[0].id();
 
     service
-        .submit(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: hex_project::BeatTime::from_raw(2),
-            source_start: hex_project::BeatTime::from_raw(1),
-            loop_start: hex_project::BeatTime::ZERO,
-            loop_end: hex_project::BeatTime::from_raw(1),
-            looping: false,
-            length: hex_project::BeatTime::from_raw(65_538),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: hex_project::BeatTime::from_raw(2),
+                source_start: hex_project::BeatTime::from_raw(1),
+                loop_start: hex_project::BeatTime::ZERO,
+                loop_end: hex_project::BeatTime::from_raw(1),
+                looping: false,
+                length: hex_project::BeatTime::from_raw(65_538),
+            },
+        )))
         .expect("set hidden one-shot source");
     let source_state = next_event(&service);
     assert!(source_state.error.is_none());
 
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::from_raw(1),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::from_raw(1),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("add source-local note hidden by source offset");
     let note_state = next_event(&service);
     assert!(note_state.error.is_none());
 
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "redo branch".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "redo branch".into(),
+            },
+        )))
         .expect("add redo branch");
     let branch = next_event(&service);
     service.submit(Request::Undo).expect("undo branch edit");
@@ -1034,15 +1080,17 @@ fn rejected_loop_expansion_preserves_committed_graph_revision_dirty_state_and_re
     let saved_project = before.state.project.as_ref().clone();
 
     service
-        .submit(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: hex_project::BeatTime::from_raw(2),
-            source_start: hex_project::BeatTime::ZERO,
-            loop_start: hex_project::BeatTime::ZERO,
-            loop_end: hex_project::BeatTime::from_raw(1),
-            looping: true,
-            length: hex_project::BeatTime::from_raw(65_538),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: hex_project::BeatTime::from_raw(2),
+                source_start: hex_project::BeatTime::ZERO,
+                loop_start: hex_project::BeatTime::ZERO,
+                loop_end: hex_project::BeatTime::from_raw(1),
+                looping: true,
+                length: hex_project::BeatTime::from_raw(65_538),
+            },
+        )))
         .expect("submit over-budget local loop");
     let refused = next_event(&service);
     assert!(
@@ -1143,12 +1191,14 @@ fn computer_keyboard_worker_preserves_revision_history_and_rejects_stale_activat
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     let _ = next_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let edited = next_event(&service);
     let track = edited.state.project.tracks()[0].id();
@@ -1200,12 +1250,12 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: std::path::PathBuf::from("media/source.wav"),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap();
     let project_path = directory.0.join("open.hex");
     hex_storage::save_new(&project_path, editor.project()).unwrap();

@@ -43,10 +43,10 @@ fn scheduled_manual_input_survives_a_later_unobserved_sdk_change_before_main_del
         )
         .unwrap();
     f.editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let playback = compile(&f, true);
     assert_eq!(playback.main_output_latency_frames(), 27);

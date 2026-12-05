@@ -913,25 +913,27 @@ fn visible_eq_bus_membership_follows_mounted_cards_and_panel_custody(cx: &mut Te
         let cx = &mut cx.new_app();
         let (service, _, track, _) = fixture(false);
         service
-            .submit(Request::Edit(Command::AddReturnTrack {
-                name: "analyzer bus".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "analyzer bus".into(),
+                },
+            )))
             .unwrap();
         let mut state = receive_service_event(&service).state;
         let return_track = state.project.return_tracks()[0].id();
         for _ in 0..8 {
             let authored = EqState::default().encode().unwrap();
             let command = if main {
-                Command::InsertMainDevice {
+                Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state: authored,
-                }
+                })
             } else {
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track,
                     before: None,
                     state: authored,
-                }
+                })
             };
             service.submit(Request::Edit(command)).unwrap();
             state = receive_service_event(&service).state;
@@ -1026,9 +1028,11 @@ fn eq_visible_membership_focus_off_owner_changes_and_removal_use_one_real_contro
     let state = receive_service_event(&service).state;
     let second = state.project.track(track).unwrap().devices()[1].id();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "other owner".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "other owner".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(other) = event.created.unwrap() else {
@@ -1172,7 +1176,9 @@ fn eq_visible_membership_focus_off_owner_changes_and_removal_use_one_real_contro
         )
     });
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RemoveDevice(first))))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(first)
+        ))))
     });
     pump_until(&editor, cx, |v| {
         settled(v) && v.state.as_ref().unwrap().project.device(first).is_none()
@@ -1726,10 +1732,12 @@ fn eq_review_boundary_node_outer_hit_wins_but_blank_axis_never_creates(cx: &mut 
         expected.nodes[0].frequency_hz = frequency;
         expected.nodes[0].gain_db = gain;
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::ReplaceDeviceState {
-                device,
-                state: expected.encode().unwrap()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: expected.encode().unwrap()
+                }
+            ))))
         });
         pump_until(&editor, cx, |view| {
             settled(view) && read(view, device) == expected

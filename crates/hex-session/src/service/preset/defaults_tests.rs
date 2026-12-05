@@ -27,14 +27,16 @@ fn worker_default_roundtrip_and_replacement_preserve_project_history_and_playbac
         )
         .unwrap();
         service
-            .submit(Request::Edit(Command::ReplaceDeviceComparison {
-                device,
-                state,
-                comparison: Some(hex_project::DeviceComparison::new(
-                    hex_project::DeviceVariant::B,
-                    inactive,
-                )),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state,
+                    comparison: Some(hex_project::DeviceComparison::new(
+                        hex_project::DeviceVariant::B,
+                        inactive,
+                    )),
+                },
+            )))
             .unwrap();
         let initial = event(&service);
         assert!(initial.error.is_none(), "{:?}", initial.error);
@@ -128,10 +130,12 @@ fn stale_owners_and_unsupported_trims_refuse_without_replacing_the_default() {
         .with_output_gain_millidb(-900)
         .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: trimmed,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: trimmed,
+            },
+        )))
         .unwrap();
     let edited = event(&service);
     assert!(edited.error.is_none());

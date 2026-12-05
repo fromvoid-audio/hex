@@ -851,18 +851,20 @@ mod tests {
     fn shared_authored_analytic_notes_sum_at_receiver_with_one_receiver_fader() {
         let mut editor = Editor::new(hex_project::Project::new(8000).unwrap(), 32).unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver")
         };
         editor
-            .execute(Command::InsertInstrument {
-                track: receiver,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: receiver,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let source = editor
             .project()
@@ -871,68 +873,72 @@ mod tests {
             .source_id()
             .unwrap();
         let Created::Track(contributor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "contributor".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: contributor,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let mut receiver_clip = None;
         for (track, pitch) in [(receiver, 60), (contributor, 67)] {
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     velocity: 100,
                     channel: 0,
-                })
+                }))
                 .unwrap();
             if track == receiver {
                 receiver_clip = Some(clip);
             }
         }
         editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: receiver,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: contributor,
                 gain: 0.75,
-            })
+            }))
             .unwrap();
         let shared = editor.project().clone();
-        editor.execute(Command::RemoveTrack(contributor)).unwrap();
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                contributor,
+            )))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: receiver_clip.unwrap(),
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
         let prepare = |project| {
             Arc::new(
@@ -975,11 +981,13 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut editor = Editor::new(hex_project::Project::new(8000).unwrap(), 64).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::ImportDeviceAsset {
-                path: "shared.wav".into(),
-                sample_rate: 8000,
-                frames: 4,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAsset {
+                    path: "shared.wav".into(),
+                    sample_rate: 8000,
+                    frames: 4,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")
@@ -1013,18 +1021,20 @@ mod tests {
             .unwrap();
         let source_gain = state.output_gain_linear();
         let Created::Track(receiver) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver")
         };
         editor
-            .execute(Command::InsertInstrument {
-                track: receiver,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: receiver,
+                    state,
+                },
+            ))
             .unwrap();
         let source = editor
             .project()
@@ -1033,83 +1043,87 @@ mod tests {
             .source_id()
             .unwrap();
         let Created::Track(contributor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "contributor".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: contributor,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         for (track, gain) in [(receiver, 0.5), (contributor, 2.0)] {
             let Created::Clip(arrangement) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("arrangement")
             };
             let Created::SessionClip(console) = editor
-                .execute(Command::CreateSessionMidiClip {
-                    track,
-                    scene,
-                    name: "console".into(),
-                    source_length: BeatTime::ONE,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track,
+                        scene,
+                        name: "console".into(),
+                        source_length: BeatTime::ONE,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("console")
             };
             for clip in [arrangement, console] {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::ZERO,
                         duration: BeatTime::ONE,
                         pitch: 60,
                         velocity: 127,
                         channel: 0,
-                    })
+                    }))
                     .unwrap();
                 editor
-                    .execute(Command::ReplaceMidiClipVolume {
-                        clip,
-                        volume: MidiClipVolume::new(
-                            vec![
-                                MidiClipVolumePoint::linear(
-                                    BeatTime::ZERO,
-                                    MidiClipGain::new(gain).unwrap(),
-                                ),
-                                MidiClipVolumePoint::linear(
-                                    BeatTime::ONE,
-                                    MidiClipGain::new(gain).unwrap(),
-                                ),
-                            ],
-                            BeatTime::ONE,
-                        )
-                        .unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::MidiCommand::ReplaceMidiClipVolume {
+                            clip,
+                            volume: MidiClipVolume::new(
+                                vec![
+                                    MidiClipVolumePoint::linear(
+                                        BeatTime::ZERO,
+                                        MidiClipGain::new(gain).unwrap(),
+                                    ),
+                                    MidiClipVolumePoint::linear(
+                                        BeatTime::ONE,
+                                        MidiClipGain::new(gain).unwrap(),
+                                    ),
+                                ],
+                                BeatTime::ONE,
+                            )
+                            .unwrap(),
+                        },
+                    ))
                     .unwrap();
             }
         }
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track: contributor,
                 asset,
                 start: 4000,
@@ -1117,13 +1131,13 @@ mod tests {
                 source_offset: 0,
                 source_length: 4,
                 looping: false,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: receiver,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         let builtin = hex_devices::native_registry().unwrap();
         let utility = builtin
@@ -1133,27 +1147,27 @@ mod tests {
             .unwrap();
         let local_gain = utility.output_gain_linear();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: contributor,
                 before: None,
                 state: utility,
-            })
+            }))
             .unwrap();
         if delayed {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: receiver,
                     before: None,
                     state: crate::signal_graph::tests::state(3).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         if solo {
             editor
-                .execute(Command::ToggleSolo {
+                .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                     track: contributor,
                     exclusive: false,
-                })
+                }))
                 .unwrap();
         }
         let original = vec![[0.125, -0.25], [0.5, 0.0], [-0.125, 0.25], [0.0; 2]];

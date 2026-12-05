@@ -16,10 +16,12 @@ fn g_consolidates_one_slipped_audio_clip_and_follows_undo_and_redo(cx: &mut Test
             .unwrap()
     };
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ResizeAudioClipView {
-            clip: source,
-            operation: hex_project::AudioViewResizeOperation::PlayStart { position: 2_400 },
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: source,
+                operation: hex_project::AudioViewResizeOperation::PlayStart { position: 2_400 },
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     click(&mut visual, source, false);
@@ -73,9 +75,11 @@ fn g_groups_selected_midi_clips_and_selects_one_created_clip(cx: &mut TestAppCon
     let (_files, handle, editor, _) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiTrack {
-            name: "notes".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "notes".into(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let track = editor.read_with(&visual, |view, _| {
@@ -87,11 +91,13 @@ fn g_groups_selected_midi_clips_and_selects_one_created_clip(cx: &mut TestAppCon
         (BeatTime::from_raw(6 << 32), 72),
     ] {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start,
-                length: BeatTime::ONE,
-            },)));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start,
+                    length: BeatTime::ONE,
+                }
+            ),)));
         });
         pump(&editor, &mut visual);
         let clip = editor.read_with(&visual, |view, _| {
@@ -107,14 +113,16 @@ fn g_groups_selected_midi_clips_and_selects_one_created_clip(cx: &mut TestAppCon
                 .id()
         });
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_raw(1 << 31),
-                pitch,
-                channel: 0,
-                velocity: 100,
-            },)));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_raw(1 << 31),
+                    pitch,
+                    channel: 0,
+                    velocity: 100,
+                }
+            ),)));
         });
         pump(&editor, &mut visual);
     }
@@ -259,10 +267,12 @@ fn g_refuses_to_enqueue_while_a_canonical_edit_is_pending(cx: &mut TestAppContex
     visual.update(|window, cx| {
         editor.update(cx, |view, _| {
             view.focus.focus(window);
-            assert!(view.enqueue(Request::Edit(Command::RenameClip {
-                clip: clips[0],
-                name: "pending rename".into(),
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::RenameClip {
+                    clip: clips[0],
+                    name: "pending rename".into(),
+                }
+            ))));
             assert!(view.worker_requests_pending > 0);
         });
         window.dispatch_input(
@@ -440,7 +450,9 @@ fn g_retains_a_repeated_audio_group_and_selects_its_one_result(cx: &mut TestAppC
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupClips(clips[..2].to_vec()))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::GroupClips(clips[..2].to_vec())
+        ))));
     });
     pump(&editor, &mut visual);
     let group = editor.read_with(&visual, |view, _| {
@@ -452,12 +464,14 @@ fn g_retains_a_repeated_audio_group_and_selects_its_one_result(cx: &mut TestAppC
             .id()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ResizeAudioClipView {
-            clip: group,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 140_000
-            },
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: group,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 140_000
+                },
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     click(&mut visual, group, false);

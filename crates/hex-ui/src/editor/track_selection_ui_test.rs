@@ -126,9 +126,11 @@ fn consecutive_switch_views_stay_visible_through_earlier_terminal(cx: &mut TestA
     };
     next(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let state = next(&service).state;
     let track = state.project.tracks()[0].id();
@@ -153,7 +155,9 @@ fn consecutive_switch_views_stay_visible_through_earlier_terminal(cx: &mut TestA
     for expected in [true, false] {
         editor.read_with(&visual, |view, _| {
             view.service
-                .submit(Request::Edit(hex_project::Command::ToggleMute(track)))
+                .submit(Request::Edit(hex_project::Command::from(
+                    hex_project::TrackCommand::ToggleMute(track),
+                )))
                 .unwrap()
         });
         let deadline = crate::test_wait::hang_deadline();
@@ -331,7 +335,9 @@ fn explicit_track_members_survive_insertions_and_prune_removed_ids(cx: &mut Test
         assert!(view.track_selection.select(&project, empty, false, true));
         let mut model = hex_project::Editor::new(project, 8).expect("history");
         let hex_project::Created::Track(new) = model
-            .execute(hex_project::Command::AddTrack { name: "new".into() })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "new".into() },
+            ))
             .expect("insert")
         else {
             panic!("track");
@@ -343,7 +349,9 @@ fn explicit_track_members_survive_insertions_and_prune_removed_ids(cx: &mut Test
         );
         assert!(!view.track_selection.contains(new));
         model
-            .execute(hex_project::Command::RemoveTrack(source))
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::RemoveTrack(source),
+            ))
             .expect("remove");
         view.track_selection.reconcile(model.project());
         assert_eq!(view.track_selection.ordered(model.project()), [empty]);
@@ -364,9 +372,11 @@ fn export_sources_use_explicit_ids_and_names_not_time_scope_or_focused_track(
     let (project, source, empty, _) = audio_project();
     let mut model = hex_project::Editor::new(project, 8).expect("history");
     let hex_project::Created::Track(third) = model
-        .execute(hex_project::Command::AddTrack {
-            name: "Unselected Case".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "Unselected Case".into(),
+            },
+        ))
         .expect("third")
     else {
         panic!("track");
@@ -583,9 +593,11 @@ fn removed_track_retires_selected_lane_paint_after_actual_worker_completion(
         v.state.as_ref().unwrap().project.tracks()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "empty".into()
-        })))
+        assert!(v.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "empty".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let empty = editor.read_with(&visual, |v, _| {
@@ -610,7 +622,9 @@ fn removed_track_retires_selected_lane_paint_after_actual_worker_completion(
             && visual.rendered_background(empty_tint).is_some()
     );
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(hex_project::Command::RemoveTrack(source))))
+        assert!(v.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::RemoveTrack(source)
+        ))))
     });
     pump(&editor, &mut visual);
     visual.run_until_parked();
@@ -784,7 +798,9 @@ fn track_switch_clicks_paint_before_the_terminal_and_solo_preserves_selection(
     let mut state = None;
     for name in ["first", "outside", "last"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .unwrap();
         state = Some(next(&service).state);
     }
@@ -1007,9 +1023,11 @@ fn cmd_a_on_selected_track_header_selects_all_visible_headers_in_both_views(
     let (project, source, second, clip) = audio_project();
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     let hex_project::Created::Track(third) = model
-        .execute(hex_project::Command::AddTrack {
-            name: "third".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "third".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected third track");
@@ -1190,10 +1208,12 @@ fn cmd_a_on_selected_track_header_excludes_hidden_folded_group_children(cx: &mut
     let mut model = hex_project::Editor::new(project, 8).unwrap();
     let group_members = hex_project::TrackSelectionIds::new(&[child]).unwrap();
     let hex_project::Created::Track(group) = model
-        .execute(hex_project::Command::GroupTracks {
-            name: "group".into(),
-            tracks: group_members,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                name: "group".into(),
+                tracks: group_members,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected group track");
@@ -1254,7 +1274,9 @@ fn mute_button_affects_all_selected_tracks_in_both_views_and_respects_unselected
     for name in ["one", "two", "three"] {
         service
             .submit(hex_session::service::Request::Edit(
-                hex_project::Command::AddTrack { name: name.into() },
+                hex_project::Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }),
             ))
             .unwrap();
         state = recv(&service).state;
@@ -1394,7 +1416,9 @@ fn backslash_toggles_mute_on_selected_tracks_and_focused_return_except_in_text_i
     for name in ["first", "second", "third"] {
         service
             .submit(hex_session::service::Request::Edit(
-                hex_project::Command::AddTrack { name: name.into() },
+                hex_project::Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }),
             ))
             .unwrap();
         let event = recv(&service);
@@ -1402,9 +1426,9 @@ fn backslash_toggles_mute_on_selected_tracks_and_focused_return_except_in_text_i
     }
     service
         .submit(hex_session::service::Request::Edit(
-            hex_project::Command::AddReturnTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "reverb".into(),
-            },
+            }),
         ))
         .unwrap();
     let event = recv(&service);

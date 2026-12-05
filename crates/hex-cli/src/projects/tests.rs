@@ -144,12 +144,12 @@ fn cli_export_pages_enforces_lru_eviction_pinning_and_miss_detection() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let hex_project::Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "pages".into(),
             path: wav_path.clone(),
             sample_rate: 48_000,
             frames: total_frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported fixture");
@@ -194,12 +194,12 @@ fn refuse_protected_destination_blocks_project_and_source_media() {
     fs::write(&media, mono_wav_bytes(&[1000; 16], 48_000)).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "a".into(),
             path: PathBuf::from("source.wav"),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap();
     hex_storage::save_new(&project_path, editor.project()).unwrap();
 
@@ -249,12 +249,12 @@ fn cli_export_pages_scales_past_64_simultaneous_pages_for_dense_projects() {
     let mut keys = Vec::with_capacity(track_count);
     for index in 0..track_count {
         let hex_project::Created::Imported { asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("track-{index}"),
                 path: wav_path.clone(),
                 sample_rate: 48_000,
                 frames: STREAM_PAGE_FRAMES as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("imported fixture");

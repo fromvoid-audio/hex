@@ -144,11 +144,13 @@ fn unassigned_operator_context_rejects_stale_source_and_selection(cx: &mut TestA
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unassigned operator".into(),
-            devices: vec![state],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned operator".into(),
+                devices: vec![state],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive_service_event(&service);
     let Some(Created::NativeSource(source)) = created.created else {
@@ -162,19 +164,23 @@ fn unassigned_operator_context_rejects_stale_source_and_selection(cx: &mut TestA
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let unbound = receive_service_event(&service);
     let Some(Created::Track(contributor)) = unbound.created else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let bound = receive_service_event(&service);
     let replacement = hex_engine::default_native_device_state_for_class(
@@ -183,11 +189,13 @@ fn unassigned_operator_context_rejects_stale_source_and_selection(cx: &mut TestA
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceTrackInstrument {
-            track: contributor,
-            replacing: device,
-            state: replacement,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track: contributor,
+                replacing: device,
+                state: replacement,
+            },
+        )))
         .unwrap();
     let replaced = receive_service_event(&service);
     assert_ne!(
@@ -201,14 +209,18 @@ fn unassigned_operator_context_rejects_stale_source_and_selection(cx: &mut TestA
         device
     );
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: None,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: None,
+            },
+        )))
         .unwrap();
     let replaced_unbound = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::RemoveNativeSource(source)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source),
+        )))
         .unwrap();
     let removed = receive_service_event(&service);
     let original_track = unbound.state.project.track(selected_track).unwrap().clone();

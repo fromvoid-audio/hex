@@ -131,9 +131,11 @@ fn header_effect_drop_appends_to_unselected_track_once_and_keeps_history(cx: &mu
     for mode in [EditorMode::Arrangement, EditorMode::Session] {
         let (service, _, selected, _, _, _) = actor_utility_fixture();
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "header target".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "header target".into(),
+                },
+            )))
             .unwrap();
         let event = receive_service_event(&service);
         let Created::Track(target) = event.created.unwrap() else {
@@ -142,14 +144,14 @@ fn header_effect_drop_appends_to_unselected_track_once_and_keeps_history(cx: &mu
         let original = event.state.project.clone();
         let mut expected = Editor::new((*original).clone(), 8).unwrap();
         expected
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: target,
                 before: None,
                 state: hex_engine::default_native_device_state(
                     hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         let (handle, editor) = header_window(cx, service, event.state, selected, mode);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -210,9 +212,11 @@ fn header_instrument_drop_inserts_or_replaces_and_preserves_effects_and_history(
         for chain in 0..3 {
             let (service, _, selected, _, _, _) = actor_utility_fixture();
             service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "instrument target".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "instrument target".into(),
+                    },
+                )))
                 .unwrap();
             let event = receive_service_event(&service);
             let Created::Track(empty) = event.created.unwrap() else {
@@ -233,11 +237,13 @@ fn header_instrument_drop_inserts_or_replaces_and_preserves_effects_and_history(
                 receive_service_event(&service);
             }
             service
-                .submit(Request::Edit(Command::PlaceMidiClip {
-                    track: target,
-                    start: hex_project::BeatTime::ONE,
-                    length: hex_project::BeatTime::from_quarters(4).unwrap(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track: target,
+                        start: hex_project::BeatTime::ONE,
+                        length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                    },
+                )))
                 .unwrap();
             let state = receive_service_event(&service).state;
             let original = state.project.clone();
@@ -313,11 +319,13 @@ fn header_effect_append_preserves_existing_instrument_effect_order_and_clip_sele
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, target, old_effect, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track: target,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: target,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Clip(clip) = event.created.unwrap() else {
@@ -372,9 +380,11 @@ fn header_drop_refuses_busy_stale_and_escape_without_changing_target_or_selectio
         for refusal in 0..3 {
             let (service, _, selected, _, _, _) = actor_utility_fixture();
             service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "refused target".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "refused target".into(),
+                    },
+                )))
                 .unwrap();
             let event = receive_service_event(&service);
             let Created::Track(target) = event.created.unwrap() else {
@@ -512,9 +522,11 @@ fn header_drop_preserves_invalid_track_gain_draft_without_admitting_an_edit(
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, selected, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "draft target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "draft target".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(target) = event.created.unwrap() else {
@@ -605,9 +617,11 @@ fn plain_drag_moves_a_device_to_the_end_of_another_track_header(cx: &mut TestApp
                 effect
             };
             service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "destination".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "destination".into(),
+                    },
+                )))
                 .unwrap();
             let Created::Track(target) = receive_service_event(&service).created.unwrap() else {
                 panic!("destination track");
@@ -694,9 +708,11 @@ fn track_drag_moves_noncontiguous_selected_devices_in_chain_order(cx: &mut TestA
         let middle = add_effect(source).project.track(source).unwrap().devices()[1].id();
         let last = add_effect(source).project.track(source).unwrap().devices()[2].id();
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "destination".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "destination".into(),
+                },
+            )))
             .unwrap();
         let Created::Track(target) = receive_service_event(&service).created.unwrap() else {
             panic!("destination track");
@@ -783,9 +799,11 @@ fn arrangement_device_lane_refuses_an_incompatible_instrument_and_a_stale_effect
     let (service, initial, source, effect, _, _) = actor_utility_fixture();
     let instrument = initial.project.track(source).unwrap().instrument().unwrap();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "destination".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(target) = receive_service_event(&service).created.unwrap() else {
         panic!("destination");
@@ -850,9 +868,11 @@ fn arrangement_device_lane_refuses_an_incompatible_instrument_and_a_stale_effect
 fn option_drag_copies_device_to_another_track(cx: &mut TestAppContext, mode: EditorMode) {
     let (service, _, source, device, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "destination".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(target) = event.created.unwrap() else {

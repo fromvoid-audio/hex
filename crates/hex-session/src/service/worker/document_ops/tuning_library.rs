@@ -201,7 +201,10 @@ fn run_tuning_library_operation_with_fallback(
                             session.project().tuning().audition(),
                         ) {
                             Ok(tuning) if tuning == session.project().tuning() => Ok(()),
-                            Ok(tuning) => match apply(session, Command::SetTuning(tuning)) {
+                            Ok(tuning) => match apply(
+                                session,
+                                Command::from(hex_project::TrackCommand::SetTuning(tuning)),
+                            ) {
                                 Ok(artifact) => {
                                     prepared = Some(artifact);
                                     Ok(())
@@ -245,7 +248,10 @@ fn run_tuning_library_operation_with_fallback(
                             session.project().tuning().audition(),
                         ) {
                             Ok(tuning) if tuning == session.project().tuning() => Ok(()),
-                            Ok(tuning) => match apply(session, Command::SetTuning(tuning)) {
+                            Ok(tuning) => match apply(
+                                session,
+                                Command::from(hex_project::TrackCommand::SetTuning(tuning)),
+                            ) {
                                 Ok(artifact) => {
                                     prepared = Some(artifact);
                                     Ok(())

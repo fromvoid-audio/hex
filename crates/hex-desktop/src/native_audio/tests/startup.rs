@@ -67,9 +67,11 @@ fn delayed_completion(rate_probe: Option<fn() -> Option<u32>>, device_rate: u32)
     };
     let initial = next();
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "while opening".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "while opening".into(),
+            },
+        )))
         .unwrap();
     let edited = next();
     assert_eq!(edited.state.revision, initial.state.revision + 1);

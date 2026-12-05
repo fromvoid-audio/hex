@@ -253,35 +253,37 @@ mod tests {
     fn direct_sine_removal_stages_only_its_original_route() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "sine".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "sine".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let table = Arc::new(crate::SineTable::new());
         let prepare = |project: &Project| {
@@ -291,7 +293,11 @@ mod tests {
             )
         };
         let before = prepare(editor.project());
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
         let after = prepare(editor.project());
         let mut old = SessionPlayback::new(before).unwrap();
         old.apply(SessionPlaybackCommand::Play).unwrap();
@@ -342,86 +348,90 @@ mod tests {
             asset: bed_asset,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "bed".into(),
                 path: "bed.wav".into(),
                 sample_rate: RATE,
                 frames: 8192,
-            })
+            }))
             .unwrap()
         else {
             panic!("bed track");
         };
         let Created::Track(inst_track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "fm4".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: crate::default_native_device_state_for_class(
-                    crate::NativeDeviceClass::Instrument,
-                    FM4_TYPE_ID,
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "fm4".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Instrument,
+                        FM4_TYPE_ID,
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("instrument track");
         };
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: inst_track,
                 before: None,
                 state: DELAY.default_state().unwrap(),
-            })
+            }))
             .unwrap();
         let Created::ReturnTrack(shared_return) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "shared".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track");
         };
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: shared_return,
-                before: None,
-                state: UTILITY_DEFINITION.default_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: shared_return,
+                    before: None,
+                    state: UTILITY_DEFINITION.default_state().unwrap(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: bed_track,
                 return_track: shared_return,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: inst_track,
                 return_track: shared_return,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: inst_track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(4).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
 
         let media =
@@ -432,7 +442,9 @@ mod tests {
         };
         let before = prepare(editor.project());
         editor
-            .execute(Command::RemoveInstrument { track: inst_track })
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track: inst_track },
+            ))
             .unwrap();
         let after = prepare(editor.project());
 
@@ -477,22 +489,28 @@ mod tests {
         const FADE: usize = 240;
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "live fm4".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: crate::default_native_device_state_for_class(
-                    crate::NativeDeviceClass::Instrument,
-                    FM4_TYPE_ID,
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "live fm4".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Instrument,
+                        FM4_TYPE_ID,
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
         };
         let original_project = editor.project().clone();
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
         let removed_project = editor.project().clone();
 
         let table = Arc::new(crate::SineTable::new());

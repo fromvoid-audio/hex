@@ -5,9 +5,11 @@ fn native_device_parameter_requests_patch_latest_actor_state() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "devices".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "devices".into(),
+            },
+        )))
         .expect("track request");
     let track = next_event(&service).state.project.tracks()[0].id();
     let type_id = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -101,12 +103,14 @@ fn canonical_instrument_requests_route_by_slot_and_preserve_identity_and_bypass(
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "instrument slot".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "instrument slot".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .expect("add track");
     let added_track = next_event(&service);
     let track = added_track.state.project.tracks()[0].id();
@@ -166,7 +170,9 @@ fn canonical_instrument_requests_route_by_slot_and_preserve_identity_and_bypass(
     assert_eq!(rejected_gesture.state.revision, added_track.state.revision);
 
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .expect("remove instrument");
     let removed = next_event(&service);
     assert!(
@@ -246,10 +252,12 @@ fn canonical_instrument_requests_route_by_slot_and_preserve_identity_and_bypass(
     );
 
     service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device: id,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device: id,
+                bypassed: true,
+            },
+        )))
         .expect("bypass instrument");
     let bypassed = next_event(&service);
     assert!(bypassed.state.project.device(id).unwrap().bypassed());
@@ -404,7 +412,9 @@ fn canonical_instrument_requests_route_by_slot_and_preserve_identity_and_bypass(
     );
 
     service
-        .submit(Request::Edit(Command::RemoveNativeSource(retained_source)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(retained_source),
+        )))
         .expect("remove the unbound source");
     let retired = next_event(&service);
     assert!(retired.request_complete);
@@ -445,9 +455,11 @@ fn explicit_effect_replacement_preserves_identity_order_bypass_and_undo() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "effect replacement".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "effect replacement".into(),
+            },
+        )))
         .expect("add track");
     let track = next_event(&service).state.project.tracks()[0].id();
     let utility = DeviceTypeId::new("hex.utility").unwrap();
@@ -472,10 +484,12 @@ fn explicit_effect_replacement_preserves_identity_order_bypass_and_undo() {
     let changed = next_event(&service);
     assert!(changed.error.is_none());
     service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: true,
+            },
+        )))
         .expect("bypass utility");
     let bypassed = next_event(&service);
     let prior_track = bypassed.state.project.track(track).unwrap();
@@ -546,9 +560,11 @@ fn device_gesture_preview_is_noncanonical_and_commit_is_one_undo_step() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "gesture".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gesture".into(),
+            },
+        )))
         .expect("add track");
     let track = next_event(&service).state.project.tracks()[0].id();
     let type_id = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -711,12 +727,14 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
     let service = Service::new(48_000, 8, 0).expect("service");
     let _initial = next_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "operator gesture".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "operator gesture".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .expect("add track");
     let track_event = next_event(&service);
     let track = track_event.state.project.tracks()[0].id();
@@ -766,23 +784,27 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
 
     let beat = |quarters| hex_project::BeatTime::from_quarters(quarters).expect("beat");
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: beat(4),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: beat(4),
+            },
+        )))
         .expect("place note clip");
     let clip_event = next_event(&service);
     let clip = clip_event.state.project.tracks()[0].midi_clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: beat(2),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: beat(2),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("add held note");
     let before = next_event(&service);
     assert!(before.error.is_none(), "{:?}", before.error);
@@ -940,9 +962,11 @@ fn undo_barrier_finishes_active_gesture_before_undoing_it() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "gesture barrier".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gesture barrier".into(),
+            },
+        )))
         .expect("add track");
     let track = next_event(&service).state.project.tracks()[0].id();
     let type_id = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -1009,9 +1033,11 @@ fn cancel_restores_latest_state_after_same_and_independent_parameter_edits() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "gesture rebase".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gesture rebase".into(),
+            },
+        )))
         .expect("add track");
     let track = next_event(&service).state.project.tracks()[0].id();
     let type_id = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -1136,9 +1162,11 @@ fn removing_gesture_target_cancels_only_its_preview_and_keeps_the_edit() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "removed device".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "removed device".into(),
+            },
+        )))
         .expect("add track");
     let track = next_event(&service).state.project.tracks()[0].id();
     let type_id = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -1175,7 +1203,9 @@ fn removing_gesture_target_cancels_only_its_preview_and_keeps_the_edit() {
         .expect("preview");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::RemoveDevice(device)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device),
+        )))
         .expect("remove target");
     let removed = next_event(&service);
     assert!(removed.error.is_none());
@@ -1195,9 +1225,11 @@ fn failed_device_chain_compile_preserves_candidate_revision_and_undo_state() {
     let service = Service::new(48_000, 64, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "dense devices".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "dense devices".into(),
+            },
+        )))
         .expect("track request");
     let mut state = next_event(&service).state;
     let track = state.project.tracks()[0].id();
@@ -1287,10 +1319,11 @@ fn move_track_devices_refuses_stale_requests_and_commits_once() {
         next_event(&service)
     };
     let add_track = |name: &str| {
-        let Created::Track(track) = run(Request::Edit(Command::AddTrack { name: name.into() }))
-            .created
-            .unwrap()
-        else {
+        let Created::Track(track) = run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: name.into() },
+        )))
+        .created
+        .unwrap() else {
             panic!("track")
         };
         track
@@ -1371,16 +1404,18 @@ fn native_device_drops_add_move_and_reject_stale_or_occupied_targets() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "devices".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "devices".into(),
+            },
+        )))
         .expect("first track");
     let first = next_event(&service);
     let first_track = first.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::RemoveInstrument {
-            track: first_track,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: first_track },
+        )))
         .expect("empty the built-in instrument slot");
     let first = next_event(&service);
     let utility = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -1432,11 +1467,13 @@ fn native_device_drops_add_move_and_reject_stale_or_occupied_targets() {
     ));
 
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track: first_track,
-            start: hex_project::BeatTime::ONE,
-            length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: first_track,
+                start: hex_project::BeatTime::ONE,
+                length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
+            },
+        )))
         .expect("place a clip before instrument replacement");
     let with_clip = next_event(&service);
     let original_track = with_clip
@@ -1583,16 +1620,20 @@ fn native_device_drops_add_move_and_reject_stale_or_occupied_targets() {
     assert_eq!(undone_track.midi_clips(), original_track.midi_clips());
 
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "destination".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
         .expect("destination track");
     let destination = next_event(&service);
     let destination_track = destination.state.project.tracks()[1].id();
     service
-        .submit(Request::Edit(Command::RemoveInstrument {
-            track: destination_track,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument {
+                track: destination_track,
+            },
+        )))
         .expect("empty the destination slot");
     let destination = next_event(&service);
     service
@@ -1685,9 +1726,11 @@ fn native_device_drop_refuses_while_a_parameter_gesture_is_active() {
     let service = Service::new(48_000, 16, 0).expect("service");
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "devices".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "devices".into(),
+            },
+        )))
         .expect("track");
     let track = next_event(&service).state.project.tracks()[0].id();
     let utility = hex_lattice_contract::DeviceTypeId::new("hex.utility").unwrap();
@@ -1780,11 +1823,13 @@ fn whole_project_export_matches_automatic_export_range_including_effect_tail() {
     ))
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            },
+        )))
         .unwrap();
     assert!(next_event(&service).error.is_none());
     let whole = directory.0.join("whole.wav");

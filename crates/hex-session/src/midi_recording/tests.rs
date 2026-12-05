@@ -14,31 +14,33 @@ fn beat(n: u64) -> BeatTime {
 fn fixture() -> (Project, TrackId, ClipId) {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "record".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(2),
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: beat(1),
@@ -46,7 +48,7 @@ fn fixture() -> (Project, TrackId, ClipId) {
             loop_end: beat(4),
             looping: false,
             length: beat(2),
-        })
+        }))
         .unwrap();
     (editor.project().clone(), track, clip)
 }

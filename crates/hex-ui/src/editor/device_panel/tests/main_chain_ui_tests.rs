@@ -28,15 +28,19 @@ fn main_and_return_catalog_menu_and_browser_drop_reach_worker_with_one_history_s
     visual.simulate_resize(size(px(1600.), px(900.)));
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "empty".into()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "empty".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-            name: "return".into()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let return_id = editor.read_with(&visual, |view, _| {
@@ -268,9 +272,11 @@ fn main_and_return_add_after_changed_or_noop_gesture_preserves_two_history_steps
     visual.simulate_resize(size(px(1600.), px(900.)));
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-            name: "return".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let bus = editor.read_with(&visual, |v, _| {
@@ -442,16 +448,16 @@ fn main_utility_width_popup_dispatches_actual_mode_action_and_history(cx: &mut T
         assert!(visual.debug_bounds("context-menu-item").is_some());
         editor.update(&mut visual, |v, _| {
             let command = if wrong_type {
-                Command::ReplaceDeviceState {
+                Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                     device,
                     state: hex_engine::default_native_device_state_for_class(
                         NativeDeviceClass::Effect,
                         hex_lattice_contract::DeviceTypeId::from_static("hex.saturator"),
                     )
                     .unwrap(),
-                }
+                })
             } else {
-                Command::RemoveDevice(device)
+                Command::from(hex_project::DeviceCommand::RemoveDevice(device))
             };
             assert!(v.enqueue(Request::Edit(command)));
         });
@@ -541,9 +547,11 @@ fn main_header_add_effect_uses_actual_main_chain_and_history(cx: &mut TestAppCon
     visual.simulate_resize(size(px(1500.), px(850.)));
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "ordinary".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "ordinary".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| assert!(view.selected_track.is_some()));
@@ -701,9 +709,11 @@ fn console_main_parameter_banks_presets_and_project_roundtrip(cx: &mut TestAppCo
     visual.simulate_resize(size(px(1600.), px(850.)));
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "ordinary".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "ordinary".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let mode = visual.debug_bounds("workspace-view-toggle").unwrap();
@@ -901,10 +911,12 @@ fn console_main_parameter_banks_presets_and_project_roundtrip(cx: &mut TestAppCo
         )
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: instrument
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: instrument
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {

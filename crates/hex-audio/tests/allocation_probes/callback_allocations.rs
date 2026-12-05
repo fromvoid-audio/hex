@@ -735,36 +735,42 @@ fn injected_mutable_instrument_process_handoff_and_retirement_are_allocation_fre
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "mutable".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "mutable".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected MIDI track".into()),
     };
-    let scene = match editor.execute(Command::AddScene { name: "a".into() })? {
+    let scene = match editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+        name: "a".into(),
+    }))? {
         Created::Scene(scene) => scene,
         _ => return Err("expected Session scene".into()),
     };
-    let clip = match editor.execute(Command::CreateSessionMidiClip {
-        track,
-        scene,
-        name: "source".into(),
-        source_length: BeatTime::from_quarters(4)?,
-    })? {
+    let clip = match editor.execute(Command::from(
+        hex_project::ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "source".into(),
+            source_length: BeatTime::from_quarters(4)?,
+        },
+    ))? {
         Created::SessionClip(clip) => clip,
         _ => return Err("expected MIDI clip".into()),
     };
-    let _note = match editor.execute(Command::AddMidiNote {
+    let _note = match editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(1)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })? {
+    }))? {
         Created::Note(note) => note,
         _ => return Err("expected created MIDI note".into()),
     };
@@ -774,10 +780,12 @@ fn injected_mutable_instrument_process_handoff_and_retirement_are_allocation_fre
         .and_then(|track| track.instrument())
         .ok_or("expected default instrument slot")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
     let first_project = editor.project().clone();
     let media = BTreeMap::new();
     let table = Arc::new(SineTable::new());
@@ -811,11 +819,15 @@ fn injected_mutable_instrument_process_handoff_and_retirement_are_allocation_fre
     // A provider without typed state retarget cannot replace its active kernel
     // in place. Explicit device replacement creates a distinct retained source
     // and exercises the finite historical-tail ownership transfer instead.
-    editor.execute(Command::RemoveInstrument { track })?;
-    editor.execute(Command::InsertInstrument {
-        track,
-        state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![2])?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::RemoveInstrument { track },
+    ))?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![2])?,
+        },
+    ))?;
     assert_ne!(
         editor
             .project()
@@ -884,12 +896,14 @@ fn shared_analytic_context_release_survives_handoff_and_drops_on_control()
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "shared context".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "shared context".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected MIDI track".into()),
     };
@@ -899,26 +913,28 @@ fn shared_analytic_context_release_survives_handoff_and_drops_on_control()
         .and_then(|track| track.instrument())
         .ok_or("expected default instrument slot")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: NativeDeviceState::new(SHARED_CONTEXT_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: NativeDeviceState::new(SHARED_CONTEXT_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(8)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected Arrangement MIDI clip".into()),
     };
-    let _note = match editor.execute(Command::AddMidiNote {
+    let _note = match editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(1)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })? {
+    }))? {
         Created::Note(note) => note,
         _ => return Err("expected Arrangement note".into()),
     };
@@ -977,10 +993,12 @@ fn shared_analytic_context_release_survives_handoff_and_drops_on_control()
             .ok_or("initial shared-context revision disappeared")?,
     );
     for state in [2, 3, 4] {
-        editor.execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: NativeDeviceState::new(SHARED_CONTEXT_FIXTURE_TYPE, 1, vec![state])?,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: NativeDeviceState::new(SHARED_CONTEXT_FIXTURE_TYPE, 1, vec![state])?,
+            },
+        ))?;
         let candidate = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
             editor.project(),
             &media,
@@ -1012,7 +1030,9 @@ fn shared_analytic_context_release_survives_handoff_and_drops_on_control()
 
     // The active candidate now has no current shared context. Its copied old
     // release must still resolve through retained-context provenance.
-    editor.execute(Command::RemoveInstrument { track })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::RemoveInstrument { track },
+    ))?;
     let silent_slot = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
         &media,
@@ -1090,31 +1110,33 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "mutable arrangement".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "mutable arrangement".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected MIDI track".into()),
     };
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(8)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected Arrangement MIDI clip".into()),
     };
-    let note = match editor.execute(Command::AddMidiNote {
+    let note = match editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })? {
+    }))? {
         Created::Note(note) => note,
         _ => return Err("expected Arrangement MIDI note".into()),
     };
@@ -1124,10 +1146,12 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
         .and_then(|track| track.instrument())
         .ok_or("expected instrument slot")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
     let initial_project = editor.project().clone();
     let media = BTreeMap::new();
     let table = Arc::new(SineTable::new());
@@ -1150,10 +1174,10 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
 
     // Renaming leaves the exact MIDI source, instrument, topology and timing
     // unchanged, so callback handoff copies the live mutable pair and ledger.
-    editor.execute(Command::RenameTrack {
+    editor.execute(Command::from(hex_project::TrackCommand::RenameTrack {
         track,
         name: "renamed mutable Arrangement".into(),
-    })?;
+    }))?;
     let renamed_revision = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
         &media,
@@ -1185,14 +1209,14 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
     // A source edit changes the exact descriptor while the old occurrence is
     // still held. The callback cannot prove the chase, so it restarts audio at
     // the cursor (Pulse #3770) instead of rejecting, still without allocation.
-    editor.execute(Command::UpdateMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
         note,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 61,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     let changed_revision = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
         &media,
@@ -1230,31 +1254,35 @@ fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "notes".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "notes".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("expected track".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("expected clip".into());
     };
-    let Created::Note(note) = editor.execute(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_quarters(4)?,
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    })?
+    let Created::Note(note) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(4)?,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }))?
     else {
         return Err("expected note".into());
     };
@@ -1264,10 +1292,12 @@ fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
         .and_then(|track| track.instrument())
         .ok_or("expected instrument")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
     let media = BTreeMap::new();
     let table = Arc::new(SineTable::new());
     let initial = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
@@ -1286,11 +1316,13 @@ fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
     let mut output = [[0.0; 2]; 128];
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().any(|sample| *sample > 0.0));
-    editor.execute(Command::SetMidiNotesActive {
-        clip,
-        notes: vec![note],
-        active: false,
-    })?;
+    editor.execute(Command::from(
+        hex_project::MidiCommand::SetMidiNotesActive {
+            clip,
+            notes: vec![note],
+            active: false,
+        },
+    ))?;
     let muted = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
         &media,
@@ -1316,24 +1348,26 @@ fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
 fn hybrid_arrangement_audio_and_midi_callback_is_allocation_free_and_exact()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "hybrid".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "hybrid".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected hybrid track".into()),
     };
-    let asset = match editor.execute(Command::AddAsset {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/hybrid.wav".into(),
         sample_rate: RATE,
         frames: BLOCK as u64,
-    })? {
+    }))? {
         Created::Asset(asset) => asset,
         _ => return Err("expected audio asset".into()),
     };
-    editor.execute(Command::PlaceClip {
+    editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: BLOCK as u64,
@@ -1341,28 +1375,32 @@ fn hybrid_arrangement_audio_and_midi_callback_is_allocation_free_and_exact()
         source_offset: 0,
         source_length: BLOCK as u64,
         looping: false,
-    })?;
-    let midi_clip = match editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: editor.project().tempo_map().frame_to_beat(BLOCK as u64)?,
-    })? {
-        Created::Clip(clip) => clip,
-        _ => return Err("expected arrangement midi clip".into()),
-    };
-    editor.execute(Command::AddMidiNote {
+    }))?;
+    let midi_clip =
+        match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: editor.project().tempo_map().frame_to_beat(BLOCK as u64)?,
+        }))? {
+            Created::Clip(clip) => clip,
+            _ => return Err("expected arrangement midi clip".into()),
+        };
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip: midi_clip,
         start: BeatTime::ZERO,
         duration: editor.project().tempo_map().frame_to_beat(BLOCK as u64)?,
         pitch: 64,
         channel: 0,
         velocity: 100,
-    })?;
-    editor.execute(Command::Gain { track, gain: 0.5 })?;
-    editor.execute(Command::Balance {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::Gain {
+        track,
+        gain: 0.5,
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::Balance {
         track,
         balance: -0.25,
-    })?;
+    }))?;
     let utility_type = DeviceTypeId::new("hex.utility")?;
     let utility_state = hex_engine::default_native_device_state(utility_type)?;
     let utility_state = hex_engine::patch_native_device_parameter(
@@ -1370,11 +1408,11 @@ fn hybrid_arrangement_audio_and_midi_callback_is_allocation_free_and_exact()
         ParameterId::new(6)?,
         ParameterValue::Bool(true),
     )?;
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: utility_state,
-    })?;
+    }))?;
     let project = editor.project().clone();
     let media = BTreeMap::from([(
         asset,
@@ -1498,36 +1536,40 @@ fn reverb_parameter_publication(with_modulation: bool) -> Result<(), Box<dyn Err
         ModulationOutputId, ModulationRange, ModulationRouteId, ModulationSourceId, Modulator,
     };
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "automated room".into(),
             path: "memory/automated-room.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 3) as u64,
             playback_frames: (BLOCK * 3) as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("expected imported audio".into());
     };
-    let Created::Device(device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state(REVERB_TYPE_ID)?,
-    })?
+    let Created::Device(device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(REVERB_TYPE_ID)?,
+        }))?
     else {
         return Err("expected reverb device".into());
     };
     let lane = |value| -> Result<Command, hex_project::Invalid> {
-        Ok(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: parameter::DRY_WET,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(value)?,
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        Ok(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: parameter::DRY_WET,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(value)?,
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
     };
     editor.execute(lane(0.0)?)?;
     let dry = [0.125, -0.0625];
@@ -1556,51 +1598,55 @@ fn reverb_parameter_publication(with_modulation: bool) -> Result<(), Box<dyn Err
     let map = editor.project().tempo_map();
     let start = map.frame_to_beat((BLOCK + 5) as u64)?;
     let end = map.frame_to_beat((BLOCK + 19) as u64)?;
-    editor.execute(Command::SpliceDeviceAutomationTouch {
-        vst3_class: None,
-        device,
-        target: DeviceAutomationTarget::Parameter(parameter::DRY_WET),
-        spans: vec![DeviceAutomationTouchSpan {
-            start,
-            end,
-            steps: vec![DeviceAutomationTouchStep {
-                beat: start,
-                value: AutomationValue::new(0.25)?,
+    editor.execute(Command::from(
+        hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+            vst3_class: None,
+            device,
+            target: DeviceAutomationTarget::Parameter(parameter::DRY_WET),
+            spans: vec![DeviceAutomationTouchSpan {
+                start,
+                end,
+                steps: vec![DeviceAutomationTouchStep {
+                    beat: start,
+                    value: AutomationValue::new(0.25)?,
+                }],
             }],
-        }],
-    })?;
+        },
+    ))?;
     if with_modulation {
         let next = editor.project().next_identity();
         let source = ModulationSourceId::new(next)?;
-        editor.execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: source,
-                    enabled: true,
-                    color: ElementColor::default(),
-                    state: hex_engine::lfo_modulator::Settings {
-                        rate: hex_engine::lfo_modulator::Rate::Hertz(f64::from(RATE) * 0.125),
-                        phase: 0.0,
-                        ..hex_engine::lfo_modulator::Settings::default()
-                    }
-                    .encode()?,
-                }],
-                vec![DeviceModulationRoute {
-                    id: ModulationRouteId::new(next + 1)?,
-                    source,
-                    output: ModulationOutputId::MAIN,
-                    destination: ModulationDestination::Device {
-                        device_type: REVERB_TYPE_ID,
-                        target: DeviceAutomationTarget::Parameter(parameter::DRY_WET),
-                        vst3_class: None,
-                    },
-                    amount: ModulationAmount::new(0.25)?,
-                    range: ModulationRange::default(),
-                    enabled: true,
-                }],
-            )?,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: source,
+                        enabled: true,
+                        color: ElementColor::default(),
+                        state: hex_engine::lfo_modulator::Settings {
+                            rate: hex_engine::lfo_modulator::Rate::Hertz(f64::from(RATE) * 0.125),
+                            phase: 0.0,
+                            ..hex_engine::lfo_modulator::Settings::default()
+                        }
+                        .encode()?,
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: ModulationRouteId::new(next + 1)?,
+                        source,
+                        output: ModulationOutputId::MAIN,
+                        destination: ModulationDestination::Device {
+                            device_type: REVERB_TYPE_ID,
+                            target: DeviceAutomationTarget::Parameter(parameter::DRY_WET),
+                            vst3_class: None,
+                        },
+                        amount: ModulationAmount::new(0.25)?,
+                        range: ModulationRange::default(),
+                        enabled: true,
+                    }],
+                )?,
+            },
+        ))?;
     }
     let temp_file = crate::common::TestTempFile::new(
         &format!("hex-reverb-automation-{with_modulation}"),
@@ -1636,21 +1682,21 @@ fn reverb_parameter_publication(with_modulation: bool) -> Result<(), Box<dyn Err
 fn auto_pan_prepared_callback_and_parameter_handoff_are_allocation_free()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let track = match editor.execute(Command::AddTrack {
+    let track = match editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
         name: "auto pan allocation probe".into(),
-    })? {
+    }))? {
         Created::Track(track) => track,
         _ => return Err("expected audio track".into()),
     };
-    let asset = match editor.execute(Command::AddAsset {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/auto-pan-callback.wav".into(),
         sample_rate: RATE,
         frames: (BLOCK * 3) as u64,
-    })? {
+    }))? {
         Created::Asset(asset) => asset,
         _ => return Err("expected audio asset".into()),
     };
-    editor.execute(Command::PlaceClip {
+    editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: 0,
@@ -1658,14 +1704,14 @@ fn auto_pan_prepared_callback_and_parameter_handoff_are_allocation_free()
         source_offset: 0,
         source_length: (BLOCK * 3) as u64,
         looping: false,
-    })?;
+    }))?;
     let type_id = DeviceTypeId::from_static("hex.auto-pan");
     let state = hex_engine::default_native_device_state(type_id)?;
-    let device = match editor.execute(Command::InsertDevice {
+    let device = match editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: state.clone(),
-    })? {
+    }))? {
         Created::Device(device) => device,
         _ => return Err("expected Auto Pan device".into()),
     };
@@ -1709,10 +1755,12 @@ fn auto_pan_prepared_callback_and_parameter_handoff_are_allocation_free()
         ParameterId::from_static(1),
         ParameterValue::Float(0.8),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: changed,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: changed,
+        },
+    ))?;
     let second_revision = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &media,
@@ -1754,21 +1802,21 @@ fn auto_pan_prepared_callback_and_parameter_handoff_are_allocation_free()
 fn bypassed_limiter_and_delay_block_paths_are_callback_allocation_free()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let track = match editor.execute(Command::AddTrack {
+    let track = match editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
         name: "bypassed limiter delay allocation probe".into(),
-    })? {
+    }))? {
         Created::Track(track) => track,
         _ => return Err("expected audio track".into()),
     };
-    let asset = match editor.execute(Command::AddAsset {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/bypassed-limiter-delay.wav".into(),
         sample_rate: RATE,
         frames: (BLOCK * 2) as u64,
-    })? {
+    }))? {
         Created::Asset(asset) => asset,
         _ => return Err("expected audio asset".into()),
     };
-    editor.execute(Command::PlaceClip {
+    editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: 0,
@@ -1776,22 +1824,23 @@ fn bypassed_limiter_and_delay_block_paths_are_callback_allocation_free()
         source_offset: 0,
         source_length: (BLOCK * 2) as u64,
         looping: false,
-    })?;
+    }))?;
     // BLOCK exceeds the Limiter's bounded bypass scratch, so the chunked path runs.
     for type_id in ["hex.limiter", "hex.delay"] {
         let state = hex_engine::default_native_device_state(DeviceTypeId::new(type_id)?)?;
-        let Created::Device(device) = editor.execute(Command::InsertDevice {
-            track,
-            before: None,
-            state,
-        })?
+        let Created::Device(device) =
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))?
         else {
             return Err("expected native device".into());
         };
-        editor.execute(Command::SetDeviceBypass {
+        editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })?;
+        }))?;
     }
     let media = BTreeMap::from([(
         asset,
@@ -1986,10 +2035,10 @@ fn edited_candidates(workload: &fixture::Fixture) -> Result<Vec<Candidate>, Box<
     let mut editor = Editor::new(workload.project.clone(), 8)?;
     let mut candidates = vec![(Arc::clone(&initial), workload.project.clone())];
 
-    editor.execute(Command::Gain {
+    editor.execute(Command::from(hex_project::TrackCommand::Gain {
         track: workload.tracks[0],
         gain: 0.125,
-    })?;
+    }))?;
     let gain = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &workload.media,
@@ -2003,12 +2052,14 @@ fn edited_candidates(workload: &fixture::Fixture) -> Result<Vec<Candidate>, Box<
         .project()
         .session_audio_clip(clip)
         .ok_or("missing Session audio clip")?;
-    editor.execute(Command::SetSessionAudioClipSource {
-        clip,
-        asset: source.asset(),
-        source_start: source.source_start() + 1,
-        source_end: source.source_end(),
-    })?;
+    editor.execute(Command::from(
+        hex_project::ClipCommand::SetSessionAudioClipSource {
+            clip,
+            asset: source.asset(),
+            source_start: source.source_start() + 1,
+            source_end: source.source_end(),
+        },
+    ))?;
     let source_revision = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &workload.media,
@@ -2017,10 +2068,10 @@ fn edited_candidates(workload: &fixture::Fixture) -> Result<Vec<Candidate>, Box<
     )?);
     candidates.push((Arc::clone(&source_revision), editor.project().clone()));
 
-    editor.execute(Command::SetTempoPoint {
+    editor.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: BeatTime::ZERO,
         tempo: Tempo::new(60_000_000)?,
-    })?;
+    }))?;
     let tempo = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &workload.media,
@@ -2081,10 +2132,10 @@ fn prepared_edits_inherit_through_a_full_retirement_ring_without_callback_alloca
         // static project renders to account for its ongoing 5 ms ramp, including
         // the following source edit while that ramp is still in progress.
         let mut original_gain = Editor::new(project.clone(), 1)?;
-        original_gain.execute(Command::Gain {
+        original_gain.execute(Command::from(hex_project::TrackCommand::Gain {
             track: workload.tracks[0],
             gain: workload.project.snapshot().tracks[0].gain,
-        })?;
+        }))?;
         let elapsed = 128 * revision as u64;
         let before = fixture::finite_session_oracle(
             original_gain.project(),
@@ -2355,41 +2406,49 @@ fn priority_stop_is_allocation_free_under_command_and_retirement_pressure()
 
 fn midi_session_project() -> Result<(Project, TrackId, SceneId, SceneId), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "keys".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected instrument track".into()),
     };
-    let scene_a = match editor.execute(Command::AddScene { name: "a".into() })? {
+    let scene_a = match editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+        name: "a".into(),
+    }))? {
         Created::Scene(scene) => scene,
         _ => return Err("expected Session scene".into()),
     };
-    let scene_b = match editor.execute(Command::AddScene { name: "b".into() })? {
+    let scene_b = match editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+        name: "b".into(),
+    }))? {
         Created::Scene(scene) => scene,
         _ => return Err("expected Session scene".into()),
     };
     for (scene, name, pitch) in [(scene_a, "source a", 60), (scene_b, "source b", 67)] {
-        let clip = match editor.execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: name.into(),
-            source_length: BeatTime::from_quarters(4)?,
-        })? {
+        let clip = match editor.execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: name.into(),
+                source_length: BeatTime::from_quarters(4)?,
+            },
+        ))? {
             Created::SessionClip(clip) => clip,
             _ => return Err("expected Session MIDI clip".into()),
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2)?,
             pitch,
             channel: 0,
             velocity: 120,
-        })?;
+        }))?;
     }
     Ok((editor.project().clone(), track, scene_a, scene_b))
 }
@@ -2405,16 +2464,16 @@ fn insert_stateful_effects_at(
         ParameterId::new(11)?,
         ParameterValue::Bool(true),
     )?;
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: utility.clone(),
-    })?;
-    let suffix = match editor.execute(Command::InsertDevice {
+    }))?;
+    let suffix = match editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: utility,
-    })? {
+    }))? {
         Created::Device(id) => id,
         _ => return Err("expected suffix device".into()),
     };
@@ -2425,11 +2484,11 @@ fn insert_stateful_effects_at(
         .ok_or("expected instrument slot")?;
     let instrument = instrument.id();
     if instrument_position == 1 {
-        editor.execute(Command::MoveTrackDevice {
+        editor.execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: instrument,
             track,
             before: Some(suffix),
-        })?;
+        }))?;
     } else if instrument_position != 0 {
         return Err("unsupported instrument position in allocation fixture".into());
     }
@@ -2531,21 +2590,21 @@ fn stateful_eq8_return_parameter_handoffs_are_callback_allocation_free()
 
 fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let asset = match editor.execute(Command::AddAsset {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/return-callback.wav".into(),
         sample_rate: RATE,
         frames: 256,
-    })? {
+    }))? {
         Created::Asset(asset) => asset,
         _ => return Err("expected audio asset".into()),
     };
-    let track = match editor.execute(Command::AddTrack {
+    let track = match editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
         name: "source".into(),
-    })? {
+    }))? {
         Created::Track(track) => track,
         _ => return Err("expected audio track".into()),
     };
-    editor.execute(Command::PlaceClip {
+    editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: 0,
@@ -2553,23 +2612,24 @@ fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn 
         source_offset: 0,
         source_length: 256,
         looping: true,
-    })?;
-    editor.execute(Command::SetLoopRegion {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: 0,
         end: 256,
         enabled: true,
-    })?;
-    let return_track = match editor.execute(Command::AddReturnTrack {
-        name: "filter return".into(),
-    })? {
-        Created::ReturnTrack(return_track) => return_track,
-        _ => return Err("expected return track".into()),
-    };
-    editor.execute(Command::SetReturnSend {
+    }))?;
+    let return_track =
+        match editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "filter return".into(),
+        }))? {
+            Created::ReturnTrack(return_track) => return_track,
+            _ => return Err("expected return track".into()),
+        };
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track,
         gain: 0.5,
-    })?;
+    }))?;
     let effect = hex_engine::NativeDeviceClass::Effect;
     let device_state = if eq8_enabled {
         let mut state = hex_engine::default_native_device_state_for_class(
@@ -2598,11 +2658,13 @@ fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn 
             ParameterValue::Bool(true),
         )?
     };
-    editor.execute(Command::InsertReturnDevice {
-        return_track,
-        before: None,
-        state: device_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track,
+            before: None,
+            state: device_state,
+        },
+    ))?;
     let media = BTreeMap::from([(
         asset,
         Audio::new(
@@ -2675,10 +2737,12 @@ fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn 
             ParameterId::new(parameter)?,
             value,
         )?;
-        editor.execute(Command::ReplaceDeviceState {
-            device: changed_return,
-            state,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: changed_return,
+                state,
+            },
+        ))?;
         let next_revision = Arc::new(PreparedRevision::prepare(
             editor.project(),
             &media,
@@ -2710,10 +2774,10 @@ fn stateful_return_handoff_allocations(eq8_enabled: bool) -> Result<(), Box<dyn 
     if !eq8_enabled {
         // Keep the original bypass/retired-tail coverage after measuring actual
         // mute and unmute parameter handoffs above.
-        editor.execute(Command::SetDeviceBypass {
+        editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: changed_return,
             bypassed: true,
-        })?;
+        }))?;
         let next_revision = Arc::new(PreparedRevision::prepare(
             editor.project(),
             &media,
@@ -2758,52 +2822,58 @@ fn stateful_utility_handoff_at_position(
     bypass_instrument: bool,
 ) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "keys".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected instrument track".into()),
     };
-    let scene = match editor.execute(Command::AddScene { name: "a".into() })? {
+    let scene = match editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+        name: "a".into(),
+    }))? {
         Created::Scene(scene) => scene,
         _ => return Err("expected Session scene".into()),
     };
-    let clip = match editor.execute(Command::CreateSessionMidiClip {
-        track,
-        scene,
-        name: "source".into(),
-        source_length: BeatTime::from_quarters(4)?,
-    })? {
+    let clip = match editor.execute(Command::from(
+        hex_project::ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "source".into(),
+            source_length: BeatTime::from_quarters(4)?,
+        },
+    ))? {
         Created::SessionClip(clip) => clip,
         _ => return Err("expected Session MIDI clip".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(1)?,
         pitch: 60,
         channel: 0,
         velocity: 120,
-    })?;
+    }))?;
     insert_stateful_effects_at(&mut editor, track, instrument_position)?;
     let first_project = editor.project().clone();
-    editor.execute(Command::SetTempoPoint {
+    editor.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: BeatTime::ZERO,
         tempo: Tempo::new(60_000_000)?,
-    })?;
+    }))?;
     let instrument = editor
         .project()
         .track(track)
         .and_then(|track| track.instrument())
         .ok_or("expected instrument slot")?
         .id();
-    editor.execute(Command::SetDeviceBypass {
+    editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
         device: instrument,
         bypassed: bypass_instrument,
-    })?;
+    }))?;
     let second_project = editor.project().clone();
     let media = BTreeMap::new();
     let table = Arc::new(SineTable::new());
@@ -2847,10 +2917,10 @@ fn stateful_utility_handoff_at_position(
     assert!(control.status.rejected_revision().is_none());
 
     if bypass_instrument {
-        editor.execute(Command::SetDeviceBypass {
+        editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: instrument,
             bypassed: false,
-        })?;
+        }))?;
         let third_project = editor.project().clone();
         let third_revision = Arc::new(PreparedRevision::prepare(
             &third_project,
@@ -2900,12 +2970,14 @@ fn arrangement_instrument_bypass_and_reenable_are_callback_allocation_free()
 fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "fm4 arrangement".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "fm4 arrangement".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected FM4 instrument track".into()),
     };
@@ -2920,26 +2992,28 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         hex_engine::NativeDeviceClass::Instrument,
         fm4_type,
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: fm4_default,
-    })?;
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: fm4_default,
+        },
+    ))?;
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(8)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected Arrangement MIDI clip".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 120,
-    })?;
+    }))?;
     let first_project = editor.project().clone();
     let media = BTreeMap::new();
     let table = Arc::new(SineTable::new());
@@ -2967,22 +3041,24 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
     // First assignment while already sounding skips intermediate canonical
     // revisions, then publishes four real source-global streams in one graph.
     for (index, id) in (29..=32).enumerate() {
-        editor.execute(Command::ReplaceDeviceAutomation {
-            device: instrument,
-            parameter: ParameterId::from_static(id),
-            points: vec![
-                hex_project::AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: hex_project::AutomationValue::new(0.55 + index as f32 * 0.05)?,
-                    outgoing: hex_project::AutomationInterpolation::Linear,
-                },
-                hex_project::AutomationPoint {
-                    beat: BeatTime::from_quarters(4)?,
-                    value: hex_project::AutomationValue::new(0.8 + index as f32 * 0.03)?,
-                    outgoing: hex_project::AutomationInterpolation::Linear,
-                },
-            ],
-        })?;
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device: instrument,
+                parameter: ParameterId::from_static(id),
+                points: vec![
+                    hex_project::AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: hex_project::AutomationValue::new(0.55 + index as f32 * 0.05)?,
+                        outgoing: hex_project::AutomationInterpolation::Linear,
+                    },
+                    hex_project::AutomationPoint {
+                        beat: BeatTime::from_quarters(4)?,
+                        value: hex_project::AutomationValue::new(0.8 + index as f32 * 0.03)?,
+                        outgoing: hex_project::AutomationInterpolation::Linear,
+                    },
+                ],
+            },
+        ))?;
     }
     let authored = editor.project().clone();
     assert!(editor.undo());
@@ -3035,10 +3111,12 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         ParameterId::from_static(29),
         ParameterValue::Float(0.5),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: changed_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: changed_state,
+        },
+    ))?;
     let changed_project = editor.project().clone();
     let changed_revision = Arc::new(PreparedRevision::prepare(
         &changed_project,
@@ -3062,10 +3140,10 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
 
     // Actual automated publication, target capture, detached release and
     // retirement share the original runtime and allocate/free nothing in callback.
-    editor.execute(Command::SetDeviceBypass {
+    editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
         device: instrument,
         bypassed: true,
-    })?;
+    }))?;
     let tail_revision = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &media,
@@ -3124,12 +3202,14 @@ fn mixed_wave_operator_handoff_and_retirement_are_callback_allocation_free()
 
 fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "operator arrangement".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "operator arrangement".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected Operator track".into()),
     };
@@ -3170,26 +3250,28 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
             )?;
         }
     }
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state,
-    })?;
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state,
+        },
+    ))?;
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(8)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected Arrangement MIDI clip".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 120,
-    })?;
+    }))?;
 
     let media = BTreeMap::new();
     let table = Arc::new(SineTable::new());
@@ -3230,10 +3312,12 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
         ParameterId::from_static(78),
         ParameterValue::Float(0.65),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: changed_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: changed_state,
+        },
+    ))?;
     let second_revision = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &media,
@@ -3272,40 +3356,46 @@ fn arrangement_instrument_bypass_at_position(
     instrument_position: usize,
 ) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "arrangement keys".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "arrangement keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected instrument track".into()),
     };
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(8)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected Arrangement MIDI clip".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 120,
-    })?;
+    }))?;
     insert_stateful_effects_at(&mut editor, track, instrument_position)?;
     let first_project = editor.project().clone();
 
     let mut changed_editor = Editor::new(first_project.clone(), 16)?;
-    changed_editor.execute(Command::RemoveInstrument { track })?;
-    changed_editor.execute(Command::InsertInstrument {
-        track,
-        state: hex_project::default_instrument_state()?,
-    })?;
+    changed_editor.execute(Command::from(
+        hex_project::DeviceCommand::RemoveInstrument { track },
+    ))?;
+    changed_editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?;
     let changed_instrument = changed_editor
         .project()
         .track(track)
@@ -3319,18 +3409,18 @@ fn arrangement_instrument_bypass_at_position(
             .and_then(|track| track.devices().get(1))
             .map(|device| device.id())
             .ok_or("instrument suffix anchor is missing")?;
-        changed_editor.execute(Command::MoveTrackDevice {
+        changed_editor.execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: changed_instrument,
             track,
             before: Some(before),
-        })?;
+        }))?;
     }
     let changed_project = changed_editor.project().clone();
     let mut bypassed_editor = Editor::new(changed_project.clone(), 16)?;
-    bypassed_editor.execute(Command::SetDeviceBypass {
+    bypassed_editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
         device: changed_instrument,
         bypassed: true,
-    })?;
+    }))?;
     let bypassed_project = bypassed_editor.project().clone();
     let table = Arc::new(SineTable::new());
     let first_revision = Arc::new(PreparedRevision::prepare(
@@ -3420,21 +3510,21 @@ fn arrangement_instrument_bypass_at_position(
 #[test]
 fn legacy_fallback_owns_persistent_stateful_renderer_off_callback() -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let asset = match editor.execute(Command::AddAsset {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "memory/fallback-stateful.wav".into(),
         sample_rate: RATE,
         frames: 256,
-    })? {
+    }))? {
         Created::Asset(asset) => asset,
         _ => return Err("expected audio asset".into()),
     };
-    let track = match editor.execute(Command::AddTrack {
+    let track = match editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
         name: "audio".into(),
-    })? {
+    }))? {
         Created::Track(track) => track,
         _ => return Err("expected audio track".into()),
     };
-    editor.execute(Command::PlaceClip {
+    editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: 0,
@@ -3442,22 +3532,22 @@ fn legacy_fallback_owns_persistent_stateful_renderer_off_callback() -> Result<()
         source_offset: 0,
         source_length: 256,
         looping: true,
-    })?;
-    editor.execute(Command::SetLoopRegion {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: 0,
         end: 256,
         enabled: true,
-    })?;
+    }))?;
     let utility = hex_engine::patch_native_device_parameter(
         &hex_engine::default_native_device_state(DeviceTypeId::new("hex.utility")?)?,
         ParameterId::new(11)?,
         ParameterValue::Bool(true),
     )?;
-    let device = match editor.execute(Command::InsertDevice {
+    let device = match editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: utility,
-    })? {
+    }))? {
         Created::Device(device) => device,
         _ => return Err("expected Utility device".into()),
     };
@@ -3507,10 +3597,12 @@ fn legacy_fallback_owns_persistent_stateful_renderer_off_callback() -> Result<()
         ParameterId::new(12)?,
         ParameterValue::Bool(true),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device,
-        state: changed_state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: changed_state,
+        },
+    ))?;
     let changed_project = Arc::new(hex_engine::compile::project(editor.project(), &media)?);
     let mut inherited = Playback::from_shared(Arc::clone(&changed_project));
     inherited
@@ -3588,56 +3680,64 @@ fn mutable_session_source_loop_callback_is_allocation_and_deallocation_free()
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "looping mutable".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "looping mutable".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected midi track".into()),
     };
-    let scene = match editor.execute(Command::AddScene {
+    let scene = match editor.execute(Command::from(hex_project::ClipCommand::AddScene {
         name: "loop".into(),
-    })? {
+    }))? {
         Created::Scene(scene) => scene,
         _ => return Err("expected session scene".into()),
     };
-    let clip = match editor.execute(Command::CreateSessionMidiClip {
-        track,
-        scene,
-        name: "source loop".into(),
-        source_length: BeatTime::from_quarters(4)?,
-    })? {
+    let clip = match editor.execute(Command::from(
+        hex_project::ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "source loop".into(),
+            source_length: BeatTime::from_quarters(4)?,
+        },
+    ))? {
         Created::SessionClip(clip) => clip,
         _ => return Err("expected session midi clip".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::from_quarters(1)?,
         duration: BeatTime::from_quarters(3)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
-    editor.execute(Command::SetSessionMidiClipSource {
-        clip,
-        source_length: BeatTime::from_quarters(4)?,
-        source_start: BeatTime::ZERO,
-        loop_start: BeatTime::from_quarters(1)?,
-        loop_end: BeatTime::from_quarters(2)?,
-        looping: true,
-    })?;
+    }))?;
+    editor.execute(Command::from(
+        hex_project::ClipCommand::SetSessionMidiClipSource {
+            clip,
+            source_length: BeatTime::from_quarters(4)?,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::from_quarters(1)?,
+            loop_end: BeatTime::from_quarters(2)?,
+            looping: true,
+        },
+    ))?;
     let instrument = editor
         .project()
         .track(track)
         .and_then(|track| track.instrument())
         .ok_or("expected default instrument slot")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
     let graph = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
         &BTreeMap::new(),
@@ -3678,12 +3778,14 @@ fn mutable_arrangement_transport_loop_callback_is_allocation_and_deallocation_fr
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "transport loop".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "transport loop".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected MIDI track".into()),
     };
@@ -3693,31 +3795,33 @@ fn mutable_arrangement_transport_loop_callback_is_allocation_and_deallocation_fr
         .and_then(|track| track.instrument())
         .ok_or("expected default instrument slot")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(4)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected Arrangement MIDI clip".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_ratio(3, 2)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
-    editor.execute(Command::SetLoopRegion {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: (RATE / 2) as u64,
         end: RATE as u64,
         enabled: true,
-    })?;
+    }))?;
 
     let graph = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
@@ -3759,12 +3863,14 @@ fn mutable_arrangement_source_and_transport_loops_are_callback_allocation_free()
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let track = match editor.execute(Command::InsertTrackWithDevice {
-        name: "combined loop".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    })? {
+    let track = match editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "combined loop".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    ))? {
         Created::Track(track) => track,
         _ => return Err("expected MIDI track".into()),
     };
@@ -3774,27 +3880,29 @@ fn mutable_arrangement_source_and_transport_loops_are_callback_allocation_free()
         .and_then(|track| track.instrument())
         .ok_or("expected default instrument slot")?
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
-    let clip = match editor.execute(Command::PlaceMidiClip {
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
+    let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::from_quarters(5)?,
-    })? {
+    }))? {
         Created::Clip(clip) => clip,
         _ => return Err("expected Arrangement MIDI clip".into()),
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::from_ratio(3, 2)?,
         duration: BeatTime::from_quarters(2)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
-    editor.execute(Command::SetMidiClipSource {
+    }))?;
+    editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: BeatTime::from_quarters(5)?,
         source_start: BeatTime::from_ratio(1, 2)?,
@@ -3802,12 +3910,12 @@ fn mutable_arrangement_source_and_transport_loops_are_callback_allocation_free()
         loop_end: BeatTime::from_quarters(2)?,
         looping: true,
         length: BeatTime::from_quarters(5)?,
-    })?;
-    editor.execute(Command::SetLoopRegion {
+    }))?;
+    editor.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: 30_000,
         end: 78_000,
         enabled: true,
-    })?;
+    }))?;
 
     let graph = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),

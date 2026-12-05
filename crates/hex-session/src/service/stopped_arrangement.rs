@@ -441,15 +441,15 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "test".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let hex_project::Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine::default_native_device_state_for_class(
@@ -457,7 +457,7 @@ mod tests {
                     hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")

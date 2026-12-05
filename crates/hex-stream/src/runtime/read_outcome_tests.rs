@@ -74,11 +74,11 @@ fn verified_page_read_outcomes_preserve_pcm_retry_and_complete_pool_custody() {
 
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "in-flight-source.wav".into(),
                 sample_rate: 48_000,
                 frames: 8192,
-            })
+            }))
             .expect("asset")
         else {
             panic!("expected asset");

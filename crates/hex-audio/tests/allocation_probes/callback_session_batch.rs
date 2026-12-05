@@ -56,9 +56,10 @@ fn check_compensated_audio_batch(
     let (lookahead, latency) = if session { (2, 288) } else { (0, 72) };
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
     let return_track = if return_latency {
-        let Created::ReturnTrack(bus) = editor.execute(Command::AddReturnTrack {
-            name: "return".into(),
-        })?
+        let Created::ReturnTrack(bus) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            }))?
         else {
             return Err("return track".into());
         };
@@ -67,55 +68,64 @@ fn check_compensated_audio_batch(
             hex_devices::limiter::parameter::LOOKAHEAD,
             ParameterValue::Choice(lookahead),
         )?;
-        editor.execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: limiter,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: limiter,
+            },
+        ))?;
         Some(bus)
     } else {
         None
     };
-    let Created::Scene(scene) = editor.execute(Command::AddScene {
-        name: "session".into(),
-    })?
+    let Created::Scene(scene) =
+        editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "session".into(),
+        }))?
     else {
         return Err("scene".into());
     };
     let mut media = BTreeMap::new();
     for index in 0..4 {
-        let Created::Imported { track, asset, .. } =
-            editor.execute(Command::ImportPreparedAudioTrack {
+        let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
                 name: format!("track {index}"),
                 path: format!("memory/source-{index}.wav").into(),
                 source_sample_rate: RATE,
                 source_frames: 1024,
                 playback_frames: 1024,
                 conversion_version: hex_project::IDENTITY_CONVERSION,
-            })?
+            },
+        ))?
         else {
             return Err("track".into());
         };
         if nonunity {
-            editor.execute(Command::Gain { track, gain: 0.5 })?;
+            editor.execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.5,
+            }))?;
         }
         if session {
-            editor.execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "clip".into(),
-                asset,
-                source_start: 0,
-                source_end: 1024,
-            })?;
+            editor.execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "clip".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 1024,
+                },
+            ))?;
         }
         media.insert(asset, Audio::new(RATE, vec![SOURCE; 1024])?);
         if let Some(bus) = return_track {
-            editor.execute(Command::SetReturnSend {
+            editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.25,
-            })?;
+            }))?;
         }
         if index == 0 && !return_latency {
             let limiter = hex_devices::limiter::DEFINITION.patch_parameter(
@@ -123,11 +133,11 @@ fn check_compensated_audio_batch(
                 hex_devices::limiter::parameter::LOOKAHEAD,
                 ParameterValue::Choice(lookahead),
             )?;
-            editor.execute(Command::InsertDevice {
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: limiter,
-            })?;
+            }))?;
         }
     }
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&hex_devices::limiter::DEFINITION];

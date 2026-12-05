@@ -17,9 +17,11 @@ fn g_groups_midi_clips_with_different_legacy_curves(cx: &mut TestAppContext) {
     let (_files, handle, editor, _) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiTrack {
-            name: "notes".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "notes".into(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let track = editor.read_with(&visual, |view, _| {
@@ -28,11 +30,13 @@ fn g_groups_midi_clips_with_different_legacy_curves(cx: &mut TestAppContext) {
     let mut clips = Vec::new();
     for (start, gain) in [(BeatTime::ZERO, 0.5), (BeatTime::from_raw(3 << 32), 2.0)] {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start,
-                length: BeatTime::ONE,
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start,
+                    length: BeatTime::ONE,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let clip = editor.read_with(&visual, |view, _| {
@@ -49,17 +53,19 @@ fn g_groups_midi_clips_with_different_legacy_curves(cx: &mut TestAppContext) {
         });
         editor.update(&mut visual, |view, _| {
             assert!(
-                view.enqueue(Request::Edit(Command::ReplaceMidiClipVolume {
-                    clip,
-                    volume: MidiClipVolume::new(
-                        vec![MidiClipVolumePoint::linear(
-                            BeatTime::ZERO,
-                            MidiClipGain::new(gain).unwrap()
-                        )],
-                        BeatTime::ONE,
-                    )
-                    .unwrap(),
-                }))
+                view.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::ReplaceMidiClipVolume {
+                        clip,
+                        volume: MidiClipVolume::new(
+                            vec![MidiClipVolumePoint::linear(
+                                BeatTime::ZERO,
+                                MidiClipGain::new(gain).unwrap()
+                            )],
+                            BeatTime::ONE,
+                        )
+                        .unwrap(),
+                    }
+                )))
             );
         });
         pump(&editor, &mut visual);
@@ -182,7 +188,7 @@ fn audio_top_edge_gain_changes_only_gain_and_releases_one_command(cx: &mut TestA
         v.test_probes.last_enqueued_edit.clone().unwrap()
     });
     assert!(
-        matches!(command, Command::SetAudioClipGain { clip: id, millidb: -6_000 } if id == clip)
+        matches!((command).as_clip(), Some(hex_project::ClipCommand::SetAudioClipGain { clip: id, millidb: -6_000 }) if id == clip)
     );
     let mut canonical = hex_project::Editor::new(
         editor.read_with(&visual, |v, _| (*v.state.as_ref().unwrap().project).clone()),
@@ -584,7 +590,9 @@ fn selected_audio_gain_preserves_offsets_and_owns_the_expanded_command_receipt(
         (track.id(), track.clips()[0].id())
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::DuplicateClip(first))))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(first)
+        ))))
     });
     pump(&editor, &mut visual);
     let second = editor.read_with(&visual, |v, _| {
@@ -601,10 +609,12 @@ fn selected_audio_gain_preserves_offsets_and_owns_the_expanded_command_receipt(
             .id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetAudioClipGain {
-            clip: second,
-            millidb: 3_000
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipGain {
+                clip: second,
+                millidb: 3_000
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());

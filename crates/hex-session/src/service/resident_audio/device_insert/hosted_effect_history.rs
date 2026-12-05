@@ -22,8 +22,10 @@ pub(super) fn stage(
     // An apparent membership change can share a history edge with other edits.
     // Removing the exact leaf must reproduce the complete normalized target.
     let mut stripped = Editor::new(with.clone(), 1)?;
-    let exact =
-        stripped.execute(Command::RemoveDevice(id)).is_ok() && stripped.project() == without;
+    let exact = stripped
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+        .is_ok()
+        && stripped.project() == without;
     Ok(exact.then_some((history, operation)))
 }
 
@@ -124,7 +126,9 @@ mod tests {
 
     fn assert_exact_removal_history(editor: &mut Editor, id: DeviceId) {
         let original = editor.project().clone();
-        editor.execute(Command::RemoveDevice(id)).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
         let removed = editor.project().clone();
         let (undo, operation) = stage(editor, false).unwrap().unwrap();
         assert_eq!(operation, GraphEditOperation::InsertDevice);
@@ -141,19 +145,19 @@ mod tests {
     fn one_exact_track_leaf_history_installs_and_compound_edits_refuse() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Device(id) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device");
@@ -162,16 +166,18 @@ mod tests {
         let restored = editor.project().clone();
 
         let mut deleted = Editor::new(restored.clone(), 1).unwrap();
-        deleted.execute(Command::RemoveDevice(id)).unwrap();
+        deleted
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
         assert!(restores_one_track_or_return(deleted.project(), &restored));
         assert!(!restores_one_track_or_return(&restored, deleted.project()));
 
         let mut bypassed = Editor::new(restored.clone(), 1).unwrap();
         bypassed
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: id,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert!(!restores_one_track_or_return(
             deleted.project(),
@@ -181,11 +187,11 @@ mod tests {
         editor
             .execute_many_prepared(
                 vec![
-                    Command::RemoveDevice(id),
-                    Command::RenameTrack {
+                    Command::from(hex_project::DeviceCommand::RemoveDevice(id)),
+                    Command::from(hex_project::TrackCommand::RenameTrack {
                         track,
                         name: "edited".into(),
-                    },
+                    }),
                 ],
                 |_, _| Ok::<_, Invalid>(()),
             )
@@ -198,19 +204,21 @@ mod tests {
     fn one_exact_return_leaf_history_keeps_bus_settings() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::ReturnTrack(return_track) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "hosted return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         let Created::Device(id) = editor
-            .execute(Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device");
@@ -218,18 +226,20 @@ mod tests {
         assert_exact_removal_history(&mut editor, id);
         let restored = editor.project().clone();
         let mut deleted = Editor::new(restored.clone(), 1).unwrap();
-        deleted.execute(Command::RemoveDevice(id)).unwrap();
+        deleted
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
         assert!(restores_one_track_or_return(deleted.project(), &restored));
         assert!(!restores_one_track_or_return(&restored, deleted.project()));
 
         editor
             .execute_many_prepared(
                 vec![
-                    Command::RemoveDevice(id),
-                    Command::ReturnGain {
+                    Command::from(hex_project::DeviceCommand::RemoveDevice(id)),
+                    Command::from(hex_project::TrackCommand::ReturnGain {
                         return_track,
                         gain: 0.25,
-                    },
+                    }),
                 ],
                 |_, _| Ok::<_, Invalid>(()),
             )
@@ -242,21 +252,25 @@ mod tests {
     fn one_exact_main_leaf_history_keeps_project_controls() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         assert!(stage(&mut editor, false).unwrap().is_none());
 
         let Created::Device(id) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device");
@@ -266,10 +280,10 @@ mod tests {
         editor
             .execute_many_prepared(
                 vec![
-                    Command::RemoveDevice(id),
-                    Command::SetProjectTempo {
+                    Command::from(hex_project::DeviceCommand::RemoveDevice(id)),
+                    Command::from(hex_project::TrackCommand::SetProjectTempo {
                         tempo: hex_project::Tempo::new(131_000_000).unwrap(),
-                    },
+                    }),
                 ],
                 |_, _| Ok::<_, Invalid>(()),
             )

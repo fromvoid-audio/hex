@@ -160,11 +160,13 @@ fn return_send_control_with_presentation(
                             view.edit_pending()
                                 || !view.enqueue_device_barrier(
                                     hex_session::service::Request::Edit(
-                                        hex_project::Command::SetReturnSend {
-                                            track,
-                                            return_track,
-                                            gain: event.value as f32,
-                                        },
+                                        hex_project::Command::from(
+                                            hex_project::TrackCommand::SetReturnSend {
+                                                track,
+                                                return_track,
+                                                gain: event.value as f32,
+                                            },
+                                        ),
                                     ),
                                 )
                         }

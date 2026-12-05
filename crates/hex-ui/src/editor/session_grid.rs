@@ -105,17 +105,17 @@ fn cell_lookup_tracks_snapshot_replacement_and_undo() {
     use hex_project::{Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -124,7 +124,9 @@ fn cell_lookup_tracks_snapshot_replacement_and_undo() {
     let empty = Arc::new(editor.project().clone());
     assert!(lookup.cell(&empty, track, scene).is_none());
     editor
-        .execute(Command::SetSessionStopCell { track, scene })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell { track, scene },
+        ))
         .unwrap();
     let filled = Arc::new(editor.project().clone());
     assert!(matches!(
@@ -168,9 +170,9 @@ mod tests {
     fn queued_scene_launch_retains_quantization_selected_before_launch() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 3).unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")

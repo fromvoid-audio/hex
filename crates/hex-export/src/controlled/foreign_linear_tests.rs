@@ -96,24 +96,26 @@ impl crate::ForeignBounceRenderer for Provider {
 fn linear_foreign_export_verifies_pages_and_provider_before_publication() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 64,
-            playback_frames: 64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 64,
+                playback_frames: 64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: latency_fixture::Definition.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&latency_fixture::Definition];
     let effects = NativeDeviceRegistry::new(&definitions).unwrap();
@@ -333,14 +335,16 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
         asset: asset_a,
         ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "track-a".into(),
-            path: "a.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 64,
-            playback_frames: 64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "track-a".into(),
+                path: "a.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 64,
+                playback_frames: 64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import a")
@@ -350,39 +354,41 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
         asset: asset_b,
         ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "track-b".into(),
-            path: "b.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 64,
-            playback_frames: 64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "track-b".into(),
+                path: "b.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 64,
+                playback_frames: 64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import b")
     };
     let Created::ReturnTrack(ret) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "verb".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: track_a,
             return_track: ret,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     // Tempo map change exercised alongside captured foreign export.
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: hex_project::BeatTime::from_quarters(1).unwrap(),
             tempo: hex_project::Tempo::new(132_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(

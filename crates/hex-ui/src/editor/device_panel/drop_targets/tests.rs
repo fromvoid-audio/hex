@@ -22,9 +22,9 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -39,17 +39,19 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
     )
     .unwrap();
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument { track, state: sine })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state: sine },
+        ))
         .unwrap()
     else {
         panic!("instrument");
     };
     let Created::Device(pre_effect) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: Some(instrument),
             state: utility,
-        })
+        }))
         .unwrap()
     else {
         panic!("pre effect");

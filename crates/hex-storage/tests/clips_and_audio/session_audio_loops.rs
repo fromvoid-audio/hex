@@ -69,10 +69,12 @@ fn looping_audio_roundtrips_complete_state_and_history_without_losing_tail() {
     let original = editor.project().clone();
     let range = Some(SessionAudioLoop::new(17, 71).unwrap());
     editor
-        .execute(Command::SetSessionAudioClipLoop {
-            clip,
-            loop_range: range,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: range,
+            },
+        ))
         .unwrap();
     let changed = editor.project().clone();
     let source = changed.session_audio_clip(clip).unwrap();
@@ -228,16 +230,18 @@ fn schema49_shared_source_receiver_and_console_cycle_roundtrip_together_with_his
     let original_receiver = editor.project().native_source(source).unwrap().receiver();
     let contributor = editor.project().tracks()[2].id();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: Some(contributor),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(contributor),
+            },
+        ))
         .unwrap();
     let shared = editor.project().clone();
     assert_eq!(shared.source_contributors(source).count(), 2);
@@ -259,10 +263,12 @@ fn schema49_shared_source_receiver_and_console_cycle_roundtrip_together_with_his
     assert_eq!(editor.project(), &shared);
 
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     let unassigned = editor.project().clone();
     let bytes = encode(&unassigned).unwrap();

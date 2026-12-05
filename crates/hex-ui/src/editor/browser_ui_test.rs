@@ -85,9 +85,9 @@ fn browser_drag_fixture_with_tracks(
     let mut tracks = Vec::with_capacity(names.len());
     for name in names {
         let Created::Track(track) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: (*name).into(),
-            })
+            }))
             .expect("add track")
         else {
             panic!("track result")

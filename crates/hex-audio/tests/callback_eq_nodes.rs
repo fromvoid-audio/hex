@@ -45,23 +45,25 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
 -> Result<(), Box<dyn Error>> {
     for field in NodeParameter::ALL {
         let mut e = Editor::new(Project::new(RATE)?, 32)?;
-        let Created::Imported { track, asset, .. } =
-            e.execute(Command::ImportPreparedAudioTrack {
+        let Created::Imported { track, asset, .. } = e.execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
                 name: "eq nodes".into(),
                 path: "memory/eq-nodes.wav".into(),
                 source_sample_rate: RATE,
                 source_frames: (BLOCK * 32) as u64,
                 playback_frames: (BLOCK * 32) as u64,
                 conversion_version: hex_project::IDENTITY_CONVERSION,
-            })?
+            },
+        ))?
         else {
             return Err("audio track".into());
         };
-        let Created::Device(device) = e.execute(Command::InsertDevice {
-            track,
-            before: None,
-            state: EqState::default().encode()?,
-        })?
+        let Created::Device(device) =
+            e.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: EqState::default().encode()?,
+            }))?
         else {
             return Err("eq".into());
         };
@@ -84,15 +86,17 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
             node.kind = NodeKind::LowCut;
         }
         settings.add(node)?;
-        e.execute(Command::ReplaceDeviceStateWithIdentityReservation {
-            device,
-            expected_state: expected,
-            expected_variant: variant,
-            state: settings.encode()?,
-            automation: None,
-            expected_next_id: next,
-            reserved_ids: 1,
-        })?;
+        e.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                device,
+                expected_state: expected,
+                expected_variant: variant,
+                state: settings.encode()?,
+                automation: None,
+                expected_next_id: next,
+                reserved_ids: 1,
+            },
+        ))?;
         let parameter = node_id.parameter(field)?;
         let patched = hex_lattice_contract::NativeDeviceMetadata::patch_parameter(
             &hex_devices::eq::EQ_DEFINITION,
@@ -101,15 +105,19 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
             target(field),
         )?;
         let mut canonical = Editor::new(e.project().clone(), 4)?;
-        canonical.execute(Command::ReplaceDeviceState {
-            device,
-            state: patched,
-        })?;
+        canonical.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: patched,
+            },
+        ))?;
         let mut raw = Editor::new(e.project().clone(), 4)?;
-        raw.execute(Command::ReplaceDeviceState {
-            device,
-            state: EqState::default().encode()?,
-        })?;
+        raw.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: EqState::default().encode()?,
+            },
+        ))?;
         let pcm = (0..BLOCK * 32)
             .map(|i| {
                 let x = (i as f32 * std::f32::consts::TAU * 441.0 / RATE as f32).sin() * 0.1
@@ -152,15 +160,17 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
             };
             tick(&mut out);
             compare_output(&out[0], &out[1]);
-            e.execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(field.normalized(target(field))?)?,
-                    outgoing: Curve::Step,
-                }],
-            })?;
+            e.execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(field.normalized(target(field))?)?,
+                        outgoing: Curve::Step,
+                    }],
+                },
+            ))?;
             let authored = e.project().snapshot();
             assert!(e.undo());
             assert!(e.redo());
@@ -195,11 +205,13 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
             close(&out[0][BLOCK - 64..], &out[2][BLOCK - 64..]);
             control.reclaim();
             for selection in [Read::Base, Read::Authored] {
-                e.execute(Command::SetDeviceAutomationReadSelection {
-                    device,
-                    target: Target::Parameter(parameter),
-                    selection,
-                })?;
+                e.execute(Command::from(
+                    hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                        device,
+                        target: Target::Parameter(parameter),
+                        selection,
+                    },
+                ))?;
                 let revision = control
                     .publish(Playback::try_from_prepared_with_session(prepare(
                         e.project(),
@@ -217,20 +229,24 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
                 );
                 control.reclaim();
             }
-            e.execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: OUTPUT_GAIN,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(1.0 / 16.0)?,
-                    outgoing: Curve::Step,
-                }],
-            })?;
-            e.execute(Command::SetDeviceAutomationReadSelection {
-                device,
-                target: Target::Parameter(OUTPUT_GAIN),
-                selection: Read::Base,
-            })?;
+            e.execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: OUTPUT_GAIN,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(1.0 / 16.0)?,
+                        outgoing: Curve::Step,
+                    }],
+                },
+            ))?;
+            e.execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device,
+                    target: Target::Parameter(OUTPUT_GAIN),
+                    selection: Read::Base,
+                },
+            ))?;
             control
                 .publish(Playback::try_from_prepared_with_session(prepare(
                     e.project(),
@@ -253,15 +269,17 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
                 .collect::<Vec<_>>();
             let mut removed = EqState::decode(&expected)?;
             removed.remove(node_id)?;
-            e.execute(Command::ReplaceDeviceStateWithIdentityReservation {
-                device,
-                expected_state: expected.clone(),
-                expected_variant: variant,
-                state: removed.encode()?.with_host_metadata_from(&expected)?,
-                automation: Some(DeviceAutomationReplacement::new(inventory, kept.clone())?),
-                expected_next_id: e.project().next_identity(),
-                reserved_ids: 0,
-            })?;
+            e.execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                    device,
+                    expected_state: expected.clone(),
+                    expected_variant: variant,
+                    state: removed.encode()?.with_host_metadata_from(&expected)?,
+                    automation: Some(DeviceAutomationReplacement::new(inventory, kept.clone())?),
+                    expected_next_id: e.project().next_identity(),
+                    reserved_ids: 0,
+                },
+            ))?;
             assert_eq!(
                 e.project().device(device).ok_or("eq missing")?.automation(),
                 kept
@@ -294,7 +312,10 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
             close(&out[0][BLOCK - 64..], &out[2][BLOCK - 64..]);
             control.reclaim();
             for bypassed in [true, false] {
-                e.execute(Command::SetDeviceBypass { device, bypassed })?;
+                e.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                    device,
+                    bypassed,
+                }))?;
                 let revision = control
                     .publish(Playback::try_from_prepared_with_session(prepare(
                         e.project(),
@@ -312,7 +333,9 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
                 );
                 control.reclaim();
             }
-            e.execute(Command::RemoveDevice(device))?;
+            e.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))?;
             let revision = control
                 .publish(Playback::try_from_prepared_with_session(prepare(
                     e.project(),

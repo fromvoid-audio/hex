@@ -230,10 +230,12 @@ fn plugin_editor_close_releases_unobserved_holds_before_next_attempt() {
     // though its original caller keeps the grant alive through a prompt.
     let device = &saved.project.main_devices()[0];
     h.service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device: device.id(),
-            state: with_gain(device.state(), 0.75),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device.id(),
+                state: with_gain(device.state(), 0.75),
+            },
+        )))
         .unwrap();
     let event = ordinary_terminal(&mut h);
     assert!(event.error.is_none(), "{:?}", event.error);
@@ -403,9 +405,11 @@ fn retiring_instrument_receipt(case: InstrumentReceipt) {
     );
     assert!(h.next().error.is_none());
     let mut applied = h.applied(0).0;
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "synth".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
@@ -416,43 +420,51 @@ fn retiring_instrument_receipt(case: InstrumentReceipt) {
         InstrumentReceipt::LateSession | InstrumentReceipt::LateAuthoredSession
     );
     let clip = if session_note {
-        let scene = h.run(Request::Edit(Command::AddScene {
-            name: "console".into(),
-        }));
+        let scene = h.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "console".into(),
+            },
+        )));
         let Some(Created::Scene(scene)) = scene.created else {
             panic!("scene");
         };
         applied = h.applied(applied).0;
-        let placed = h.run(Request::Edit(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "console notes".into(),
-            source_length: length,
-        }));
+        let placed = h.run(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "console notes".into(),
+                source_length: length,
+            },
+        )));
         let Some(Created::SessionClip(clip)) = placed.created else {
             panic!("session midi clip");
         };
         clip
     } else {
-        let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length,
-        }));
+        let placed = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length,
+            },
+        )));
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("midi clip");
         };
         clip
     };
     applied = h.applied(applied).0;
-    let note = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: length,
-        pitch: 60,
-        channel: 2,
-        velocity: 64,
-    }));
+    let note = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: length,
+            pitch: 60,
+            channel: 2,
+            velocity: 64,
+        },
+    )));
     applied = h.applied(applied).0;
     h.service
         .submit(Request::InsertPluginEffect(request(
@@ -495,11 +507,13 @@ fn retiring_instrument_receipt(case: InstrumentReceipt) {
             .unwrap()
             .id();
         h.service
-            .submit(Request::Edit(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: lane_points.to_vec(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: lane_points.to_vec(),
+                },
+            )))
             .unwrap();
         inserted = ordinary_terminal(&mut h);
         assert!(inserted.error.is_none(), "{:?}", inserted.error);
@@ -537,10 +551,12 @@ fn retiring_instrument_receipt(case: InstrumentReceipt) {
         None
     };
     h.service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: replacement.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: replacement.clone(),
+            },
+        )))
         .unwrap();
     if let Some((ready, resume, _)) = publication {
         graph_publication_ready(&mut h, &ready);
@@ -1098,11 +1114,13 @@ fn retiring_editor_replay_roundtrip(case: ReplayCase) {
     if authored {
         let device = saved.project.main_devices()[0].id();
         h.service
-            .submit(Request::Edit(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target: automation_target,
-                points: lane_points.to_vec(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: automation_target,
+                    points: lane_points.to_vec(),
+                },
+            )))
             .unwrap();
         let lane = ordinary_terminal(&mut h);
         assert!(lane.error.is_none(), "{:?}", lane.error);
@@ -1112,10 +1130,12 @@ fn retiring_editor_replay_roundtrip(case: ReplayCase) {
     let modulation = modulated.then(|| gain_modulation(saved.project.next_identity()));
     if let Some(modulation) = &modulation {
         h.service
-            .submit(Request::Edit(Command::ReplaceDeviceModulation {
-                device: saved.project.main_devices()[0].id(),
-                modulation: modulation.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device: saved.project.main_devices()[0].id(),
+                    modulation: modulation.clone(),
+                },
+            )))
             .unwrap();
         let edited = ordinary_terminal(&mut h);
         assert!(edited.error.is_none(), "{:?}", edited.error);
@@ -1232,10 +1252,12 @@ fn retiring_editor_replay_roundtrip(case: ReplayCase) {
     }
     let (ready, resume, _) = h.probe_next_native_publication();
     h.service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: replacement.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: replacement.clone(),
+            },
+        )))
         .unwrap();
     graph_publication_ready(&mut h, &ready);
     if mixed {
@@ -1964,10 +1986,12 @@ fn repeated_state_history(playing: bool) {
             .unwrap();
     }
     h.service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: replacement.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: replacement.clone(),
+            },
+        )))
         .unwrap();
     let replaced = ordinary_terminal(&mut h);
     assert!(replaced.error.is_none(), "{:?}", replaced.error);
@@ -2031,10 +2055,12 @@ fn native_effect_state_replacement_preserves_device_and_one_history_edge() {
     let bytes = fs::read(files.0.join("effect.hex")).unwrap();
     let (mut applied, _) = h.applied(0);
     h.service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: replacement.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: replacement.clone(),
+            },
+        )))
         .unwrap();
     let replaced = ordinary_terminal(&mut h);
     assert!(
@@ -2067,10 +2093,12 @@ fn native_effect_state_replacement_preserves_device_and_one_history_edge() {
     assert_eq!(redone.state.project, replaced.state.project);
     (applied, _) = h.applied(applied);
     h.service
-        .submit(Request::Edit(Command::RenameTrack {
-            track: redone.state.project.tracks()[0].id(),
-            name: "renamed".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: redone.state.project.tracks()[0].id(),
+                name: "renamed".into(),
+            },
+        )))
         .unwrap();
     let renamed = ordinary_terminal(&mut h);
     assert!(renamed.error.is_none(), "{:?}", renamed.error);
@@ -2131,7 +2159,7 @@ fn native_effect_reused_graph_document_cancellation_respects_admission() {
         h.applied(0);
         let old_output = h.audio.as_ref().unwrap().control.output_identity().unwrap();
         let clip = before.project.tracks()[0].clips()[0].id();
-        let edit = Request::Edit(Command::DuplicateClip(clip));
+        let edit = Request::Edit(Command::from(hex_project::ClipCommand::DuplicateClip(clip)));
         let (resume, held_work) = if cancel_before_admission {
             let (ready, resume, _) = h.probe_next_native_publication();
             h.service.submit(edit).unwrap();
@@ -2268,10 +2296,12 @@ fn native_effect_pending_state_edit_keeps_fifo_save_and_document_cancellation() 
         let state = with_gain(original.state(), 0.75);
         let old_output = h.audio.as_ref().unwrap().control.output_identity().unwrap();
         h.service
-            .submit(Request::Edit(Command::ReplaceDeviceState {
-                device: original.id(),
-                state: state.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: original.id(),
+                    state: state.clone(),
+                },
+            )))
             .unwrap();
         // Hold the actual new endpoint's callback ACK. No ordinary completion
         // may retire its UI receipt before the canonical replacement terminal.
@@ -2535,10 +2565,12 @@ fn native_effect_failed_state_restore_preserves_last_confirmed_state_and_history
     let before = fs::read(files.0.join("effect.hex")).unwrap();
     let (applied, _) = h.applied(0);
     h.service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device: original.id(),
-            state: refused,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: original.id(),
+                state: refused,
+            },
+        )))
         .unwrap();
     let terminal = ordinary_terminal(&mut h);
     assert!(terminal.error.is_some());
@@ -2772,10 +2804,12 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
         let device = state.project.track(track).unwrap().devices()[0].id();
         let replacement = with_gain(state.project.device(device).unwrap().state(), gain);
         h.service
-            .submit(Request::Edit(Command::ReplaceDeviceState {
-                device,
-                state: replacement,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: replacement,
+                },
+            )))
             .unwrap();
         let changed = ordinary_terminal(&mut h);
         assert!(changed.error.is_none(), "{:?}", changed.error);
@@ -2831,7 +2865,9 @@ fn native_effect_track_group_duplicate_has_independent_instances_and_one_undo_re
     let device = redone.state.project.tracks()[3].devices()[0].id();
     let state = with_gain(redone.state.project.device(device).unwrap().state(), 0.75);
     h.service
-        .submit(Request::Edit(Command::ReplaceDeviceState { device, state }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        )))
         .unwrap();
     let changed = ordinary_terminal(&mut h);
     assert!(changed.error.is_none(), "{:?}", changed.error);

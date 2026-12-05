@@ -19,20 +19,20 @@ mod auto_first_section_history_tests {
             AutoFirstSection::Armed
         );
         let Created::Track(track) = session
-            .command(Command::AddMidiTrack {
+            .command(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "keys".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
         };
         // First clip transitions Armed -> Active(section 1) in one undo step.
         let Created::Clip(clip) = session
-            .command(Command::PlaceMidiClip {
+            .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip");
@@ -49,11 +49,11 @@ mod auto_first_section_history_tests {
 
         // Growing clip extent resizes the automatic section (Active -> Active).
         session
-            .command(Command::PlaceMidiClip {
+            .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(4).unwrap(),
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap();
         assert_eq!(
             session.project().arrangement_sections()[0].end(),
@@ -67,7 +67,9 @@ mod auto_first_section_history_tests {
         // A genuine structural section edit still requires structural publication on Undo/Redo.
         let auto_section = session.project().arrangement_sections()[0].id();
         session
-            .command(Command::DuplicateArrangementSection(auto_section))
+            .command(Command::from(
+                hex_project::SectionCommand::DuplicateArrangementSection(auto_section),
+            ))
             .unwrap();
         assert_eq!(
             session.project().auto_first_section(),

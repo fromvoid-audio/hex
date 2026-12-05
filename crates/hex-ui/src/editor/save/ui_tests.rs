@@ -284,9 +284,11 @@ fn older_format_explicit_overwrite_warns_once_and_save_as_keeps_original(cx: &mu
 fn older_format_cancel_during_save_before_open_clears_the_open_intent(cx: &mut TestAppContext) {
     let (files, path, original, mut visual, editor) = fixture(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "unsaved track".into()
-        })));
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "unsaved track".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual, |view| {
         settled(view) && view.state.as_ref().unwrap().unsaved

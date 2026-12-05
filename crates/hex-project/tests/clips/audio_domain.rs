@@ -6,30 +6,35 @@ use hex_project::{
 fn fixture(looping: bool) -> (Editor, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "root.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetClipLooping { clip, looping })
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
+            clip,
+            looping,
+        }))
         .unwrap();
     if looping {
         editor
-            .execute(Command::SetClipSourcePhase { clip, phase: 7 })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 7 },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 137,
             fade_out: 211,
-        })
+        }))
         .unwrap();
     (editor, clip)
 }
@@ -37,7 +42,10 @@ fn fixture(looping: bool) -> (Editor, hex_project::ClipId) {
 fn transformed_split_and_crop_retain_source_phase_and_unsliced_root() {
     let (mut editor, clip) = fixture(true);
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     let root = editor
         .project()
@@ -48,10 +56,10 @@ fn transformed_split_and_crop_retain_source_phase_and_unsliced_root() {
         .domain
         .clone();
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 17_123,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -97,18 +105,18 @@ fn transformed_split_and_crop_retain_source_phase_and_unsliced_root() {
     assert_eq!(right_clip.audio_edit().unwrap().view_start, 17_123);
     assert_eq!(root.fade.fade_in(), 137);
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: right,
             edge: TrimEdge::Left,
             frame: 19_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: right,
             edge: TrimEdge::Left,
             frame: 17_123,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor
@@ -123,11 +131,11 @@ fn transformed_split_and_crop_retain_source_phase_and_unsliced_root() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip: right,
                 edge: TrimEdge::Right,
                 frame: 48_001
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -143,16 +151,16 @@ fn musical_endpoints_tempo_split_and_tail_to_zero_use_one_projection() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 17_123,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -175,10 +183,10 @@ fn musical_endpoints_tempo_split_and_tail_to_zero_use_one_projection() {
         cut
     );
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let left = editor.project().clip(clip).unwrap();
     let tail = editor.project().clip(right).unwrap();
@@ -186,11 +194,11 @@ fn musical_endpoints_tempo_split_and_tail_to_zero_use_one_projection() {
     assert_eq!(tail.start() + tail.duration(), 72_000);
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: right,
             track,
             start: 0,
-        })
+        }))
         .unwrap();
     let tail = editor.project().clip(right).unwrap();
     let edit = tail.audio_edit().unwrap();
@@ -224,52 +232,56 @@ fn neutral_metadata_edits_preserve_legacy_fades_and_musical_fade_switch_refuses_
     let (mut editor, clip) = fixture(true);
     let original = editor.project().clone();
     for command in [
-        Command::SetAudioClipPitch { clip, cents: 0 },
-        Command::SetAudioClipWarp {
+        Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 0 }),
+        Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        },
-        Command::SetAudioClipMusical {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: false,
-        },
-        Command::SetAudioClipSourceGain {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipSourceGain {
             clip,
             points: vec![],
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
         assert_eq!(editor.project(), &original);
         assert!(editor.project().clip(clip).unwrap().audio_edit().is_none());
     }
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let Created::Clip(tail) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 17_123,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
     };
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip: tail,
-                enabled: false
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip: tail,
+                    enabled: false
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -282,15 +294,15 @@ fn invalid_pitch_markers_envelope_and_domain_caps_do_not_change_project_or_histo
     let (mut editor, clip) = fixture(false);
     let before = editor.project().clone();
     for command in [
-        Command::SetAudioClipPitch { clip, cents: 4_801 },
-        Command::SetAudioClipSourceGain {
+        Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 4_801 }),
+        Command::from(hex_project::ClipCommand::SetAudioClipSourceGain {
             clip,
             points: vec![hex_project::SourceGainPoint {
                 frame: 0,
                 gain_q16: hex_project::MAX_SOURCE_GAIN + 1,
             }],
-        },
-        Command::SetAudioClipSourceGain {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipSourceGain {
             clip,
             points: vec![
                 hex_project::SourceGainPoint {
@@ -302,7 +314,7 @@ fn invalid_pitch_markers_envelope_and_domain_caps_do_not_change_project_or_histo
                     gain_q16: 1,
                 },
             ],
-        },
+        }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &before);
@@ -316,10 +328,10 @@ fn invalid_pitch_markers_envelope_and_domain_caps_do_not_change_project_or_histo
     settings.markers[1].source_frame = 0;
     assert!(
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings)
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -329,24 +341,29 @@ fn invalid_pitch_markers_envelope_and_domain_caps_do_not_change_project_or_histo
 fn copied_musical_edits_isolate_crop_placement_domain_and_history() {
     let (mut editor, clip) = fixture(true);
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let initial = editor.project().clone();
     let original = initial.clip(clip).unwrap().clone();
     let track = initial.tracks()[0].id();
     let mut states = vec![initial.clone()];
     let Created::Clip(copied) = editor
-        .execute(Command::CopyClipTo {
+        .execute(Command::from(hex_project::ClipCommand::CopyClipTo {
             clip,
             track,
             start: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("copy")
@@ -363,29 +380,29 @@ fn copied_musical_edits_isolate_crop_placement_domain_and_history() {
             .domain,
     ));
     for command in [
-        Command::MoveClip {
+        Command::from(hex_project::ClipCommand::MoveClip {
             clip: copied,
             track,
             start: 120_000,
-        },
-        Command::TrimClipEdge {
+        }),
+        Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: copied,
             edge: TrimEdge::Left,
             frame: 121_000,
-        },
-        Command::SetAudioClipPitch {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: copied,
             cents: -257,
-        },
-        Command::SetClipSourcePhase {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipSourcePhase {
             clip: copied,
             phase: 29,
-        },
-        Command::SetClipFades {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip: copied,
             fade_in: 89,
             fade_out: 97,
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
         assert_eq!(editor.project().clip(clip).unwrap(), &original);
@@ -432,13 +449,16 @@ fn lower_fade_resize_crops_musical_warp_events_without_changing_the_processing_r
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     let root_length = editor
         .project()
@@ -450,12 +470,12 @@ fn lower_fade_resize_crops_musical_warp_events_without_changing_the_processing_r
         .clock
         .length();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split {
                 at: root_length / 2,
             },
-        })
+        }))
         .unwrap();
     let fade = ClipFade::new(48_000, 0, 12_000, 10_000)
         .unwrap()
@@ -464,13 +484,15 @@ fn lower_fade_resize_crops_musical_warp_events_without_changing_the_processing_r
         .with_curve_positions(250, 750)
         .unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     // Existing handle edits explicitly fit retained lengths to this 64k-frame
     // crop; the old projected domain would put the upper knots elsewhere.
@@ -482,7 +504,11 @@ fn lower_fade_resize_crops_musical_warp_events_without_changing_the_processing_r
             .preview_fade_edge_trim(edge, frame, 48_000, original.tempo_map())
             .unwrap();
         editor
-            .execute(Command::TrimClipFadeEdge { clip, edge, frame })
+            .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
+                clip,
+                edge,
+                frame,
+            }))
             .unwrap();
         let changed = editor.project().clip(clip).unwrap();
         assert_eq!(changed, &preview);
@@ -541,34 +567,34 @@ fn lower_fade_resize_crops_musical_warp_events_without_changing_the_processing_r
     }
     // Neutral retained roots also clamp beyond their immutable processing bounds.
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     editor
-        .execute(Command::TrimClipFadeEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
             clip,
             edge: TrimEdge::Right,
             frame: u64::MAX,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project(), &before);
     editor
-        .execute(Command::TrimClipFadeEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 4000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipFadeEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 0,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project(), &before);
 }

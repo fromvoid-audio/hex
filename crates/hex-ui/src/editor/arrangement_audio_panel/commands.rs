@@ -43,29 +43,33 @@ pub(super) fn command_for(
         }
     };
     match field {
-        Field::Position => shifted(window.position).map(|start| Command::MoveClip {
-            clip: window.clip,
-            track: window.track,
-            start,
+        Field::Position => shifted(window.position).map(|start| {
+            Command::from(hex_project::ClipCommand::MoveClip {
+                clip: window.clip,
+                track: window.track,
+                start,
+            })
         }),
         Field::Length => shifted(window.length)
             .filter(|length| *length > 0)
             .and_then(|duration| {
                 if window.placement_mode.is_some() {
-                    Some(Command::ResizeAudioClipView {
-                        clip: window.clip,
-                        operation: hex_project::AudioViewResizeOperation::OuterEnd {
-                            project_frame: window.position.checked_add(duration)?,
+                    Some(Command::from(
+                        hex_project::ClipCommand::ResizeAudioClipView {
+                            clip: window.clip,
+                            operation: hex_project::AudioViewResizeOperation::OuterEnd {
+                                project_frame: window.position.checked_add(duration)?,
+                            },
                         },
-                    })
+                    ))
                 } else {
-                    Some(Command::TrimClip {
+                    Some(Command::from(hex_project::ClipCommand::TrimClip {
                         clip: window.clip,
                         start: window.position,
                         duration,
                         source_offset: window.source_start,
                         source_length: window.source_length,
-                    })
+                    }))
                 }
             }),
         Field::SourceStart => {
@@ -83,13 +87,13 @@ pub(super) fn command_for(
             if start >= end {
                 return None;
             }
-            Some(Command::TrimClip {
+            Some(Command::from(hex_project::ClipCommand::TrimClip {
                 clip: window.clip,
                 start: window.position,
                 duration: window.length,
                 source_offset: start,
                 source_length: end - start,
-            })
+            }))
         }
         Field::SourceEnd => {
             let end = if direction < 0 {
@@ -108,32 +112,34 @@ pub(super) fn command_for(
             if end <= window.source_start {
                 return None;
             }
-            Some(Command::TrimClip {
+            Some(Command::from(hex_project::ClipCommand::TrimClip {
                 clip: window.clip,
                 start: window.position,
                 duration: window.length,
                 source_offset: window.source_start,
                 source_length: end - window.source_start,
-            })
+            }))
         }
         Field::PlayStart if window.source_looping => shifted(window.source_phase)
             .filter(|phase| *phase < window.source_length)
-            .map(|phase| Command::SetClipSourcePhase {
-                clip: window.clip,
-                phase,
+            .map(|phase| {
+                Command::from(hex_project::ClipCommand::SetClipSourcePhase {
+                    clip: window.clip,
+                    phase,
+                })
             }),
         Field::PlayStart => {
             let start = shifted(window.source_start)?;
             if start >= window.source_end {
                 return None;
             }
-            Some(Command::TrimClip {
+            Some(Command::from(hex_project::ClipCommand::TrimClip {
                 clip: window.clip,
                 start: window.position,
                 duration: window.length,
                 source_offset: start,
                 source_length: window.source_end - start,
-            })
+            }))
         }
         Field::Gain => {
             let delta = i32::try_from(step)
@@ -141,16 +147,16 @@ pub(super) fn command_for(
                 .checked_mul(i32::from(direction))?;
             let millidb = window.gain.millidb().checked_add(delta)?;
             hex_project::ClipGain::new(millidb).ok()?;
-            Some(Command::SetAudioClipGain {
+            Some(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip: window.clip,
                 millidb,
-            })
+            }))
         }
         Field::Pitch => None, // Signed pitch uses its musical-command owner.
-        Field::Looping => Some(Command::SetClipLooping {
+        Field::Looping => Some(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip: window.clip,
             looping: !window.looping(),
-        }),
+        })),
     }
 }
 

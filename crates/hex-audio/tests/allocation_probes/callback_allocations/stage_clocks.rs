@@ -15,26 +15,28 @@ fn inserting_delay_keeps_in_flight_main_alignment_without_callback_allocations()
     const LATENCY: usize = 288;
     const SOURCE: Frame = [0.0625, -0.125];
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "aligned audio".into(),
             path: "memory/aligned.wav".into(),
             source_sample_rate: RATE,
             source_frames: 2048,
             playback_frames: 2048,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("expected imported track".into());
     };
-    let Created::Track(later) = editor.execute(Command::AddTrack {
-        name: "lookahead".into(),
-    })?
+    let Created::Track(later) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "lookahead".into(),
+        }))?
     else {
         return Err("expected second track".into());
     };
     let limiter = &hex_devices::limiter::DEFINITION;
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: later,
         before: None,
         state: limiter.patch_parameter(
@@ -42,7 +44,7 @@ fn inserting_delay_keeps_in_flight_main_alignment_without_callback_allocations()
             hex_devices::limiter::parameter::LOOKAHEAD,
             ParameterValue::Choice(2),
         )?,
-    })?;
+    }))?;
     let media = BTreeMap::from([(asset, Audio::new(RATE, vec![SOURCE; 2048])?)]);
     let table = Arc::new(SineTable::new());
     let prepare = |editor: &Editor| -> Result<Playback, Box<dyn Error>> {
@@ -65,11 +67,11 @@ fn inserting_delay_keeps_in_flight_main_alignment_without_callback_allocations()
 
     // Adding a device to the earlier track changes which independent owner
     // renders first. Its existing alignment edge still holds 288 audio frames.
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: hex_devices::delay::DelayDefinition.default_state()?,
-    })?;
+    }))?;
     let revision = control
         .publish(prepare(&editor)?)
         .map_err(|_| "delay publication")?;
@@ -98,15 +100,16 @@ fn limiter_output_gain_uses_delayed_content_clock_without_callback_allocations()
     const OUTPUT_FRAMES: usize = SOURCE_FRAMES + LATENCY;
 
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "stage clock".into(),
             path: "memory/stage-clock.wav".into(),
             source_sample_rate: RATE,
             source_frames: SOURCE_FRAMES as u64,
             playback_frames: SOURCE_FRAMES as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("expected audio track".into());
     };
@@ -115,11 +118,12 @@ fn limiter_output_gain_uses_delayed_content_clock_without_callback_allocations()
         hex_devices::limiter::parameter::LOOKAHEAD,
         ParameterValue::Choice(2),
     )?;
-    let Created::Device(device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state: limiter,
-    })?
+    let Created::Device(device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: limiter,
+        }))?
     else {
         return Err("expected limiter".into());
     };
@@ -129,20 +133,22 @@ fn limiter_output_gain_uses_delayed_content_clock_without_callback_allocations()
         STEP_CONTENT_FRAME as u64,
     );
     let attenuated = HostGain::from_millidb(-6000)?;
-    editor.execute(Command::ReplaceDeviceAutomationTarget {
-        device,
-        target: DeviceAutomationTarget::HostOutputGain,
-        points: [(BeatTime::ZERO, HostGain::ZERO), (step_beat, attenuated)]
-            .into_iter()
-            .map(|(beat, gain)| {
-                Ok(AutomationPoint {
-                    beat,
-                    value: AutomationValue::new(gain.normalized())?,
-                    outgoing: AutomationInterpolation::Step,
+    editor.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target: DeviceAutomationTarget::HostOutputGain,
+            points: [(BeatTime::ZERO, HostGain::ZERO), (step_beat, attenuated)]
+                .into_iter()
+                .map(|(beat, gain)| {
+                    Ok(AutomationPoint {
+                        beat,
+                        value: AutomationValue::new(gain.normalized())?,
+                        outgoing: AutomationInterpolation::Step,
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>, hex_project::Invalid>>()?,
-    })?;
+                .collect::<Result<Vec<_>, hex_project::Invalid>>()?,
+        },
+    ))?;
     let media = BTreeMap::from([(asset, Audio::new(RATE, vec![SOURCE; SOURCE_FRAMES])?)]);
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&hex_devices::limiter::DEFINITION];
     let effects = NativeDeviceRegistry::new(&definitions)?;
@@ -195,11 +201,13 @@ fn limiter_output_gain_uses_delayed_content_clock_without_callback_allocations()
                 .map_err(|_| "override Stop admission failed")?;
             measured_block(&mut callback, &mut output[..37]);
             control.reclaim();
-            editor.execute(Command::SetDeviceAutomationReadSelection {
-                device,
-                target: DeviceAutomationTarget::HostOutputGain,
-                selection,
-            })?;
+            editor.execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    selection,
+                },
+            ))?;
             let replacement = Arc::new(PreparedRevision::prepare_with_test_registries(
                 editor.project(),
                 &media,
@@ -306,40 +314,44 @@ fn limiter_publication_case(case: LimiterPublication) -> Result<(), Box<dyn Erro
     };
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "limiter automation".into(),
             path: "memory/limiter.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 12) as u64,
             playback_frames: (BLOCK * 12) as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("audio track".into());
     };
-    let Created::Device(device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state: if structural {
-            D.patch_parameter(&D.default_state()?, p::RELEASE, ParameterValue::Float(1.0))?
-        } else {
-            D.default_state()?
-        },
-    })?
+    let Created::Device(device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: if structural {
+                D.patch_parameter(&D.default_state()?, p::RELEASE, ParameterValue::Float(1.0))?
+            } else {
+                D.default_state()?
+            },
+        }))?
     else {
         return Err("limiter".into());
     };
     if structural {
-        editor.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: structural_parameter,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.0)?,
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })?;
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: structural_parameter,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.0)?,
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))?;
     }
     let media = BTreeMap::from([(
         asset,
@@ -408,25 +420,27 @@ fn limiter_publication_case(case: LimiterPublication) -> Result<(), Box<dyn Erro
         ]
     };
     for &(parameter, a, b) in original_lanes.iter().chain(extra_lanes) {
-        editor.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(a)?,
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: editor
-                        .project()
-                        .tempo_map()
-                        .frame_to_beat((BLOCK * 2) as u64)?,
-                    value: AutomationValue::new(b)?,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })?;
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(a)?,
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: editor
+                            .project()
+                            .tempo_map()
+                            .frame_to_beat((BLOCK * 2) as u64)?,
+                        value: AutomationValue::new(b)?,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))?;
     }
     let authored = editor.project().snapshot();
     assert!(editor.undo());
@@ -482,11 +496,13 @@ fn limiter_publication_case(case: LimiterPublication) -> Result<(), Box<dyn Erro
         AutomationReadSelection::Authored,
     ] {
         for &target in &targets {
-            editor.execute(Command::SetDeviceAutomationReadSelection {
-                device,
-                target,
-                selection,
-            })?;
+            editor.execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device,
+                    target,
+                    selection,
+                },
+            ))?;
         }
         let revision = control
             .publish(Playback::try_from_prepared_with_session(prepare(
@@ -517,7 +533,10 @@ fn limiter_publication_case(case: LimiterPublication) -> Result<(), Box<dyn Erro
         control.reclaim();
     }
     for bypassed in [true, false] {
-        editor.execute(Command::SetDeviceBypass { device, bypassed })?;
+        editor.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+            device,
+            bypassed,
+        }))?;
         control
             .publish(Playback::try_from_prepared_with_session(prepare(
                 editor.project(),
@@ -528,7 +547,9 @@ fn limiter_publication_case(case: LimiterPublication) -> Result<(), Box<dyn Erro
         assert!(out.iter().flatten().any(|v| v.abs() > 0.0));
         control.reclaim();
     }
-    editor.execute(Command::RemoveDevice(device))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -552,23 +573,25 @@ fn limiter_first_structural_target_assignment_applies_during_playback() -> Resul
     use hex_lattice_contract::NativeDeviceMetadata;
     for parameter in [p::LOOKAHEAD, p::ROUTING, p::MODE] {
         let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-        let Created::Imported { track, asset, .. } =
-            editor.execute(Command::ImportPreparedAudioTrack {
+        let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
                 name: "first structural".into(),
                 path: "memory/first-structural.wav".into(),
                 source_sample_rate: RATE,
                 source_frames: 8192,
                 playback_frames: 8192,
                 conversion_version: hex_project::IDENTITY_CONVERSION,
-            })?
+            },
+        ))?
         else {
             return Err("track".into());
         };
-        let Created::Device(device) = editor.execute(Command::InsertDevice {
-            track,
-            before: None,
-            state: D.default_state()?,
-        })?
+        let Created::Device(device) =
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: D.default_state()?,
+            }))?
         else {
             return Err("limiter".into());
         };
@@ -591,15 +614,17 @@ fn limiter_first_structural_target_assignment_applies_during_playback() -> Resul
         let mut output = [[0.0; 2]; 1024];
         measured_block(&mut callback, &mut output);
         assert!(output.iter().flatten().any(|v| v.abs() > 0.0));
-        editor.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(1.0)?,
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })?;
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(1.0)?,
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))?;
         let revision = control
             .publish_with_policy_and_context_generation(
                 prepare(editor.project())?,

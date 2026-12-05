@@ -5,12 +5,12 @@ use crate::{BeatTime, TrackDeviceSlot, default_instrument_state};
 fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_material() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
+        .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
             name: "receiver".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
@@ -24,63 +24,65 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
         .id();
     for before in [Some(instrument), None] {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: receiver,
                 before,
                 state: default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(crate::TrackCommand::Gain {
             track: receiver,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::UpsertTrackGainPoint {
-            track: receiver,
-            point: crate::GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::ONE,
-                gain: 0.75,
-                outgoing: crate::GainInterpolation::Linear,
+        .execute(Command::from(
+            crate::AutomationCommand::UpsertTrackGainPoint {
+                track: receiver,
+                point: crate::GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::ONE,
+                    gain: 0.75,
+                    outgoing: crate::GainInterpolation::Linear,
+                },
             },
-        })
+        ))
         .unwrap();
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(crate::TrackCommand::Balance {
             track: receiver,
             balance: 0.25,
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(crate::TrackCommand::SetReturnSend {
             track: receiver,
             return_track: bus,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(crate::ClipCommand::AddAsset {
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Clip(audio) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
             track: receiver,
             asset,
             start: 0,
@@ -88,47 +90,49 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
             source_offset: 0,
             source_length: 100,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: receiver,
             start: BeatTime::ONE,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: audio,
-            scene,
-        })
+        .execute(Command::from(
+            crate::ClipCommand::CopyArrangementAudioClipToSession {
+                source: audio,
+                scene,
+            },
+        ))
         .unwrap();
     let Created::Scene(midi_scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi scene")
     };
     let Created::SessionClip(console_midi) = editor
-        .execute(Command::CreateSessionMidiClip {
+        .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
             track: receiver,
             scene: midi_scene,
             name: "midi".into(),
             source_length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("console midi")
@@ -146,18 +150,18 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
         .unwrap();
     assert_eq!(plan.len(), 3);
     let Created::Track(peer) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     let before_track = before.track(receiver).unwrap();
@@ -249,10 +253,10 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
     // Re-bouncing a retained path must not remove its devices just because
     // its last peer was subsequently unlinked.
     candidate
-        .apply(Command::BindTrackSource {
+        .apply(Command::from(crate::DeviceCommand::BindTrackSource {
             track: peer,
             source: None,
-        })
+        }))
         .unwrap();
     let target = BounceTarget::Track(receiver);
     let plan = candidate.plan_arrangement_bounce(&target, true).unwrap();
@@ -289,22 +293,22 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
 fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contributors() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
+        .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
             name: "receiver".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
     };
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: receiver,
             start: BeatTime::ONE,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap();
     let source = editor
         .project()
@@ -313,18 +317,18 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
         .source_id()
         .unwrap();
     let Created::Track(peer) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "linked".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
     let plan = editor
@@ -334,7 +338,7 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
     assert_eq!(plan.len(), 1);
     let item = &plan[0];
     editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target: BounceTarget::Track(receiver),
             in_place: true,
             adoption: BounceAdoption::NewTracks,
@@ -345,7 +349,7 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
                 frames: item.end - item.start,
                 path: "bounced.wav".into(),
             }],
-        })
+        }))
         .unwrap();
     let bounced = editor.project().clone();
     let after = bounced.track(receiver).unwrap();
@@ -391,22 +395,22 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
 fn in_place_bounce_unlinks_receiver_but_retains_source_across_history() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
+        .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
             name: "source".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("source track")
     };
     let Created::Clip(_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ONE,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip")
@@ -423,7 +427,7 @@ fn in_place_bounce_unlinks_receiver_but_retains_source_across_history() {
         .plan_arrangement_bounce(&BounceTarget::Track(track), true)
         .unwrap()
         .remove(0);
-    let after_command = Command::CommitArrangementBounce {
+    let after_command = Command::from(crate::ClipCommand::CommitArrangementBounce {
         target: BounceTarget::Track(track),
         in_place: true,
         adoption: BounceAdoption::NewTracks,
@@ -434,7 +438,7 @@ fn in_place_bounce_unlinks_receiver_but_retains_source_across_history() {
             frames: item.end - item.start,
             path: "bounced.wav".into(),
         }],
-    };
+    });
 
     editor.execute(after_command).unwrap();
     let after = editor.project().clone();
@@ -469,18 +473,18 @@ fn in_place_bounce_unlinks_receiver_but_retains_source_across_history() {
 fn retired_clip_and_range_in_place_refuse_without_history_mutation() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, asset } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!()
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
             track,
             asset,
             start: 100,
@@ -488,7 +492,7 @@ fn retired_clip_and_range_in_place_refuse_without_history_mutation() {
             source_length: 100,
             duration: 100,
             looping: false,
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
     let output = |frames| BounceFile {
@@ -499,34 +503,34 @@ fn retired_clip_and_range_in_place_refuse_without_history_mutation() {
         path: "generated.wav".into(),
     };
     let error = editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target: BounceTarget::Clips(vec![clip]),
             in_place: true,
             adoption: BounceAdoption::NewTracks,
             files: vec![output(150)],
-        })
+        }))
         .unwrap_err();
     assert!(error.to_string().contains("complete track"));
     assert_eq!(editor.project(), &original);
     assert!(
         editor
-            .execute(Command::CommitArrangementBounce {
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
                 target: BounceTarget::Range(TimeRange::new(vec![track], 0, 100).unwrap()),
                 in_place: true,
                 adoption: BounceAdoption::NewTracks,
                 files: vec![output(101)]
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &original);
     assert!(
         editor
-            .execute(Command::CommitArrangementBounce {
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
                 target: BounceTarget::Clips(vec![clip]),
                 in_place: false,
                 adoption: BounceAdoption::NewTracks,
                 files: vec![output(150)]
-            })
+            }))
             .is_ok()
     );
     assert_eq!(editor.project().tracks()[0], original.tracks()[0]);
@@ -537,11 +541,11 @@ fn retired_clip_and_range_in_place_refuse_without_history_mutation() {
     assert_eq!(asset.playback_frames(), 150);
     let bounced = bounced.id();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(crate::ClipCommand::TrimClipEdge {
             clip: bounced,
             edge: crate::TrimEdge::Right,
             frame: 150,
-        })
+        }))
         .unwrap();
     let extended = editor.project().clip(bounced).unwrap();
     assert_eq!((extended.duration(), extended.source_length()), (150, 150));
@@ -556,12 +560,12 @@ fn retired_clip_and_range_in_place_refuse_without_history_mutation() {
 fn whole_track_refuses_incomplete_content_without_mutating_history() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -574,10 +578,10 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
             .is_err()
     );
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(crate::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     // A track with only deactivated Arrangement clips plans zero rendered files
     // so bounce-in-place clears those clips and devices without rendering audio.
@@ -589,21 +593,26 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
             .is_empty()
     );
     editor
-        .execute(Command::SetClipActive { clip, active: true })
+        .execute(Command::from(crate::ClipCommand::SetClipActive {
+            clip,
+            active: true,
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            crate::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap();
     let before = editor.project().clone();
     assert_eq!(
@@ -616,7 +625,7 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
     );
     assert!(
         editor
-            .execute(Command::CommitArrangementBounce {
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
                 target,
                 in_place: true,
                 adoption: BounceAdoption::NewTracks,
@@ -627,7 +636,7 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
                     frames: 100,
                     path: "bounce.wav".into()
                 }],
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -651,12 +660,12 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
     files[1].source = BounceSource::Arrangement;
     assert!(
         editor
-            .execute(Command::CommitArrangementBounce {
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
                 target: BounceTarget::Track(track),
                 in_place: true,
                 adoption: BounceAdoption::NewTracks,
                 files
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -668,10 +677,10 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
             .is_ok()
     );
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
             tracks: crate::TrackSelectionIds::new(&[track]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
@@ -699,12 +708,12 @@ fn whole_track_refuses_incomplete_content_without_mutating_history() {
 fn bounce_and_mute_deactivates_exact_sources_in_one_history_step() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -731,24 +740,24 @@ fn bounce_and_mute_deactivates_exact_sources_in_one_history_step() {
     ] {
         assert!(
             editor
-                .execute(Command::CommitArrangementBounce {
+                .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
                     target,
                     in_place,
                     adoption: BounceAdoption::NewTracksMutingSources,
                     files: vec![output(0, 100)],
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &original);
     }
 
     editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target: BounceTarget::Clips(vec![clip]),
             in_place: false,
             adoption: BounceAdoption::NewTracksMutingSources,
             files: vec![output(0, 100)],
-        })
+        }))
         .unwrap();
     let muted = editor.project().clone();
     assert!(!muted.clip(clip).unwrap().active());
@@ -763,12 +772,12 @@ fn bounce_and_mute_deactivates_exact_sources_in_one_history_step() {
     assert!(editor.undo());
 
     editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target: BounceTarget::Range(range.clone()),
             in_place: false,
             adoption: BounceAdoption::NewTracksMutingSources,
             files: vec![output(25, 50)],
-        })
+        }))
         .unwrap();
     let fragments = editor.project().tracks()[0]
         .clips()
@@ -789,41 +798,43 @@ fn bounce_and_mute_deactivates_exact_sources_in_one_history_step() {
 fn bounce_drop_lands_at_the_anchor_offset_and_keeps_sources() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Track(other) = editor
-        .execute(Command::InsertTrack {
+        .execute(Command::from(crate::TrackCommand::InsertTrack {
             name: "other".into(),
             before_track: None,
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let original = editor.project().clone();
-    let commit = |track_to, start: u64| Command::CommitArrangementBounce {
-        target: BounceTarget::Clips(vec![clip]),
-        in_place: false,
-        adoption: BounceAdoption::Drop(BounceDrop {
-            anchor: clip,
-            track: track_to,
-            position: crate::ClipGroupPosition::Audio(start),
-        }),
-        files: vec![BounceFile {
-            source: BounceSource::Arrangement,
-            track,
-            start: 0,
-            frames: 150,
-            path: "generated.wav".into(),
-        }],
+    let commit = |track_to, start: u64| {
+        Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Clips(vec![clip]),
+            in_place: false,
+            adoption: BounceAdoption::Drop(BounceDrop {
+                anchor: clip,
+                track: track_to,
+                position: crate::ClipGroupPosition::Audio(start),
+            }),
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track,
+                start: 0,
+                frames: 150,
+                path: "generated.wav".into(),
+            }],
+        })
     };
     // Overlapping the source on its own track refuses without any edit.
     let error = editor.execute(commit(track, 50)).unwrap_err();
@@ -858,20 +869,23 @@ fn bounce_drop_lands_at_the_anchor_offset_and_keeps_sources() {
         BounceTarget::Range(TimeRange::new(vec![track], 0, 100).unwrap()),
         BounceTarget::Track(track),
     ] {
-        let Command::CommitArrangementBounce {
+        let Command::Clip(clip_cmd) = commit(other, 300) else {
+            unreachable!()
+        };
+        let crate::ClipCommand::CommitArrangementBounce {
             adoption, files, ..
-        } = commit(other, 300)
+        } = *clip_cmd
         else {
             unreachable!()
         };
         assert!(
             editor
-                .execute(Command::CommitArrangementBounce {
+                .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
                     target,
                     in_place: false,
                     adoption,
                     files,
-                })
+                }))
                 .is_err()
         );
         assert_eq!(
@@ -889,21 +903,21 @@ fn bouncing_the_last_child_keeps_the_original_group_bus() {
     ] {
         let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { track, clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name,
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
                 tracks: crate::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "bus".into(),
-            })
+            }))
             .unwrap();
         let bus = editor
             .project()
@@ -912,7 +926,7 @@ fn bouncing_the_last_child_keeps_the_original_group_bus() {
             .parent_group()
             .unwrap();
         let Created::Clips { first, .. } = editor
-            .execute(Command::CommitArrangementBounce {
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
                 target: BounceTarget::Clips(vec![clip]),
                 in_place: false,
                 adoption: BounceAdoption::NewTracksMutingSources,
@@ -923,7 +937,7 @@ fn bouncing_the_last_child_keeps_the_original_group_bus() {
                     frames: 100,
                     path: "bounce.wav".into(),
                 }],
-            })
+            }))
             .unwrap()
         else {
             panic!("bounce")
@@ -944,12 +958,12 @@ fn multi_track_in_place_bounce_handles_long_spans_empty_tracks_and_groups_atomic
     let Created::Imported {
         track: long_track, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 44_100,
             frames: LONG_FRAMES,
-        })
+        }))
         .unwrap()
     else {
         panic!("import long")
@@ -958,29 +972,29 @@ fn multi_track_in_place_bounce_handles_long_spans_empty_tracks_and_groups_atomic
         track: grouped_child,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "child".into(),
             path: "child.wav".into(),
             sample_rate: 44_100,
             frames: 44_100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import child")
     };
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
             tracks: crate::TrackSelectionIds::new(&[grouped_child]).unwrap(),
             name: "bus".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
     };
     let Created::Track(empty_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "empty".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("empty")
@@ -992,18 +1006,18 @@ fn multi_track_in_place_bounce_handles_long_spans_empty_tracks_and_groups_atomic
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: long_track,
             before: None,
             state: fx.clone(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: empty_track,
             before: None,
             state: fx,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     // Select ALL tracks (including group + its covered child + empty track).
@@ -1040,12 +1054,12 @@ fn multi_track_in_place_bounce_handles_long_spans_empty_tracks_and_groups_atomic
         })
         .collect();
     editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target,
             in_place: true,
             adoption: BounceAdoption::NewTracks,
             files,
-        })
+        }))
         .unwrap();
     assert!(
         editor
@@ -1097,12 +1111,12 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
         clip: early_muted,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "mixed".into(),
             path: "a.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -1110,7 +1124,7 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
     let Created::Imported {
         clip: active_clip, ..
     } = editor
-        .execute(Command::ImportPreparedAudioClip {
+        .execute(Command::from(crate::ClipCommand::ImportPreparedAudioClip {
             track: mixed_track,
             start: 500,
             path: "b.wav".into(),
@@ -1118,7 +1132,7 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
             source_frames: 100,
             playback_frames: 100,
             conversion_version: crate::IDENTITY_CONVERSION,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -1126,7 +1140,7 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
     let Created::Imported {
         clip: late_muted, ..
     } = editor
-        .execute(Command::ImportPreparedAudioClip {
+        .execute(Command::from(crate::ClipCommand::ImportPreparedAudioClip {
             track: mixed_track,
             start: 700,
             path: "c.wav".into(),
@@ -1134,25 +1148,25 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
             source_frames: 100,
             playback_frames: 100,
             conversion_version: crate::IDENTITY_CONVERSION,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     for clip in [early_muted, late_muted] {
         editor
-            .execute(Command::SetClipActive {
+            .execute(Command::from(crate::ClipCommand::SetClipActive {
                 clip,
                 active: false,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: mixed_track,
             before: None,
             state: fx.clone(),
-        })
+        }))
         .unwrap();
 
     // Track 2: only deactivated Arrangement clips (audio + MIDI) and a device.
@@ -1161,40 +1175,40 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
         clip: muted_audio,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "muted only".into(),
             path: "d.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Clip(muted_midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: muted_only,
             start: crate::BeatTime::ONE,
             length: crate::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
     for clip in [muted_audio, muted_midi] {
         editor
-            .execute(Command::SetClipActive {
+            .execute(Command::from(crate::ClipCommand::SetClipActive {
                 clip,
                 active: false,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: muted_only,
             before: None,
             state: fx.clone(),
-        })
+        }))
         .unwrap();
 
     // Track 3: deactivated Arrangement clip + Console cell + device.
@@ -1203,87 +1217,89 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
         clip: console_arr,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "console".into(),
             path: "e.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: console_arr,
-            scene,
-        })
+        .execute(Command::from(
+            crate::ClipCommand::CopyArrangementAudioClipToSession {
+                source: console_arr,
+                scene,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(crate::ClipCommand::SetClipActive {
             clip: console_arr,
             active: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: console_track,
             before: None,
             state: fx.clone(),
-        })
+        }))
         .unwrap();
 
     // Track 4: truly empty track with a device (must stay skipped/untouched).
     let Created::Track(empty_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "empty".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("empty")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: empty_track,
             before: None,
             state: fx.clone(),
-        })
+        }))
         .unwrap();
 
     // Track 5: muted track with an active clip (stays muted after pre-mixer bounce).
     let Created::Imported {
         track: muted_track, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "muted track".into(),
             path: "f.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(crate::TrackCommand::Mute {
             track: muted_track,
             muted: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: muted_track,
             before: None,
             state: fx,
-        })
+        }))
         .unwrap();
 
     // Single-track bounce of muted-only track clears its clips and devices with 0 rendered files.
@@ -1296,12 +1312,12 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
             .is_empty()
     );
     let created = editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target: BounceTarget::Track(muted_only),
             in_place: true,
             adoption: BounceAdoption::NewTracks,
             files: Vec::new(),
-        })
+        }))
         .unwrap();
     assert_eq!(created, Created::None);
     let cleared = editor.project().track(muted_only).unwrap();
@@ -1364,12 +1380,12 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
         },
     ];
     editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target,
             in_place: true,
             adoption: BounceAdoption::NewTracks,
             files,
-        })
+        }))
         .unwrap();
 
     let mixed = editor.project().track(mixed_track).unwrap();
@@ -1423,12 +1439,12 @@ fn whole_track_bounce_excludes_and_clears_deactivated_clips_atomically() {
 fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivated_midi() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
+        .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
             name: "receiver".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
@@ -1440,44 +1456,44 @@ fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivat
         .source_id()
         .unwrap();
     let Created::Track(peer) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "linked".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(receiver_midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: receiver,
             start: crate::BeatTime::ZERO,
             length: crate::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver midi")
     };
     let Created::Clip(peer_midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: peer,
             start: crate::BeatTime::ZERO,
             length: crate::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("peer midi")
     };
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(crate::ClipCommand::SetClipActive {
             clip: peer_midi,
             active: false,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let target = BounceTarget::Tracks(vec![receiver, peer]);
@@ -1489,7 +1505,7 @@ fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivat
     assert_eq!(plan[0].track, receiver);
     assert_eq!(plan[0].clips, vec![receiver_midi]);
     editor
-        .execute(Command::CommitArrangementBounce {
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
             target,
             in_place: true,
             adoption: BounceAdoption::NewTracks,
@@ -1500,7 +1516,7 @@ fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivat
                 frames: plan[0].end - plan[0].start,
                 path: "receiver-bounce.wav".into(),
             }],
-        })
+        }))
         .unwrap();
     assert!(
         editor

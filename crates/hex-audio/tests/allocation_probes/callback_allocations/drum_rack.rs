@@ -68,11 +68,13 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "kick.wav".into(),
-            sample_rate: RATE,
-            frames: 8,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "kick.wav".into(),
+                sample_rate: RATE,
+                frames: 8,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected asset");
@@ -130,27 +132,29 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
     };
 
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "drum-rack-probe".into(),
-            devices: vec![spec.encode_state().unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "drum-rack-probe".into(),
+                devices: vec![spec.encode_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected native source");
     };
     let Created::Track(track_a) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "kick-track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track a");
     };
     let Created::Track(track_b) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "snare-track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track b");
@@ -163,55 +167,59 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
             .instrument()
             .is_some()
         {
-            editor.execute(Command::RemoveInstrument { track }).unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
+                .unwrap();
         }
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
 
     let Created::Clip(clip_a) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip a");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_a,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 32),
             pitch: 36,
             channel: 0,
             velocity: 115,
-        })
+        }))
         .unwrap();
     let Created::Clip(clip_b) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_b,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip b");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_b,
             start: beat_frac(1, 64),
             duration: beat_frac(1, 32),
             pitch: 38,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     // Control-side preparation & lease admission strictly outside callback measurement.
@@ -285,10 +293,12 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
     spec_b.rename_pad(id(1), "kick-remapped").unwrap();
     spec_b.remap_pad(id(1), 40, 60).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: source_device,
-            state: spec_b.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: source_device,
+                state: spec_b.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let (rev_b, res_b) = prepare(editor.project());
     let mut pb_b = SessionPlayback::new_with_device_resources(rev_b, &res_b).unwrap();
@@ -350,11 +360,13 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "kick-mo.wav".into(),
-            sample_rate: RATE,
-            frames: 8,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "kick-mo.wav".into(),
+                sample_rate: RATE,
+                frames: 8,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset");
@@ -411,19 +423,21 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
     };
     let encoded = spec.encode_state().unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "drum-mo-probe".into(),
-            devices: vec![encoded.clone()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "drum-mo-probe".into(),
+                devices: vec![encoded.clone()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source");
     };
     let Created::Track(track_a) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -436,14 +450,16 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
         .is_some()
     {
         editor
-            .execute(Command::RemoveInstrument { track: track_a })
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track: track_a },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: track_a,
             source: Some(source),
-        })
+        }))
         .unwrap();
 
     // Control-side preparation & lease admission outside callback measurement.

@@ -28,11 +28,11 @@ fn paused_latency_layout_change_applies_at_the_cursor_and_later_edits_follow() {
     let mut f = fixture(&[&[], &[]], 512);
     let first = f.tracks[0];
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: first,
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     let mut old = SessionPlayback::new(prepare(&f)).unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
@@ -42,11 +42,11 @@ fn paused_latency_layout_change_applies_at_the_cursor_and_later_edits_follow() {
     assert_eq!(old.clocks.performance_frame, 40);
 
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     let latency = prepare(&f);
     assert_ne!(
@@ -64,10 +64,10 @@ fn paused_latency_layout_change_applies_at_the_cursor_and_later_edits_follow() {
     // The following edit (another track) compares against the applied
     // revision above, not the stale pre-latency one.
     f.editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: f.tracks[1],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let edited = prepare(&f);
     let mut later = SessionPlayback::new(Arc::clone(&edited)).unwrap();
@@ -98,21 +98,21 @@ fn playing_latency_layout_change_restarts_audio_without_stopping() {
     let mut f = fixture(&[&[], &[]], 512);
     let first = f.tracks[0];
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: first,
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     let mut old = SessionPlayback::new(prepare(&f)).unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
     old.render(&mut [[0.0; 2]; 40]).unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     let mut next = SessionPlayback::new(prepare(&f)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
@@ -122,10 +122,10 @@ fn playing_latency_layout_change_restarts_audio_without_stopping() {
         (40, 40)
     );
     f.editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: f.tracks[1],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let edited = prepare(&f);
     let mut later = SessionPlayback::new(Arc::clone(&edited)).unwrap();
@@ -158,11 +158,11 @@ fn latency_origin_revisions() -> (TrackId, [Arc<PreparedRevision>; 2]) {
     let dry = prepare(&f);
     let track = f.tracks[0];
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     (track, [dry, prepare(&f)])
 }
@@ -353,42 +353,44 @@ fn isolated_latency_edit_keeps_operator(edit: IsolatedLatencyEdit, approved: boo
         *audio = crate::Audio::new(48_000, vec![sample; 8_192]).unwrap();
     }
     f.editor
-        .execute(Command::InsertInstrument {
-            track: instrument,
-            state: crate::default_native_device_state_for_class(
-                crate::NativeDeviceClass::Instrument,
-                crate::DeviceTypeId::from_static("hex.instrument.operator"),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: instrument,
+                state: crate::default_native_device_state_for_class(
+                    crate::NativeDeviceClass::Instrument,
+                    crate::DeviceTypeId::from_static("hex.instrument.operator"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: instrument,
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = f
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: instrument,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(1).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument clip")
     };
     f.editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(17, 64).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let (old_revision, new_revision) = isolated_latency_revisions(&mut f, edited, edit);
     let latency = old_revision.arrangement().main_latency_frames();
@@ -409,10 +411,12 @@ fn isolated_latency_edit_keeps_operator(edit: IsolatedLatencyEdit, approved: boo
     )
     .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: device.id(),
-            state: new_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device.id(),
+                state: new_state,
+            },
+        ))
         .unwrap();
     let changed_instrument = prepare(&f);
 
@@ -557,47 +561,47 @@ fn latency_edit_keeps_group_and_return(
     let child = f.tracks[1];
     let Created::Track(group) = f
         .editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&f.tracks[usize::from(!grouped)..]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
     };
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "room".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: child,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     if edited_track_sends {
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: changed,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     // The delayed child and its unprocessed sibling converge at the group.
     // The same delayed child's send also reaches Main through the Return.
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: child,
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     let reverb = &hex_devices::reverb::REVERB_DEFINITION;
     let wet = reverb
@@ -610,18 +614,20 @@ fn latency_edit_keeps_group_and_return(
         )
         .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,
             before: None,
             state: wet.clone(),
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: wet,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: wet,
+            },
+        ))
         .unwrap();
     let (old_revision, new_revision) = isolated_latency_revisions(&mut f, changed, edit);
     let latency = old_revision.arrangement().main_latency_frames();
@@ -758,11 +764,11 @@ fn isolated_latency_revisions(
     let without = prepare(fixture);
     let hex_project::Created::Device(device) = fixture
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap()
     else {
         panic!("limiter");
@@ -773,7 +779,9 @@ fn isolated_latency_revisions(
         IsolatedLatencyEdit::Remove => {
             fixture
                 .editor
-                .execute(Command::RemoveDevice(device))
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    device,
+                )))
                 .unwrap();
             (with, prepare(fixture))
         }
@@ -821,44 +829,44 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
             | SilentLatencyCase::StaleMutedHistory
     ) {
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.tracks[0],
                 muted: true,
-            })
+            }))
             .unwrap();
     }
     if matches!(case, SilentLatencyCase::ChangedGroupArrival) {
         f.editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&f.tracks[..1]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap();
     }
     if matches!(case, SilentLatencyCase::ChangedReturnArrival) {
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "room".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: f.tracks[0],
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
     }
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[1],
             before: None,
             state: limiter(),
-        })
+        }))
         .unwrap();
     let reverb = &hex_devices::reverb::REVERB_DEFINITION;
     let state = reverb
@@ -869,22 +877,22 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         )
         .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[1],
             before: None,
             state,
-        })
+        }))
         .unwrap();
     if matches!(case, SilentLatencyCase::CompletedBrowserAudition) {
         let clip = f.editor.project().track(f.tracks[0]).unwrap().clips()[0].id();
         f.editor
-            .execute(Command::TrimClip {
+            .execute(Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: 0,
                 duration: 128,
                 source_offset: 0,
                 source_length: 128,
-            })
+            }))
             .unwrap();
     }
     let old_revision = prepare(&f);
@@ -924,10 +932,10 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         SilentLatencyCase::ActiveChangedTrack | SilentLatencyCase::StaleMutedHistory
     ) {
         f.editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.tracks[0],
                 muted: true,
-            })
+            }))
             .unwrap();
         if matches!(case, SilentLatencyCase::StaleMutedHistory) {
             let mut muted = SessionPlayback::new(prepare(&f)).unwrap();
@@ -948,11 +956,11 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         limiter()
     };
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: added,
-        })
+        }))
         .unwrap();
     let revision = prepare(&f);
     if matches!(

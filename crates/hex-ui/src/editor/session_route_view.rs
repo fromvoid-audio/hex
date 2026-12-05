@@ -208,32 +208,38 @@ mod tests {
     fn pending_unavailable_and_clear_lifecycle_match_audio_status() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 5).unwrap();
         let Created::Track(first) = editor
-            .execute(Command::AddMidiTrack { name: "one".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "one".into(),
+            }))
             .unwrap()
         else {
             panic!("first")
         };
         let Created::Track(second) = editor
-            .execute(Command::AddMidiTrack { name: "two".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "two".into(),
+            }))
             .unwrap()
         else {
             panic!("second")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track: first,
-                scene,
-                name: "pattern".into(),
-                source_length: BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: first,
+                    scene,
+                    name: "pattern".into(),
+                    source_length: BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip")

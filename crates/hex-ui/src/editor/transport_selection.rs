@@ -336,14 +336,16 @@ impl EditorView {
         let selected = self.selected_track_ids();
         let command = if selected.len() > 1 && selected.contains(&track) {
             match hex_project::TrackSelectionIds::new(&selected) {
-                Ok(tracks) => Command::ToggleSoloTracks { tracks, exclusive },
+                Ok(tracks) => {
+                    Command::from(hex_project::TrackCommand::ToggleSoloTracks { tracks, exclusive })
+                }
                 Err(error) => {
                     self.error = Some(error.to_string().into());
                     return;
                 }
             }
         } else {
-            Command::ToggleSolo { track, exclusive }
+            Command::from(hex_project::TrackCommand::ToggleSolo { track, exclusive })
         };
         self.enqueue(Request::Edit(command));
     }
@@ -394,14 +396,14 @@ impl EditorView {
         let selected = self.selected_track_ids();
         let command = if selected.len() > 1 && selected.contains(&track) {
             match hex_project::TrackSelectionIds::new(&selected) {
-                Ok(tracks) => Command::ToggleTracksMute(tracks),
+                Ok(tracks) => Command::from(hex_project::TrackCommand::ToggleTracksMute(tracks)),
                 Err(error) => {
                     self.error = Some(error.to_string().into());
                     return;
                 }
             }
         } else {
-            Command::ToggleMute(track)
+            Command::from(hex_project::TrackCommand::ToggleMute(track))
         };
         self.enqueue(Request::Edit(command));
     }
@@ -424,17 +426,21 @@ impl EditorView {
             }) else {
                 return;
             };
-            self.enqueue(Request::Edit(Command::ReturnMute {
-                return_track,
-                muted,
-            }));
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ReturnMute {
+                    return_track,
+                    muted,
+                },
+            )));
             return;
         }
         let selected = self.selected_track_ids();
         if selected.len() > 1 {
             match hex_project::TrackSelectionIds::new(&selected) {
                 Ok(tracks) => {
-                    self.enqueue(Request::Edit(Command::ToggleTracksMute(tracks)));
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::ToggleTracksMute(tracks),
+                    )));
                 }
                 Err(error) => {
                     self.error = Some(error.to_string().into());
@@ -475,7 +481,9 @@ impl EditorView {
             && state.project.track(track).is_some()
         {
             self.duplicate_intent.cancel_chain();
-            self.enqueue_device_barrier(Request::Edit(Command::RemoveTrack(track)));
+            self.enqueue_device_barrier(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(track),
+            )));
             self.selected_track = None;
             self.selected_clip = None;
         }

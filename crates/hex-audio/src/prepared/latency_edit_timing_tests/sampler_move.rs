@@ -19,11 +19,13 @@ fn direct_sampler_move_keeps_the_sample_and_ends_the_original_gate() {
     const FRAMES: usize = 8_192;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "memory/sampler-move.wav".into(),
-            sample_rate: RATE,
-            frames: FRAMES as u64,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "memory/sampler-move.wav".into(),
+                sample_rate: RATE,
+                frames: FRAMES as u64,
+            },
+        ))
         .unwrap()
     else {
         panic!("original asset");
@@ -31,7 +33,9 @@ fn direct_sampler_move_keeps_the_sample_and_ends_the_original_gate() {
 
     let add_track = |editor: &mut Editor, name: &str| {
         let Created::Track(id) = editor
-            .execute(Command::AddMidiTrack { name: name.into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("midi track");
@@ -56,10 +60,12 @@ fn direct_sampler_move_keeps_the_sample_and_ends_the_original_gate() {
         }])
         .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track: donor,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: donor,
+                state,
+            },
+        ))
         .unwrap();
     let device = editor
         .project()
@@ -70,11 +76,11 @@ fn direct_sampler_move_keeps_the_sample_and_ends_the_original_gate() {
         .id();
     let place = |editor: &mut Editor, track: TrackId| {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip");
@@ -85,14 +91,14 @@ fn direct_sampler_move_keeps_the_sample_and_ends_the_original_gate() {
     let receiver_clip = place(&mut editor, receiver);
     let add_note = |editor: &mut Editor, clip, frame, frames, pitch| {
         let clock = editor.project().tempo_map();
-        let command = Command::AddMidiNote {
+        let command = Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: clock.frame_to_beat(frame).unwrap(),
             duration: clock.frame_to_beat(frames).unwrap(),
             pitch,
             channel: 0,
             velocity: 127,
-        };
+        });
         editor.execute(command).unwrap();
     };
     add_note(&mut editor, donor_clip, 0, 1950, 60);
@@ -102,20 +108,22 @@ fn direct_sampler_move_keeps_the_sample_and_ends_the_original_gate() {
     }
     let move_sampler = |editor: &mut Editor| {
         editor
-            .execute(Command::MoveTrackDevices {
-                source: donor,
-                destination: receiver,
-                selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::MoveTrackDevices {
+                    source: donor,
+                    destination: receiver,
+                    selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                },
+            ))
             .unwrap();
     };
     let mut receiver_reference = Editor::new(editor.project().clone(), 8).unwrap();
     move_sampler(&mut receiver_reference);
     add_note(&mut editor, receiver_clip, 128, 5600, 84);
     editor
-        .execute(Command::SetTrackGains {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackGains {
             gains: vec![(donor, 0.25), (receiver, 0.75)],
-        })
+        }))
         .unwrap();
 
     let cancel = AtomicBool::new(false);

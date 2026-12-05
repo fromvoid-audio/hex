@@ -20,9 +20,9 @@ fn gain(view: &EditorView, track: TrackId, return_track: ReturnId) -> f32 {
 
 fn add_return(editor: &Entity<EditorView>, cx: &mut TestAppContext) -> ReturnId {
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-            name: "bus".into(),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack { name: "bus".into() }
+        ))))
     });
     pump(editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -165,10 +165,12 @@ fn verified_send_refuses_held_preview_and_busy_entry_restoring_canonical(cx: &mu
     visual.simulate_keystrokes("cmd-a");
     visual.simulate_input("-9 db");
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::Gain {
-            track: other,
-            gain: 0.2
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain {
+                track: other,
+                gain: 0.2
+            }
+        ))))
     });
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();

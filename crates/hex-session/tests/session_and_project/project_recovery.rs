@@ -113,9 +113,9 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     let track = imported.state.project.tracks()[0].id();
     let scene = match edit(
         service,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "MixedCase Scene".into(),
-        },
+        }),
     )
     .created
     {
@@ -132,9 +132,9 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     );
     let stop_scene = match edit(
         service,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "Stop".into(),
-        },
+        }),
     )
     .created
     {
@@ -143,16 +143,16 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     };
     edit(
         service,
-        Command::SetSessionStopCell {
+        Command::from(hex_project::ClipCommand::SetSessionStopCell {
             track,
             scene: stop_scene,
-        },
+        }),
     );
     let midi_track = match edit(
         service,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "Midi".into(),
-        },
+        }),
     )
     .created
     {
@@ -161,11 +161,11 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     };
     let clip = match edit(
         service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi_track,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(4).expect("length"),
-        },
+        }),
     )
     .created
     {
@@ -174,23 +174,23 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     };
     edit(
         service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 61,
             channel: 2,
             velocity: 99,
-        },
+        }),
     );
     let session_clip = match edit(
         service,
-        Command::CreateSessionMidiClip {
+        Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
             track: midi_track,
             scene,
             name: "Source".into(),
             source_length: BeatTime::from_quarters(4).expect("length"),
-        },
+        }),
     )
     .created
     {
@@ -199,20 +199,20 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     };
     edit(
         service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ONE,
             duration: BeatTime::ONE,
             pitch: 65,
             channel: 0,
             velocity: 88,
-        },
+        }),
     );
     let return_track = match edit(
         service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "Return".into(),
-        },
+        }),
     )
     .created
     {
@@ -221,11 +221,11 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     };
     edit(
         service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.25,
-        },
+        }),
     );
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -234,25 +234,25 @@ fn mixed_fixture(service: &Service, media: &Path) -> Project {
     .expect("registered state");
     edit(
         service,
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state,
-        },
+        }),
     );
     edit(
         service,
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(137_000_000).expect("tempo"),
-        },
+        }),
     );
     edit(
         service,
-        Command::SetMeterPoint {
+        Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::ZERO,
             meter: Meter::new(7, 8).expect("meter"),
-        },
+        }),
     )
     .state
     .project
@@ -344,9 +344,9 @@ fn leftover_untitled_survives_worker_restart_and_failed_checkpoint_preserves_edi
     wait(&first);
     let old = edit(
         &first,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "first untitled".into(),
-        },
+        }),
     );
     wait_for_checkpoint(&directory.slot(), &old.state.project);
     let old_bytes = fs::read(directory.slot()).unwrap();
@@ -355,9 +355,9 @@ fn leftover_untitled_survives_worker_restart_and_failed_checkpoint_preserves_edi
     wait(&latest);
     let new = edit(
         &latest,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "most recent untitled".into(),
-        },
+        }),
     );
     wait_for_checkpoint(&directory.slot(), &new.state.project);
     let preserved = fs::read_dir(directory.slot().parent().unwrap())
@@ -395,9 +395,11 @@ fn leftover_untitled_survives_worker_restart_and_failed_checkpoint_preserves_edi
     assert!(recovered.playback.is_some());
     fs::write(directory.slot(), b"unrecognized external contents").expect("fault fixture");
     restarted
-        .submit(Request::Edit(Command::AddTrack {
-            name: "edit remains usable".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "edit remains usable".into(),
+            },
+        )))
         .expect("edit");
     let mut acknowledged = false;
     let mut recovery_failed = false;
@@ -430,9 +432,9 @@ fn reopening_saved_project_preserves_leftover_journal_on_first_edit() {
     request(&first, Request::SaveNew(path.clone()));
     let original = edit(
         &first,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "old edits".into(),
-        },
+        }),
     );
     let slot = hex_storage::journal_path(&path).unwrap();
     wait_for_checkpoint(&slot, &original.state.project);
@@ -443,9 +445,9 @@ fn reopening_saved_project_preserves_leftover_journal_on_first_edit() {
     open(&second, ProjectSource::Saved(path), BTreeMap::new());
     let changed = edit(
         &second,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "new edits".into(),
-        },
+        }),
     );
     wait_for_checkpoint(&slot, &changed.state.project);
     let preserved = fs::read_dir(directory.0.as_path())
@@ -486,7 +488,10 @@ fn mixed_project_relink_recovery_save_as_current_and_session_round_trip() {
         "durable Save As clears owned untitled slot"
     );
     let track = authored.tracks()[0].id();
-    let dirty = edit(&service, Command::Gain { track, gain: 0.5 });
+    let dirty = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
+    );
     let dirty_project = dirty.state.project.as_ref().clone();
     let original_pcm = render_session(&dirty, &[1, 17, 257]);
     let saved_bytes = fs::read(&target).expect("saved source bytes");
@@ -508,9 +513,9 @@ fn mixed_project_relink_recovery_save_as_current_and_session_round_trip() {
     wait(&restarted);
     edit(
         &restarted,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "working project remains".into(),
-        },
+        }),
     );
     let working_path = directory.0.join("Working.hex");
     let initial = request(&restarted, Request::SaveNew(working_path.clone()));
@@ -578,7 +583,10 @@ fn mixed_project_relink_recovery_save_as_current_and_session_round_trip() {
     let saved_as = second_dir.join("Relinked.hex");
     request(&restarted, Request::SaveNew(saved_as.clone()));
     assert!(!directory.slot().exists());
-    edit(&restarted, Command::Gain { track, gain: 0.75 });
+    edit(
+        &restarted,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.75 }),
+    );
     let saved = request(&restarted, Request::SaveCurrent);
     assert!(!saved.state.unsaved);
     assert!(

@@ -311,11 +311,13 @@ fn override_command(
             "plugin override requires an instrument or authored processor",
         ));
     }
-    Ok(Command::ManualDeviceEdit {
-        device,
-        state: bind_capture(source.state(), capture.base.clone())?,
-        targets: vec![target],
-    })
+    Ok(Command::from(
+        hex_project::DeviceCommand::ManualDeviceEdit {
+            device,
+            state: bind_capture(source.state(), capture.base.clone())?,
+            targets: vec![target],
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -364,22 +366,22 @@ mod tests {
         let insertion = if instrument {
             let hex_project::Created::Track(track) = session
                 .editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "synth".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
-            Command::InsertInstrument {
+            Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track,
                 state: original.clone(),
-            }
+            })
         } else {
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: original.clone(),
-            }
+            })
         };
         let hex_project::Created::Device(device) = session.editor.execute(insertion).unwrap()
         else {
@@ -393,15 +395,17 @@ mod tests {
             }
             session
                 .editor
-                .execute(Command::ReplaceDeviceAutomationTarget {
-                    device,
-                    target: lane_target,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target: lane_target,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
         }
         let before = session.project().clone();
@@ -560,21 +564,21 @@ mod tests {
         let mut session = Session::new(48_000, 8, 0).unwrap();
         let hex_project::Created::Track(track) = session
             .editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "control fixture".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let hex_project::Created::Device(device) = session
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, vec![1])
                     .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")

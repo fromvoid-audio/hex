@@ -77,12 +77,14 @@ fn fixture(release_frames: u64) -> (hex_project::Project, [Arc<PreparedRevision>
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: instrument.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: instrument.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver track");
@@ -94,24 +96,26 @@ fn fixture(release_frames: u64) -> (hex_project::Project, [Arc<PreparedRevision>
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor track");
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Device(main) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("Main processor");

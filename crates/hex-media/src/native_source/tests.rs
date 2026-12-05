@@ -67,14 +67,16 @@ fn real_mono_and_stereo_wavs_reach_actual_sampler_from_original_rate_native_bank
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(16_000).unwrap(), 8).unwrap();
         let hex_project::Created::Imported { asset, .. } = editor
-            .execute(hex_project::Command::ImportPreparedAudioTrack {
-                name: "native ingress fixture".into(),
-                path,
-                source_sample_rate: 8_000,
-                source_frames: 4,
-                playback_frames: 8,
-                conversion_version: hex_project::SINC_CONVERSION_V1,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "native ingress fixture".into(),
+                    path,
+                    source_sample_rate: 8_000,
+                    source_frames: 4,
+                    playback_frames: 8,
+                    conversion_version: hex_project::SINC_CONVERSION_V1,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")

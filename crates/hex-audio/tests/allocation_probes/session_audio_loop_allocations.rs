@@ -12,49 +12,53 @@ fn console_audio_loop_launch_wrap_and_stop_have_no_callback_allocation_or_drop()
     for (first, last) in [(7, 13), (7, 8)] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "memory/cycle.wav".into(),
                 sample_rate: 48_000,
                 frames: 32,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "cycle".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "intro and cycle".into(),
-                asset,
-                source_start: 3,
-                source_end: 29,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "intro and cycle".into(),
+                    asset,
+                    source_start: 3,
+                    source_end: 29,
+                },
+            ))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::SetSessionAudioClipLoop {
-                clip,
-                loop_range: Some(SessionAudioLoop::new(first, last).unwrap()),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop {
+                    clip,
+                    loop_range: Some(SessionAudioLoop::new(first, last).unwrap()),
+                },
+            ))
             .unwrap();
         let pcm: Vec<_> = (0..32)
             .map(|i| [i as f32 / 64.0, -(i as f32) / 64.0])

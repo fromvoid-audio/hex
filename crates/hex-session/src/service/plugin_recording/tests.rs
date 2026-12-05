@@ -1594,7 +1594,7 @@ fn grouped_editor_writer_failure_retains_late_restorations_until_explicit_keep()
     )
     .unwrap();
     assert!(
-        matches!(edit.as_ref(), Command::SpliceVst3AutomationTouchGroup { lanes, .. } if lanes.len() == 2)
+        matches!((edit.as_ref()).as_automation(), Some(hex_project::AutomationCommand::SpliceVst3AutomationTouchGroup { lanes, .. }) if lanes.len() == 2)
     );
 
     use std::io::Write as _;

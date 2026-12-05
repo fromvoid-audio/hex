@@ -180,9 +180,9 @@ impl RelativeTrackGains {
     }
     pub fn command(&self, project: &Project, anchor_gain: f32) -> Result<Command, Invalid> {
         self.validate_current(project)?;
-        Ok(Command::SetTrackGains {
+        Ok(Command::from(crate::TrackCommand::SetTrackGains {
             gains: self.values(anchor_gain)?,
-        })
+        }))
     }
     fn scale(&self, start: f32, target: f32) -> f32 {
         // f64 keeps the ratio finite even for a positive f32 subnormal anchor.

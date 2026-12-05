@@ -14,12 +14,14 @@ struct Fixture {
 fn fixture() -> Fixture {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "controller".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "controller".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -58,52 +60,56 @@ fn fixture() -> Fixture {
         .unwrap();
     }
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: crate::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID)
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Clip(arrangement) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_ratio(8, 1).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(4, 1).unwrap(),
             pitch: 69,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "controllers".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CopyArrangementMidiToSession {
-            source: arrangement,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: arrangement,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
@@ -314,17 +320,19 @@ fn compensated_route_and_failed_render_preserve_the_frozen_snapshot_and_transact
     let mut f = fixture();
     let Created::Track(bus) = f
         .editor
-        .execute(Command::AddMidiTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("bus")
     };
     f.editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: hex_project::RoutingOwner::Track(f.track),
             destination: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let revision = revision(&f);
     let input = lease(&f);
@@ -386,10 +394,12 @@ fn quiescent_global_to_legacy_mutable_handoff_drops_unsupported_expression() {
         .unwrap();
     }
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: f.instrument,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: f.instrument,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
     let input = lease(&f);
     input.publish(Expression::new(100, 4096, 70).unwrap());
@@ -419,10 +429,12 @@ fn quiescent_global_to_legacy_mutable_handoff_drops_unsupported_expression() {
     )
     .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: f.instrument,
-            state: legacy,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: f.instrument,
+                state: legacy,
+            },
+        ))
         .unwrap();
     let mut candidate = SessionPlayback::new(revision(&f)).unwrap();
     assert!(
@@ -475,10 +487,12 @@ fn live_expression_attachment_rejects_different_state_in_the_same_instrument_slo
     )
     .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: f.instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: f.instrument,
+                state,
+            },
+        ))
         .unwrap();
     assert!(
         playback

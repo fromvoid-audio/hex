@@ -13,19 +13,26 @@ use std::{
 fn fixture() -> (prepared::Control, prepared::Callback, Target) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "touch".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "touch".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
-    editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.0,
+        }))
+        .unwrap();
     let prepared = Arc::new(
         PreparedRevision::prepare_for_gain_recording(
             editor.project(),
@@ -288,35 +295,48 @@ fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
     let mut tracks = Vec::new();
     for delayed in [false, true] {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "compensated touch".into(),
-                path: "memory.wav".into(),
-                source_sample_rate: 48000,
-                source_frames: 4096,
-                playback_frames: 4096,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "compensated touch".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: 48000,
+                    source_frames: 4096,
+                    playback_frames: 4096,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
         if delayed {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: latency_fixture::Definition.default_state().unwrap(),
-                })
+                }))
                 .unwrap();
         } else {
-            editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
+            editor
+                .execute(Command::from(hex_project::TrackCommand::Gain {
+                    track,
+                    gain: 0.0,
+                }))
+                .unwrap();
         }
         media.insert(asset, Audio::new(48000, vec![[0.25, -0.5]; 4096]).unwrap());
         tracks.push(track);
@@ -421,25 +441,34 @@ fn compensated_touch_waits_for_the_main_sample_and_preserves_release_to_read() {
 fn unarmed_mixer_gain_balance_and_send_capture_make_zero_callback_allocations() {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "unarmed".into(),
-            path: "memory/tone.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "unarmed".into(),
+                path: "memory/tone.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::ReturnTrack(ret) = editor
-        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret".into(),
+        }))
         .unwrap()
     else {
         panic!("return")
     };
-    editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
+        .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48000, vec![[0.5, 0.5]; 4096]).unwrap())]);
     // Ordinary preparation without arm_gain_recording!
     let prepared = Arc::new(

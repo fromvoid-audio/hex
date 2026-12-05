@@ -3,18 +3,21 @@ use crate::{AudioEventEdit, Clip, ClipFade, Command, Created, Editor, Project};
 fn imported(frames: u64, fade: ClipFade) -> (Editor, crate::ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "test".into(),
             path: "test.wav".into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
+            clip,
+            fade,
+        }))
         .unwrap();
     (editor, clip)
 }
@@ -45,7 +48,10 @@ fn split(fade: ClipFade, cut: u64) -> (Editor, crate::ClipId, crate::ClipId, Cli
     let (mut editor, clip) = imported(fade.span(), fade);
     let original = editor.project().clip(clip).unwrap().clone();
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip { clip, frame: cut })
+        .execute(Command::from(crate::ClipCommand::SplitClip {
+            clip,
+            frame: cut,
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -130,10 +136,10 @@ fn split_anchors_every_part_fade_to_its_corners_with_one_step_history() {
 fn repeated_cuts_on_faded_clips_stay_corner_anchored_without_inventing_inner_event_fades() {
     let (mut editor, left, right, _) = split(ClipFade::new(100, 0, 40, 30).unwrap(), 20);
     let Created::Clip(right_tail) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(crate::ClipCommand::SplitClip {
             clip: right,
             frame: 85,
-        })
+        }))
         .unwrap()
     else {
         panic!("second split")
@@ -172,13 +178,16 @@ fn repeated_cuts_on_faded_clips_stay_corner_anchored_without_inventing_inner_eve
 fn looped_and_event_edited_clips_reanchor_fades_at_corners_on_split() {
     let (mut editor, clip) = imported(100, ClipFade::new(100, 0, 40, 30).unwrap());
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(crate::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip { clip, frame: 20 })
+        .execute(Command::from(crate::ClipCommand::SplitClip {
+            clip,
+            frame: 20,
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -208,14 +217,17 @@ fn looped_and_event_edited_clips_reanchor_fades_at_corners_on_split() {
 
     let (mut editor, clip) = imported(100, ClipFade::new(100, 0, 40, 30).unwrap());
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 60 },
-        })
+        }))
         .unwrap();
     let before = editor.project().clip(clip).unwrap().audio_events();
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip { clip, frame: 20 })
+        .execute(Command::from(crate::ClipCommand::SplitClip {
+            clip,
+            frame: 20,
+        }))
         .unwrap()
     else {
         panic!("split")

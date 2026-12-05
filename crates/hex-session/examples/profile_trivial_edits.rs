@@ -288,9 +288,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     for idx in 0..2 {
         let ev = run_ok(
             &service,
-            Request::Edit(Command::AddReturnTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: format!("return {idx}"),
-            }),
+            })),
         )?;
         let Some(Created::ReturnTrack(ret)) = ev.created else {
             return Err("missing return id".into());
@@ -304,9 +304,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (idx, path) in sampler_paths.iter().enumerate() {
         let added = run_ok(
             &service,
-            Request::Edit(Command::AddMidiTrack {
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: format!("sampler {idx:02}"),
-            }),
+            })),
         )?;
         let Some(Created::Track(track)) = added.created else {
             return Err("missing sampler track id".into());
@@ -337,11 +337,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
         let placed = run_ok(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(16)?,
-            }),
+            })),
         )?;
         let Some(Created::Clip(clip)) = placed.created else {
             return Err("missing sampler clip".into());
@@ -349,23 +349,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         for step in 0..16_u64 {
             let _ = run_ok(
                 &service,
-                Request::Edit(Command::AddMidiNote {
+                Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::from_quarters(step)?,
                     duration: BeatTime::from_quarters(1)?,
                     pitch: 48 + (step % 12) as u8,
                     channel: 0,
                     velocity: 100,
-                }),
+                })),
             )?;
         }
         let _ = run_ok(
             &service,
-            Request::Edit(Command::SetReturnSend {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: return_ids[0],
                 gain: 0.25,
-            }),
+            })),
         )?;
         sampler_tracks.push(track);
     }
@@ -392,11 +392,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
         let _ = run_ok(
             &service,
-            Request::Edit(Command::SetReturnSend {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: return_ids[0],
                 gain: 0.2,
-            }),
+            })),
         )?;
         audio_tracks.push(track);
     }
@@ -407,9 +407,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     for idx in 0..12 {
         let added = run_ok(
             &service,
-            Request::Edit(Command::AddMidiTrack {
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: format!("midi {idx:02}"),
-            }),
+            })),
         )?;
         let Some(Created::Track(track)) = added.created else {
             return Err("missing midi track".into());
@@ -425,11 +425,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
         let placed = run_ok(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(32)?,
-            }),
+            })),
         )?;
         let Some(Created::Clip(clip)) = placed.created else {
             return Err("missing midi clip".into());
@@ -437,14 +437,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         for step in 0..32_u64 {
             let ev = run_ok(
                 &service,
-                Request::Edit(Command::AddMidiNote {
+                Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::from_quarters(step)?,
                     duration: BeatTime::from_quarters(1)?,
                     pitch: 60 + (step % 12) as u8,
                     channel: 0,
                     velocity: 100,
-                }),
+                })),
             )?;
             if idx == 0
                 && step == 0
@@ -455,11 +455,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let _ = run_ok(
             &service,
-            Request::Edit(Command::SetReturnSend {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: return_ids[1],
                 gain: 0.15,
-            }),
+            })),
         )?;
         midi_tracks.push(track);
     }
@@ -481,11 +481,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     for i in 0..WARMUP_ITERATIONS {
         black_box(run_ok(
             &service,
-            Request::Edit(Command::SetLoopRegion {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 96_000 + (i as u64) * 1024,
                 enabled: true,
-            }),
+            })),
         )?);
     }
     let mut full_compile_us = Vec::with_capacity(TIMED_ITERATIONS);
@@ -493,11 +493,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         let started = Instant::now();
         let ev = run_ok(
             &service,
-            Request::Edit(Command::SetLoopRegion {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 144_000 + (i as u64) * 1024,
                 enabled: true,
-            }),
+            })),
         )?;
         full_compile_us.push(started.elapsed().as_micros());
         black_box(ev.state.revision);
@@ -507,24 +507,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     for i in 0..WARMUP_ITERATIONS {
         black_box(run_ok(
             &service,
-            Request::Edit(Command::Mute {
+            Request::Edit(Command::from(hex_project::TrackCommand::Mute {
                 track: target_track,
                 muted: i % 2 == 0,
-            }),
+            })),
         )?);
     }
     let mut mute_solo_us = Vec::with_capacity(TIMED_ITERATIONS);
     for i in 0..TIMED_ITERATIONS {
         let cmd = if i % 2 == 0 {
-            Command::Mute {
+            Command::from(hex_project::TrackCommand::Mute {
                 track: target_track,
                 muted: (i / 2) % 2 == 0,
-            }
+            })
         } else {
-            Command::ToggleSolo {
+            Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: sampler_tracks[0],
                 exclusive: false,
-            }
+            })
         };
         let started = Instant::now();
         let ev = run_ok(&service, Request::Edit(cmd))?;
@@ -589,14 +589,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         let pitch = 60 + (i % 7) as u8;
         black_box(run_ok(
             &service,
-            Request::Edit(Command::UpdateMidiNote {
+            Request::Edit(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note: target_note,
                 start: BeatTime::from_quarters((i % 2) as u64)?,
                 duration: BeatTime::from_quarters(1)?,
                 pitch,
                 channel: 0,
                 velocity: 100,
-            }),
+            })),
         )?);
     }
     let mut midi_move_us = Vec::with_capacity(TIMED_ITERATIONS);
@@ -605,14 +605,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         let started = Instant::now();
         let ev = run_ok(
             &service,
-            Request::Edit(Command::UpdateMidiNote {
+            Request::Edit(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note: target_note,
                 start: BeatTime::from_quarters((i % 2) as u64)?,
                 duration: BeatTime::from_quarters(1)?,
                 pitch,
                 channel: 0,
                 velocity: 100,
-            }),
+            })),
         )?;
         midi_move_us.push(started.elapsed().as_micros());
         black_box(ev.state.revision);

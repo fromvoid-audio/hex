@@ -281,23 +281,25 @@ mod tests {
     fn validate_arrangement_occupancy_rejects_unramped_audio_overlap() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("a.wav"),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -305,7 +307,7 @@ mod tests {
                 source_offset: 0,
                 source_length: 48_000,
                 looping: false,
-            })
+            }))
             .unwrap();
         assert!(editor.project().validate_arrangement_occupancy().is_ok());
         let mut overlapping = editor.project().clone();

@@ -267,62 +267,71 @@ mod tests {
     fn fixture() -> Project {
         let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = e
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "automation".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let state = hex_project::default_instrument_state().unwrap();
         let Created::Device(device) = e
-            .execute(Command::InsertInstrument {
-                track,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: state.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device")
         };
         let Created::Device(main) = e
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("main")
         };
         for device in [device, main] {
-            e.execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: ParameterId::from_static(7),
-                points: vec![
-                    AutomationPoint {
-                        beat: hex_project::BeatTime::ZERO,
-                        value: AutomationValue::new(0.25).unwrap(),
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    AutomationPoint {
-                        beat: hex_project::BeatTime::ONE,
-                        value: AutomationValue::new(1.0).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            e.execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: ParameterId::from_static(7),
+                    points: vec![
+                        AutomationPoint {
+                            beat: hex_project::BeatTime::ZERO,
+                            value: AutomationValue::new(0.25).unwrap(),
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        AutomationPoint {
+                            beat: hex_project::BeatTime::ONE,
+                            value: AutomationValue::new(1.0).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         }
         let source = e.project().track(track).unwrap().source_id().unwrap();
         for name in ["shared one", "shared two"] {
-            let Created::Track(shared) =
-                e.execute(Command::AddTrack { name: name.into() }).unwrap()
+            let Created::Track(shared) = e
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
+                .unwrap()
             else {
                 panic!("track")
             };
-            e.execute(Command::BindTrackSource {
+            e.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: shared,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         }
         e.project().clone()
@@ -366,39 +375,41 @@ mod tests {
     fn legacy_writers_refuse_to_discard_authored_device_envelopes() {
         let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = e
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "legacy".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
-        e.execute(Command::SetTrackColor {
+        e.execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: hex_project::ElementColor::Gray,
-        })
+        }))
         .unwrap();
         let Created::Device(device) = e
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_project::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
         };
         crate::encode_schema20(e.project()).unwrap();
         crate::encode_schema22(e.project()).unwrap();
-        e.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(1),
-            points: vec![AutomationPoint {
-                beat: hex_project::BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        e.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(1),
+                points: vec![AutomationPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
         for result in [
             crate::encode_schema20(e.project()),

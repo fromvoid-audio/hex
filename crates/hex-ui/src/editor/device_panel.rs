@@ -184,21 +184,23 @@ mod chain_layout_unit_tests {
             let mut editor =
                 hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
             let Created::Track(track) = editor
-                .execute(Command::AddTrack { name: "ids".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: "ids".into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
             };
             for _ in 0..n {
                 editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track,
                         before: None,
                         state: hex_engine::default_native_device_state(
                             hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                         )
                         .unwrap(),
-                    })
+                    }))
                     .unwrap();
             }
             editor
@@ -269,9 +271,9 @@ mod header_style_unit_tests {
     fn full_metadata_cache_keeps_unavailable_parameters_and_unsupported_errors_without_entities() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "metadata".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -291,11 +293,11 @@ mod header_style_unit_tests {
                 .unwrap()
             };
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                })
+                }))
                 .unwrap();
         }
         let devices = editor.project().track(track).unwrap().devices();
@@ -459,10 +461,14 @@ mod owner_reset_tests {
     ) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap();
         editor
-            .execute(Command::AddTrack { name: "b".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "b".into(),
+            }))
             .unwrap();
         let tracks = [
             editor.project().tracks()[0].id(),
@@ -470,11 +476,11 @@ mod owner_reset_tests {
         ];
         for id in ["hex.rattle", "hex.eq", "hex.eq8"] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: tracks[0],
                     before: None,
                     state: effect_state(id),
-                })
+                }))
                 .unwrap();
         }
         let devices = editor.project().track(tracks[0]).unwrap().devices();
@@ -486,10 +492,12 @@ mod owner_reset_tests {
             .add(hex_devices::eq::Node::new(node_id, 1_000.0, 0.0, 0).unwrap())
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: eq,
-                state: eq_state.encode().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: eq,
+                    state: eq_state.encode().unwrap(),
+                },
+            ))
             .unwrap();
         let project = editor.project().clone();
         let (handle, view) = crate::editor::rendered_test_fixture::editor_window(

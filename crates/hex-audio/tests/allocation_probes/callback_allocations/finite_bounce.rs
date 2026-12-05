@@ -9,32 +9,35 @@ fn finite_mutable_source_bounce_render_blocks_are_allocation_and_deallocation_fr
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "finite mutable".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "finite mutable".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("expected track".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(4)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4)?,
+        }))?
     else {
         return Err("expected clip".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::from_quarters(1)?,
         duration: BeatTime::from_quarters(2)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
-    editor.execute(Command::SetMidiClipSource {
+    }))?;
+    editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: BeatTime::from_quarters(4)?,
         source_start: BeatTime::ZERO,
@@ -42,7 +45,7 @@ fn finite_mutable_source_bounce_render_blocks_are_allocation_and_deallocation_fr
         loop_end: BeatTime::from_quarters(2)?,
         looping: true,
         length: BeatTime::from_quarters(4)?,
-    })?;
+    }))?;
     let instrument = editor
         .project()
         .track(track)
@@ -50,10 +53,12 @@ fn finite_mutable_source_bounce_render_blocks_are_allocation_and_deallocation_fr
         .instrument()
         .unwrap()
         .id();
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
+        },
+    ))?;
     let revision = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
         &BTreeMap::new(),

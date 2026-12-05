@@ -29,71 +29,88 @@ pub(super) fn command_validation_scope(
     project: &Project,
     command: &Command,
 ) -> CommandValidationScope {
+    use crate::{AutomationCommand, ClipCommand, MidiCommand, TrackCommand};
+
     match command {
-        Command::Gain { .. }
-        | Command::GainBy { .. }
-        | Command::SetTrackGains { .. }
-        | Command::Balance { .. }
-        | Command::BalanceBy { .. }
-        | Command::MasterGain { .. }
-        | Command::MasterGainBy { .. }
-        | Command::Mute { .. }
-        | Command::ToggleMute(..)
-        | Command::ToggleTracksMute(..)
-        | Command::ToggleSolo { .. }
-        | Command::ToggleSoloTracks { .. }
-        | Command::ReturnGain { .. }
-        | Command::ReturnMute { .. } => CommandValidationScope::PureMixer,
-        // Only a level change on an existing send preserves routing topology.
-        Command::SetReturnSend {
-            track,
-            return_track,
-            gain,
-        } if *gain > 0.0
-            && project.track(*track).is_some_and(|t| {
-                t.sends()
-                    .iter()
-                    .any(|send| send.return_track() == *return_track)
-            }) =>
-        {
-            CommandValidationScope::PureMixer
+        Command::Track(c) => match c.as_ref() {
+            TrackCommand::Gain { .. }
+            | TrackCommand::GainBy { .. }
+            | TrackCommand::SetTrackGains { .. }
+            | TrackCommand::Balance { .. }
+            | TrackCommand::BalanceBy { .. }
+            | TrackCommand::MasterGain { .. }
+            | TrackCommand::MasterGainBy { .. }
+            | TrackCommand::Mute { .. }
+            | TrackCommand::ToggleMute(..)
+            | TrackCommand::ToggleTracksMute(..)
+            | TrackCommand::ToggleSolo { .. }
+            | TrackCommand::ToggleSoloTracks { .. }
+            | TrackCommand::ReturnGain { .. }
+            | TrackCommand::ReturnMute { .. } => CommandValidationScope::PureMixer,
+            // Only a level change on an existing send preserves routing topology.
+            TrackCommand::SetReturnSend {
+                track,
+                return_track,
+                gain,
+            } if *gain > 0.0
+                && project.track(*track).is_some_and(|t| {
+                    t.sends()
+                        .iter()
+                        .any(|send| send.return_track() == *return_track)
+                }) =>
+            {
+                CommandValidationScope::PureMixer
+            }
+            _ => CommandValidationScope::Full,
+        },
+        Command::Automation(c) => match c.as_ref() {
+            AutomationCommand::SetTrackMixerAutomation { track, .. } => {
+                CommandValidationScope::TrackMixerAutomation(*track)
+            }
+            _ => CommandValidationScope::Full,
+        },
+        Command::Midi(c) => match c.as_ref() {
+            MidiCommand::SetMidiExpressionLane { .. }
+            | MidiCommand::SetMidiNoteExpression { .. } => {
+                CommandValidationScope::MidiExpressionOnly
+            }
+            MidiCommand::AddMidiNote { .. }
+            | MidiCommand::AddMidiNotes { .. }
+            | MidiCommand::EditMidiNotesWithExpression { .. }
+            | MidiCommand::AddMidiNotesWithExpression { .. }
+            | MidiCommand::UpdateMidiNote { .. }
+            | MidiCommand::UpdateMidiNotes { .. }
+            | MidiCommand::EditMidiNotes { .. }
+            | MidiCommand::SetMidiNotesActive { .. }
+            | MidiCommand::RemoveMidiNote(_)
+            | MidiCommand::RemoveMidiNotes { .. } => CommandValidationScope::MidiNotesOnly,
+            _ => CommandValidationScope::Full,
+        },
+        Command::Clip(c) => match c.as_ref() {
+            ClipCommand::PlaceClip { .. }
+            | ClipCommand::MoveClip { .. }
+            | ClipCommand::MoveClipWithOverwrite { .. }
+            | ClipCommand::MoveClipsWithOverwrite { .. }
+            | ClipCommand::NudgeClip { .. }
+            | ClipCommand::TrimClip { .. }
+            | ClipCommand::TrimClipEdge { .. }
+            | ClipCommand::TrimClipEndBy { .. }
+            | ClipCommand::TrimClipFadeEdge { .. }
+            | ClipCommand::SetClipFadeEnvelope { .. }
+            | ClipCommand::SetClipFades { .. }
+            | ClipCommand::SetClipLooping { .. }
+            | ClipCommand::SetClipSourcePhase { .. }
+            | ClipCommand::SplitClip { .. }
+            | ClipCommand::RemoveClip(_)
+                if project.auto_first_section() == crate::AutoFirstSection::Manual =>
+            {
+                CommandValidationScope::ArrangementAudioClips
+            }
+            _ => CommandValidationScope::Full,
+        },
+        Command::Device(_) | Command::Section(_) | Command::Routing(_) => {
+            CommandValidationScope::Full
         }
-        Command::SetTrackMixerAutomation { track, .. } => {
-            CommandValidationScope::TrackMixerAutomation(*track)
-        }
-        Command::SetMidiExpressionLane { .. } | Command::SetMidiNoteExpression { .. } => {
-            CommandValidationScope::MidiExpressionOnly
-        }
-        Command::AddMidiNote { .. }
-        | Command::AddMidiNotes { .. }
-        | Command::EditMidiNotesWithExpression { .. }
-        | Command::AddMidiNotesWithExpression { .. }
-        | Command::UpdateMidiNote { .. }
-        | Command::UpdateMidiNotes { .. }
-        | Command::EditMidiNotes { .. }
-        | Command::SetMidiNotesActive { .. }
-        | Command::RemoveMidiNote(_)
-        | Command::RemoveMidiNotes { .. } => CommandValidationScope::MidiNotesOnly,
-        Command::PlaceClip { .. }
-        | Command::MoveClip { .. }
-        | Command::MoveClipWithOverwrite { .. }
-        | Command::MoveClipsWithOverwrite { .. }
-        | Command::NudgeClip { .. }
-        | Command::TrimClip { .. }
-        | Command::TrimClipEdge { .. }
-        | Command::TrimClipEndBy { .. }
-        | Command::TrimClipFadeEdge { .. }
-        | Command::SetClipFadeEnvelope { .. }
-        | Command::SetClipFades { .. }
-        | Command::SetClipLooping { .. }
-        | Command::SetClipSourcePhase { .. }
-        | Command::SplitClip { .. }
-        | Command::RemoveClip(_)
-            if project.auto_first_section() == crate::AutoFirstSection::Manual =>
-        {
-            CommandValidationScope::ArrangementAudioClips
-        }
-        _ => CommandValidationScope::Full,
     }
 }
 
@@ -101,21 +118,26 @@ pub(super) fn command_validation_scope(
 /// Returns `true` only when the target exists and already has the exact requested value,
 /// guaranteeing `apply()` would succeed with `Created::None` and zero state change.
 pub(super) fn is_pure_mixer_noop(project: &Project, command: &Command) -> bool {
-    match command {
-        Command::Gain { track, gain } => project
+    use crate::TrackCommand;
+
+    let Some(track_cmd) = command.as_track() else {
+        return false;
+    };
+    match track_cmd {
+        TrackCommand::Gain { track, gain } => project
             .track(*track)
             .is_some_and(|t| crate::track_gain_group::eligible(t) && t.gain() == *gain),
-        Command::Balance { track, balance } => {
+        TrackCommand::Balance { track, balance } => {
             balance.is_finite()
                 && project
                     .track(*track)
                     .is_some_and(|t| t.balance() == *balance)
         }
-        Command::MasterGain { gain } => gain.is_finite() && project.master_gain() == *gain,
-        Command::Mute { track, muted } => {
+        TrackCommand::MasterGain { gain } => gain.is_finite() && project.master_gain() == *gain,
+        TrackCommand::Mute { track, muted } => {
             project.track(*track).is_some_and(|t| t.muted() == *muted)
         }
-        Command::ReturnGain { return_track, gain } => {
+        TrackCommand::ReturnGain { return_track, gain } => {
             gain.is_finite()
                 && project
                     .return_tracks()
@@ -123,7 +145,7 @@ pub(super) fn is_pure_mixer_noop(project: &Project, command: &Command) -> bool {
                     .find(|bus| bus.id() == *return_track)
                     .is_some_and(|bus| bus.gain() == *gain)
         }
-        Command::ReturnMute {
+        TrackCommand::ReturnMute {
             return_track,
             muted,
         } => project

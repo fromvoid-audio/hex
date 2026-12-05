@@ -68,25 +68,25 @@ fn reorder_track_worker_preserves_cached_pcm_devices_and_one_history_edge() {
     let midi_track = midi.state.project.tracks()[1].id();
     let placed = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi_track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     let original = run(
         &service,
-        Request::Edit(Command::AddMidiNote {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 80,
-        }),
+        })),
     );
     let original_prepared = prepared(&original);
     let original_pcm = resident_pcm(&original);
@@ -153,9 +153,9 @@ fn reorder_track_worker_preserves_cached_pcm_devices_and_one_history_edge() {
 
     let third = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "empty".into(),
-        }),
+        })),
     );
     let empty = third.state.project.tracks()[2].id();
     let grouped = run(
@@ -213,26 +213,32 @@ fn reorder_track_worker_refuses_stale_targets_and_keeps_active_gesture_uncommitt
     next_event(&service);
     let first = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first".into(),
-        }),
+        })),
     );
     let first_id = first.state.project.tracks()[0].id();
     let second = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        }),
+        })),
     );
     let second_id = second.state.project.tracks()[1].id();
     let deleted = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "removed".into(),
-        }),
+        })),
     );
     let missing = deleted.state.project.tracks()[2].id();
-    let stable = run(&service, Request::Edit(Command::RemoveTrack(missing))).state;
+    let stable = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(
+            missing,
+        ))),
+    )
+    .state;
     for (generation, revision, members, before) in [
         (1, stable.revision, vec![second_id], Some(first_id)),
         (0, stable.revision + 1, vec![second_id], Some(first_id)),
@@ -333,15 +339,19 @@ fn inserted_default_track_initial_gain_is_prepared_and_undoes_atomically() {
     next_event(&service);
     let before = run(
         &service,
-        Request::Edit(Command::InsertDefaultTrack { before_track: None }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertDefaultTrack { before_track: None },
+        )),
     );
     let anchor = before.state.project.tracks()[0].id();
     let inserted = run(
         &service,
-        Request::Edit(Command::InsertDefaultTrackWithGain {
-            before_track: Some(anchor),
-            gain: 0.25,
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertDefaultTrackWithGain {
+                before_track: Some(anchor),
+                gain: 0.25,
+            },
+        )),
     );
     let Some(Created::Track(track)) = inserted.created else {
         panic!("track")
@@ -368,18 +378,22 @@ fn inserted_device_track_initial_gain_is_prepared_and_undoes_atomically() {
     next_event(&service);
     let before = run(
         &service,
-        Request::Edit(Command::InsertDefaultTrack { before_track: None }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertDefaultTrack { before_track: None },
+        )),
     );
     let anchor = before.state.project.tracks()[0].id();
     let inserted = run(
         &service,
-        Request::Edit(Command::InsertDefaultTrackWithDeviceAndGain {
-            before_track: Some(anchor),
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-            device_name: "sine".into(),
-            gain: 0.25,
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertDefaultTrackWithDeviceAndGain {
+                before_track: Some(anchor),
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+                device_name: "sine".into(),
+                gain: 0.25,
+            },
+        )),
     );
     let Some(Created::Track(track)) = inserted.created else {
         panic!("track")
@@ -412,10 +426,12 @@ fn inserted_return_initial_gain_is_prepared_and_undoes_atomically() {
     let before = next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddReturnTrackWithGain {
-            name: "return".into(),
-            gain: 0.25,
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrackWithGain {
+                name: "return".into(),
+                gain: 0.25,
+            },
+        )),
     );
     assert!(added.error.is_none(), "{:?}", added.error);
     assert_eq!(added.state.project.return_tracks()[0].gain(), 0.25);
@@ -441,19 +457,25 @@ fn queued_device_bypass_toggles_apply_in_order_and_undo_individually() {
     .unwrap();
     let inserted = run(
         &service,
-        Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        )),
     );
     let Some(Created::Device(device)) = inserted.created else {
         panic!("device")
     };
     service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     let first = next_event(&service);
     let second = next_event(&service);

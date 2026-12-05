@@ -25,14 +25,16 @@ fn empty_grid_drag_selects_time_and_repeated_copy_retains_ack_destination(cx: &m
     let (mut visual, editor, _environment, clip) = fixture(cx);
     let beat = BeatTime::ONE.raw();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::from_raw(beat / 2),
-            pitch: 60,
-            channel: 0,
-            velocity: 93,
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::from_raw(beat / 2),
+                pitch: 60,
+                channel: 0,
+                velocity: 93,
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let roll = visual.debug_bounds("midi-note-roll").unwrap();
@@ -290,14 +292,16 @@ fn creation_floors_onset_and_free_preview_commits_one_pixel_at_both_zooms(cx: &m
 fn copy_modifier_cursor_tracks_actual_payload_and_restores_after_cancel(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 2,
-            velocity: 93,
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 2,
+                velocity: 93,
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let original = editor.read_with(&visual, |v, _| {
@@ -351,15 +355,17 @@ fn copy_modifier_cursor_tracks_actual_payload_and_restores_after_cancel(cx: &mut
             visual.run_until_parked();
         } else if mode == 2 {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-                    clip,
-                    source_length: BeatTime::from_quarters(4).unwrap(),
-                    source_start: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                    loop_start: BeatTime::ZERO,
-                    loop_end: BeatTime::from_quarters(4).unwrap(),
-                    looping: false,
-                    length: BeatTime::from_quarters(4).unwrap(),
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::SetMidiClipSource {
+                        clip,
+                        source_length: BeatTime::from_quarters(4).unwrap(),
+                        source_start: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                        loop_start: BeatTime::ZERO,
+                        loop_end: BeatTime::from_quarters(4).unwrap(),
+                        looping: false,
+                        length: BeatTime::from_quarters(4).unwrap(),
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
         }
@@ -390,14 +396,16 @@ fn copy_modifier_cursor_tracks_actual_payload_and_restores_after_cancel(cx: &mut
 fn idle_hover_selected_note_paint_are_distinct_on_completed_frames(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let roll = visual.debug_bounds("midi-note-roll").unwrap();

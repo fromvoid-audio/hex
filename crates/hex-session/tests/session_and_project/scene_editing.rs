@@ -93,12 +93,12 @@ fn worker_duplicates_reorders_saves_and_reopens_session_scenes() {
 
     let track = match edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "keys".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     )
     .created
     .expect("instrument track")
@@ -108,9 +108,9 @@ fn worker_duplicates_reorders_saves_and_reopens_session_scenes() {
     };
     let source_scene = match edit(
         &service,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "original".into(),
-        },
+        }),
     )
     .created
     .expect("source scene")
@@ -120,12 +120,12 @@ fn worker_duplicates_reorders_saves_and_reopens_session_scenes() {
     };
     let source_clip = match edit(
         &service,
-        Command::CreateSessionMidiClip {
+        Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
             track,
             scene: source_scene,
             name: "authored".into(),
             source_length: BeatTime::from_quarters(4).expect("source length"),
-        },
+        }),
     )
     .created
     .expect("source Session clip")
@@ -135,14 +135,14 @@ fn worker_duplicates_reorders_saves_and_reopens_session_scenes() {
     };
     let source_note = match edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: source_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).expect("gate"),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        },
+        }),
     )
     .created
     .expect("source note")
@@ -151,7 +151,10 @@ fn worker_duplicates_reorders_saves_and_reopens_session_scenes() {
         result => panic!("unexpected note result: {result:?}"),
     };
 
-    let duplicate_event = edit(&service, Command::DuplicateScene(source_scene));
+    let duplicate_event = edit(
+        &service,
+        Command::from(hex_project::ClipCommand::DuplicateScene(source_scene)),
+    );
     let duplicate_scene = match duplicate_event.created.expect("duplicate scene ID") {
         Created::Scene(id) => id,
         result => panic!("unexpected duplicate result: {result:?}"),
@@ -229,10 +232,10 @@ fn worker_duplicates_reorders_saves_and_reopens_session_scenes() {
 
     let moved = edit(
         &service,
-        Command::MoveScene {
+        Command::from(hex_project::ClipCommand::MoveScene {
             scene: duplicate_scene,
             before: Some(source_scene),
-        },
+        }),
     );
     assert_eq!(
         moved

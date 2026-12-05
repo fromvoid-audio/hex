@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 fn source() -> StreamSourceKey {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "endpoint-test.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => StreamSourceKey::new(73, asset),

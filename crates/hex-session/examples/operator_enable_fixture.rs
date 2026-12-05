@@ -60,9 +60,10 @@ fn patch(
 
 fn project(mode: Mode) -> Result<Project, Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(SAMPLE_RATE)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::AddMidiTrack {
-        name: format!("operator {} held note", mode.name()),
-    })?
+    let Created::Track(track) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: format!("operator {} held note", mode.name()),
+        }))?
     else {
         return Err("midi track creation returned no track id".into());
     };
@@ -110,26 +111,31 @@ fn project(mode: Mode) -> Result<Project, Box<dyn Error>> {
             state = patch(&state, 87, ParameterValue::Float(35.0))?;
         }
     }
-    editor.execute(Command::InsertInstrument { track, state })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument { track, state },
+    ))?;
     // Keep the output conservative for a diagnostic patch with four carriers.
-    editor.execute(Command::MasterGain { gain: 0.5 })?;
+    editor.execute(Command::from(hex_project::TrackCommand::MasterGain {
+        gain: 0.5,
+    }))?;
 
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(CLIP_LENGTH_BEATS)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(CLIP_LENGTH_BEATS)?,
+        }))?
     else {
         return Err("midi clip creation returned no clip id".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::from_quarters(NOTE_START_BEATS)?,
         duration: BeatTime::from_quarters(NOTE_DURATION_BEATS)?,
         pitch: 48,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     Ok(editor.project().clone())
 }
 

@@ -140,20 +140,24 @@ fn fixture_with_recovery(
             continue;
         }
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddMidiTrack {
-                name: format!("range {index}")
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: format!("range {index}")
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         let track = editor.read_with(&visual, |view, _| {
             view.state.as_ref().unwrap().project.tracks()[index].id()
         });
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_raw(4 << 32)
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_raw(4 << 32)
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         let clip = editor.read_with(&visual, |view, _| {
@@ -167,14 +171,16 @@ fn fixture_with_recovery(
                 .id()
         });
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_raw(2 << 32),
-                pitch: 60 + index as u8,
-                channel: 0,
-                velocity: 100
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_raw(2 << 32),
+                    pitch: 60 + index as u8,
+                    channel: 0,
+                    velocity: 100
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         tracks.push(track);
@@ -982,21 +988,25 @@ fn delayed_copy_console_selection(cx: &mut TestAppContext, option_drag: bool) {
     for navigate in [false, true] {
         let (mut visual, editor, _environment, tracks, _) = fixture(cx);
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddScene {
-                name: "console".into()
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "console".into()
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let scene = editor.read_with(&visual, |view, _| {
             view.state.as_ref().unwrap().project.scenes()[0].id()
         });
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::CreateSessionMidiClip {
-                track: tracks[1],
-                scene,
-                name: "console midi".into(),
-                source_length: BeatTime::from_raw(4 << 32),
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: tracks[1],
+                    scene,
+                    name: "console midi".into(),
+                    source_length: BeatTime::from_raw(4 << 32),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let session_clip = editor.read_with(&visual, |view, _| {
@@ -1260,11 +1270,13 @@ fn refused_worker_copy_preserves_source_selection(cx: &mut TestAppContext) {
     editor.update(&mut visual, |view, _| {
         // Exercise a real transaction refusal at the completion boundary, rather
         // than the UI's earlier overflow guard. No canonical revision commits.
-        assert!(view.enqueue(Request::Edit(Command::CopyTimeRangeTo {
-            range: source.clone(),
-            track: tracks[0],
-            frame: u64::MAX,
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyTimeRangeTo {
+                range: source.clone(),
+                track: tracks[0],
+                frame: u64::MAX,
+            }
+        ))));
         view.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
             source: source.clone(),
             range: hex_project::TimeRange::new(
@@ -1318,7 +1330,7 @@ fn leading_silence_copy_with_a_note_on_the_destination_edge_survives_real_worker
                 .id()
         });
         for command in [
-            Command::UpdateMidiNotes {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip,
                 notes: vec![hex_project::MidiNoteUpdate {
                     note,
@@ -1328,16 +1340,16 @@ fn leading_silence_copy_with_a_note_on_the_destination_edge_survives_real_worker
                     channel: 0,
                     velocity: 100,
                 }],
-            },
-            Command::MoveMidiClip {
+            }),
+            Command::from(hex_project::MidiCommand::MoveMidiClip {
                 clip,
                 track: tracks[0],
                 start: BeatTime::ONE,
-            },
-            Command::SetTempoPoint {
+            }),
+            Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: hex_project::Tempo::new(bpm).unwrap(),
-            },
+            }),
         ] {
             editor.update(&mut visual, |view, _| {
                 assert!(view.enqueue(Request::Edit(command)))
@@ -1363,14 +1375,15 @@ fn leading_silence_copy_with_a_note_on_the_destination_edge_survives_real_worker
             )
             .unwrap();
             editor.update(&mut visual, |view, _| {
-                assert!(view.enqueue(Request::Edit(Command::ReplaceMidiClipVolume {
-                    clip,
-                    volume
-                })));
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::ReplaceMidiClipVolume { clip, volume }
+                ))));
             });
             pump(&editor, &mut visual);
             editor.update(&mut visual, |view, _| {
-                assert!(view.enqueue(Request::Edit(Command::ReverseClips(vec![clip]))));
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ReverseClips(vec![clip])
+                ))));
             });
             pump(&editor, &mut visual);
         }
@@ -1489,10 +1502,12 @@ fn leading_silence_copy_with_a_note_on_the_destination_edge_survives_real_worker
             view.project_generation
         });
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-                track: tracks[0],
-                name: "unsaved sentinel".into(),
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track: tracks[0],
+                    name: "unsaved sentinel".into(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {

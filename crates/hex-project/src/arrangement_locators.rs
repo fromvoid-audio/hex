@@ -1,7 +1,7 @@
 //! Frame-anchored Arrangement landmarks. The canonical inventory is sorted by
 //! unique frame and shares the global project ID allocator. Locator edits are
 //! ordinary history transactions. Empty names are represented by absence.
-use crate::{Command, Created, ElementColor, Invalid, LocatorId, Project, TempoMap};
+use crate::{Created, ElementColor, Invalid, LocatorId, Project, SectionCommand, TempoMap};
 use std::sync::Arc;
 
 pub const MAX_ARRANGEMENT_LOCATORS: usize = 1_024;
@@ -158,9 +158,9 @@ impl Project {
     }
 }
 
-pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, Invalid> {
+pub(crate) fn apply(project: &mut Project, command: SectionCommand) -> Result<Created, Invalid> {
     let id = match command {
-        Command::AddArrangementLocator { frame } => {
+        SectionCommand::AddArrangementLocator { frame } => {
             validate_frame(project.tempo_map(), frame)?;
             let index = match project
                 .arrangement_locators
@@ -183,9 +183,9 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             );
             return Ok(Created::ArrangementLocator(id));
         }
-        Command::MoveArrangementLocator { locator, .. }
-        | Command::RenameArrangementLocator { locator, .. }
-        | Command::RemoveArrangementLocator(locator) => locator,
+        SectionCommand::MoveArrangementLocator { locator, .. }
+        | SectionCommand::RenameArrangementLocator { locator, .. }
+        | SectionCommand::RemoveArrangementLocator(locator) => locator,
         _ => return Err(Invalid("unsupported locator edit")),
     };
     let index = project
@@ -194,7 +194,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
         .position(|locator| locator.id == id)
         .ok_or(Invalid("arrangement locator no longer exists"))?;
     match command {
-        Command::MoveArrangementLocator { frame, .. } => {
+        SectionCommand::MoveArrangementLocator { frame, .. } => {
             if project.arrangement_locators[index].frame == frame {
                 return Ok(Created::None);
             }
@@ -211,7 +211,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             locator.frame = frame;
             locators.insert(destination - usize::from(destination > index), locator);
         }
-        Command::RenameArrangementLocator { name, .. } => {
+        SectionCommand::RenameArrangementLocator { name, .. } => {
             let name =
                 name.filter(|name| !name.trim().is_empty() || name.chars().any(char::is_control));
             if let Some(name) = &name {
@@ -219,7 +219,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             }
             Arc::make_mut(&mut project.arrangement_locators)[index].name = name;
         }
-        Command::RemoveArrangementLocator(_) => {
+        SectionCommand::RemoveArrangementLocator(_) => {
             Arc::make_mut(&mut project.arrangement_locators).remove(index);
         }
         _ => return Err(Invalid("unsupported locator edit")),
@@ -326,7 +326,7 @@ pub(crate) fn splice_captured(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Editor;
+    use crate::{Command, Editor};
 
     #[test]
     fn from_snapshot_validates_names_and_validate_rejects_unsorted_or_duplicate_frames() {
@@ -373,22 +373,28 @@ mod tests {
     fn add_rename_and_move_locators_maintain_sorted_order() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::ArrangementLocator(late) = editor
-            .execute(Command::AddArrangementLocator { frame: 96_000 })
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementLocator { frame: 96_000 },
+            ))
             .unwrap()
         else {
             panic!("expected locator")
         };
         let Created::ArrangementLocator(early) = editor
-            .execute(Command::AddArrangementLocator { frame: 24_000 })
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementLocator { frame: 24_000 },
+            ))
             .unwrap()
         else {
             panic!("expected locator")
         };
         editor
-            .execute(Command::RenameArrangementLocator {
-                locator: late,
-                name: Some("chorus".into()),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::RenameArrangementLocator {
+                    locator: late,
+                    name: Some("chorus".into()),
+                },
+            ))
             .unwrap();
         let frames: Vec<u64> = editor
             .project()
@@ -406,10 +412,12 @@ mod tests {
         );
         assert!(
             editor
-                .execute(Command::MoveArrangementLocator {
-                    locator: early,
-                    frame: 96_000,
-                })
+                .execute(Command::from(
+                    crate::SectionCommand::MoveArrangementLocator {
+                        locator: early,
+                        frame: 96_000,
+                    }
+                ))
                 .is_err()
         );
     }

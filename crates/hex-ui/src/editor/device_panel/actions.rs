@@ -64,7 +64,9 @@ pub(in crate::editor) fn instrument_actions(
         )
         .on_click(cx.listener(move |view, _, window, cx| {
             if finalize_controls(view, cx)
-                && view.enqueue_device_barrier(Request::Edit(Command::RemoveInstrument { track }))
+                && view.enqueue_device_barrier(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                )))
             {
                 keyboard::after_pointer_removal(view, id, window, cx);
             }
@@ -160,7 +162,9 @@ pub(in crate::editor) fn device_actions(
         )
         .on_click(cx.listener(move |view, _, window, cx| {
             if finalize_controls(view, cx)
-                && view.enqueue_device_barrier(Request::Edit(Command::RemoveDevice(id)))
+                && view.enqueue_device_barrier(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::RemoveDevice(id),
+                )))
             {
                 keyboard::after_pointer_removal(view, id, window, cx);
             }

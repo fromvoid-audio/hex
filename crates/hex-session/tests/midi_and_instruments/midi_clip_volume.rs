@@ -16,29 +16,31 @@ fn clip_volume_prepares_through_session_and_public_compilers_with_atomic_refusal
     for console in [false, true] {
         let mut session = Session::new(48_000, 16, 4096).unwrap();
         let Created::Track(track) = session
-            .command(Command::AddTrack {
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "volume".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let clip = if console {
             let Created::Scene(scene) = session
-                .command(Command::AddScene {
+                .command(Command::from(hex_project::ClipCommand::AddScene {
                     name: "scene".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene")
             };
             let Created::SessionClip(clip) = session
-                .command(Command::CreateSessionMidiClip {
-                    track,
-                    scene,
-                    name: "clip".into(),
-                    source_length: BeatTime::ONE,
-                })
+                .command(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track,
+                        scene,
+                        name: "clip".into(),
+                        source_length: BeatTime::ONE,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("console")
@@ -46,11 +48,11 @@ fn clip_volume_prepares_through_session_and_public_compilers_with_atomic_refusal
             clip
         } else {
             let Created::Clip(clip) = session
-                .command(Command::PlaceMidiClip {
+                .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
@@ -58,9 +60,9 @@ fn clip_volume_prepares_through_session_and_public_compilers_with_atomic_refusal
             clip
         };
         session
-            .command(Command::AddTrack {
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "redo sentinel".into(),
-            })
+            }))
             .unwrap();
         assert!(session.undo());
         assert!(session.can_redo());
@@ -73,19 +75,23 @@ fn clip_volume_prepares_through_session_and_public_compilers_with_atomic_refusal
         .unwrap();
         assert!(
             session
-                .command(Command::ReplaceMidiClipVolume {
-                    clip,
-                    volume: invalid
-                })
+                .command(Command::from(
+                    hex_project::MidiCommand::ReplaceMidiClipVolume {
+                        clip,
+                        volume: invalid
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(session.project(), &before);
         assert!(session.can_redo(), "refusal preserves redo");
         session
-            .command(Command::ReplaceMidiClipVolume {
-                clip,
-                volume: volume(),
-            })
+            .command(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume {
+                    clip,
+                    volume: volume(),
+                },
+            ))
             .unwrap();
         let authored = session.project().clone();
         assert!(

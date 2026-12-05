@@ -641,37 +641,46 @@ mod tests {
     fn armed() -> (SessionPlayback, TrackId) {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "record".into(),
-                path: "memory.wav".into(),
-                source_sample_rate: 48000,
-                source_frames: 1024,
-                playback_frames: 1024,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "record".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: 48000,
+                    source_frames: 1024,
+                    playback_frames: 1024,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
-        editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
         editor
-            .execute(Command::Balance {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.0,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Balance {
                 track,
                 balance: 0.5,
-            })
+            }))
             .unwrap();
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let revision = Arc::new(
             PreparedRevision::prepare_for_gain_recording(
@@ -726,39 +735,43 @@ mod tests {
     fn group_gain_override_changes_only_its_submix_path() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "source".into(),
-                path: "memory.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 16,
-                playback_frames: 16,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "source".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 16,
+                    playback_frames: 16,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
         };
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let revision = Arc::new(
             PreparedRevision::prepare_for_gain_recording(
@@ -847,25 +860,34 @@ mod tests {
     fn unarmed_mixer_override_renders_gain_balance_and_return_send_and_rejoins_smoothly() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "unarmed-mixer".into(),
-                path: "memory/tone.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 4096,
-                playback_frames: 4096,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "unarmed-mixer".into(),
+                    path: "memory/tone.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 4096,
+                    playback_frames: 4096,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "ret".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "ret".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
         };
-        editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.5,
+            }))
+            .unwrap();
         let media = BTreeMap::from([(
             asset,
             crate::Audio::new(48_000, vec![[0.5, 0.5]; 4096]).unwrap(),

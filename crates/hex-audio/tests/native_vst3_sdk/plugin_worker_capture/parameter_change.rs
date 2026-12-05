@@ -1578,16 +1578,16 @@ fn compiled_saved_vst3_lane_reaches_the_signed_worker_without_callback_allocatio
     let class = instance.configuration().identity.class;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: instance.ready().initial_state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected a vst3 device");
     };
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
+        .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
             device,
             target: DeviceAutomationTarget::Vst3 { parameter: 7 },
             points: [
@@ -1609,7 +1609,7 @@ fn compiled_saved_vst3_lane_reaches_the_signed_worker_without_callback_allocatio
                 outgoing,
             })
             .to_vec(),
-        })
+        }))
         .unwrap();
     let path = trace_path().with_extension("hex");
     hex_storage::save_new(&path, editor.project()).unwrap();

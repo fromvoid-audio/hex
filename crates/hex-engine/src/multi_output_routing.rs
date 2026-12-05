@@ -632,28 +632,30 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(inst_track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "drums".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "drums".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("instrument track");
         };
         let Created::Track(kick_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "kick".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("kick track");
         };
         let Created::ReturnTrack(room_return) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "room".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("room return");
@@ -666,25 +668,31 @@ mod tests {
             .unwrap()
             .id();
         editor
-            .execute(Command::SetDeviceOutputRoute {
-                device,
-                bus_index: 0,
-                destination: Some(DeviceOutputDestination::Main),
-            })
+            .execute(Command::from(
+                hex_project::RoutingCommand::SetDeviceOutputRoute {
+                    device,
+                    bus_index: 0,
+                    destination: Some(DeviceOutputDestination::Main),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetDeviceOutputRoute {
-                device,
-                bus_index: 1,
-                destination: Some(DeviceOutputDestination::Track(kick_track)),
-            })
+            .execute(Command::from(
+                hex_project::RoutingCommand::SetDeviceOutputRoute {
+                    device,
+                    bus_index: 1,
+                    destination: Some(DeviceOutputDestination::Track(kick_track)),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetDeviceOutputRoute {
-                device,
-                bus_index: 3,
-                destination: Some(DeviceOutputDestination::Return(room_return)),
-            })
+            .execute(Command::from(
+                hex_project::RoutingCommand::SetDeviceOutputRoute {
+                    device,
+                    bus_index: 3,
+                    destination: Some(DeviceOutputDestination::Return(room_return)),
+                },
+            ))
             .unwrap();
 
         // Active plugin buses: 0, 1, 2 (unrouted auxiliary), 3 (routed to room).

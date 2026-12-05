@@ -15,11 +15,11 @@ fn source(wav: &Fixture, frames: u64) -> SourceDefinition {
     let verified = VerifiedWavReader::open(&wav.0, limits).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: wav.0.clone(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected asset");

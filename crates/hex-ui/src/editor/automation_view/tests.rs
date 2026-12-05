@@ -427,10 +427,10 @@ fn earlier_completion_cannot_retire_released_gain_preview_and_own_refusal_does(
     editor.update(&mut visual, |v, _| {
         v.service
             .submit(hex_session::service::Request::Edit(
-                hex_project::Command::RenameTrack {
+                hex_project::Command::from(hex_project::TrackCommand::RenameTrack {
                     track,
                     name: "renamed".into(),
-                },
+                }),
             ))
             .unwrap();
         v.worker_requests_pending += 1;
@@ -611,12 +611,12 @@ fn automation_lock_toggle_renders_and_gates_time_range_duplicate_and_delete(
         },
     ];
     editor.update(&mut visual, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::ReplaceTrackGainEnvelope {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
                 track,
                 points: points.clone(),
-            }))
-        );
+            }
+        ))));
     });
     pump(&editor, &mut visual);
 

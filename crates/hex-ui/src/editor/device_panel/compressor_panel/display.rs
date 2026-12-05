@@ -791,19 +791,22 @@ mod tests {
         let device = hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8)
             .and_then(|mut editor| {
                 let hex_project::Created::Track(track) =
-                    editor.execute(hex_project::Command::AddTrack { name: "c".into() })?
+                    editor.execute(hex_project::Command::from(
+                        hex_project::TrackCommand::AddTrack { name: "c".into() },
+                    ))?
                 else {
                     unreachable!();
                 };
-                let hex_project::Created::Device(id) =
-                    editor.execute(hex_project::Command::InsertDevice {
+                let hex_project::Created::Device(id) = editor.execute(
+                    hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
                         track,
                         before: None,
                         state: hex_engine::default_native_device_state(
                             hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
                         )
                         .unwrap(),
-                    })?
+                    }),
+                )?
                 else {
                     unreachable!();
                 };

@@ -69,19 +69,23 @@ fn first_play(
         let mut editor = hex_project::Editor::new(project, 8).unwrap();
         let track = editor.project().tracks()[0].id();
         let hex_project::Created::Track(group) = editor
-            .execute(hex_project::Command::GroupTracks {
-                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
-                name: "group".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                    name: "group".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("group")
         };
         editor
-            .execute(hex_project::Command::Gain {
-                track: group,
-                gain: 0.5,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: group,
+                    gain: 0.5,
+                },
+            ))
             .unwrap();
         if limiter {
             let state = hex_engine::default_native_device_state(
@@ -89,11 +93,13 @@ fn first_play(
             )
             .unwrap();
             editor
-                .execute(hex_project::Command::InsertDevice {
-                    track: group,
-                    before: None,
-                    state,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::InsertDevice {
+                        track: group,
+                        before: None,
+                        state,
+                    },
+                ))
                 .unwrap();
         }
         editor.project().clone()
@@ -105,33 +111,41 @@ fn first_play(
         ))
         .unwrap();
         editor
-            .execute(hex_project::Command::InsertDevice {
-                track,
-                before: None,
-                state,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         if feed {
             let hex_project::Created::Track(receiver) = editor
-                .execute(hex_project::Command::InsertTrackWithDevice {
-                    name: "receiver".into(),
-                    before_track: None,
-                    slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::InsertTrackWithDevice {
+                        name: "receiver".into(),
+                        before_track: None,
+                        slot: hex_project::TrackDeviceSlot::Instrument,
+                        state: hex_project::default_instrument_state().unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("receiver")
             };
             editor
-                .execute(hex_project::Command::RemoveInstrument { track: receiver })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track: receiver },
+                ))
                 .unwrap();
             editor
-                .execute(hex_project::Command::SetAudioFeed {
-                    source: hex_project::RoutingOwner::Track(track),
-                    destination: receiver,
-                    gain: 0.5,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::RoutingCommand::SetAudioFeed {
+                        source: hex_project::RoutingOwner::Track(track),
+                        destination: receiver,
+                        gain: 0.5,
+                    },
+                ))
                 .unwrap();
         }
         editor.project().clone()
@@ -148,25 +162,31 @@ fn first_play(
             .unwrap()
             .id();
         let hex_project::Created::Track(receiver) = editor
-            .execute(hex_project::Command::InsertTrackWithDevice {
-                name: "receiver".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "receiver".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("receiver")
         };
         editor
-            .execute(hex_project::Command::RemoveInstrument { track: receiver })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track: receiver },
+            ))
             .unwrap();
         editor
-            .execute(hex_project::Command::SetAudioFeed {
-                source: hex_project::RoutingOwner::Track(group),
-                destination: receiver,
-                gain: 0.5,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::RoutingCommand::SetAudioFeed {
+                    source: hex_project::RoutingOwner::Track(group),
+                    destination: receiver,
+                    gain: 0.5,
+                },
+            ))
             .unwrap();
         editor.project().clone()
     } else {
@@ -730,24 +750,28 @@ fn two_source_small_pool_refusal_after_commit_preserves_pcm_clock_and_applied_pr
     let a = edit.project().assets().next().unwrap().id();
     let track = edit.project().tracks()[0].id();
     let hex_project::Created::Asset(b) = edit
-        .execute(hex_project::Command::AddAsset {
-            path: "later.wav".into(),
-            sample_rate: 48000,
-            frames: 8192,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "later.wav".into(),
+                sample_rate: 48000,
+                frames: 8192,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset");
     };
-    edit.execute(hex_project::Command::PlaceClip {
-        track,
-        asset: b,
-        start: 128,
-        duration: 512,
-        source_offset: 3968,
-        source_length: 512,
-        looping: false,
-    })
+    edit.execute(hex_project::Command::from(
+        hex_project::ClipCommand::PlaceClip {
+            track,
+            asset: b,
+            start: 128,
+            duration: 512,
+            source_offset: 3968,
+            source_length: 512,
+            looping: false,
+        },
+    ))
     .unwrap();
     let a_wav = stream_fixture::Wav::with_frames(128);
     let b_wav = stream_fixture::Wav::with_frames(8192);
@@ -899,40 +923,50 @@ fn ready_candidate_group_retry_case(cross_page: bool) {
     let a_asset = a_project.assets().next().unwrap().id();
     let a_track = a_project.tracks()[0].id();
     let mut edit = hex_project::Editor::new(a_project.clone(), 16).unwrap();
-    edit.execute(hex_project::Command::RemoveTrack(a_track))
-        .unwrap();
+    edit.execute(hex_project::Command::from(
+        hex_project::TrackCommand::RemoveTrack(a_track),
+    ))
+    .unwrap();
     let hex_project::Created::Track(b_track) = edit
-        .execute(hex_project::Command::InsertTrackWithDevice {
-            name: "replacement".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "replacement".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
-    edit.execute(hex_project::Command::RemoveInstrument { track: b_track })
-        .unwrap();
+    edit.execute(hex_project::Command::from(
+        hex_project::DeviceCommand::RemoveInstrument { track: b_track },
+    ))
+    .unwrap();
     let hex_project::Created::Asset(b_asset) = edit
-        .execute(hex_project::Command::AddAsset {
-            path: "replacement.wav".into(),
-            sample_rate: 48000,
-            frames: 8192,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "replacement.wav".into(),
+                sample_rate: 48000,
+                frames: 8192,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
-    edit.execute(hex_project::Command::PlaceClip {
-        track: b_track,
-        asset: b_asset,
-        start: 0,
-        duration: 8192,
-        source_offset: 0,
-        source_length: 8192,
-        looping: false,
-    })
+    edit.execute(hex_project::Command::from(
+        hex_project::ClipCommand::PlaceClip {
+            track: b_track,
+            asset: b_asset,
+            start: 0,
+            duration: 8192,
+            source_offset: 0,
+            source_length: 8192,
+            looping: false,
+        },
+    ))
     .unwrap();
     let a_wav = stream_fixture::Wav::with_frames(8192);
     let b_wav = if cross_page {

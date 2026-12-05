@@ -28,29 +28,33 @@ pub(super) fn track_picker_command(
         .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))?;
     let command = match placement {
         TrackCatalogPlacement::ReplaceInstrument(device) => {
-            Command::ReplaceDeviceState { device, state }
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state })
         }
-        TrackCatalogPlacement::ReplaceMidiProcessor(device) => Command::ReplaceTrackMidiProcessor {
-            track,
-            replacing: device,
-            state,
-        },
+        TrackCatalogPlacement::ReplaceMidiProcessor(device) => {
+            Command::from(hex_project::DeviceCommand::ReplaceTrackMidiProcessor {
+                track,
+                replacing: device,
+                state,
+            })
+        }
         TrackCatalogPlacement::Insert { .. } if class == NativeDeviceClass::Instrument => {
-            Command::LoadInstrument {
+            Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track,
                 replacing: None,
                 state,
                 device_name: native_device_name(class, type_id)?,
-            }
+            })
         }
         TrackCatalogPlacement::Insert { .. } if class == NativeDeviceClass::MidiProcessor => {
-            Command::InsertMidiProcessor { track, state }
+            Command::from(hex_project::DeviceCommand::InsertMidiProcessor { track, state })
         }
-        TrackCatalogPlacement::Insert { before } => Command::InsertDevice {
-            track,
-            before,
-            state,
-        },
+        TrackCatalogPlacement::Insert { before } => {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before,
+                state,
+            })
+        }
     };
     initialize(session, command, class, root)
 }
@@ -61,19 +65,26 @@ pub(super) fn initialize(
     class: NativeDeviceClass,
     root: Option<&Path>,
 ) -> Result<preset::PreparedCommand, String> {
+    use hex_project::{DeviceCommand, TrackCommand};
     let state = match &mut command {
-        Command::InsertDevice { state, .. }
-        | Command::InsertNestedDevice { state, .. }
-        | Command::InsertMidiProcessor { state, .. }
-        | Command::ReplaceTrackMidiProcessor { state, .. }
-        | Command::InsertInstrument { state, .. }
-        | Command::LoadInstrument { state, .. }
-        | Command::InsertMainDevice { state, .. }
-        | Command::InsertReturnDevice { state, .. }
-        | Command::InsertTrackWithDevice { state, .. }
-        | Command::InsertDefaultTrackWithDevice { state, .. }
-        | Command::InsertDefaultTrackWithDeviceAndGain { state, .. }
-        | Command::ReplaceDeviceState { state, .. } => state,
+        Command::Device(device) => match device.as_mut() {
+            DeviceCommand::InsertDevice { state, .. }
+            | DeviceCommand::InsertNestedDevice { state, .. }
+            | DeviceCommand::InsertMidiProcessor { state, .. }
+            | DeviceCommand::ReplaceTrackMidiProcessor { state, .. }
+            | DeviceCommand::InsertInstrument { state, .. }
+            | DeviceCommand::LoadInstrument { state, .. }
+            | DeviceCommand::InsertMainDevice { state, .. }
+            | DeviceCommand::InsertReturnDevice { state, .. }
+            | DeviceCommand::ReplaceDeviceState { state, .. } => state,
+            _ => return Err("device default requires a fresh catalog construction".into()),
+        },
+        Command::Track(track) => match track.as_mut() {
+            TrackCommand::InsertTrackWithDevice { state, .. }
+            | TrackCommand::InsertDefaultTrackWithDevice { state, .. }
+            | TrackCommand::InsertDefaultTrackWithDeviceAndGain { state, .. } => state,
+            _ => return Err("device default requires a fresh catalog construction".into()),
+        },
         _ => return Err("device default requires a fresh catalog construction".into()),
     };
     let comparison = match root
@@ -92,7 +103,9 @@ pub(super) fn initialize(
     };
     DeviceInitialization::new(command, comparison)
         .map(|initialization| {
-            preset::PreparedCommand::plain(Command::InitializeDevice(Box::new(initialization)))
+            preset::PreparedCommand::plain(Command::from(
+                hex_project::DeviceCommand::InitializeDevice(Box::new(initialization)),
+            ))
         })
         .map_err(|error| error.to_string())
 }

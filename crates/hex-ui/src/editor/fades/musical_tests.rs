@@ -10,35 +10,40 @@ fn transformed_cropped_musical_fades_keep_readouts_reset_adjust_and_projected_cu
     let (project, track, _, clip) = crate::editor::clip_drag_ui_test::audio_project();
     let mut canonical = Editor::new(project, 32).unwrap();
     canonical
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 4_800,
             fade_out: 9_600,
-        })
+        }))
         .unwrap();
     canonical
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
-        .unwrap();
-    canonical
-        .execute(Command::SetAudioClipMusical {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip,
-            enabled: true,
-        })
+            cents: 137,
+        }))
+        .unwrap();
+    canonical
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let Created::Clip(tail) = canonical
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 31_337,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
     };
     canonical
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let project = canonical.project().clone();
     let tail_clip = project.clip(tail).unwrap();
@@ -183,20 +188,20 @@ fn musical_repeat_fade_workflow(cx: &mut TestAppContext, legacy: bool) {
         view.state.as_ref().unwrap().project.tracks()[0].clips()[0].id()
     });
     for command in [
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(72_000_000).unwrap(),
-        },
-        Command::SetAudioClipMusical {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: true,
-        },
-        Command::ResizeAudioClipView {
+        }),
+        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: AudioViewResizeOperation::RepeatOuterEnd {
                 project_frame: 82_000,
             },
-        },
+        }),
     ] {
         editor.update(&mut visual, |view, _| {
             assert!(view.enqueue(Request::Edit(command)))
@@ -244,13 +249,13 @@ fn musical_repeat_fade_workflow(cx: &mut TestAppContext, legacy: bool) {
         });
     };
     let initial = if legacy {
-        Command::SetClipFades {
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 13_184,
             fade_out: 23_254,
-        }
+        })
     } else {
-        Command::SetClipFadeEnvelope { clip, fade }
+        Command::from(hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade })
     };
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(initial)));
@@ -427,10 +432,12 @@ fn musical_repeat_fade_workflow(cx: &mut TestAppContext, legacy: bool) {
             .waveform_geometry_cache
             .borrow_mut()
             .clear_paint_samples();
-        assert!(view.enqueue(Request::Edit(Command::SetClipFadeEnvelope {
-            clip,
-            fade: ClipFade::neutral(fade.span()).unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: ClipFade::neutral(fade.span()).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     if !legacy {

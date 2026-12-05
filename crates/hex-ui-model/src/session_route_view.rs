@@ -170,32 +170,38 @@ mod tests {
     ) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 5).unwrap();
         let Created::Track(first_track) = editor
-            .execute(Command::AddMidiTrack { name: "one".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "one".into(),
+            }))
             .unwrap()
         else {
             panic!("first track")
         };
         let Created::Track(second_track) = editor
-            .execute(Command::AddMidiTrack { name: "two".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "two".into(),
+            }))
             .unwrap()
         else {
             panic!("second track")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track: first_track,
-                scene,
-                name: "pattern".into(),
-                source_length: BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: first_track,
+                    scene,
+                    name: "pattern".into(),
+                    source_length: BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")

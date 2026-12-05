@@ -12,7 +12,9 @@ use super::{
     midi_group_drag::{GroupGesture, GroupNote},
     pending_edit::{Disposition, Receipt},
 };
-use hex_project::{ClipId, Command, MidiNoteInsert, MidiSourceIdentity, NoteId, Project};
+use hex_project::{
+    ClipId, Command, MidiCommand, MidiNoteInsert, MidiSourceIdentity, NoteId, Project,
+};
 use hex_session::service::{Event, Request};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -73,10 +75,11 @@ impl Frozen {
             Self::Creation(_) => Some(EditAudition::Created(clip)),
             Self::Stroke(_)
                 if matches!(
-                    command,
-                    Command::EditMidiNotes { insert, .. }
-                        | Command::EditMidiNotesWithSourceExtent { insert, .. }
-                        if !insert.is_empty()
+                    command.as_midi(),
+                    Some(
+                        MidiCommand::EditMidiNotes { insert, .. }
+                            | MidiCommand::EditMidiNotesWithSourceExtent { insert, .. }
+                    ) if !insert.is_empty()
                 ) =>
             {
                 Some(EditAudition::Created(clip))
@@ -121,9 +124,15 @@ impl Pending {
         if !self.receipt.is_queued() {
             return false;
         }
-        match (&self.command, request) {
+        let Request::Edit(command) = request else {
+            return false;
+        };
+        let (Some(left), Some(right)) = (self.command.as_midi(), command.as_midi()) else {
+            return false;
+        };
+        match (left, right) {
             (
-                Command::AddMidiNote {
+                MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration,
@@ -131,17 +140,17 @@ impl Pending {
                     channel,
                     velocity,
                 },
-                Request::Edit(Command::AddMidiNote {
+                MidiCommand::AddMidiNote {
                     clip: c,
                     start: s,
                     duration: d,
                     pitch: p,
                     channel: ch,
                     velocity: v,
-                }),
+                },
             ) => (clip, start, duration, pitch, channel, velocity) == (c, s, d, p, ch, v),
             (
-                Command::UpdateMidiNote {
+                MidiCommand::UpdateMidiNote {
                     note,
                     start,
                     duration,
@@ -149,72 +158,72 @@ impl Pending {
                     channel,
                     velocity,
                 },
-                Request::Edit(Command::UpdateMidiNote {
+                MidiCommand::UpdateMidiNote {
                     note: n,
                     start: s,
                     duration: d,
                     pitch: p,
                     channel: c,
                     velocity: v,
-                }),
+                },
             ) => (note, start, duration, pitch, channel, velocity) == (n, s, d, p, c, v),
             (
-                Command::UpdateMidiNotes { clip, notes },
-                Request::Edit(Command::UpdateMidiNotes { clip: c, notes: n }),
+                MidiCommand::UpdateMidiNotes { clip, notes },
+                MidiCommand::UpdateMidiNotes { clip: c, notes: n },
             )
             | (
-                Command::UpdateMidiNotesWithSourceExtent { clip, notes },
-                Request::Edit(Command::UpdateMidiNotesWithSourceExtent { clip: c, notes: n }),
+                MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes },
+                MidiCommand::UpdateMidiNotesWithSourceExtent { clip: c, notes: n },
             ) => (clip, notes) == (c, n),
             (
-                Command::UpdateMidiNotesWithSourcePrefix {
+                MidiCommand::UpdateMidiNotesWithSourcePrefix {
                     clip,
                     prefix,
                     notes,
                 },
-                Request::Edit(Command::UpdateMidiNotesWithSourcePrefix {
+                MidiCommand::UpdateMidiNotesWithSourcePrefix {
                     clip: c,
                     prefix: p,
                     notes: n,
-                }),
+                },
             ) => (clip, prefix, notes) == (c, p, n),
             (
-                Command::EditMidiNotes {
+                MidiCommand::EditMidiNotes {
                     clip,
                     remove,
                     insert,
                 },
-                Request::Edit(Command::EditMidiNotes {
+                MidiCommand::EditMidiNotes {
                     clip: c,
                     remove: r,
                     insert: i,
-                }),
+                },
             )
             | (
-                Command::EditMidiNotesWithSourceExtent {
+                MidiCommand::EditMidiNotesWithSourceExtent {
                     clip,
                     remove,
                     insert,
                 },
-                Request::Edit(Command::EditMidiNotesWithSourceExtent {
+                MidiCommand::EditMidiNotesWithSourceExtent {
                     clip: c,
                     remove: r,
                     insert: i,
-                }),
+                },
             ) => (clip, remove, insert) == (c, r, i),
             (
-                Command::SetMidiNoteExpression {
+                MidiCommand::SetMidiNoteExpression {
                     clip,
                     note,
                     expression,
                     points,
                 },
-                Request::Edit(Command::SetMidiNoteExpression {
+                MidiCommand::SetMidiNoteExpression {
                     clip: c,
                     note: n,
                     expression: e,
                     points: p,
-                }),
+                },
             ) => (clip, note, expression, points) == (c, n, e, p),
             _ => false,
         }
@@ -539,21 +548,22 @@ impl EditorView {
             if !completed_clips.contains(&pending.clip) {
                 completed_clips.push(pending.clip);
             }
-            if let Command::UpdateMidiNotesWithSourcePrefix { clip, prefix, .. } = pending.command
+            if let Some(MidiCommand::UpdateMidiNotesWithSourcePrefix { clip, prefix, .. }) =
+                pending.command.as_midi()
                 && self
                     .state
                     .as_ref()
-                    .and_then(|old| old.project.midi_source(clip))
-                    .zip(event.state.project.midi_source(clip))
+                    .and_then(|old| old.project.midi_source(*clip))
+                    .zip(event.state.project.midi_source(*clip))
                     .is_some_and(|(old, new)| {
                         old.source_start().raw().checked_add(prefix.raw())
                             == Some(new.source_start().raw())
                     })
-                && let Some(source) = source_identity(&event.state.project, clip)
+                && let Some(source) = source_identity(&event.state.project, *clip)
             {
                 self.midi_editor.origin_history.record_prefix(
                     self.project_generation,
-                    clip,
+                    *clip,
                     &pending.source,
                     &source,
                     prefix.raw(),

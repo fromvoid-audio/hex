@@ -1,7 +1,7 @@
 //! Private, nonowning provenance for one canonical MIDI command in global history.
 use crate::{
-    BeatTime, ClipId, Command, Created, GainLane, Invalid, MidiClip, MidiSource, NoteId, Project,
-    SceneId, SessionCellContent, TrackContent, TrackId,
+    BeatTime, ClipCommand, ClipId, Command, Created, GainLane, Invalid, MidiClip, MidiCommand,
+    MidiSource, NoteId, Project, SceneId, SessionCellContent, TrackContent, TrackId,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,247 +137,258 @@ impl Plan {
         const MISSING: Invalid = Invalid("midi edit target is unavailable");
         let location = |clip| Location::find(source, clip).ok_or(MISSING);
         let kind = match command {
-            Command::AddScene { .. } => Kind::AppendScene { scene: SceneId(0) },
-            Command::PlaceMidiClip {
-                track,
-                start,
-                length,
-            }
-            | Command::PlaceMidiClipWithOverwrite {
-                track,
-                start,
-                length,
-            } => {
-                let t = source.track(*track).ok_or(MISSING)?;
-                if matches!(command, Command::PlaceMidiClipWithOverwrite { .. }) {
-                    let end = start
-                        .raw()
-                        .checked_add(length.raw())
-                        .ok_or(Invalid("midi placement overflow"))?;
-                    if t.midi_clips().iter().any(|c| {
-                        c.start.raw() < end
-                            && c.start.raw().saturating_add(c.length.raw()) > start.raw()
-                    }) || t.clips().iter().any(|c| {
-                        let a = source.tempo_map().frame_to_beat(c.start()).ok();
-                        let b = c
-                            .start()
-                            .checked_add(c.duration())
-                            .and_then(|f| source.tempo_map().frame_to_beat(f).ok());
-                        a.zip(b).is_none_or(|(a, b)| a.raw() < end && b > *start)
-                    }) {
-                        return Err(Invalid("sampler midi paint requires an empty interval"));
+            Command::Clip(clip_cmd) => match clip_cmd.as_ref() {
+                ClipCommand::AddScene { .. } => Kind::AppendScene { scene: SceneId(0) },
+                ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    source_length,
+                    ..
+                } => Kind::ConsoleBirth {
+                    track: *track,
+                    scene: *scene,
+                    clip: ClipId(0),
+                    copied: None,
+                    length: *source_length,
+                },
+                ClipCommand::CopyArrangementMidiToSession {
+                    source: clip,
+                    scene,
+                } => {
+                    let Location::Arrange { track, .. } = location(*clip)? else {
+                        return Err(MISSING);
+                    };
+                    Kind::ConsoleBirth {
+                        track,
+                        scene: *scene,
+                        clip: ClipId(0),
+                        copied: Some(*clip),
+                        length: source.midi_clip(*clip).ok_or(MISSING)?.source_length(),
                     }
                 }
-                Kind::ArrangeBirth {
-                    track: *track,
-                    clip: ClipId(0),
-                    start: *start,
-                    length: *length,
-                    copied: None,
+                ClipCommand::ClearSessionCell { track, scene } => {
+                    let Some(SessionCellContent::Midi(c)) = source.session_cell(*track, *scene)
+                    else {
+                        return Err(Invalid("sampler midi clear requires a midi cell"));
+                    };
+                    Kind::ConsoleDeath {
+                        track: *track,
+                        scene: *scene,
+                        clip: c.id,
+                    }
                 }
-            }
-            Command::DuplicateMidiClip(clip) => {
-                let Location::Arrange { track, .. } = location(*clip)? else {
-                    return Err(MISSING);
-                };
-                let c = source.midi_clip(*clip).ok_or(MISSING)?;
-                Kind::ArrangeBirth {
+                ClipCommand::SetSessionMidiClipSource { clip, .. } => Kind::Source {
+                    location: location(*clip)?,
+                },
+                _ => return Ok(None),
+            },
+            Command::Midi(midi_cmd) => match midi_cmd.as_ref() {
+                MidiCommand::PlaceMidiClip {
                     track,
-                    clip: ClipId(0),
-                    start: BeatTime::from_raw(
-                        c.start
+                    start,
+                    length,
+                }
+                | MidiCommand::PlaceMidiClipWithOverwrite {
+                    track,
+                    start,
+                    length,
+                } => {
+                    let t = source.track(*track).ok_or(MISSING)?;
+                    if matches!(
+                        midi_cmd.as_ref(),
+                        MidiCommand::PlaceMidiClipWithOverwrite { .. }
+                    ) {
+                        let end = start
                             .raw()
-                            .checked_add(c.length.raw())
-                            .ok_or(Invalid("midi placement overflow"))?,
-                    ),
-                    length: c.length,
-                    copied: Some(*clip),
+                            .checked_add(length.raw())
+                            .ok_or(Invalid("midi placement overflow"))?;
+                        if t.midi_clips().iter().any(|c| {
+                            c.start.raw() < end
+                                && c.start.raw().saturating_add(c.length.raw()) > start.raw()
+                        }) || t.clips().iter().any(|c| {
+                            let a = source.tempo_map().frame_to_beat(c.start()).ok();
+                            let b = c
+                                .start()
+                                .checked_add(c.duration())
+                                .and_then(|f| source.tempo_map().frame_to_beat(f).ok());
+                            a.zip(b).is_none_or(|(a, b)| a.raw() < end && b > *start)
+                        }) {
+                            return Err(Invalid("sampler midi paint requires an empty interval"));
+                        }
+                    }
+                    Kind::ArrangeBirth {
+                        track: *track,
+                        clip: ClipId(0),
+                        start: *start,
+                        length: *length,
+                        copied: None,
+                    }
                 }
-            }
-            Command::RemoveMidiClip(clip) => {
-                let Location::Arrange { track, .. } = location(*clip)? else {
-                    return Err(MISSING);
-                };
-                Kind::ArrangeDeath { track, clip: *clip }
-            }
-            Command::CreateSessionMidiClip {
-                track,
-                scene,
-                source_length,
-                ..
-            } => Kind::ConsoleBirth {
-                track: *track,
-                scene: *scene,
-                clip: ClipId(0),
-                copied: None,
-                length: *source_length,
-            },
-            Command::CopyArrangementMidiToSession {
-                source: clip,
-                scene,
-            } => {
-                let Location::Arrange { track, .. } = location(*clip)? else {
-                    return Err(MISSING);
-                };
-                Kind::ConsoleBirth {
-                    track,
-                    scene: *scene,
-                    clip: ClipId(0),
-                    copied: Some(*clip),
-                    length: source.midi_clip(*clip).ok_or(MISSING)?.source_length(),
+                MidiCommand::DuplicateMidiClip(clip) => {
+                    let Location::Arrange { track, .. } = location(*clip)? else {
+                        return Err(MISSING);
+                    };
+                    let c = source.midi_clip(*clip).ok_or(MISSING)?;
+                    Kind::ArrangeBirth {
+                        track,
+                        clip: ClipId(0),
+                        start: BeatTime::from_raw(
+                            c.start
+                                .raw()
+                                .checked_add(c.length.raw())
+                                .ok_or(Invalid("midi placement overflow"))?,
+                        ),
+                        length: c.length,
+                        copied: Some(*clip),
+                    }
                 }
-            }
-            Command::ClearSessionCell { track, scene } => {
-                let Some(SessionCellContent::Midi(c)) = source.session_cell(*track, *scene) else {
-                    return Err(Invalid("sampler midi clear requires a midi cell"));
-                };
-                Kind::ConsoleDeath {
-                    track: *track,
-                    scene: *scene,
-                    clip: c.id,
+                MidiCommand::RemoveMidiClip(clip) => {
+                    let Location::Arrange { track, .. } = location(*clip)? else {
+                        return Err(MISSING);
+                    };
+                    Kind::ArrangeDeath { track, clip: *clip }
                 }
-            }
-            Command::AddMidiNote { clip, .. } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: None,
-                edit: Notes::authoring(source.next_id, 1, 0),
-            },
-            Command::AddMidiNotes { clip, notes } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: None,
-                edit: Notes::authoring(source.next_id, notes.len(), 0),
-            },
-            Command::AddMidiNotesWithExpression { clip, notes } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: None,
-                edit: Notes::authoring(source.next_id, notes.len(), 0),
-            },
-            Command::EditMidiNotesWithExpression {
-                clip,
-                remove,
-                insert,
-            } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: None,
-                edit: Notes::authoring(source.next_id, insert.len(), remove.len()),
-            },
-            Command::EditMidiNotesWithSourceExtent {
-                clip,
-                remove,
-                insert,
-            } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: Some(crate::midi_batch::extended_source_length(
-                    source.midi_source(*clip).ok_or(MISSING)?.source_length(),
+                MidiCommand::AddMidiNote { clip, .. } => Kind::Notes {
+                    volume_range: None,
+                    location: location(*clip)?,
+                    source_length: None,
+                    edit: Notes::authoring(source.next_id, 1, 0),
+                },
+                MidiCommand::AddMidiNotes { clip, notes } => Kind::Notes {
+                    volume_range: None,
+                    location: location(*clip)?,
+                    source_length: None,
+                    edit: Notes::authoring(source.next_id, notes.len(), 0),
+                },
+                MidiCommand::AddMidiNotesWithExpression { clip, notes } => Kind::Notes {
+                    volume_range: None,
+                    location: location(*clip)?,
+                    source_length: None,
+                    edit: Notes::authoring(source.next_id, notes.len(), 0),
+                },
+                MidiCommand::EditMidiNotesWithExpression {
+                    clip,
+                    remove,
                     insert,
-                )?),
-                edit: Notes::authoring(source.next_id, insert.len(), remove.len()),
-            },
-            Command::EditMidiNotes {
-                clip,
-                insert,
-                remove,
-            } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: None,
-                edit: Notes::authoring(source.next_id, insert.len(), remove.len()),
-            },
-            Command::DuplicateMidiSourceRange { clip, start, end } => {
-                let range = crate::midi_source_range::Range::capture(
-                    source.midi_source(*clip).ok_or(MISSING)?,
-                    *start,
-                    *end,
-                )?;
-                Kind::Notes {
-                    volume_range: Some((*start, *end)),
-                    location: location(*clip)?,
-                    source_length: Some(range.source_length),
-                    edit: Notes::authoring(source.next_id, range.count, 0),
-                }
-            }
-            Command::RemoveMidiNotes { clip, notes } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: None,
-                edit: Notes::authoring(source.next_id, 0, notes.len()),
-            },
-            Command::SetMidiNotesActive {
-                clip,
-                notes,
-                active,
-            } => {
-                let source_notes = source.midi_source(*clip).ok_or(MISSING)?;
-                let indices = crate::midi::note_indices(source_notes, notes.iter().copied())?;
-                let changed = indices.iter().try_fold(0usize, |count, &index| {
-                    let note = source_notes.notes.get(index).ok_or(MISSING)?;
-                    Ok::<_, Invalid>(count + usize::from(note.active != *active))
-                })?;
-                Kind::Notes {
+                } => Kind::Notes {
+                    volume_range: None,
                     location: location(*clip)?,
                     source_length: None,
+                    edit: Notes::authoring(source.next_id, insert.len(), remove.len()),
+                },
+                MidiCommand::EditMidiNotesWithSourceExtent {
+                    clip,
+                    remove,
+                    insert,
+                } => Kind::Notes {
                     volume_range: None,
-                    edit: Notes::Activation {
-                        active: *active,
-                        changed,
-                    },
+                    location: location(*clip)?,
+                    source_length: Some(crate::midi_batch::extended_source_length(
+                        source.midi_source(*clip).ok_or(MISSING)?.source_length(),
+                        insert,
+                    )?),
+                    edit: Notes::authoring(source.next_id, insert.len(), remove.len()),
+                },
+                MidiCommand::EditMidiNotes {
+                    clip,
+                    insert,
+                    remove,
+                } => Kind::Notes {
+                    volume_range: None,
+                    location: location(*clip)?,
+                    source_length: None,
+                    edit: Notes::authoring(source.next_id, insert.len(), remove.len()),
+                },
+                MidiCommand::DuplicateMidiSourceRange { clip, start, end } => {
+                    let range = crate::midi_source_range::Range::capture(
+                        source.midi_source(*clip).ok_or(MISSING)?,
+                        *start,
+                        *end,
+                    )?;
+                    Kind::Notes {
+                        volume_range: Some((*start, *end)),
+                        location: location(*clip)?,
+                        source_length: Some(range.source_length),
+                        edit: Notes::authoring(source.next_id, range.count, 0),
+                    }
                 }
-            }
-            Command::UpdateMidiNotesWithSourceExtent { clip, notes } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: Some(crate::midi::extended_update_source_length(
-                    source.midi_source(*clip).ok_or(MISSING)?.source_length(),
+                MidiCommand::RemoveMidiNotes { clip, notes } => Kind::Notes {
+                    volume_range: None,
+                    location: location(*clip)?,
+                    source_length: None,
+                    edit: Notes::authoring(source.next_id, 0, notes.len()),
+                },
+                MidiCommand::SetMidiNotesActive {
+                    clip,
                     notes,
-                )?),
-                edit: Notes::OverwriteUpdate {
-                    only: None,
-                    removed: 0,
-                },
-            },
-            Command::UpdateMidiNotes { clip, .. } => Kind::Notes {
-                volume_range: None,
-                location: location(*clip)?,
-                source_length: None,
-                edit: Notes::OverwriteUpdate {
-                    only: None,
-                    removed: 0,
-                },
-            },
-            Command::UpdateMidiNote { note, .. } | Command::RemoveMidiNote(note) => {
-                let (clip, _) = crate::midi::find_note_source(source, *note).ok_or(MISSING)?;
-                Kind::Notes {
+                    active,
+                } => {
+                    let source_notes = source.midi_source(*clip).ok_or(MISSING)?;
+                    let indices = crate::midi::note_indices(source_notes, notes.iter().copied())?;
+                    let changed = indices.iter().try_fold(0usize, |count, &index| {
+                        let note = source_notes.notes.get(index).ok_or(MISSING)?;
+                        Ok::<_, Invalid>(count + usize::from(note.active != *active))
+                    })?;
+                    Kind::Notes {
+                        location: location(*clip)?,
+                        source_length: None,
+                        volume_range: None,
+                        edit: Notes::Activation {
+                            active: *active,
+                            changed,
+                        },
+                    }
+                }
+                MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes } => Kind::Notes {
                     volume_range: None,
-                    location: location(clip)?,
-                    source_length: None,
-                    edit: if matches!(command, Command::UpdateMidiNote { .. }) {
-                        Notes::OverwriteUpdate {
-                            only: Some(*note),
-                            removed: 0,
-                        }
-                    } else {
-                        Notes::Edit {
-                            first: source.next_id,
-                            inserted: 0,
-                            removed: 1,
-                            only_removed: Some(*note),
-                        }
-                    },
-                }
-            }
-            Command::ReplaceMidiClipVolume { clip, .. } | Command::SetMidiClipGain { clip, .. } => {
-                Kind::Volume {
                     location: location(*clip)?,
+                    source_length: Some(crate::midi::extended_update_source_length(
+                        source.midi_source(*clip).ok_or(MISSING)?.source_length(),
+                        notes,
+                    )?),
+                    edit: Notes::OverwriteUpdate {
+                        only: None,
+                        removed: 0,
+                    },
+                },
+                MidiCommand::UpdateMidiNotes { clip, .. } => Kind::Notes {
+                    volume_range: None,
+                    location: location(*clip)?,
+                    source_length: None,
+                    edit: Notes::OverwriteUpdate {
+                        only: None,
+                        removed: 0,
+                    },
+                },
+                MidiCommand::UpdateMidiNote { note, .. } | MidiCommand::RemoveMidiNote(note) => {
+                    let (clip, _) = crate::midi::find_note_source(source, *note).ok_or(MISSING)?;
+                    Kind::Notes {
+                        volume_range: None,
+                        location: location(clip)?,
+                        source_length: None,
+                        edit: if matches!(midi_cmd.as_ref(), MidiCommand::UpdateMidiNote { .. }) {
+                            Notes::OverwriteUpdate {
+                                only: Some(*note),
+                                removed: 0,
+                            }
+                        } else {
+                            Notes::Edit {
+                                first: source.next_id,
+                                inserted: 0,
+                                removed: 1,
+                                only_removed: Some(*note),
+                            }
+                        },
+                    }
                 }
-            }
-            Command::SetMidiClipSource { clip, .. }
-            | Command::SetSessionMidiClipSource { clip, .. } => Kind::Source {
-                location: location(*clip)?,
+                MidiCommand::ReplaceMidiClipVolume { clip, .. }
+                | MidiCommand::SetMidiClipGain { clip, .. } => Kind::Volume {
+                    location: location(*clip)?,
+                },
+                MidiCommand::SetMidiClipSource { clip, .. } => Kind::Source {
+                    location: location(*clip)?,
+                },
+                _ => return Ok(None),
             },
             _ => return Ok(None),
         };

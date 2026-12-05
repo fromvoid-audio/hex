@@ -109,11 +109,11 @@ fn fixture(
     }
     let Created::Device(device) = f
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -182,14 +182,14 @@ fn recorded_provider_uses_delayed_stage_origin_for_demand_and_audio() {
     let target = DeviceAutomationTarget::Parameter(parameter::GAIN);
     let (mut f, device, _, mut pages) = fixture(target);
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: Some(device),
             state: crate::default_native_device_state(crate::DeviceTypeId::from_static(
                 "hex.limiter",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap();
     let binding = ScalarAutomationBinding {
         device,
@@ -256,14 +256,14 @@ fn delayed_host_input_and_output_match_stage_demand_seek_and_handoff() {
         let (mut f, utility, _, mut pages) = fixture(target);
         let Created::Device(limiter) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: Some(utility),
                 state: crate::default_native_device_state(crate::DeviceTypeId::from_static(
                     "hex.limiter",
                 ))
                 .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("limiter")
@@ -403,21 +403,21 @@ fn delayed_scalar_values_follow_loop_origins_across_irregular_blocks() {
     let target = DeviceAutomationTarget::Parameter(parameter::GAIN);
     let (mut f, device, _, mut pages) = fixture(target);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 4094,
             end: 4098,
             enabled: true,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: Some(device),
             state: crate::default_native_device_state(crate::DeviceTypeId::from_static(
                 "hex.limiter",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare_with_scalar_automation(
@@ -491,21 +491,21 @@ fn delayed_scalar_prewarm_projects_future_loop_origin_and_matches_due_render() {
     let target = DeviceAutomationTarget::Parameter(parameter::GAIN);
     let (mut f, device, _, mut pages) = fixture(target);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 4092,
             end: 4099,
             enabled: true,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: Some(device),
             state: crate::default_native_device_state(crate::DeviceTypeId::from_static(
                 "hex.limiter",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare_with_scalar_automation(
@@ -589,22 +589,26 @@ fn recorded_binding_refuses_overridden_shared_lane_until_reenabled() {
     ] {
         let (mut f, device, _, _) = fixture(target);
         f.editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![hex_project::AutomationPoint {
-                    beat: hex_project::BeatTime::ZERO,
-                    value: hex_project::AutomationValue::new(0.5).unwrap(),
-                    outgoing: hex_project::AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![hex_project::AutomationPoint {
+                        beat: hex_project::BeatTime::ZERO,
+                        value: hex_project::AutomationValue::new(0.5).unwrap(),
+                        outgoing: hex_project::AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
         f.editor
-            .execute(Command::SetDeviceAutomationReadSelection {
-                device,
-                target,
-                selection: hex_project::AutomationReadSelection::Base,
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device,
+                    target,
+                    selection: hex_project::AutomationReadSelection::Base,
+                },
+            ))
             .unwrap();
         let binding = ScalarAutomationBinding {
             device,
@@ -634,7 +638,11 @@ fn recorded_binding_refuses_overridden_shared_lane_until_reenabled() {
             mixed.unwrap_err().0,
             "recorded automation target is manually overridden"
         );
-        f.editor.execute(Command::ReenableDeviceAutomation).unwrap();
+        f.editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReenableDeviceAutomation,
+            ))
+            .unwrap();
         assert!(
             PreparedRevision::prepare_with_scalar_automation(
                 f.editor.project(),
@@ -749,14 +757,14 @@ fn optimized_delayed_scalar_render_cost() {
     let target = DeviceAutomationTarget::Parameter(parameter::GAIN);
     let (mut f, device, _, mut pages) = fixture(target);
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: Some(device),
             state: crate::default_native_device_state(crate::DeviceTypeId::from_static(
                 "hex.limiter",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap();
     let original = source(f.editor.project().tempo_map(), device, target);
     let source = ScalarSourceMetadata::new(
@@ -920,9 +928,9 @@ fn scalar_host_stages_use_shared_host_mapping_and_stale_projection_refuses() {
         };
         // Refuse stale projection before introducing any incompatible processor.
         f.editor
-            .execute(Command::SetProjectTempo {
+            .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                 tempo: hex_project::Tempo::new(150_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let error = PreparedRevision::prepare_with_scalar_automation(
             f.editor.project(),
@@ -942,7 +950,7 @@ fn scalar_host_stages_use_shared_host_mapping_and_stale_projection_refuses() {
             source: source(f.editor.project().tempo_map(), device, target),
         };
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: crate::default_native_device_state_for_class(
@@ -950,7 +958,7 @@ fn scalar_host_stages_use_shared_host_mapping_and_stale_projection_refuses() {
                     crate::DeviceTypeId::from_static("hex.limiter"),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         let prepared = PreparedRevision::prepare_with_scalar_automation(
             f.editor.project(),
@@ -1021,40 +1029,44 @@ fn grouped_scalar_pages_drive_same_and_distinct_processors_as_one_window() {
     let (mut f, first, _, pages) = fixture(input);
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return bus");
     };
     let Created::Device(return_device) = f
         .editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: UTILITY_DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("return device");
     };
     let Created::Device(main_device) = f
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: UTILITY_DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main device");
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.tracks[0],
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     let tempo = f.editor.project().tempo_map();
     let targets = [

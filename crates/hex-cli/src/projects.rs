@@ -35,12 +35,12 @@ pub fn import_project(input: &Path, output: &Path) -> Result<(), Box<dyn Error>>
     let sample_rate = reader.sample_rate();
     let frames = reader.source_frames();
     let mut editor = Editor::new(Project::new(sample_rate)?, 1)?;
-    match editor.execute(Command::ImportAudioTrack {
+    match editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
         name: "imported audio".into(),
         path: source_path,
         sample_rate,
         frames,
-    })? {
+    }))? {
         Created::Imported { .. } => {}
         _ => return Err(io::Error::other("audio import did not create a project track").into()),
     }

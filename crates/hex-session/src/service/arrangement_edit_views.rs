@@ -125,9 +125,9 @@ mod tests {
     fn duplicate() -> ArrangementEditViewKind {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let created = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap();
         assert!(matches!(created, Created::Track(_)));
         ArrangementEditViewKind::Duplicate(created)
@@ -159,13 +159,17 @@ mod tests {
     fn locator_views_keep_identities_and_drop_excess_without_crossing_generations() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::ArrangementLocator(first) = editor
-            .execute(Command::AddArrangementLocator { frame: 24_000 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 24_000 },
+            ))
             .unwrap()
         else {
             panic!("first locator")
         };
         let Created::ArrangementLocator(second) = editor
-            .execute(Command::AddArrangementLocator { frame: 48_000 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 },
+            ))
             .unwrap()
         else {
             panic!("second locator")

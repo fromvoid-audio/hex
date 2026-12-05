@@ -87,11 +87,13 @@ fn narrow_loop_center_drag_preserves_whole_range_at_two_zoom_levels(cx: &mut Tes
             let original = LoopRegion::new(length / 2, length / 2 + frames, false).unwrap();
             editor.update(&mut visual, |v, _| {
                 v.snap_grid = SnapGrid::Off;
-                assert!(v.enqueue(Request::Edit(Command::SetLoopRegion {
-                    start: original.start(),
-                    end: original.end(),
-                    enabled: false
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetLoopRegion {
+                        start: original.start(),
+                        end: original.end(),
+                        enabled: false
+                    }
+                ))));
             });
             pump(&editor, &mut visual);
             let before = painted(&mut visual);
@@ -162,11 +164,13 @@ fn stationary_command_endpoints_toggle_and_command_edge_drags_remain_free(cx: &m
                 let original = LoopRegion::new(length / 2, length / 2 + frames, false).unwrap();
                 editor.update(&mut visual, |v, _| {
                     v.snap_grid = SnapGrid::Quarter;
-                    assert!(v.enqueue(Request::Edit(Command::SetLoopRegion {
-                        start: original.start(),
-                        end: original.end(),
-                        enabled: false
-                    })));
+                    assert!(v.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::SetLoopRegion {
+                            start: original.start(),
+                            end: original.end(),
+                            enabled: false
+                        }
+                    ))));
                 });
                 pump(&editor, &mut visual);
                 let bounds = painted(&mut visual);

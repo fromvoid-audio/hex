@@ -316,7 +316,10 @@ impl Session {
         ),
         SessionError,
     > {
-        if !matches!(command, Command::CompareDevice { .. }) {
+        if !matches!(
+            command.as_device(),
+            Some(hex_project::DeviceCommand::CompareDevice { .. })
+        ) {
             return Err(SessionError::Invalid("comparison command required"));
         }
         let inputs = Inputs {
@@ -456,20 +459,28 @@ impl Session {
         {
             crate::validate_command_media(command)?;
             match command.as_ref() {
-                Command::PlaceClip { asset, .. }
-                    if self.native_assets.contains(*asset) && !self.media.contains_key(asset) =>
-                {
-                    return Err(SessionError::DeviceAssetClipUnsupported(*asset));
-                }
-                Command::FreezeTrackWithAsset { asset, .. } => {
-                    if self.native_assets.contains(*asset) {
+                Command::Clip(cmd) => {
+                    if let hex_project::ClipCommand::PlaceClip { asset, .. } = cmd.as_ref()
+                        && self.native_assets.contains(*asset)
+                        && !self.media.contains_key(asset)
+                    {
                         return Err(SessionError::DeviceAssetClipUnsupported(*asset));
                     }
-                    if !self.media.contains_key(asset) && !self.verified_sources.contains_key(asset)
+                }
+                Command::Track(cmd) => {
+                    if let hex_project::TrackCommand::FreezeTrackWithAsset { asset, .. } =
+                        cmd.as_ref()
                     {
-                        return Err(SessionError::Invalid(
-                            "frozen track asset requires resident or verified prepared media",
-                        ));
+                        if self.native_assets.contains(*asset) {
+                            return Err(SessionError::DeviceAssetClipUnsupported(*asset));
+                        }
+                        if !self.media.contains_key(asset)
+                            && !self.verified_sources.contains_key(asset)
+                        {
+                            return Err(SessionError::Invalid(
+                                "frozen track asset requires resident or verified prepared media",
+                            ));
+                        }
                     }
                 }
                 _ => {}
@@ -555,8 +566,11 @@ impl Session {
             } => Some((*track, *frame, timing.clone())),
             _ => None,
         };
-        let explicit_tuning = matches!(&transition, Transition::Command(command)
-            if matches!(command.as_ref(), Command::SetTuning(..)));
+        let explicit_tuning = matches!(
+            &transition,
+            Transition::Command(command)
+                if matches!(command.as_track(), Some(hex_project::TrackCommand::SetTuning(..)))
+        );
         let mut finish_context = context;
         let prepare = |source: &Project, project: &Project| {
             let changed = !std::ptr::eq(source, project);
@@ -889,9 +903,9 @@ mod tests {
         };
         let (created, snapshot) = session
             .command_resident_snapshot(
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "audio 1".into(),
-                },
+                }),
                 initial_ctx,
                 &mut sink,
                 sampler_export::Admission::default(),
@@ -919,12 +933,14 @@ mod tests {
         };
         let Some((Created::ArrangementSection(section), _)) = session
             .section_marker_transition(
-                Some(Command::AddArrangementSection {
-                    name: "verse".into(),
-                    color: hex_project::ElementColor::Blue,
-                    start: hex_project::BeatTime::ZERO,
-                    end: hex_project::BeatTime::from_quarters(8).unwrap(),
-                }),
+                Some(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "verse".into(),
+                        color: hex_project::ElementColor::Blue,
+                        start: hex_project::BeatTime::ZERO,
+                        end: hex_project::BeatTime::from_quarters(8).unwrap(),
+                    },
+                )),
                 false,
                 ResidentSinkContext {
                     context: add_ctx,
@@ -958,11 +974,13 @@ mod tests {
         };
         session
             .section_marker_transition(
-                Some(Command::ResizeArrangementSectionMarker {
-                    section,
-                    edge: hex_project::TrimEdge::Right,
-                    boundary: hex_project::BeatTime::from_quarters(12).unwrap(),
-                }),
+                Some(Command::from(
+                    hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                        section,
+                        edge: hex_project::TrimEdge::Right,
+                        boundary: hex_project::BeatTime::from_quarters(12).unwrap(),
+                    },
+                )),
                 false,
                 ResidentSinkContext {
                     context: resize_ctx,
@@ -997,11 +1015,11 @@ mod tests {
         .unwrap();
         let pending = session
             .stage_resident_device_insert(
-                Command::InsertDevice {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: limiter.clone(),
-                },
+                }),
                 resize_ctx,
                 &mut sink,
                 sampler_export::Admission::default(),
@@ -1040,11 +1058,11 @@ mod tests {
         );
         let pending_after_undo = session
             .stage_resident_device_insert(
-                Command::InsertDevice {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: limiter,
-                },
+                }),
                 undo_ctx,
                 &mut sink,
                 sampler_export::Admission::default(),
@@ -1067,12 +1085,14 @@ mod tests {
         };
         let Some((Created::ArrangementSection(section), _)) = session
             .section_marker_transition(
-                Some(Command::AddArrangementSection {
-                    name: "verse".into(),
-                    color: hex_project::ElementColor::Blue,
-                    start: hex_project::BeatTime::ZERO,
-                    end: hex_project::BeatTime::from_quarters(8).unwrap(),
-                }),
+                Some(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "verse".into(),
+                        color: hex_project::ElementColor::Blue,
+                        start: hex_project::BeatTime::ZERO,
+                        end: hex_project::BeatTime::from_quarters(8).unwrap(),
+                    },
+                )),
                 false,
                 ResidentSinkContext {
                     context: add_ctx,
@@ -1095,11 +1115,13 @@ mod tests {
         };
         session
             .section_marker_transition(
-                Some(Command::ResizeArrangementSectionMarker {
-                    section,
-                    edge: hex_project::TrimEdge::Right,
-                    boundary: hex_project::BeatTime::from_quarters(8).unwrap(),
-                }),
+                Some(Command::from(
+                    hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                        section,
+                        edge: hex_project::TrimEdge::Right,
+                        boundary: hex_project::BeatTime::from_quarters(8).unwrap(),
+                    },
+                )),
                 false,
                 ResidentSinkContext {
                     context: noop_candidate_ctx,
@@ -1121,11 +1143,13 @@ mod tests {
         let sections_before = session.project().arrangement_sections().to_vec();
         sink.refuse_next_publish = true;
         let failed = session.section_marker_transition(
-            Some(Command::ResizeArrangementSectionMarker {
-                section,
-                edge: hex_project::TrimEdge::Right,
-                boundary: hex_project::BeatTime::from_quarters(16).unwrap(),
-            }),
+            Some(Command::from(
+                hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                    section,
+                    edge: hex_project::TrimEdge::Right,
+                    boundary: hex_project::BeatTime::from_quarters(16).unwrap(),
+                },
+            )),
             false,
             ResidentSinkContext {
                 context: noop_candidate_ctx,

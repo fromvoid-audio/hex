@@ -7,11 +7,13 @@ fn assets(count: usize) -> Vec<hex_project::AssetId> {
     (0..count)
         .map(|_| {
             let hex_project::Created::Asset(id) = editor
-                .execute(hex_project::Command::AddAsset {
-                    path: "x.wav".into(),
-                    sample_rate: 48_000,
-                    frames: 1,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::AddAsset {
+                        path: "x.wav".into(),
+                        sample_rate: 48_000,
+                        frames: 1,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("asset")

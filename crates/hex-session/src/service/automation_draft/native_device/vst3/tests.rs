@@ -44,10 +44,12 @@ fn fixture() -> (Session, Vst3CaptureTarget, DraftProvenance, CaptureClock) {
     // Canonical/scalar bridge fixture, not an admitted SDK or output endpoint.
     let Created::Device(device) = session
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")

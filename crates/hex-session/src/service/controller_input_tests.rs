@@ -16,12 +16,14 @@ fn live_expression_worker_preserves_parameter_revisions_and_rejects_stale_genera
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(hex_project::Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
@@ -46,10 +48,12 @@ fn live_expression_worker_preserves_parameter_revisions_and_rejects_stale_genera
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::ReplaceDeviceState {
-            device: instrument,
-            state: state.clone(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: state.clone(),
+            },
+        )))
         .unwrap();
     let edited = next(&service);
     let input = Arc::new(LiveExpressionInput::new(0, track, instrument));
@@ -79,10 +83,12 @@ fn live_expression_worker_preserves_parameter_revisions_and_rejects_stale_genera
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::ReplaceDeviceState {
-            device: instrument,
-            state: changed,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: changed,
+            },
+        )))
         .unwrap();
     let edited = next(&service);
     assert!(edited.error.is_none());
@@ -106,9 +112,9 @@ fn live_expression_worker_preserves_parameter_revisions_and_rejects_stale_genera
     assert!(stale.is_cancelled());
     assert!(!input.is_cancelled());
     service
-        .submit(Request::Edit(hex_project::Command::RemoveInstrument {
-            track,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .unwrap();
     let removed = next(&service);
     assert!(removed.playback.is_some());
@@ -125,12 +131,14 @@ fn controller_activation_preserves_worker_prepared_computer_and_hardware_notes()
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(hex_project::Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
@@ -148,10 +156,12 @@ fn controller_activation_preserves_worker_prepared_computer_and_hardware_notes()
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::ReplaceDeviceState {
-            device: instrument,
-            state,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        )))
         .unwrap();
     let edited = next(&service);
     let keys = Arc::new(ComputerKeyboardInput::default().with_live_notes().unwrap());
@@ -258,12 +268,14 @@ fn verified_streaming_refuses_controller_before_success_ack_or_playback() {
     let created = next(&service);
     assert!(created.error.is_none());
     service
-        .submit(Request::Edit(hex_project::Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     assert!(added.error.is_none());
@@ -282,10 +294,12 @@ fn verified_streaming_refuses_controller_before_success_ack_or_playback() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::ReplaceDeviceState {
-            device: instrument,
-            state,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        )))
         .unwrap();
     let edited = next(&service);
     assert!(edited.error.is_none());
@@ -327,12 +341,14 @@ fn prepare_live_expression_on_empty_sampler_reports_note_only_without_error() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::InsertTrackWithDevice {
-            name: "sampler".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: empty_sampler,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sampler".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: empty_sampler,
+            },
+        )))
         .unwrap();
     let added = next(&service);
     assert!(added.error.is_none(), "{:?}", added.error);

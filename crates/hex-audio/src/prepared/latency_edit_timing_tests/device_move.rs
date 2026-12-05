@@ -88,12 +88,12 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
             continue;
         }
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("move {index}"),
                 path: format!("{index}.wav").into(),
                 sample_rate: RATE,
                 frames: FRAMES as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -117,11 +117,11 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
             )
             .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[index],
                 before: None,
                 state: utility,
-            })
+            }))
             .unwrap()
         else {
             panic!("utility");
@@ -134,16 +134,16 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
         device
     });
     editor
-        .execute(Command::SetTrackGains {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackGains {
             gains: vec![(tracks[0], 0.25), (tracks[1], 0.75)],
-        })
+        }))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: tracks[0],
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("effect")
@@ -158,19 +158,21 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
     let mut reference_editor = Editor::new(editor.project().clone(), 8).unwrap();
     if let Some(utility) = utility.filter(|_| matches!(layout, TrackLayout::FromUtility)) {
         reference_editor
-            .execute(Command::RemoveDevice(utility))
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                utility,
+            )))
             .unwrap();
     }
     for track in [tracks[1], tracks[2]] {
         reference_editor
-            .execute(Command::RemoveTrack(track))
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
             .unwrap();
     }
     reference_editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: tracks[0],
             gain: 1.0,
-        })
+        }))
         .unwrap();
     let render_reference = |input: &[Frame]| {
         let mut reference_pcm = input.to_vec();
@@ -193,20 +195,22 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
     let donor_wet = render_reference(&source);
     let before = prepare(editor.project(), &media);
     editor
-        .execute(Command::MoveTrackDevices {
-            source: tracks[0],
-            destination: tracks[1],
-            selected: hex_project::DeviceSelectionIds::new(&[device]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source: tracks[0],
+                destination: tracks[1],
+                selected: hex_project::DeviceSelectionIds::new(&[device]).unwrap(),
+            },
+        ))
         .unwrap();
     let after = prepare(editor.project(), &media);
     if let Some(utility) = utility {
         let mut changed = Editor::new(editor.project().clone(), 4).unwrap();
         changed
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: utility,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let (control, mut callback, predecessor, receipt) = begin_insert_with_pending_track(
             Arc::clone(&before),

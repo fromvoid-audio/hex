@@ -7,7 +7,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let original = include_bytes!("schema47-console-one-shot.json");
     let mut editor = Editor::new(hex_storage::decode(original)?, 8)?;
     let clip = editor.project().session_cells().iter().find_map(|cell| match cell.content() { SessionCellContent::Audio(clip) => Some(clip.id()), _ => None }).ok_or("fixture audio cell missing")?;
-    editor.execute(Command::SetSessionAudioClipLoop { clip, loop_range: Some(SessionAudioLoop::new(17,71)?) })?;
+    editor.execute(Command::from(hex_project::ClipCommand::SetSessionAudioClipLoop { clip, loop_range: Some(SessionAudioLoop::new(17,71)?) }))?;
     let bytes = hex_storage::encode(editor.project())?;
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes)?["version"],48);
     assert_eq!(hex_storage::decode(&bytes)?, *editor.project());

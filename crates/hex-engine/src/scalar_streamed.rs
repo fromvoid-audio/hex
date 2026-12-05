@@ -314,9 +314,11 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddTrack {
-                name: "scalar".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "scalar".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -351,11 +353,13 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Asset(asset) = editor
-            .execute(hex_project::Command::AddAsset {
-                path: "scalar-key-fixture.wav".into(),
-                sample_rate: 48_000,
-                frames: 1,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: "scalar-key-fixture.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 1,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")

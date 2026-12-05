@@ -429,44 +429,48 @@ mod mixer_take_tests {
     fn finish_mixer_take_splices_balance_and_send_with_rejoin_and_validation() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "mixer".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "rev".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "rev".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::Balance {
+            .execute(Command::from(hex_project::TrackCommand::Balance {
                 track,
                 balance: -0.25,
-            })
+            }))
             .unwrap();
         let b0 = BeatTime::ZERO;
         let b4 = BeatTime::from_quarters(4).unwrap();
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: MixerLaneTarget::Balance,
-                points: vec![
-                    MixerAutomationPoint {
-                        beat: b0,
-                        value: -0.25,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    MixerAutomationPoint {
-                        beat: b4,
-                        value: 0.75,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Balance,
+                    points: vec![
+                        MixerAutomationPoint {
+                            beat: b0,
+                            value: -0.25,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        MixerAutomationPoint {
+                            beat: b4,
+                            value: 0.75,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         // Record Balance from 1 beat (24_000 frames at 120 BPM / 48 kHz) to 2 beats (48_000 frames).
         let events = [

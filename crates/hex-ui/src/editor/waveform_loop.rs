@@ -132,12 +132,12 @@ mod marker_tests {
     fn fresh_audio_marker_preview_draws_shifted_root_peaks(_cx: &mut gpui::TestAppContext) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "marker peaks".into(),
                 path: "never-opened.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")

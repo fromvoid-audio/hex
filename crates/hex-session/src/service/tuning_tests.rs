@@ -119,12 +119,14 @@ fn discrete_tuning_edit_undo_redo_preserves_held_keyboard_lease_and_actual_phase
     let service = Service::new(48000, 16, 8_000_000).unwrap();
     let _ = next(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
@@ -147,7 +149,12 @@ fn discrete_tuning_edit_undo_redo_preserves_held_keyboard_lease_and_actual_phase
     // publication boundaries, including Undo/Redo on the same physical lease.
     phase += current_hz * 777.0 / 48000.0;
     for (request, hz) in [
-        (Request::Edit(Command::SetTuning(tuning(333.0))), 333.0),
+        (
+            Request::Edit(Command::from(hex_project::TrackCommand::SetTuning(tuning(
+                333.0,
+            )))),
+            333.0,
+        ),
         (Request::Undo, current_hz),
         (Request::Redo, 333.0),
     ] {
@@ -175,10 +182,12 @@ fn discrete_tuning_edit_undo_redo_preserves_held_keyboard_lease_and_actual_phase
         source = target;
     }
     service
-        .submit(Request::Edit(Command::RenameTrack {
-            track,
-            name: "ordinary edit".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "ordinary edit".into(),
+            },
+        )))
         .unwrap();
     let ordinary = next(&service);
     assert!(ordinary.error.is_none());
@@ -198,12 +207,14 @@ fn control_preparation_refusal_preserves_canonical_history_and_keyboard_lease() 
     let service = Service::new(8000, 16, 8_000_000).unwrap();
     let _ = next(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
@@ -223,8 +234,10 @@ fn control_preparation_refusal_preserves_canonical_history_and_keyboard_lease() 
     let mut scale = ProjectTuning::default().scale();
     scale.set_reference(0, 20000.0, 0).unwrap();
     service
-        .submit(Request::Edit(Command::SetTuning(
-            ProjectTuning::new(true, scale, Audition::default()).unwrap(),
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTuning(
+                ProjectTuning::new(true, scale, Audition::default()).unwrap(),
+            ),
         )))
         .unwrap();
     let refused = next(&service);
@@ -241,12 +254,14 @@ fn grouped_previews_skip_cancel_and_commit_retarget_the_actual_keyboard_without_
     let service = Service::new(48000, 16, 8_000_000).unwrap();
     let _ = next(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "audible".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "audible".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let initial = next(&service);
     let track = initial.state.project.tracks()[0].id();
@@ -364,7 +379,11 @@ fn library_scratch() -> LibraryScratch {
 fn review_identical_library_load_preserves_redo_without_replacement() {
     let directory = library_scratch();
     let mut session = Session::new(48_000, 8, 1_000_000).unwrap();
-    session.command(Command::SetTuning(tuning(333.0))).unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::SetTuning(tuning(
+            333.0,
+        ))))
+        .unwrap();
     assert!(session.undo());
     assert!(session.can_redo());
     let original = session.project().clone();
@@ -427,35 +446,42 @@ fn review_lifecycle_canonical_edit_publishes_actual_rebased_tuning_pcm() {
         let service = Service::new(48_000, 16, 8_000_000).unwrap();
         let _ = next(&service);
         service
-            .submit(Request::Edit(Command::InsertTrackWithDevice {
-                name: "notes".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "notes".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            )))
             .unwrap();
         let added = next(&service);
         let track = added.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::ONE,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::ONE,
+                },
+            )))
             .unwrap();
         let placed = next(&service);
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("clip expected")
         };
         service
-            .submit(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 60,
-                channel: 0,
-                velocity: 100,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                },
+            )))
             .unwrap();
         let authored = next(&service);
         assert!(authored.error.is_none());
@@ -491,10 +517,12 @@ fn review_lifecycle_canonical_edit_publishes_actual_rebased_tuning_pcm() {
         expected_playback.render(&mut expected).unwrap();
         assert!(expected.iter().any(|frame| frame[0] != 0.0));
         service
-            .submit(Request::Edit(Command::RenameTrack {
-                track,
-                name: "renamed".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track,
+                    name: "renamed".into(),
+                },
+            )))
             .unwrap();
         let rebased = next(&service);
         assert!(rebased.error.is_none(), "{:?}", rebased.error);
@@ -526,16 +554,20 @@ fn reference_audition_continues_during_device_parameter_preview() {
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     let _ = next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "reference".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "reference".into(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let return_track = added.state.project.return_tracks()[0].id();

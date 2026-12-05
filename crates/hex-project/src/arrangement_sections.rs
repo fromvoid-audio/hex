@@ -50,7 +50,9 @@
 //! Later global tempo replacement returns warped roots to live processing.
 //! Every fragment is planned from the original state; Editor owns one atomic
 //! preparation/history transition and preserves the original on any failure.
-use crate::{BeatTime, Command, Created, ElementColor, Invalid, Project, SectionId};
+use crate::{
+    BeatTime, Command, Created, ElementColor, Invalid, Project, SectionCommand, SectionId,
+};
 
 pub const MAX_ARRANGEMENT_SECTIONS: usize = 1_024;
 
@@ -473,14 +475,15 @@ fn preview_reorder_at(
     Ok(result)
 }
 
-pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, Invalid> {
+pub(crate) fn apply(project: &mut Project, command: SectionCommand) -> Result<Created, Invalid> {
     let preserves_auto = matches!(
         command,
-        Command::RenameArrangementSection { .. } | Command::SetArrangementSectionColor { .. }
+        SectionCommand::RenameArrangementSection { .. }
+            | SectionCommand::SetArrangementSectionColor { .. }
     );
-    let is_delete_time = matches!(command, Command::DeleteArrangementTime { .. });
+    let is_delete_time = matches!(command, SectionCommand::DeleteArrangementTime { .. });
     let result = match command {
-        Command::AddArrangementSection {
+        SectionCommand::AddArrangementSection {
             name,
             color,
             start,
@@ -503,7 +506,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             validate(&project.arrangement_sections, project.tempo_map())?;
             Ok(Created::ArrangementSection(id))
         }
-        Command::PlaceLinkedScene {
+        SectionCommand::PlaceLinkedScene {
             scene,
             start,
             end,
@@ -531,7 +534,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             validate(&project.arrangement_sections, project.tempo_map())?;
             Ok(Created::ArrangementSection(id))
         }
-        Command::UnlinkSectionScene(id) => {
+        SectionCommand::UnlinkSectionScene(id) => {
             let section = project
                 .arrangement_sections
                 .iter_mut()
@@ -543,36 +546,42 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             section.linked_scene = None;
             Ok(Created::None)
         }
-        Command::ReorderSectionBefore { section, before } => reorder(project, section, before),
-        Command::MoveArrangementSectionMarker { section, start } => {
+        SectionCommand::ReorderSectionBefore { section, before } => {
+            reorder(project, section, before)
+        }
+        SectionCommand::MoveArrangementSectionMarker { section, start } => {
             marker_move::apply(project, section, start)
         }
-        Command::ResizeArrangementSectionMarker {
+        SectionCommand::ResizeArrangementSectionMarker {
             section,
             edge,
             boundary,
         } => marker_move::resize(project, section, edge, boundary),
-        Command::ReorderSectionAfter { section, after } => reorder_after(project, section, after),
-        Command::ResizeArrangementSection {
+        SectionCommand::ReorderSectionAfter { section, after } => {
+            reorder_after(project, section, after)
+        }
+        SectionCommand::ResizeArrangementSection {
             section,
             edge,
             length,
         } => splice::resize(project, section, edge, length),
-        Command::ResizeArrangementSectionBoundary {
+        SectionCommand::ResizeArrangementSectionBoundary {
             left,
             right,
             boundary,
             marker_only,
         } => shared_boundary::apply(project, left, right, boundary, marker_only),
-        Command::ResizeArrangementSectionEdge {
+        SectionCommand::ResizeArrangementSectionEdge {
             section,
             edge,
             boundary,
         } => splice::resize_isolated(project, section, edge, boundary),
-        Command::DeleteArrangementSection(section) => splice::delete(project, section),
-        Command::DeleteArrangementTime { start, end } => splice::delete_time(project, start, end),
-        Command::DuplicateArrangementSection(section) => splice::duplicate(project, section),
-        Command::DuplicateArrangementTime {
+        SectionCommand::DeleteArrangementSection(section) => splice::delete(project, section),
+        SectionCommand::DeleteArrangementTime { start, end } => {
+            splice::delete_time(project, start, end)
+        }
+        SectionCommand::DuplicateArrangementSection(section) => splice::duplicate(project, section),
+        SectionCommand::DuplicateArrangementTime {
             start,
             end,
             name,
@@ -580,7 +589,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             gap_name,
             gap_color,
         } => clipboard::duplicate_time(project, start, end, name, color, gap_name, gap_color),
-        Command::InsertArrangementTime {
+        SectionCommand::InsertArrangementTime {
             start,
             length,
             name,
@@ -588,47 +597,47 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             gap_name,
             gap_color,
         } => clipboard::insert_time(project, start, length, name, color, gap_name, gap_color),
-        Command::DuplicateArrangementSectionAt {
+        SectionCommand::DuplicateArrangementSectionAt {
             section,
             target,
             after,
         } => splice::duplicate_at(project, section, target, after),
-        Command::AppendArrangementSectionCopy {
+        SectionCommand::AppendArrangementSectionCopy {
             section,
             start,
             gap_name,
             gap_color,
         } => append::apply(project, section, start, gap_name, gap_color),
-        Command::MoveArrangementSectionBeyondEnd {
+        SectionCommand::MoveArrangementSectionBeyondEnd {
             section,
             start,
             gap_name,
             gap_color,
         } => move_beyond_end::apply(project, section, start, gap_name, gap_color),
-        Command::ReplaceArrangementSection {
+        SectionCommand::ReplaceArrangementSection {
             source,
             target,
             copy,
         } => replace::apply(project, source, target, copy),
-        Command::PasteArrangementSection {
+        SectionCommand::PasteArrangementSection {
             clipboard,
             at,
             gap_name,
             gap_color,
         } => clipboard::paste(project, &clipboard, at, gap_name, gap_color),
-        Command::SplitArrangementSection { section, at } => {
+        SectionCommand::SplitArrangementSection { section, at } => {
             let (right, mut sections) = project.preview_section_split(section, at)?;
             let id = SectionId(project.allocate_id()?);
             sections[right].id = id;
             project.arrangement_sections = sections.into();
             Ok(Created::ArrangementSection(id))
         }
-        Command::MergeArrangementSections(selected) => {
+        SectionCommand::MergeArrangementSections(selected) => {
             project.arrangement_sections =
                 project.preview_section_merge(&selected)?.sections.into();
             Ok(Created::None)
         }
-        Command::RemoveArrangementSection(id) => {
+        SectionCommand::RemoveArrangementSection(id) => {
             let index = project
                 .arrangement_sections
                 .iter()
@@ -639,9 +648,9 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
         }
         command => {
             let id = match &command {
-                Command::SetArrangementSectionRange { section, .. }
-                | Command::RenameArrangementSection { section, .. }
-                | Command::SetArrangementSectionColor { section, .. } => *section,
+                SectionCommand::SetArrangementSectionRange { section, .. }
+                | SectionCommand::RenameArrangementSection { section, .. }
+                | SectionCommand::SetArrangementSectionColor { section, .. } => *section,
                 _ => return Err(Invalid("unsupported arrangement section command")),
             };
             let section = project
@@ -650,11 +659,11 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 .find(|s| s.id == id)
                 .ok_or(Invalid("arrangement section no longer exists"))?;
             match command {
-                Command::SetArrangementSectionRange { start, end, .. } => {
+                SectionCommand::SetArrangementSectionRange { start, end, .. } => {
                     section.start = start;
                     section.end = end;
                 }
-                Command::RenameArrangementSection { name, .. } => {
+                SectionCommand::RenameArrangementSection { name, .. } => {
                     crate::edit::name_valid(&name)?;
                     let linked = section.linked_scene;
                     section.name = name.clone();
@@ -674,7 +683,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                         }
                     }
                 }
-                Command::SetArrangementSectionColor { color, .. } => section.color = color,
+                SectionCommand::SetArrangementSectionColor { color, .. } => section.color = color,
                 _ => return Err(Invalid("unsupported arrangement section command")),
             }
             project.arrangement_sections.sort_by_key(|s| s.start);
@@ -722,39 +731,44 @@ impl Project {
         &self,
         command: &Command,
     ) -> Result<SectionSplicePreview, Invalid> {
+        let Some(command) = command.as_section() else {
+            return Err(Invalid("command has no section splice preview"));
+        };
         match command {
-            Command::MoveArrangementSectionMarker { section, start } => {
+            SectionCommand::MoveArrangementSectionMarker { section, start } => {
                 marker_move::preview(self, *section, *start)
             }
-            Command::ResizeArrangementSectionMarker {
+            SectionCommand::ResizeArrangementSectionMarker {
                 section,
                 edge,
                 boundary,
             } => marker_move::preview_resize(self, *section, *edge, *boundary),
-            Command::ResizeArrangementSection {
+            SectionCommand::ResizeArrangementSection {
                 section,
                 edge,
                 length,
             } => splice::preview_resize(self, *section, *edge, *length),
-            Command::ResizeArrangementSectionBoundary {
+            SectionCommand::ResizeArrangementSectionBoundary {
                 left,
                 right,
                 boundary,
                 marker_only,
             } => shared_boundary::preview(self, *left, *right, *boundary, *marker_only),
-            Command::ResizeArrangementSectionEdge {
+            SectionCommand::ResizeArrangementSectionEdge {
                 section,
                 edge,
                 boundary,
             } => splice::preview_isolated(self, *section, *edge, *boundary),
-            Command::DeleteArrangementSection(section) => splice::preview_delete(self, *section),
-            Command::DeleteArrangementTime { start, end } => {
+            SectionCommand::DeleteArrangementSection(section) => {
+                splice::preview_delete(self, *section)
+            }
+            SectionCommand::DeleteArrangementTime { start, end } => {
                 splice::preview_delete_time(self, *start, *end)
             }
-            Command::DuplicateArrangementSection(section) => {
+            SectionCommand::DuplicateArrangementSection(section) => {
                 splice::preview_duplicate(self, *section)
             }
-            Command::DuplicateArrangementTime {
+            SectionCommand::DuplicateArrangementTime {
                 start,
                 end,
                 name,
@@ -764,7 +778,7 @@ impl Project {
             } => clipboard::preview_duplicate_time(
                 self, *start, *end, name, *color, gap_name, *gap_color,
             ),
-            Command::InsertArrangementTime {
+            SectionCommand::InsertArrangementTime {
                 start,
                 length,
                 name,
@@ -774,42 +788,44 @@ impl Project {
             } => clipboard::preview_insert_time(
                 self, *start, *length, name, *color, gap_name, *gap_color,
             ),
-            Command::DuplicateArrangementSectionAt {
+            SectionCommand::DuplicateArrangementSectionAt {
                 section,
                 target,
                 after,
             } => splice::preview_duplicate_at(self, *section, *target, *after),
-            Command::AppendArrangementSectionCopy {
+            SectionCommand::AppendArrangementSectionCopy {
                 section,
                 start,
                 gap_name,
                 gap_color,
             } => append::preview(self, *section, *start, gap_name, *gap_color),
-            Command::MoveArrangementSectionBeyondEnd {
+            SectionCommand::MoveArrangementSectionBeyondEnd {
                 section,
                 start,
                 gap_name,
                 gap_color,
             } => move_beyond_end::preview(self, *section, *start, gap_name, *gap_color),
-            Command::ReplaceArrangementSection {
+            SectionCommand::ReplaceArrangementSection {
                 source,
                 target,
                 copy,
             } => replace::preview(self, *source, *target, *copy),
-            Command::PasteArrangementSection {
+            SectionCommand::PasteArrangementSection {
                 clipboard,
                 at,
                 gap_name,
                 gap_color,
             } => clipboard::preview(self, clipboard, *at, gap_name, *gap_color),
-            Command::SplitArrangementSection { section, at } => {
+            SectionCommand::SplitArrangementSection { section, at } => {
                 let (_, sections) = self.preview_section_split(*section, *at)?;
                 Ok(SectionSplicePreview {
                     sections,
                     tempo_map: self.shared_tempo_map(),
                 })
             }
-            Command::MergeArrangementSections(selected) => self.preview_section_merge(selected),
+            SectionCommand::MergeArrangementSections(selected) => {
+                self.preview_section_merge(selected)
+            }
             _ => Err(Invalid("command has no section splice preview")),
         }
     }

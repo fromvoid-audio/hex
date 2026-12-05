@@ -289,10 +289,12 @@ fn unsupported_modulator_family_renders_explicitly_without_decorative_controls(
     .unwrap();
     let mut project_editor = Editor::new((*state.project).clone(), 8).unwrap();
     project_editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank,
+            },
+        ))
         .unwrap();
     let patched = Arc::new(ViewState {
         canonical_audio_source: None,
@@ -341,18 +343,18 @@ fn expanded_macro_and_modulator_panels_grow_track_drop_card_without_overlapping_
     .unwrap();
     let mut controller = Editor::new(project, 8).unwrap();
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility.clone(),
-        })
+        }))
         .unwrap();
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility,
-        })
+        }))
         .unwrap();
     let devices = controller.project().track(track).unwrap().devices();
     let first = devices[0].id();

@@ -15,25 +15,28 @@ fn placed_loop_fixture(
     use std::sync::Arc;
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "loop fixture".into(),
             path: "never-opened.wav".into(),
             sample_rate: 48_000,
             frames: 480_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     model
-        .execute(Command::SetAudioClipPitch { clip, cents: 123 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 123,
+        }))
         .unwrap();
     let raw_looping = mode == hex_project::AudioViewMode::Once;
     model
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: raw_looping,
-        })
+        }))
         .unwrap();
     let mut snapshot = model.project().snapshot();
     let c = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -125,9 +128,13 @@ fn placed_loop_control(cx: &mut gpui::TestAppContext, mode: AudioViewMode) {
             mode
         );
         assert!(
-            matches!(view.test_probes.last_enqueued_edit,
-                Some(Command::SetClipLooping { clip: id, looping })
-                if id == clip && looping == (mode == hex_project::AudioViewMode::Once)
+            matches!(
+                view.test_probes
+                    .last_enqueued_edit
+                    .as_ref()
+                    .and_then(Command::as_clip),
+                Some(hex_project::ClipCommand::SetClipLooping { clip: id, looping })
+                    if *id == clip && *looping == (mode == hex_project::AudioViewMode::Once)
             ),
             "loaded mode={mode:?}, retained source looping={raw_looping}, dispatched={:?}",
             view.test_probes.last_enqueued_edit
@@ -239,8 +246,11 @@ fn review_placed_mode_only_change_invalidates_captured_control(cx: &mut gpui::Te
     visual.simulate_click(button, Modifiers::default());
     editor.read_with(&visual, |view, _| {
         assert!(matches!(
-            view.test_probes.last_enqueued_edit,
-            Some(Command::SetClipLooping { looping: true, .. })
+            view.test_probes
+                .last_enqueued_edit
+                .as_ref()
+                .and_then(Command::as_clip),
+            Some(hex_project::ClipCommand::SetClipLooping { looping: true, .. })
         ));
     });
 }
@@ -257,21 +267,26 @@ fn review_play_start_uses_retained_source_looping_independent_of_placement_mode(
             let command = command_for(captured, Field::PlayStart, 1, 1).unwrap();
             if raw {
                 assert!(matches!(
-                    command,
-                    Command::SetClipSourcePhase { phase: 8, .. }
+                    command.as_clip(),
+                    Some(hex_project::ClipCommand::SetClipSourcePhase { phase: 8, .. })
                 ));
             } else {
                 assert!(matches!(
-                    command,
-                    Command::TrimClip {
+                    command.as_clip(),
+                    Some(hex_project::ClipCommand::TrimClip {
                         source_offset: 21,
                         source_length: 79,
                         ..
-                    }
+                    })
                 ));
             }
-            assert!(matches!(command_for(captured, Field::Looping, 1, 1),
-                Some(Command::SetClipLooping { looping, .. }) if looping == (mode == AudioViewMode::Once)));
+            assert!(matches!(
+                command_for(captured, Field::Looping, 1, 1)
+                    .as_ref()
+                    .and_then(Command::as_clip),
+                Some(hex_project::ClipCommand::SetClipLooping { looping, .. })
+                    if *looping == (mode == AudioViewMode::Once)
+            ));
             assert!(!captured.loop_tooltip().contains("reset"));
         }
     }
@@ -279,8 +294,10 @@ fn review_play_start_uses_retained_source_looping_independent_of_placement_mode(
     let mut ordinary = window();
     ordinary.source_looping = false;
     assert!(matches!(
-        command_for(ordinary, Field::Looping, 1, 1),
-        Some(Command::SetClipLooping { looping: true, .. })
+        command_for(ordinary, Field::Looping, 1, 1)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::SetClipLooping { looping: true, .. })
     ));
 }
 
@@ -301,8 +318,10 @@ fn review_placed_once_loop_control_dispatches_on(cx: &mut gpui::TestAppContext) 
 fn gain_steps_use_db_units_and_refuse_the_bounds() {
     let mut captured = window();
     assert!(matches!(
-        command_for(captured, Field::Gain, -1, 100),
-        Some(Command::SetAudioClipGain { millidb: -100, .. })
+        command_for(captured, Field::Gain, -1, 100)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::SetAudioClipGain { millidb: -100, .. })
     ));
     captured.gain = hex_project::ClipGain::new(24_000).unwrap();
     assert!(command_for(captured, Field::Gain, 1, 1_000).is_none());
@@ -315,25 +334,25 @@ pub(super) fn window() -> ClipWindow {
     use hex_project::{Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track")
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "sample.wav".into(),
             sample_rate: 48_000,
             frames: 1_000,
-        })
+        }))
         .expect("asset")
     else {
         panic!("asset")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 100,
@@ -341,7 +360,7 @@ pub(super) fn window() -> ClipWindow {
             source_offset: 20,
             source_length: 80,
             looping: true,
-        })
+        }))
         .expect("clip")
     else {
         panic!("clip")
@@ -376,34 +395,65 @@ pub(super) fn window() -> ClipWindow {
 fn controls_map_to_typed_clip_edits_and_loop_toggle() {
     let window = window();
     assert!(matches!(
-        command_for(window, Field::Position, 1, 48),
-        Some(Command::MoveClip { clip, track, start })
-            if clip == window.clip && track == window.track && start == 148
+        command_for(window, Field::Position, 1, 48)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::MoveClip { clip, track, start })
+            if *clip == window.clip && *track == window.track && *start == 148
     ));
     assert!(matches!(
-        command_for(window, Field::Length, -1, 48),
-        Some(Command::TrimClip { clip, start, duration, source_offset, source_length })
-            if clip == window.clip && start == 100 && duration == 452
-                && source_offset == 20 && source_length == 80
+        command_for(window, Field::Length, -1, 48)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::TrimClip {
+            clip,
+            start,
+            duration,
+            source_offset,
+            source_length,
+        }) if *clip == window.clip
+            && *start == 100
+            && *duration == 452
+            && *source_offset == 20
+            && *source_length == 80
     ));
     assert!(matches!(
-        command_for(window, Field::SourceStart, 1, 48),
-        Some(Command::TrimClip { clip, source_offset, source_length, .. })
-            if clip == window.clip && source_offset == 68 && source_length == 32
+        command_for(window, Field::SourceStart, 1, 48)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::TrimClip {
+            clip,
+            source_offset,
+            source_length,
+            ..
+        }) if *clip == window.clip && *source_offset == 68 && *source_length == 32
     ));
     assert!(matches!(
-        command_for(window, Field::SourceEnd, -1, 48),
-        Some(Command::TrimClip { clip, source_offset, source_length, .. })
-            if clip == window.clip && source_offset == 20 && source_length == 32
+        command_for(window, Field::SourceEnd, -1, 48)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::TrimClip {
+            clip,
+            source_offset,
+            source_length,
+            ..
+        }) if *clip == window.clip && *source_offset == 20 && *source_length == 32
     ));
     assert!(matches!(
-        command_for(window, Field::PlayStart, 1, 1),
-        Some(Command::SetClipSourcePhase { clip, phase })
-            if clip == window.clip && phase == 1
+        command_for(window, Field::PlayStart, 1, 1)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::SetClipSourcePhase { clip, phase })
+            if *clip == window.clip && *phase == 1
     ));
     assert!(matches!(
-        command_for(window, Field::Looping, 1, 48),
-        Some(Command::SetClipLooping { clip, looping: false }) if clip == window.clip
+        command_for(window, Field::Looping, 1, 48)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::SetClipLooping {
+            clip,
+            looping: false
+        }) if *clip == window.clip
     ));
 }
 
@@ -413,8 +463,10 @@ fn invalid_edges_and_overflow_refuse_without_partial_command() {
     let window = window();
     assert!(command_for(window, Field::Length, -1, 1_000).is_none());
     assert!(matches!(
-        command_for(window, Field::SourceStart, 1, 100),
-        Some(Command::TrimClip {
+        command_for(window, Field::SourceStart, 1, 100)
+            .as_ref()
+            .and_then(Command::as_clip),
+        Some(hex_project::ClipCommand::TrimClip {
             source_offset: 99,
             source_length: 1,
             ..

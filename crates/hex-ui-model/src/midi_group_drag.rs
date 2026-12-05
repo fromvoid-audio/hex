@@ -827,19 +827,19 @@ mod tests {
     fn fixture(values: &[(u64, u64, u8)]) -> Fixture {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track expected")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip expected")
@@ -849,14 +849,14 @@ mod tests {
             .enumerate()
             .map(|(index, &(start, duration, pitch))| {
                 let Created::Note(id) = editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::from_raw(start),
                         duration: BeatTime::from_raw(duration),
                         pitch,
                         channel: index as u8,
                         velocity: 80 + index as u8,
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("note expected")
@@ -1326,10 +1326,10 @@ mod tests {
             .unwrap();
         project_fixture
             .editor
-            .execute(Command::UpdateMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip: project_fixture.clip,
                 notes: updates,
-            })
+            }))
             .unwrap();
         let after = project_fixture.editor.project().clone();
         assert_ne!(after, before);
@@ -1367,10 +1367,10 @@ mod tests {
         .unwrap();
         project_fixture
             .editor
-            .execute(Command::UpdateMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip: project_fixture.clip,
                 notes: updates,
-            })
+            }))
             .unwrap();
         let after = project_fixture.editor.project().clone();
         assert_ne!(after, before);
@@ -1397,10 +1397,10 @@ mod tests {
         let updates = nudge_updates(selected, CLIP, 0, 12).unwrap().unwrap();
         project_fixture
             .editor
-            .execute(Command::UpdateMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip: project_fixture.clip,
                 notes: updates,
-            })
+            }))
             .unwrap();
         let after = project_fixture.editor.project().clone();
         assert_ne!(after, before);

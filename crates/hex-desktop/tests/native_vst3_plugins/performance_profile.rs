@@ -65,14 +65,16 @@ fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
     let wav = files.wav(rate, SOURCE_FRAMES);
     let mut editor = Editor::new(Project::new(rate).unwrap(), 1).unwrap();
     let Created::Imported { asset, track, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "profile audio".into(),
-            path: wav.file_name().unwrap().into(),
-            source_sample_rate: rate,
-            source_frames: u64::from(SOURCE_FRAMES),
-            playback_frames: u64::from(SOURCE_FRAMES),
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "profile audio".into(),
+                path: wav.file_name().unwrap().into(),
+                source_sample_rate: rate,
+                source_frames: u64::from(SOURCE_FRAMES),
+                playback_frames: u64::from(SOURCE_FRAMES),
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("profile import");
@@ -85,9 +87,9 @@ fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
             track
         } else {
             let Created::Track(id) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("profile {index}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("profile track");
@@ -96,11 +98,13 @@ fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
         };
         if index == 0 {
             let clip = editor.project().track(track).unwrap().clips()[0].id();
-            editor.execute(Command::RemoveClip(clip)).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+                .unwrap();
         }
         for segment in 0..clips_per_track {
             editor
-                .execute(Command::PlaceClip {
+                .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                     track,
                     asset,
                     start: segment * segment_frames,
@@ -108,11 +112,14 @@ fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
                     source_offset: 0,
                     source_length: u64::from(SOURCE_FRAMES),
                     looping: true,
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::Gain { track, gain: 0.025 })
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.025,
+            }))
             .unwrap();
         for kind in [
             "hex.utility",
@@ -125,11 +132,11 @@ fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
             },
         ] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: default_native_device_state(DeviceTypeId::from_static(kind)).unwrap(),
-                })
+                }))
                 .unwrap();
         }
     }

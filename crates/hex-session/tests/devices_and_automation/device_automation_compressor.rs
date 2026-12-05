@@ -22,22 +22,26 @@ fn compressor_lane_edits_preserve_base_value_history_and_refuse_stale_requests()
     let service = Service::new(48000, 16, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "automation".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "automation".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(track) = event(&service).created.unwrap() else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.compressor",
-            ))
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.compressor",
+                ))
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let added = event(&service);
     let Created::Device(device) = added.created.unwrap() else {
@@ -127,7 +131,9 @@ fn compressor_lane_edits_preserve_base_value_history_and_refuse_stale_requests()
     service.submit(Request::Undo).unwrap();
     assert_eq!(event(&service).state.project, redone.state.project);
     service
-        .submit(Request::Edit(Command::RemoveDevice(device)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device),
+        )))
         .unwrap();
     let removed = event(&service);
     service

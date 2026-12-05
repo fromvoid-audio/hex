@@ -388,7 +388,7 @@ impl TuningGestureMachine {
                 }
                 TuningPreparation::Commit(active) => {
                     let (_, (prepared, ())) = session.command_prepared_revision_with(
-                        Command::SetTuning(active.tuning),
+                        Command::from(hex_project::TrackCommand::SetTuning(active.tuning)),
                         previous.map(Arc::as_ref),
                         |source, target, prepared| finish(source, target, prepared),
                     )?;

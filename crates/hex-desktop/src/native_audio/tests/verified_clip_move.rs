@@ -19,9 +19,11 @@ fn verified_worker_delivers_metadata_and_exact_terminal_without_a_callback_claim
     h.open();
     let imported = h.run(Request::Import(files.wav(48_000, 128)));
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let event = h.run(Request::Edit(Command::AddTrack {
-        name: "destination".into(),
-    }));
+    let event = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "destination".into(),
+        },
+    )));
     let canonical = event.state.canonical_audio_source.as_ref().unwrap();
     let before = Arc::clone(&event.state.project);
     let mut target = ArrangementMoveAudition {
@@ -163,14 +165,16 @@ fn verified_control_accepts_worker_proven_comparison_authoring_revision() {
     let imported = h.run(Request::Import(files.wav(48_000, 128)));
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-            "hex.utility",
-        ))
-        .unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                "hex.utility",
+            ))
+            .unwrap(),
+        },
+    )));
     let device = inserted.state.project.tracks()[0].devices()[0].id();
     let source = Arc::clone(inserted.state.canonical_audio_source.as_ref().unwrap());
     let mut target = ArrangementMoveAudition {
@@ -285,15 +289,19 @@ fn verified_pure_streaming_held_clip_move_auditions_cancels_commits_and_undoes_w
     let imported = h.run(Request::Import(path.clone()));
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "destination".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "destination".into(),
+        },
+    )));
     let destination_track = added.state.project.tracks()[1].id();
-    let looped = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 8192,
-        enabled: true,
-    }));
+    let looped = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 8192,
+            enabled: true,
+        },
+    )));
     let canonical = looped.state.canonical_audio_source.as_ref().unwrap();
     assert!(matches!(
         canonical.required_sources().next().unwrap().1,
@@ -457,11 +465,11 @@ fn verified_pure_streaming_held_clip_move_auditions_cancels_commits_and_undoes_w
     let committed = h.run(Request::MoveExistingClips {
         project_generation: context.project_generation,
         revision: context.editor_revision,
-        command: Command::MoveClipWithOverwrite {
+        command: Command::from(hex_project::ClipCommand::MoveClipWithOverwrite {
             clip,
             track,
             start: 48_000,
-        },
+        }),
     });
     assert!(committed.error.is_none());
     h.service

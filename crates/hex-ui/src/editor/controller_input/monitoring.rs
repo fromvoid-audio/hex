@@ -157,12 +157,14 @@ mod tests {
     fn actual_wire_ingress_reaches_host_pcm_and_stale_sink_cannot_cancel_reconnect() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "input".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "input".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -282,12 +284,14 @@ mod tests {
         )
         .unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "mpe".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: fm4_state,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "mpe".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: fm4_state,
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -456,9 +460,11 @@ mod unit_tests {
             let mut project =
                 hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
             let hex_project::Created::Track(track) = project
-                .execute(hex_project::Command::AddTrack {
-                    name: "input".into(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "input".into(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("track")
@@ -509,9 +515,11 @@ mod unit_tests {
         let mut project =
             hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
         let hex_project::Created::Track(track) = project
-            .execute(hex_project::Command::AddTrack {
-                name: "input".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "input".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")

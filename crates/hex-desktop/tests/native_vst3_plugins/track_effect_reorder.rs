@@ -76,11 +76,13 @@ fn run_mixed_track_reorder(check_history: bool) {
         )
         .unwrap();
     }
-    let added = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: delay,
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: delay,
+        },
+    )));
     let Some(Created::Device(delay)) = added.created else {
         panic!("one native Delay");
     };
@@ -117,11 +119,11 @@ fn run_mixed_track_reorder(check_history: bool) {
     let selected = DeviceSelectionIds::new(&[delay]).unwrap();
     let mut expected = hex_project::Editor::new(stored.project.as_ref().clone(), 8).unwrap();
     expected
-        .execute(Command::ReorderDevices {
+        .execute(Command::from(hex_project::DeviceCommand::ReorderDevices {
             owner,
             selected: selected.clone(),
             before: None,
-        })
+        }))
         .unwrap();
     let [first, second] = expected.project().track(track).unwrap().devices() else {
         panic!("one reordered effect and one Delay");

@@ -36,12 +36,12 @@ fn fixture() -> (Service, TrackId, TrackId) {
     wait(&service);
     let Some(Created::Track(track)) = edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "held voice".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     )
     .created
     else {
@@ -49,11 +49,11 @@ fn fixture() -> (Service, TrackId, TrackId) {
     };
     let Some(Created::Clip(clip)) = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(8).unwrap(),
-        },
+        }),
     )
     .created
     else {
@@ -61,20 +61,20 @@ fn fixture() -> (Service, TrackId, TrackId) {
     };
     edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(8).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     let Some(Created::Track(other)) = edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "untouched".into(),
-        },
+        }),
     )
     .created
     else {
@@ -118,7 +118,10 @@ fn pcm(mut event: Event) -> Vec<[f32; 2]> {
 #[test]
 fn held_gain_changes_pcm_before_commit_and_commits_one_undo_step() {
     let (service, track, other) = fixture();
-    let base = edit(&service, Command::Gain { track, gain: 0.5 });
+    let base = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
+    );
     let revision = base.state.revision;
     let dirty = base.state.unsaved;
     let canonical = base.state.project.clone();
@@ -190,13 +193,16 @@ fn cancel_restores_latest_canonical_without_discarding_intervening_edit() {
     let (service, track, other) = fixture();
     let key = begin(&service, track, 1);
     assert!(change(&service, key, 1, 0.1).gesture_ack.unwrap().accepted);
-    edit(&service, Command::Gain { track, gain: 1.25 });
+    edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 1.25 }),
+    );
     let renamed = edit(
         &service,
-        Command::RenameTrack {
+        Command::from(hex_project::TrackCommand::RenameTrack {
             track: other,
             name: "preserved".into(),
-        },
+        }),
     );
     let expected = renamed.state.project.clone();
     // Ordinary edits during a held gesture deliberately publish its rebased
@@ -253,7 +259,10 @@ fn invalid_final_gain_and_deleted_target_refuse_without_mutating_canonical_state
     assert!(!rejected.gesture_ack.unwrap().accepted);
     assert_eq!(rejected.state.project, canonical);
     let key = begin(&service, track, 2);
-    edit(&service, Command::RemoveTrack(track));
+    edit(
+        &service,
+        Command::from(hex_project::TrackCommand::RemoveTrack(track)),
+    );
     let stale = request(
         &service,
         Request::device_gesture(GestureRequest::Commit {
@@ -288,7 +297,7 @@ fn no_op_commit_has_no_history_and_new_automation_retires_the_gesture() {
     change(&service, key, 1, 0.25);
     let automated = edit(
         &service,
-        Command::ReplaceTrackGainEnvelope {
+        Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
             track,
             points: vec![hex_project::GainPoint {
                 incoming_gain: None,
@@ -296,7 +305,7 @@ fn no_op_commit_has_no_history_and_new_automation_retires_the_gesture() {
                 gain: 0.8,
                 outgoing: hex_project::GainInterpolation::Step,
             }],
-        },
+        }),
     );
     assert!(automated.active_device_gesture.is_none());
     let canonical = automated.state.project.clone();
@@ -368,9 +377,9 @@ fn audio_preview_preserves_balance_mute_and_postfader_return_and_save_finalizes_
     let track = imported.state.project.tracks()[0].id();
     let Some(Created::ReturnTrack(return_track)) = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "postfader".into(),
-        },
+        }),
     )
     .created
     else {
@@ -378,20 +387,23 @@ fn audio_preview_preserves_balance_mute_and_postfader_return_and_save_finalizes_
     };
     edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.7,
-        },
+        }),
     );
     edit(
         &service,
-        Command::Balance {
+        Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: 0.6,
-        },
+        }),
     );
-    let reference = pcm(edit(&service, Command::Gain { track, gain: 0.5 }));
+    let reference = pcm(edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
+    ));
     assert!(
         reference
             .iter()
@@ -419,7 +431,10 @@ fn audio_preview_preserves_balance_mute_and_postfader_return_and_save_finalizes_
     );
     let undone = request(&service, Request::Undo);
     assert_eq!(undone.state.project.track(track).unwrap().gain(), 0.5);
-    edit(&service, Command::Mute { track, muted: true });
+    edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Mute { track, muted: true }),
+    );
     let key = begin(&service, track, 2);
     let muted = change(&service, key, 1, 2.0);
     assert!(pcm(muted).iter().flatten().all(|v| *v == 0.0));
@@ -499,9 +514,9 @@ fn track_gain_worker_profile_covers_populated_projects_and_retains_one_history_s
         for index in 0..track_count {
             let Some(Created::Track(track)) = edit(
                 &service,
-                Command::AddMidiTrack {
+                Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: format!("profile {index}"),
-                },
+                }),
             )
             .created
             else {
@@ -510,11 +525,11 @@ fn track_gain_worker_profile_covers_populated_projects_and_retains_one_history_s
             target.get_or_insert(track);
             let Some(Created::Clip(clip)) = edit(
                 &service,
-                Command::PlaceMidiClip {
+                Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::from_quarters(8).unwrap(),
-                },
+                }),
             )
             .created
             else {
@@ -523,14 +538,14 @@ fn track_gain_worker_profile_covers_populated_projects_and_retains_one_history_s
             for beat in 0..8 {
                 edit(
                     &service,
-                    Command::AddMidiNote {
+                    Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::from_quarters(beat).unwrap(),
                         duration: BeatTime::ONE,
                         pitch: 48 + index as u8,
                         channel: 0,
                         velocity: 80,
-                    },
+                    }),
                 );
             }
         }
@@ -609,9 +624,9 @@ fn verified_track_gain_preview_preserves_canonical_state_and_other_mixer_limits(
     assert!(fresh.project_replaced);
     let before = edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "streamed volume".into(),
-        },
+        }),
     );
     let track = before.state.project.tracks()[0].id();
     let source = before.state.canonical_audio_source.as_ref().unwrap();
@@ -668,7 +683,10 @@ fn verified_track_gain_preview_preserves_canonical_state_and_other_mixer_limits(
         ));
     }
     // The existing explicit +/- path remains a normal undoable canonical edit.
-    let changed = edit(&service, Command::Gain { track, gain: 0.5 });
+    let changed = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
+    );
     assert_eq!(changed.state.project.track(track).unwrap().gain(), 0.5);
     assert!(changed.playback.is_none());
     let restored = request(&service, Request::Undo);
@@ -676,9 +694,9 @@ fn verified_track_gain_preview_preserves_canonical_state_and_other_mixer_limits(
     assert_eq!(restored.state.project, before.state.project);
     let bus_event = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "streamed bus".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(bus)) = bus_event.created else {
         panic!("return")
@@ -722,10 +740,10 @@ fn verified_track_gain_preview_preserves_canonical_state_and_other_mixer_limits(
     }
     let changed = edit(
         &service,
-        Command::ReturnGain {
+        Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: bus,
             gain: 0.5,
-        },
+        }),
     );
     assert_eq!(changed.state.project.return_tracks()[0].gain(), 0.5);
     assert!(changed.playback.is_none());
@@ -738,7 +756,10 @@ fn verified_track_gain_preview_preserves_canonical_state_and_other_mixer_limits(
 #[test]
 fn header_pan_previews_real_pcm_and_commits_or_cancels_one_canonical_edit() {
     let (service, track, other) = fixture();
-    let base = edit(&service, Command::Gain { track, gain: 0.75 });
+    let base = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.75 }),
+    );
     let canonical = base.state.project.clone();
     let revision = base.state.revision;
     let reference = pcm(base);
@@ -836,9 +857,9 @@ fn header_return_gain_previews_real_bus_pcm_and_preserves_current_save_open_and_
     let (service, track, _) = fixture();
     let Some(Created::ReturnTrack(bus)) = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "header bus".into(),
-        },
+        }),
     )
     .created
     else {
@@ -846,26 +867,26 @@ fn header_return_gain_previews_real_bus_pcm_and_preserves_current_save_open_and_
     };
     edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 1.0,
-        },
+        }),
     );
     let direct = pcm(edit(
         &service,
-        Command::ReturnGain {
+        Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: bus,
             gain: 0.0,
-        },
+        }),
     ));
     assert!(direct.iter().flatten().any(|x| x.abs() > 1e-5));
     let base = edit(
         &service,
-        Command::ReturnGain {
+        Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: bus,
             gain: 1.0,
-        },
+        }),
     );
     let canonical = base.state.project.clone();
     let revision = base.state.revision;
@@ -933,10 +954,10 @@ fn header_return_gain_previews_real_bus_pcm_and_preserves_current_save_open_and_
     assert!(!saved.state.unsaved);
     edit(
         &service,
-        Command::ReturnGain {
+        Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: bus,
             gain: 1.5,
-        },
+        }),
     );
     let reopened = request(&service, Request::Open(path.clone()));
     assert!(reopened.error.is_none(), "{:?}", reopened.error);
@@ -947,8 +968,11 @@ fn header_return_gain_previews_real_bus_pcm_and_preserves_current_save_open_and_
 #[test]
 fn header_mix_targets_refuse_nonfinite_out_of_range_and_removed_owners() {
     let (service, track, _) = fixture();
-    let Some(Created::ReturnTrack(bus)) =
-        edit(&service, Command::AddReturnTrack { name: "bus".into() }).created
+    let Some(Created::ReturnTrack(bus)) = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::AddReturnTrack { name: "bus".into() }),
+    )
+    .created
     else {
         panic!("return")
     };
@@ -976,8 +1000,12 @@ fn header_mix_targets_refuse_nonfinite_out_of_range_and_removed_owners() {
             assert_eq!(rejected.state.project, canonical);
         }
         let command = match target {
-            GestureTarget::TrackBalance { track } => Command::RemoveTrack(track),
-            GestureTarget::ReturnGain { return_track } => Command::RemoveReturnTrack(return_track),
+            GestureTarget::TrackBalance { track } => {
+                Command::from(hex_project::TrackCommand::RemoveTrack(track))
+            }
+            GestureTarget::ReturnGain { return_track } => {
+                Command::from(hex_project::TrackCommand::RemoveReturnTrack(return_track))
+            }
             _ => unreachable!(),
         };
         let removed = edit(&service, command);
@@ -998,7 +1026,10 @@ fn header_mix_targets_refuse_nonfinite_out_of_range_and_removed_owners() {
 #[test]
 fn main_gain_preview_scales_real_pcm_and_commits_one_history_step() {
     let (service, track, other) = fixture();
-    let base = edit(&service, Command::MasterGain { gain: 0.5 });
+    let base = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
+    );
     let canonical = base.state.project.clone();
     let revision = base.state.revision;
     let baseline = pcm(base);
@@ -1098,7 +1129,10 @@ fn main_gain_preview_scales_real_pcm_and_commits_one_history_step() {
         0.75
     );
     assert_eq!(request(&service, Request::Redo).state.project, accepted);
-    edit(&service, Command::MasterGain { gain: 1.2 });
+    edit(
+        &service,
+        Command::from(hex_project::TrackCommand::MasterGain { gain: 1.2 }),
+    );
     let reopened = request(&service, Request::Open(path.clone()));
     assert!(reopened.error.is_none(), "{:?}", reopened.error);
     assert_eq!(reopened.state.project, accepted);
@@ -1111,7 +1145,10 @@ fn main_gain_preview_scales_real_pcm_and_commits_one_history_step() {
 #[test]
 fn main_gain_cancel_uses_latest_canonical_and_rejects_invalid_and_stale_values() {
     let (service, _, other) = fixture();
-    let base = edit(&service, Command::MasterGain { gain: 0.5 });
+    let base = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
+    );
     let canonical = base.state.project.clone();
     let revision = base.state.revision;
     let baseline = pcm(base);
@@ -1193,13 +1230,16 @@ fn main_gain_cancel_uses_latest_canonical_and_rejects_invalid_and_stale_values()
         .accepted
     );
     assert!(change(&service, key, 1, 0.1).gesture_ack.unwrap().accepted);
-    edit(&service, Command::MasterGain { gain: 1.25 });
+    edit(
+        &service,
+        Command::from(hex_project::TrackCommand::MasterGain { gain: 1.25 }),
+    );
     let renamed = edit(
         &service,
-        Command::RenameTrack {
+        Command::from(hex_project::TrackCommand::RenameTrack {
             track: other,
             name: "preserved".into(),
-        },
+        }),
     );
     let expected = renamed.state.project.clone();
     let cancelled = request(

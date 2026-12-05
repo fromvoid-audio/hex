@@ -420,23 +420,23 @@ mod tests {
             clip,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "track".into(),
                 path: "first.wav".into(),
                 sample_rate: 48_000,
                 frames: 128,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         let mut add_asset = |name: &str| {
             let Created::Asset(id) = editor
-                .execute(Command::AddAsset {
+                .execute(Command::from(hex_project::ClipCommand::AddAsset {
                     path: name.into(),
                     sample_rate: 48_000,
                     frames: 128,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("asset")
@@ -447,7 +447,7 @@ mod tests {
         let _unused = add_asset("unused.wav");
         let child = add_asset("child.wav");
         let Created::Clip(other) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset: child,
                 start: 256,
@@ -455,31 +455,35 @@ mod tests {
                 source_offset: 0,
                 source_length: 128,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::GroupClips(vec![clip, other]))
+            .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+                clip, other,
+            ])))
             .unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "cell".into(),
-                asset: console,
-                source_start: 0,
-                source_end: 128,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "cell".into(),
+                    asset: console,
+                    source_start: 0,
+                    source_end: 128,
+                },
+            ))
             .unwrap();
         let audio = hex_engine::Audio::new(48_000, vec![[0.0; 2]; 128]).unwrap();
         let snapshot = CanonicalAudioSourceSnapshot {
@@ -528,120 +532,152 @@ mod tests {
         .unwrap();
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let hex_project::Created::Imported { clip, asset, .. } = editor
-            .execute(hex_project::Command::ImportAudioTrack {
-                name: "source".into(),
-                path,
-                sample_rate: 48_000,
-                frames: 32,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::ImportAudioTrack {
+                    name: "source".into(),
+                    path,
+                    sample_rate: 48_000,
+                    frames: 32,
+                },
+            ))
             .unwrap()
         else {
             panic!("file fixture")
         };
         editor
-            .execute(hex_project::Command::SetClipFades {
-                clip,
-                fade_in: 0,
-                fade_out: 0,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 0,
+                    fade_out: 0,
+                },
+            ))
             .unwrap();
         let hex_project::Created::Clip(first) = editor
-            .execute(hex_project::Command::DuplicateClip(clip))
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::DuplicateClip(clip),
+            ))
             .unwrap()
         else {
             panic!("duplicate")
         };
         editor
-            .execute(hex_project::Command::SetAudioClipPitch {
-                clip: first,
-                cents: 700,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch {
+                    clip: first,
+                    cents: 700,
+                },
+            ))
             .unwrap();
         let hex_project::Created::Clip(second) = editor
-            .execute(hex_project::Command::DuplicateClip(first))
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::DuplicateClip(first),
+            ))
             .unwrap()
         else {
             panic!("duplicate")
         };
         editor
-            .execute(hex_project::Command::SetAudioClipPitch {
-                clip: second,
-                cents: -300,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch {
+                    clip: second,
+                    cents: -300,
+                },
+            ))
             .unwrap();
         let hex_project::Created::Clip(partial) = editor
-            .execute(hex_project::Command::DuplicateClip(second))
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::DuplicateClip(second),
+            ))
             .unwrap()
         else {
             panic!("duplicate")
         };
         editor
-            .execute(hex_project::Command::SetAudioClipPitch {
-                clip: partial,
-                cents: 0,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch {
+                    clip: partial,
+                    cents: 0,
+                },
+            ))
             .unwrap();
         let start = editor.project().clip(partial).unwrap().start();
         editor
-            .execute(hex_project::Command::TrimClipEdge {
-                clip: partial,
-                edge: hex_project::TrimEdge::Right,
-                frame: start + 16,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::TrimClipEdge {
+                    clip: partial,
+                    edge: hex_project::TrimEdge::Right,
+                    frame: start + 16,
+                },
+            ))
             .unwrap();
         editor
-            .execute(hex_project::Command::SetAudioClipPitch {
-                clip: partial,
-                cents: 200,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch {
+                    clip: partial,
+                    cents: 200,
+                },
+            ))
             .unwrap();
         let hex_project::Created::Imported {
             clip: resident_clip,
             asset: resident_asset,
             ..
         } = editor
-            .execute(hex_project::Command::ImportAudioTrack {
-                name: "resident".into(),
-                path: "resident.wav".into(),
-                sample_rate: 48_000,
-                frames: 32,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::ImportAudioTrack {
+                    name: "resident".into(),
+                    path: "resident.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 32,
+                },
+            ))
             .unwrap()
         else {
             panic!("resident fixture")
         };
         editor
-            .execute(hex_project::Command::SetClipFades {
-                clip: resident_clip,
-                fade_in: 0,
-                fade_out: 0,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip: resident_clip,
+                    fade_in: 0,
+                    fade_out: 0,
+                },
+            ))
             .unwrap();
         editor
-            .execute(hex_project::Command::SetAudioClipPitch {
-                clip: resident_clip,
-                cents: 500,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch {
+                    clip: resident_clip,
+                    cents: 500,
+                },
+            ))
             .unwrap();
         let track = editor.project().tracks()[0].id();
         editor
-            .execute(hex_project::Command::MoveClip {
-                clip,
-                track,
-                start: 10_000,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::MoveClip {
+                    clip,
+                    track,
+                    start: 10_000,
+                },
+            ))
             .unwrap();
         let hex_project::Created::Clip(repeated) = editor
-            .execute(hex_project::Command::DuplicateClip(clip))
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::DuplicateClip(clip),
+            ))
             .unwrap()
         else {
             panic!("duplicate")
         };
         editor
-            .execute(hex_project::Command::SetAudioClipPitch {
-                clip: repeated,
-                cents: 700,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch {
+                    clip: repeated,
+                    cents: 700,
+                },
+            ))
             .unwrap();
         let snapshot = CanonicalAudioSourceSnapshot {
             project: Arc::new(editor.project().clone()),
@@ -720,17 +756,22 @@ mod tests {
             }
         );
         service
-            .submit(Request::Edit(Command::InsertTrackWithDevice {
-                name: "audio".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "audio".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            )))
             .unwrap();
         let added = next(&service);
         let track = added.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::RemoveInstrument { track }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            )))
             .unwrap();
         let captured = next(&service);
         assert!(captured.error.is_none());
@@ -739,9 +780,11 @@ mod tests {
         assert_eq!(snapshot.context().editor_revision, captured.state.revision);
         assert_eq!(snapshot.context().project_generation, 0);
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "later".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "later".into(),
+                },
+            )))
             .unwrap();
         let later = next(&service);
         assert_eq!(

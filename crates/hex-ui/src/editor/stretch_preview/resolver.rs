@@ -130,12 +130,12 @@ mod tests {
     fn distant_valid_island_is_accepted_and_identical_requests_do_no_metadata_work() {
         let mut editor = Editor::new(Project::new(16_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "islands".into(),
                 path: "islands.wav".into(),
                 sample_rate: 16_000,
                 frames: 8_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
@@ -158,29 +158,31 @@ mod tests {
             },
         );
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(30_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ONE,
                 tempo: Tempo::new(480_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::StretchAudioClipEdge {
-                clip,
-                edge: TrimEdge::Right,
-                frame: 3_200,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::StretchAudioClipEdge {
+                    clip,
+                    edge: TrimEdge::Right,
+                    frame: 3_200,
+                },
+            ))
             .unwrap();
         let original = editor.project().clip(clip).unwrap().clone();
         let project = editor.project();
@@ -250,12 +252,12 @@ mod tests {
     fn mode_change_does_not_reuse_trim_and_missing_fallback_does_not_cache() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 128,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")

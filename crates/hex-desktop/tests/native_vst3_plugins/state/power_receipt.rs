@@ -12,13 +12,16 @@ fn stopped_main_power_waits_for_its_exact_callback_receipt() {
     let binding = h.plugin_progress.lock().unwrap().binding;
     for (command, bypassed) in [
         (
-            Command::SetDeviceBypass {
+            Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            },
+            }),
             true,
         ),
-        (Command::ToggleDeviceBypass { device }, false),
+        (
+            Command::from(hex_project::DeviceCommand::ToggleDeviceBypass { device }),
+            false,
+        ),
     ] {
         assert!(
             h.audio
@@ -78,7 +81,9 @@ fn play_after_stopped_power_staging_refuses_without_canonical_commit() {
     let device = original.project.main_devices()[0].id();
     h.enable_confirmed_device_inserts();
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     let pending = h.next();
     assert!(!pending.request_complete);

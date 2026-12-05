@@ -3,7 +3,9 @@
 //! Shifting the source markers, notes and clip volume together preserves the
 //! first-pass and loop phase of all unmoved material before tempo conversion.
 //! Linked peers use the Editor's existing shared-content prefix reconciliation.
-use crate::{BeatTime, ClipId, Command, Created, Invalid, MidiNoteUpdate, Project};
+#[cfg(test)]
+use crate::Command;
+use crate::{BeatTime, ClipId, Created, Invalid, MidiNoteUpdate, Project};
 
 pub(crate) fn apply(
     project: &mut Project,
@@ -37,7 +39,7 @@ pub(crate) fn apply(
     // a possible rightward extension in this same private Editor candidate.
     crate::midi::apply(
         project,
-        Command::UpdateMidiNotesWithSourceExtent { clip, notes },
+        crate::MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes },
     )
 }
 
@@ -51,19 +53,19 @@ mod tests {
     fn fixture() -> (Editor, ClipId, NoteId, NoteId) {
         let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = e
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "prefix".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = e
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(4),
                 length: beat(4),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -71,14 +73,14 @@ mod tests {
         let mut ids = Vec::new();
         for (start, pitch) in [(0, 60), (3, 72)] {
             let Created::Note(id) = e
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(crate::MidiCommand::AddMidiNote {
                     clip,
                     start: beat(start),
                     duration: BeatTime::from_ratio(1, 4).unwrap(),
                     pitch,
                     channel: 2,
                     velocity: 71,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("note")
@@ -94,13 +96,16 @@ mod tests {
         )
         .unwrap()
         .with_clip_gain(crate::ClipGain::new(-3000).unwrap());
-        e.execute(Command::ReplaceMidiClipVolume { clip, volume })
-            .unwrap();
-        e.execute(Command::SetMidiNotesActive {
+        e.execute(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
+            clip,
+            volume,
+        }))
+        .unwrap();
+        e.execute(Command::from(crate::MidiCommand::SetMidiNotesActive {
             clip,
             notes: vec![ids[1]],
             active: false,
-        })
+        }))
         .unwrap();
         (e, clip, ids[0], ids[1])
     }
@@ -118,11 +123,13 @@ mod tests {
     fn prefix_keeps_identity_window_volume_and_history_without_moving_arrangement() {
         let (mut e, clip, held, moved) = fixture();
         let before = e.project().clone();
-        e.execute(Command::UpdateMidiNotesWithSourcePrefix {
-            clip,
-            prefix: beat(1),
-            notes: vec![update(moved)],
-        })
+        e.execute(Command::from(
+            crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                clip,
+                prefix: beat(1),
+                notes: vec![update(moved)],
+            },
+        ))
         .unwrap();
         let after = e.project().clone();
         let old = before.midi_clip(clip).unwrap();
@@ -165,17 +172,22 @@ mod tests {
     #[test]
     fn ordinary_copy_keeps_its_independent_source_origin() {
         let (mut e, clip, _, moved) = fixture();
-        let Created::Clips { first: copy, .. } =
-            e.execute(Command::DuplicateClips(vec![clip])).unwrap()
+        let Created::Clips { first: copy, .. } = e
+            .execute(Command::from(crate::ClipCommand::DuplicateClips(vec![
+                clip,
+            ])))
+            .unwrap()
         else {
             panic!("copy")
         };
         let untouched = e.project().midi_clip(copy).unwrap().clone();
-        e.execute(Command::UpdateMidiNotesWithSourcePrefix {
-            clip,
-            prefix: beat(1),
-            notes: vec![update(moved)],
-        })
+        e.execute(Command::from(
+            crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                clip,
+                prefix: beat(1),
+                notes: vec![update(moved)],
+            },
+        ))
         .unwrap();
         assert_eq!(e.project().midi_clip(copy).unwrap(), &untouched);
     }
@@ -184,18 +196,20 @@ mod tests {
     fn invalid_note_and_console_target_cannot_publish_a_partial_translation() {
         let (mut e, clip, held, moved) = fixture();
         let Created::Scene(scene) = e
-            .execute(Command::AddScene {
+            .execute(Command::from(crate::ClipCommand::AddScene {
                 name: "console".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(console) = e
-            .execute(Command::CopyArrangementMidiToSession {
-                source: clip,
-                scene,
-            })
+            .execute(Command::from(
+                crate::ClipCommand::CopyArrangementMidiToSession {
+                    source: clip,
+                    scene,
+                },
+            ))
             .unwrap()
         else {
             panic!("console")
@@ -208,11 +222,13 @@ mod tests {
             let before = candidate.project().clone();
             assert!(
                 candidate
-                    .execute(Command::UpdateMidiNotesWithSourcePrefix {
-                        clip: target,
-                        prefix: beat(1),
-                        notes
-                    })
+                    .execute(Command::from(
+                        crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                            clip: target,
+                            prefix: beat(1),
+                            notes
+                        }
+                    ))
                     .is_err()
             );
             assert_eq!(candidate.project(), &before);
@@ -226,11 +242,13 @@ mod tests {
             let mut e = Editor::new(e.project().clone(), 8).unwrap();
             let before = e.project().clone();
             assert!(
-                e.execute(Command::UpdateMidiNotesWithSourcePrefix {
-                    clip,
-                    prefix,
-                    notes: vec![update(moved)]
-                })
+                e.execute(Command::from(
+                    crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                        clip,
+                        prefix,
+                        notes: vec![update(moved)]
+                    }
+                ))
                 .is_err()
             );
             assert_eq!(e.project(), &before);
@@ -242,11 +260,13 @@ mod tests {
         note.start = beat(1);
         assert!(
             wrong
-                .execute(Command::UpdateMidiNotesWithSourcePrefix {
-                    clip,
-                    prefix: beat(1),
-                    notes: vec![note]
-                })
+                .execute(Command::from(
+                    crate::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                        clip,
+                        prefix: beat(1),
+                        notes: vec![note]
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(wrong.project(), &before);

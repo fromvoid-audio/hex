@@ -1,9 +1,9 @@
 //! Singleton Main metadata; provider class admission stays in prepared effect compilation.
-use crate::{Command, Created, Device, DeviceId, Invalid, Project};
+use crate::{Created, Device, DeviceCommand, DeviceId, Invalid, Project};
 
-pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, Invalid> {
+pub(crate) fn apply(project: &mut Project, command: DeviceCommand) -> Result<Created, Invalid> {
     match command {
-        Command::InsertMainDevice { before, state } => {
+        DeviceCommand::InsertMainDevice { before, state } => {
             if project.main_devices.len() >= crate::MAX_DEVICES_PER_TRACK {
                 return Err(Invalid("main device limit reached"));
             }
@@ -17,7 +17,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 .insert(index, Device::fresh_serial_leaf(id, state));
             Ok(Created::Device(id))
         }
-        Command::ReplaceMainDevice { replacing, state } => {
+        DeviceCommand::ReplaceMainDevice { replacing, state } => {
             let index = project
                 .main_devices
                 .iter()
@@ -30,7 +30,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             project.main_devices[index] = Device::fresh_serial_leaf(id, state);
             Ok(Created::Device(id))
         }
-        Command::MoveMainDevice { device, before } => {
+        DeviceCommand::MoveMainDevice { device, before } => {
             let source = project
                 .main_devices
                 .iter()

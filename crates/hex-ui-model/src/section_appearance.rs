@@ -31,12 +31,14 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         for (name, start) in [("section 1", 0), ("section 3", 2)] {
             editor
-                .execute(Command::AddArrangementSection {
-                    name: name.into(),
-                    color: ElementColor::Cyan,
-                    start: BeatTime::from_quarters(start).unwrap(),
-                    end: BeatTime::from_quarters(start + 1).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: name.into(),
+                        color: ElementColor::Cyan,
+                        start: BeatTime::from_quarters(start).unwrap(),
+                        end: BeatTime::from_quarters(start + 1).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         let before = editor.project().snapshot();

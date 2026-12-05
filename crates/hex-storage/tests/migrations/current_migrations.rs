@@ -194,7 +194,11 @@ fn historical_encoders_upgrade_without_losing_any_saved_field() {
             "every old field including opaque bytes, source paths, IDs and inventories survives"
         );
         let mut editor = Editor::new(project.clone(), 8).unwrap();
-        editor.execute(Command::MasterGain { gain: 0.25 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.25,
+            }))
+            .unwrap();
         assert!(editor.undo());
         assert_eq!(*editor.project(), project);
         assert!(editor.redo());
@@ -349,7 +353,11 @@ fn historical_edited_audio_and_automation_keep_every_value() {
         assert_eq!(current, expected);
         assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
         let mut editor = Editor::new(project.clone(), 8).unwrap();
-        editor.execute(Command::MasterGain { gain: 0.25 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.25,
+            }))
+            .unwrap();
         assert!(editor.undo());
         assert_eq!(*editor.project(), project);
         assert!(editor.redo());

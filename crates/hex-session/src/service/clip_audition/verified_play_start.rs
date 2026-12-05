@@ -294,10 +294,10 @@ mod tests {
         // Plain streamed SetClipSourcePhase on a looping clip also keeps VerifiedFile binding.
         let looped = run(
             &service,
-            Request::Edit(Command::SetClipLooping {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetClipLooping {
                 clip: clip_id,
                 looping: true,
-            }),
+            })),
         );
         let source = looped.state.canonical_audio_source.as_ref().unwrap();
         let project = looped.state.project.as_ref();
@@ -317,7 +317,7 @@ mod tests {
         // Warped VerifiedFile clip refuses AudioTrimStart in capture without touching the sink.
         let mut warped_editor = hex_project::Editor::new(imported_project.clone(), 1).unwrap();
         warped_editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip: clip_id,
                 settings: Some(hex_project::WarpSettings {
                     mode: hex_project::WarpMode::RePitch,
@@ -332,7 +332,7 @@ mod tests {
                         },
                     ],
                 }),
-            })
+            }))
             .unwrap();
         let warped_project = warped_editor.project();
         let warped_trim = ArrangementPlayStartAudition {
@@ -358,10 +358,10 @@ mod tests {
         // Pitch-shifted VerifiedFile clip also refuses AudioTrimStart as an unavailable streaming transform.
         let mut pitched_editor = hex_project::Editor::new(imported_project.clone(), 1).unwrap();
         pitched_editor
-            .execute(Command::SetAudioClipPitch {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: clip_id,
                 cents: 200,
-            })
+            }))
             .unwrap();
         assert!(matches!(
             VerifiedArrangementPlayStartSource::capture(
@@ -412,9 +412,9 @@ mod tests {
         // MIDI play-start edits in VerifiedStreaming succeed without audio-edit rejections.
         let midi_track = run(
             &service,
-            Request::Edit(Command::AddMidiTrack {
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            }),
+            })),
         );
         let Created::Track(midi_track_id) = midi_track.created.unwrap() else {
             panic!("midi track")
@@ -422,26 +422,28 @@ mod tests {
         let beat = |q| BeatTime::from_quarters(q).unwrap();
         let placed_midi = run(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: midi_track_id,
                 start: BeatTime::ZERO,
                 length: beat(4),
-            }),
+            })),
         );
         let Created::Clip(midi_clip_id) = placed_midi.created.unwrap() else {
             panic!("midi clip")
         };
         let midi_state = placed_midi.state;
         let midi_source = midi_state.canonical_audio_source.as_ref().unwrap();
-        let midi_edit = PlayStartEdit::from_midi_command(&Command::SetMidiClipSource {
-            clip: midi_clip_id,
-            source_length: beat(4),
-            source_start: beat(1),
-            loop_start: BeatTime::ZERO,
-            loop_end: beat(4),
-            looping: true,
-            length: beat(4),
-        })
+        let midi_edit = PlayStartEdit::from_midi_command(&Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip: midi_clip_id,
+                source_length: beat(4),
+                source_start: beat(1),
+                loop_start: BeatTime::ZERO,
+                loop_end: beat(4),
+                looping: true,
+                length: beat(4),
+            },
+        ))
         .unwrap();
         let midi_target = ArrangementPlayStartAudition {
             context: midi_source.context(),

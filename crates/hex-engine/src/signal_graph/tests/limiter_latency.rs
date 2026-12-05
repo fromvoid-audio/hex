@@ -42,11 +42,11 @@ fn first_track_limiter_after_play_or_pause_becomes_audible() {
             )
             .unwrap();
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state,
-            })
+            }))
             .unwrap();
         let prepared = prepare_native(&f);
         let delay = prepared.arrangement().main_latency_frames() as usize;
@@ -75,7 +75,7 @@ fn first_track_limiter_delays_existing_upstream_and_other_track_reverb_without_l
     for reverb_track in [0, 1] {
         let mut f = fixture(&[&[], &[]], 8192);
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[reverb_track],
                 before: None,
                 state: crate::default_native_device_state_for_class(
@@ -83,7 +83,7 @@ fn first_track_limiter_delays_existing_upstream_and_other_track_reverb_without_l
                     DeviceTypeId::from_static("hex.reverb"),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         let prepared = prepare_native(&f);
         let mut donor = SessionPlayback::new(Arc::clone(&prepared)).unwrap();
@@ -93,11 +93,11 @@ fn first_track_limiter_delays_existing_upstream_and_other_track_reverb_without_l
             runtime.render(&mut [[0.0; 2]; 257]).unwrap();
         }
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-            })
+            }))
             .unwrap();
         let prepared = prepare_native(&f);
         let delay = prepared.arrangement().main_latency_frames() as usize;
@@ -120,7 +120,7 @@ fn first_track_limiter_while_playing_restarts_audio_at_the_cursor() {
         let mut f = fixture(&[&[], &[]], 8192);
         if active_reverb {
             f.editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: f.tracks[0],
                     before: None,
                     state: crate::default_native_device_state_for_class(
@@ -128,7 +128,7 @@ fn first_track_limiter_while_playing_restarts_audio_at_the_cursor() {
                         DeviceTypeId::from_static("hex.reverb"),
                     )
                     .unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let prepared = prepare_native(&f);
@@ -139,20 +139,20 @@ fn first_track_limiter_while_playing_restarts_audio_at_the_cursor() {
             runtime.render(&mut [[0.0; 2]; 1]).unwrap();
         }
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: active_reverb
                     .then(|| f.editor.project().track(f.tracks[0]).unwrap().devices()[0].id()),
                 state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-            })
+            }))
             .unwrap();
         if !active_reverb {
             f.editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                     source: hex_project::RoutingOwner::Track(f.tracks[1]),
                     destination: f.tracks[0],
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
         }
         // A changed latency layout while playing restarts audio at the
@@ -179,14 +179,16 @@ fn live_flat_eq_insertion_under_main_limiter_preserves_pending_pcm_and_clock() {
         let mut f = fixture(&[&[]], 1024);
         let Created::Device(main) = f
             .editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: crate::default_native_device_state_for_class(
-                    crate::NativeDeviceClass::Effect,
-                    DeviceTypeId::from_static("hex.limiter"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Effect,
+                        DeviceTypeId::from_static("hex.limiter"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("main limiter");
@@ -201,11 +203,11 @@ fn live_flat_eq_insertion_under_main_limiter_preserves_pending_pcm_and_clock() {
         }
         let Created::Device(eq) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: hex_devices::eq::EqState::default().encode().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("eq");
@@ -213,13 +215,19 @@ fn live_flat_eq_insertion_under_main_limiter_preserves_pending_pcm_and_clock() {
         if remove_main {
             // Exercise the retained larger stamp owner too: removing Main
             // cannot discard its pending impulse when EQ changes the indices.
-            f.editor.execute(Command::RemoveDevice(main)).unwrap();
+            f.editor
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    main,
+                )))
+                .unwrap();
         }
         // Insert/remove repeatedly while the Main processor still owns queued
         // output. A flat zero-latency EQ must not change any delivered sample.
         for remove in [false, true] {
             if remove {
-                f.editor.execute(Command::RemoveDevice(eq)).unwrap();
+                f.editor
+                    .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(eq)))
+                    .unwrap();
             }
             let mut candidate = SessionPlayback::new(prepare_native(&f)).unwrap();
             candidate.try_inherit_state_from(&mut donor).unwrap();
@@ -246,10 +254,12 @@ fn clock_only_history_restarts_on_changed_upstream_delay_or_feed() {
         )
         .unwrap();
         f.editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: limiter.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: limiter.clone(),
+                },
+            ))
             .unwrap();
         let original = prepare_native(&f);
         let mut donor = SessionPlayback::new(Arc::clone(&original)).unwrap();
@@ -259,26 +269,26 @@ fn clock_only_history_restarts_on_changed_upstream_delay_or_feed() {
             runtime.render(&mut [[0.0; 2]; 3]).unwrap();
         }
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: hex_devices::eq::EqState::default().encode().unwrap(),
-            })
+            }))
             .unwrap();
         let mut current = SessionPlayback::new(prepare_native(&f)).unwrap();
         current.try_inherit_state_from(&mut donor).unwrap();
         let command = if feed {
-            Command::SetAudioFeed {
+            Command::from(hex_project::RoutingCommand::SetAudioFeed {
                 source: hex_project::RoutingOwner::Track(f.tracks[1]),
                 destination: f.tracks[0],
                 gain: 0.5,
-            }
+            })
         } else {
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: limiter,
-            }
+            })
         };
         f.editor.execute(command).unwrap();
         // The clock-only history cannot carry the changed upstream delay or
@@ -316,11 +326,11 @@ fn limiter_lookahead_is_reported_and_compensated_in_actual_rendering() {
     .expect("select six millisecond lookahead");
     fixture
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: fixture.tracks[0],
             before: None,
             state,
-        })
+        }))
         .expect("insert limiter on the audio track");
 
     // Use the production registry; the surrounding delay fixture's prepare()
@@ -433,37 +443,37 @@ fn assert_limiter_host_automation_content_origin(
     )
     .unwrap();
     let command = match location {
-        HostLocation::Track => Command::InsertDevice {
+        HostLocation::Track => Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state,
-        },
-        HostLocation::Main => Command::InsertMainDevice {
+        }),
+        HostLocation::Main => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
         HostLocation::Return => {
             let Created::ReturnTrack(bus) = f
                 .editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "host origin".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return fixture");
             };
             f.editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track: f.tracks[0],
                     return_track: bus,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state,
-            }
+            })
         }
     };
     let Created::Device(mut device) = f.editor.execute(command).unwrap() else {
@@ -472,13 +482,13 @@ fn assert_limiter_host_automation_content_origin(
     if let Some(before) = utility_before {
         let Created::Device(utility) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: before.then_some(device),
                 state: hex_devices::utility::UTILITY_DEFINITION
                     .default_state()
                     .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("utility fixture device");
@@ -513,18 +523,20 @@ fn assert_limiter_host_automation_content_origin(
     assert_eq!(step_frame, 1500);
     let attenuated = HostGain::from_millidb(-6000).unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: [(BeatTime::ZERO, HostGain::ZERO), (step_beat, attenuated)]
-                .into_iter()
-                .map(|(beat, gain)| AutomationPoint {
-                    beat,
-                    value: AutomationValue::new(gain.normalized()).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                })
-                .collect(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: [(BeatTime::ZERO, HostGain::ZERO), (step_beat, attenuated)]
+                    .into_iter()
+                    .map(|(beat, gain)| AutomationPoint {
+                        beat,
+                        value: AutomationValue::new(gain.normalized()).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    })
+                    .collect(),
+            },
+        ))
         .unwrap();
     let revision = prepare_native(&f);
     assert_eq!(revision.arrangement().main_latency_frames(), LATENCY as u32);
@@ -618,18 +630,20 @@ fn optimized_limiter_host_throughput() {
         .unwrap();
         if location == 0 {
             f.editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state,
+                    },
+                ))
                 .unwrap();
         } else if location == 1 {
             f.editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: f.tracks[0],
                     before: None,
                     state,
-                })
+                }))
                 .unwrap();
         }
         let revision = Arc::new(
@@ -669,16 +683,16 @@ fn main_limiter_modes_keep_gain_pan_pcm_and_partition_contracts() {
             let mut f = fixture(&[&[], &[]], 1024);
             for (index, track) in f.tracks.iter().copied().enumerate() {
                 f.editor
-                    .execute(Command::Gain {
+                    .execute(Command::from(hex_project::TrackCommand::Gain {
                         track,
                         gain: 0.37 + index as f32 * 0.1,
-                    })
+                    }))
                     .unwrap();
                 f.editor
-                    .execute(Command::Balance {
+                    .execute(Command::from(hex_project::TrackCommand::Balance {
                         track,
                         balance: -0.3,
-                    })
+                    }))
                     .unwrap();
             }
             let dry = Arc::new(
@@ -705,10 +719,12 @@ fn main_limiter_modes_keep_gain_pan_pcm_and_partition_contracts() {
                 .unwrap();
             }
             f.editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: state.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state.clone(),
+                    },
+                ))
                 .unwrap();
             let revision = Arc::new(
                 PreparedRevision::prepare(
@@ -768,11 +784,11 @@ fn main_lookahead_keeps_upstream_node_observations_in_bounded_blocks() {
     .unwrap();
     let Created::Device(device) = f
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: utility,
-        })
+        }))
         .unwrap()
     else {
         panic!("utility")
@@ -783,10 +799,12 @@ fn main_lookahead_keeps_upstream_node_observations_in_bounded_blocks() {
     )
     .unwrap();
     f.editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(

@@ -213,20 +213,32 @@ impl WorkerLoop {
             matches!(&request, Request::Edit(command) if is_track_switch(command));
         let midi_note_update = matches!(
             &request,
-            Request::Edit(
-                Command::UpdateMidiNote { .. }
-                    | Command::UpdateMidiNotes { .. }
-                    | Command::UpdateMidiNotesWithSourceExtent { .. }
-                    | Command::UpdateMidiNotesWithSourcePrefix { .. }
-            )
+            Request::Edit(command)
+                if matches!(
+                    command.as_midi(),
+                    Some(
+                        hex_project::MidiCommand::UpdateMidiNote { .. }
+                            | hex_project::MidiCommand::UpdateMidiNotes { .. }
+                            | hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent { .. }
+                            | hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix { .. }
+                    )
+                )
         );
         let time_range_copy = matches!(
             &request,
-            Request::Edit(command) if matches!(command.unwrap_locked(), Command::CopyTimeRangeTo { .. })
+            Request::Edit(command)
+                if matches!(
+                    command.unwrap_locked().as_clip(),
+                    Some(hex_project::ClipCommand::CopyTimeRangeTo { .. })
+                )
         );
         let locator_add = matches!(
             &request,
-            Request::Edit(Command::AddArrangementLocator { .. })
+            Request::Edit(command)
+                if matches!(
+                    command.as_section(),
+                    Some(hex_project::SectionCommand::AddArrangementLocator { .. })
+                )
         );
         let arrangement_paste = matches!(
             &request,

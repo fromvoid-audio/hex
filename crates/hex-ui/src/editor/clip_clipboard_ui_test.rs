@@ -88,11 +88,13 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
     let source = imported.state.project.tracks()[0].id();
     let first = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::CopyClipTo {
-            clip: first,
-            track: source,
-            start: 96_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyClipTo {
+                clip: first,
+                track: source,
+                start: 96_000,
+            },
+        )))
         .unwrap();
     let second_event = next(&service);
     let second = second_event
@@ -106,9 +108,11 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
         .unwrap()
         .id();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "destination".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
         .unwrap();
     let state = next(&service).state;
     let target = state.project.tracks()[1].id();
@@ -195,9 +199,11 @@ fn copied_whole_clips_survive_destination_click_repeated_paste_undo_and_text_foc
     });
     // Use a second track so repeated paste cannot overwrite the first result.
     editor.update(&mut visual, |view, _| {
-        view.enqueue(Request::Edit(Command::AddTrack {
-            name: "repeat".into(),
-        }));
+        view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "repeat".into(),
+            },
+        )));
     });
     pump(&editor, &mut visual);
     let repeat = editor.read_with(&visual, |view, _| {
@@ -292,11 +298,13 @@ fn pasted_clip_group_is_selected_and_unrequested_batch_births_are_not(cx: &mut T
     let source = imported.state.project.tracks()[0].id();
     let first = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::CopyClipTo {
-            clip: first,
-            track: source,
-            start: 96_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyClipTo {
+                clip: first,
+                track: source,
+                start: 96_000,
+            },
+        )))
         .unwrap();
     let second = next(&service)
         .state
@@ -310,7 +318,9 @@ fn pasted_clip_group_is_selected_and_unrequested_batch_births_are_not(cx: &mut T
         .id();
     for name in ["destination", "other"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .unwrap();
         if name == "destination" {
             next(&service);
@@ -445,11 +455,13 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
         let source = imported.state.project.tracks()[0].id();
         let first = imported.state.project.tracks()[0].clips()[0].id();
         service
-            .submit(Request::Edit(Command::CopyClipTo {
-                clip: first,
-                track: source,
-                start: 96_000,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::CopyClipTo {
+                    clip: first,
+                    track: source,
+                    start: 96_000,
+                },
+            )))
             .unwrap();
         let second_event = next(&service);
         let second = second_event
@@ -463,9 +475,11 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
             .unwrap()
             .id();
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "destination".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "destination".into(),
+                },
+            )))
             .unwrap();
         let state = next(&service).state;
         let target = state.project.tracks()[1].id();
@@ -649,9 +663,11 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
     let imported = next(&service);
     let first = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "destination".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
         .unwrap();
     let state = next(&service).state;
     let target = state.project.tracks()[1].id();
@@ -741,9 +757,11 @@ fn v_paste_in_place_jams_audio_clip_quantized_and_unquantized_across_tracks(
     let source = imported.state.project.tracks()[0].id();
     let first = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "jam target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "jam target".into(),
+            },
+        )))
         .unwrap();
     let state = next(&service).state;
     let target = state.project.tracks()[1].id();
@@ -894,17 +912,21 @@ fn v_paste_in_place_works_for_midi_clip_and_time_range_buffer(cx: &mut TestAppCo
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "midi".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            },
+        )))
         .unwrap();
     let track = next(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClipWithOverwrite {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .unwrap();
     let state = next(&service).state;
     let midi_clip = state.project.track(track).unwrap().midi_clips()[0].id();

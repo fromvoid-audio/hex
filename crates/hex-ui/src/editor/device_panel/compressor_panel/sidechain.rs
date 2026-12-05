@@ -42,7 +42,9 @@ fn submit(
     if view.edit_pending() || !super::super::finalize_controls(view, cx) {
         return;
     }
-    let _ = view.enqueue(Request::Edit(Command::SetSidechain { device, source }));
+    let _ = view.enqueue(Request::Edit(Command::from(
+        hex_project::RoutingCommand::SetSidechain { device, source },
+    )));
     cx.notify();
 }
 

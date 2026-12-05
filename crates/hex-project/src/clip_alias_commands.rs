@@ -257,25 +257,29 @@ pub(crate) fn duplicate_console(
     };
     let destination = match destination {
         Some(scene) => scene,
-        None => match project.apply(Command::AddScene {
+        None => match project.apply(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })? {
+        }))? {
             Created::Scene(scene) => scene,
             _ => return Err(Invalid("scene creation returned no scene")),
         },
     };
     if !alias {
         return project.apply(match original {
-            SessionCellContent::Midi(_) => Command::DuplicateSessionMidiCell {
-                track,
-                from_scene: scene,
-                to_scene: destination,
-            },
-            SessionCellContent::Audio(_) => Command::DuplicateSessionAudioCell {
-                track,
-                from_scene: scene,
-                to_scene: destination,
-            },
+            SessionCellContent::Midi(_) => {
+                Command::from(crate::ClipCommand::DuplicateSessionMidiCell {
+                    track,
+                    from_scene: scene,
+                    to_scene: destination,
+                })
+            }
+            SessionCellContent::Audio(_) => {
+                Command::from(crate::ClipCommand::DuplicateSessionAudioCell {
+                    track,
+                    from_scene: scene,
+                    to_scene: destination,
+                })
+            }
             SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
         });
     }
@@ -445,23 +449,27 @@ mod tests {
     fn alias_duplicate_links_members_and_make_unique_detaches() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(first) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         let Created::Clips { first: copy, .. } = editor
-            .execute(Command::DuplicateAliasClips(vec![first]))
+            .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+                vec![first],
+            )))
             .unwrap()
         else {
             panic!("copies")
@@ -471,7 +479,9 @@ mod tests {
         assert_eq!(editor.project().clip_alias(copy), shared);
 
         editor
-            .execute(Command::MakeClipsUnique(vec![copy]))
+            .execute(Command::from(crate::ClipCommand::MakeClipsUnique(vec![
+                copy,
+            ])))
             .unwrap();
         assert!(editor.project().clip_alias(copy).is_none());
         assert_eq!(editor.project().clip_alias(first), shared);

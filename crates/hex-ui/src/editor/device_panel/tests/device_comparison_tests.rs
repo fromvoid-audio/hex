@@ -76,10 +76,12 @@ fn compressor_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
         .with_output_gain_millidb(4321)
         .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: trimmed,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: trimmed,
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let (handle, editor) = directory.window(cx, service, state, track, bus);
@@ -385,14 +387,16 @@ fn device_comparison_indicator_tracks_folded_midi_switch_and_undo(cx: &mut TestA
     let directory = Directory::new();
     let (service, _, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::InsertMidiProcessor {
-            track,
-            state: hex_engine::default_native_device_state_for_class(
-                NativeDeviceClass::MidiProcessor,
-                hex_lattice_contract::DeviceTypeId::from_static("hex.midi.velocity"),
-            )
-            .unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::MidiProcessor,
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.midi.velocity"),
+                )
+                .unwrap(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Some(Created::Device(device)) = event.created else {
@@ -503,18 +507,22 @@ fn catalog_fixture(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "comparison owner".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "comparison owner".into(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let track = state.project.tracks()[0].id();
     let native = hex_engine::default_native_device_state_for_class(class, type_id).unwrap();
     let bus = if on_return {
         service
-            .submit(Request::Edit(Command::AddReturnTrack {
-                name: "comparison return".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "comparison return".into(),
+                },
+            )))
             .unwrap();
         let bus = receive_service_event(&service)
             .state
@@ -522,31 +530,33 @@ fn catalog_fixture(
             .return_tracks()[0]
             .id();
         service
-            .submit(Request::Edit(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: native,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: native,
+                },
+            )))
             .unwrap();
         Some(bus)
     } else {
         let command = if class == NativeDeviceClass::Instrument {
             match state.project.track(track).unwrap().instrument() {
-                Some(device) => Command::ReplaceDeviceState {
+                Some(device) => Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                     device: device.id(),
                     state: native,
-                },
-                None => Command::InsertInstrument {
+                }),
+                None => Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track,
                     state: native,
-                },
+                }),
             }
         } else {
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: native,
-            }
+            })
         };
         service.submit(Request::Edit(command)).unwrap();
         None
@@ -748,10 +758,12 @@ fn device_comparison_pending_press_does_not_apply_after_worker_completion(cx: &m
     title(&mut visual, device);
     visual.update(|window, cx| {
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-                track,
-                name: "pending comparison".into()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track,
+                    name: "pending comparison".into()
+                }
+            ))))
         });
         window.dispatch_input(
             gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -789,7 +801,9 @@ fn device_comparison_stale_menu_removal_preserves_real_keyboard_undo(cx: &mut Te
     title(&mut visual, device);
     menu(&mut visual, device);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device)
+        ))))
     });
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
@@ -1209,39 +1223,47 @@ fn device_comparison_review_metadata_keeps_actual_callback_graph_and_worker_arc(
         service.submit(request).unwrap();
         receive_service_event(&service)
     };
-    let e = send(Request::Edit(Command::InsertTrackWithDevice {
-        name: "held".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    }));
+    let e = send(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "held".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    )));
     let track = e.state.project.tracks()[0].id();
-    let e = send(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(16).unwrap(),
-    }));
+    let e = send(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(16).unwrap(),
+        },
+    )));
     let Created::Clip(clip) = e.created.unwrap() else {
         panic!("clip")
     };
-    send(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_quarters(16).unwrap(),
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    send(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(16).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
     )
     .unwrap();
-    let mut initial = send(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    }));
+    let mut initial = send(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    )));
     let device = initial.state.project.track(track).unwrap().devices()[0].id();
     let original = initial
         .playback
@@ -1449,18 +1471,22 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
     };
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "held".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )))
         .unwrap();
     terminal(&service);
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "launch".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "launch".into(),
+            },
+        )))
         .unwrap();
     let mut initial = terminal(&service);
     let scene = initial.state.project.scenes()[0].id();
@@ -1853,7 +1879,7 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
         assert_eq!(view.worker_requests_pending, pending);
         // Actual audio edit -> comparison while its graph is still unsubmitted.
         view.service
-            .submit(Request::Edit(Command::Mute { track, muted: true }))
+            .submit(Request::Edit(Command::from(hex_project::TrackCommand::Mute { track, muted: true })))
             .unwrap();
         let audio_event = terminal(&view.service);
         let actual_prepared = audio_event
@@ -1923,10 +1949,10 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
         view.service.submit(Request::SaveCurrent).unwrap();
         let delayed_metadata = terminal(&view.service);
         view.service
-            .submit(Request::Edit(Command::Mute {
+            .submit(Request::Edit(Command::from(hex_project::TrackCommand::Mute {
                 track,
                 muted: false,
-            }))
+            })))
             .unwrap();
         let later_audio = terminal(&view.service);
         let later_state = later_audio.state.clone();
@@ -2033,10 +2059,12 @@ fn auto_pan_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
         .with_output_gain_millidb(4321)
         .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: trimmed,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: trimmed,
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let (handle, editor) = directory.window(cx, service, state, track, bus);
@@ -2305,10 +2333,12 @@ fn compressor_rms_banks_roundtrip(cx: &mut TestAppContext, on_return: bool) {
         .with_output_gain_millidb(4321)
         .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: trimmed,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: trimmed,
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let (handle, editor) = directory.window(cx, service, state, track, bus);

@@ -61,22 +61,22 @@ fn repitch_owner_binds_trimmed_arrangement_without_resident_pcm() {
     use hex_project::{Command, Created, Editor, Project, WarpMode, default_audio_warp};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "warp".into(),
             path: "warp.wav".into(),
             sample_rate: 48_000,
             frames: 8_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let warp = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -85,17 +85,17 @@ fn repitch_owner_binds_trimmed_arrangement_without_resident_pcm() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let edit = project.clip(clip).unwrap().audio_edit().unwrap();
@@ -243,38 +243,41 @@ fn long_plain_pitch_uses_its_verified_stream_and_keeps_raw_clip() {
     const FRAMES: u64 = 20_000_000;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: FRAMES,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
-    let Created::Clip(pitched_clip) = editor.execute(Command::DuplicateClip(clip)).unwrap() else {
+    let Created::Clip(pitched_clip) = editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    else {
         panic!("duplicate")
     };
     editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: pitched_clip,
             cents: 700,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: pitched_clip,
             fade_in: 1000,
             fade_out: 2000,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let raw = crate::StreamedSourceMetadata::new(
@@ -478,31 +481,35 @@ fn long_plain_reverse_uses_exact_raw_region_and_refuses_mismatched_sources() {
     const FRAMES: u64 = 20_000_000;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "reverse".into(),
             path: "reverse.wav".into(),
             sample_rate: 48_000,
             frames: FRAMES,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let project = editor.project();
     let key = crate::StreamSourceKey::new(11, asset);
     let raw = crate::StreamedSourceMetadata::new(
@@ -588,10 +595,12 @@ fn retained_receiver_refuses_closed_preparation_without_losing_inputs() {
     let track = project.tracks()[0].id();
     let mut editor = hex_project::Editor::new(project, 8).unwrap();
     editor
-        .execute(hex_project::Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.retained_source_paths.push(track.value());
@@ -938,25 +947,29 @@ fn equal_pcm_values_in_distinct_actual_allocations_are_not_content_deduplicated(
     drop(b);
     let mut editor = hex_project::Editor::new(p, 16).unwrap();
     let hex_project::Created::Asset(second) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: "equal-data.wav".into(),
-            sample_rate: 48000,
-            frames: 8,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "equal-data.wav".into(),
+                sample_rate: 48000,
+                frames: 8,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(hex_project::Command::PlaceClip {
-            track,
-            asset: second,
-            start: 8,
-            duration: 8,
-            source_offset: 0,
-            source_length: 8,
-            looping: false,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track,
+                asset: second,
+                start: 8,
+                duration: 8,
+                source_offset: 0,
+                source_length: 8,
+                looping: false,
+            },
+        ))
         .unwrap();
     let sources = [first, second]
         .into_iter()
@@ -1096,15 +1109,18 @@ fn sparse_native_arrangement_retains_only_event_pcm_and_recovers_source_bank() {
             },
         ] {
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Right,
                 frame: destination as u64 + 4,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let quote = transformed_audio_quote(project).unwrap();

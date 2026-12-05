@@ -347,7 +347,9 @@ mod tests {
         let device = project.track(track).unwrap().instrument().unwrap().id();
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         (editor.project().clone(), track)
     }
@@ -413,24 +415,24 @@ mod tests {
         let silent_clip_revision = crate::computer_keyboard::tests::prepared(&project);
         let mut editor = Editor::new(project, 8).unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(3).unwrap(),
                 pitch: 60,
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let revision = crate::computer_keyboard::tests::prepared(project);

@@ -75,16 +75,22 @@ fn return_removal_with_native_latency_retains_pass_floor_until_stop() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let old = prepare(editor.project());
     let latency = old.arrangement().main_latency_frames();
     assert!(latency > 0);
-    editor.execute(Command::RemoveReturnTrack(bus)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            bus,
+        )))
+        .unwrap();
     let after = prepare(editor.project());
     assert_eq!(after.arrangement().main_latency_frames(), 0);
 
@@ -138,11 +144,13 @@ fn flat_return_fade_excludes_an_unavailable_hosted_stage_at_zero_latency() {
     })
     .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("hosted return effect");
@@ -178,7 +186,11 @@ fn assert_return_removal_skips_fade(
     before: Arc<hex_engine::PreparedRevision>,
     prepare: impl Fn(&Project) -> Arc<hex_engine::PreparedRevision>,
 ) {
-    editor.execute(Command::RemoveReturnTrack(bus)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            bus,
+        )))
+        .unwrap();
     let mut old = Playback::try_from_prepared_with_session(before).unwrap();
     old.apply(PlaybackCommand::Play);
     assert!(old.playing());
@@ -210,17 +222,19 @@ fn add_return(
     name: &str,
 ) -> hex_project::ReturnId {
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: name.into(),
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     bus
 }
@@ -238,24 +252,32 @@ fn assert_flat_return_removal(
     let survivor = add_return(&mut editor, track, "surviving return");
     if let Some(state) = surviving {
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: survivor,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: survivor,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     for state in departing {
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: removed,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: removed,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     let before = prepare(editor.project());
-    editor.execute(Command::RemoveReturnTrack(removed)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            removed,
+        )))
+        .unwrap();
     let after = prepare(editor.project());
     let render_whole = |revision| {
         let mut playback = Playback::try_from_prepared_with_session(revision).unwrap();
@@ -450,14 +472,16 @@ fn fitting_hosted_return_power_on_fades_drains_and_installs_without_callback_all
         asset: send_asset,
         ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "send".into(),
-            path: "memory/send.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: FRAMES as u64,
-            playback_frames: FRAMES as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "send".into(),
+                path: "memory/send.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: FRAMES as u64,
+                playback_frames: FRAMES as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("send track");
@@ -467,14 +491,16 @@ fn fitting_hosted_return_power_on_fades_drains_and_installs_without_callback_all
         asset: bed_asset,
         ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "bed".into(),
-            path: "memory/bed.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: FRAMES as u64,
-            playback_frames: FRAMES as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "bed".into(),
+                path: "memory/bed.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: FRAMES as u64,
+                playback_frames: FRAMES as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("bed track");
@@ -488,29 +514,31 @@ fn fitting_hosted_return_power_on_fades_drains_and_installs_without_callback_all
         .unwrap();
     for _ in 0..2 {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: bed_track,
                 before: None,
                 state: limiter_state.clone(),
-            })
+            }))
             .unwrap();
     }
     let bus = add_return(&mut editor, send_track, "hosted fx");
     let Created::Device(device) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: vst3_state(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: vst3_state(),
+            },
+        ))
         .unwrap()
     else {
         panic!("hosted return device");
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
 
     let media = BTreeMap::from([
@@ -547,10 +575,10 @@ fn fitting_hosted_return_power_on_fades_drains_and_installs_without_callback_all
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: false,
-        })
+        }))
         .unwrap();
     let on_def = HostedReturnDef {
         foreign: Some((identity, 11)),

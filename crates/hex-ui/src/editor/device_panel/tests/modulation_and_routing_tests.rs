@@ -380,7 +380,9 @@ fn modulation_panel_closes_the_add_menu_when_its_device_is_removed(cx: &mut Test
     }));
 
     editor.update(cx, |view, cx| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(device)
+        ))));
         cx.notify();
     });
     pump_until(&editor, cx, |view| {
@@ -914,7 +916,11 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
         event
     };
     let add_track = |name: &str| {
-        let Some(Created::Track(track)) = edit(Command::AddMidiTrack { name: name.into() }).created
+        let Some(Created::Track(track)) =
+            edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
+            .created
         else {
             panic!("track fixture");
         };
@@ -924,14 +930,16 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
     let contributor = add_track("contributor");
     let device_type = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
     let base = hex_engine::default_native_device_state(device_type).unwrap();
-    let created = edit(Command::CreateNativeSource {
-        name: "shared".into(),
-        devices: vec![
-            hex_project::default_instrument_state().unwrap(),
-            base.clone(),
-        ],
-        instrument_index: 0,
-    });
+    let created = edit(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "shared".into(),
+            devices: vec![
+                hex_project::default_instrument_state().unwrap(),
+                base.clone(),
+            ],
+            instrument_index: 0,
+        },
+    ));
     let Some(Created::NativeSource(source)) = created.created else {
         panic!("source fixture");
     };
@@ -946,14 +954,14 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
         &created.state.project,
         device
     ));
-    edit(Command::BindTrackSource {
+    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: receiver,
         source: Some(source),
-    });
-    let bound = edit(Command::BindTrackSource {
+    }));
+    let bound = edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    });
+    }));
     assert!(hex_engine::project_device_host_gain_modulation_supported(
         &bound.state.project,
         device
@@ -970,11 +978,11 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
         hex_lattice_contract::ParameterId::from_static(11),
     ));
 
-    let bound = edit(Command::InsertDevice {
+    let bound = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
         state: base.clone(),
-    });
+    }));
 
     let (handle, editor) = actor_editor_window(cx, service, bound.state, receiver);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -1263,12 +1271,14 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
         )
         .unwrap();
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "fm4".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: base_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: base_state.clone(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Some(Created::Track(track)) = event.created else {

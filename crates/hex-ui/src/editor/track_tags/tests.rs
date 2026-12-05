@@ -69,10 +69,10 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
         edit(
             &mut visual,
             &view,
-            Command::SetTrackTags {
+            Command::from(hex_project::TrackCommand::SetTrackTags {
                 track,
                 tags: tags(&values),
-            },
+            }),
         );
     }
     let canonical = view.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
@@ -189,10 +189,10 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
         edit(
             &mut visual,
             &view,
-            Command::SetTrackTags {
+            Command::from(hex_project::TrackCommand::SetTrackTags {
                 track: *track,
                 tags: Vec::new(),
-            },
+            }),
         );
     }
     view.read_with(&visual, |v, _| {
@@ -283,19 +283,19 @@ fn folded_matches_stay_selected_and_filter_applies_to_console_headers(cx: &mut T
         edit(
             &mut visual,
             &view,
-            Command::SetTrackTags {
+            Command::from(hex_project::TrackCommand::SetTrackTags {
                 track: *track,
                 tags: tags(&["drums"]),
-            },
+            }),
         );
     }
     edit(
         &mut visual,
         &view,
-        Command::GroupTracks {
+        Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&ids[..1]).unwrap(),
             name: "group".into(),
-        },
+        }),
     );
     let group = view.read_with(&visual, |v, _| {
         v.state
@@ -400,12 +400,12 @@ fn filter_catalog_pages_are_bounded_and_keep_later_tags_reachable(cx: &mut TestA
         edit(
             &mut visual,
             &view,
-            Command::SetTrackTags {
+            Command::from(hex_project::TrackCommand::SetTrackTags {
                 track: *track,
                 tags: (0..16)
                     .map(|n| TrackTag::new(&format!("tag {:02}", index * 16 + n)).unwrap())
                     .collect(),
-            },
+            }),
         );
     }
     click(&mut visual, "track-tag-filter-menu", Modifiers::default());
@@ -436,10 +436,10 @@ fn invalid_tag_blur_retires_the_draft_without_committing_or_blocking_other_heade
     edit(
         &mut visual,
         &view,
-        Command::SetTrackTags {
+        Command::from(hex_project::TrackCommand::SetTrackTags {
             track: ids[0],
             tags: tags(&["drums"]),
-        },
+        }),
     );
     choices(&mut visual, ids[0]);
     choose(&mut visual, &view, |action| {
@@ -471,10 +471,10 @@ fn valid_tag_blur_commits_once_and_history_restores_the_original_assignment(
     edit(
         &mut visual,
         &view,
-        Command::SetTrackTags {
+        Command::from(hex_project::TrackCommand::SetTrackTags {
             track: ids[0],
             tags: tags(&["drums"]),
-        },
+        }),
     );
     let before = view.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
     choices(&mut visual, ids[0]);
@@ -517,10 +517,10 @@ fn tag_dots_are_compact_equal_and_shared_by_arrangement_and_console(cx: &mut Tes
         edit(
             &mut visual,
             &view,
-            Command::SetTrackTags {
+            Command::from(hex_project::TrackCommand::SetTrackTags {
                 track: *track,
                 tags: tags(&["rhythm"]),
-            },
+            }),
         );
     }
     let before = view.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());

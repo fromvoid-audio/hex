@@ -29,12 +29,16 @@ pub(super) fn insertion_command(
     let state = hex_engine::default_native_device_state_for_class(class, type_id)
         .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))?;
     Ok(match destination {
-        EffectBusDestination::Main => Command::InsertMainDevice { before, state },
-        EffectBusDestination::Return(return_track) => Command::InsertReturnDevice {
-            return_track,
-            before,
-            state,
-        },
+        EffectBusDestination::Main => {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice { before, state })
+        }
+        EffectBusDestination::Return(return_track) => {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before,
+                state,
+            })
+        }
     })
 }
 

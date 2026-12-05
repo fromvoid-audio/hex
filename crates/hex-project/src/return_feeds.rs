@@ -229,7 +229,9 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..count {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: "bus".into() })
+                .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                    name: "bus".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return")
@@ -242,7 +244,9 @@ mod tests {
     #[test]
     fn candidates_keep_gain_identity_zero_removes_and_recreation_never_rewinds() {
         let (mut editor, ids) = fixture(2);
-        editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::MasterGain { gain: 0.5 }))
+            .unwrap();
         assert!(editor.undo());
         let before = editor.project().clone();
         let legacy = before.snapshot();
@@ -261,11 +265,11 @@ mod tests {
             first
         );
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
                 source: ids[0],
                 destination: ids[1],
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         assert!(!editor.can_redo());
         let committed = editor.project().snapshot();
@@ -275,47 +279,47 @@ mod tests {
             signal: crate::RoutingSignal::Audio { channels: 2 },
         };
         assert_eq!(
-            editor.execute(Command::SetRouting(vec![back])),
+            editor.execute(Command::from(crate::RoutingCommand::SetRouting(vec![back]))),
             Err(Invalid("routing cycles are unsupported"))
         );
         assert_eq!(editor.project().snapshot(), committed);
         let identity = editor.project().authored_routing()[0].id();
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
                 source: ids[0],
                 destination: ids[1],
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().authored_routing()[0].id(), identity);
         let committed = editor.project().snapshot();
         assert!(
             editor
-                .execute(Command::SetReturnFeed {
+                .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
                     source: ids[1],
                     destination: ids[0],
                     gain: 1.0,
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), committed);
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
                 source: ids[0],
                 destination: ids[1],
                 gain: 0.0,
-            })
+            }))
             .unwrap();
         assert!(editor.project().authored_routing().is_empty());
         assert!(editor.undo());
         assert_eq!(editor.project().authored_routing()[0].id(), identity);
         assert!(editor.redo());
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
                 source: ids[0],
                 destination: ids[1],
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         assert!(editor.project().authored_routing()[0].id().value() > identity.value());
     }
@@ -392,7 +396,11 @@ mod tests {
         let metadata = Project::from_snapshot(candidate.clone()).unwrap();
         assert_eq!(metadata.snapshot(), candidate);
         let mut history = Editor::new(metadata.clone(), 8).unwrap();
-        history.execute(Command::MasterGain { gain: 0.25 }).unwrap();
+        history
+            .execute(Command::from(crate::TrackCommand::MasterGain {
+                gain: 0.25,
+            }))
+            .unwrap();
         assert_eq!(
             history.project().authored_routing(),
             metadata.authored_routing()
@@ -400,7 +408,11 @@ mod tests {
         assert!(history.undo());
         assert_eq!(history.project(), &metadata);
         assert!(history.redo());
-        history.execute(Command::RemoveReturnTrack(ids[1])).unwrap();
+        history
+            .execute(Command::from(crate::TrackCommand::RemoveReturnTrack(
+                ids[1],
+            )))
+            .unwrap();
         assert!(history.project().authored_routing().is_empty());
         assert_eq!(history.project().snapshot().next_id, candidate.next_id);
         assert!(history.undo());

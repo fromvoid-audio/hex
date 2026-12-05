@@ -467,10 +467,12 @@ mod tests {
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
         let mut add = || {
             let hex_project::Created::Device(device) = editor
-                .execute(hex_project::Command::InsertMainDevice {
-                    before: None,
-                    state: state.clone(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state.clone(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("fixture device")

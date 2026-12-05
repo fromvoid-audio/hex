@@ -13,15 +13,16 @@ fn delay_mix_automation_callback_publication_history_and_save_reopen() -> Result
 }
 fn callback_case(variant: u8) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } =
-        editor.execute(Command::ImportPreparedAudioTrack {
+    let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "delay mix".into(),
             path: "memory/delay-mix.wav".into(),
             source_sample_rate: RATE,
             source_frames: (BLOCK * 5) as u64,
             playback_frames: (BLOCK * 5) as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })?
+        },
+    ))?
     else {
         return Err("audio track".into());
     };
@@ -35,24 +36,27 @@ fn callback_case(variant: u8) -> Result<(), Box<dyn Error>> {
     ] {
         state = D.patch_parameter(&state, id, value)?;
     }
-    let Created::Device(device) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    })?
+    let Created::Device(device) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))?
     else {
         return Err("delay".into());
     };
     let lane = |parameter, value| -> Result<Command, hex_project::Invalid> {
-        Ok(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(value)?,
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        Ok(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(value)?,
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
     };
     editor.execute(lane(p::FEEDBACK, 0.5 / 0.95)?)?;
     editor.execute(lane(p::DRY_WET, 0.4)?)?;
@@ -161,25 +165,27 @@ fn callback_case(variant: u8) -> Result<(), Box<dyn Error>> {
         (p::FEEDBACK, 0.2 / 0.95, 0.8 / 0.95),
         (p::DRY_WET, 0.1, 0.9),
     ] {
-        editor.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(a)?,
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: editor
-                        .project()
-                        .tempo_map()
-                        .frame_to_beat((BLOCK * 2) as u64)?,
-                    value: AutomationValue::new(b)?,
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })?;
+        editor.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(a)?,
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: editor
+                            .project()
+                            .tempo_map()
+                            .frame_to_beat((BLOCK * 2) as u64)?,
+                        value: AutomationValue::new(b)?,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))?;
     }
     assert!(editor.undo());
     assert!(editor.redo());
@@ -201,7 +207,9 @@ fn callback_case(variant: u8) -> Result<(), Box<dyn Error>> {
             .any(|(a, b)| (a[0] - b[0]).abs() > 1e-8)
     );
     control.reclaim();
-    editor.execute(Command::RemoveDevice(device))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),

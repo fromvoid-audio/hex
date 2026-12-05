@@ -805,11 +805,11 @@ mod tests {
         let reader = VerifiedWavReader::open(&fixture.0, limits).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "storage.wav".into(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")

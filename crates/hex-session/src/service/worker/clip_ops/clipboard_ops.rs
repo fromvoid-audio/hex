@@ -72,10 +72,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             Ok(captured) => {
                 match resident_audio::execute_command(
                     &mut ctx.worker.doc.session,
-                    Command::EditClips {
+                    Command::from(hex_project::ClipCommand::EditClips {
                         clips: ids,
                         edit: hex_project::ClipEdit::Delete,
-                    },
+                    }),
                     ctx.worker
                         .media
                         .compiled
@@ -133,7 +133,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 Ok(captured) => {
                     match resident_audio::execute_command(
                         &mut ctx.worker.doc.session,
-                        Command::DeleteTimeRange { range }.with_locked_automation(locked),
+                        Command::from(hex_project::ClipCommand::DeleteTimeRange { range })
+                            .with_locked_automation(locked),
                         ctx.worker
                             .media
                             .compiled
@@ -194,16 +195,20 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 match resident_audio::execute_command(
                     &mut ctx.worker.doc.session,
                     match clipboard {
-                        ArrangementClipboard::Range(clipboard) => Command::PasteTimeRangeInto {
-                            clipboard: Arc::clone(clipboard),
-                            target,
+                        ArrangementClipboard::Range(clipboard) => {
+                            Command::from(hex_project::ClipCommand::PasteTimeRangeInto {
+                                clipboard: Arc::clone(clipboard),
+                                target,
+                            })
+                            .with_locked_automation(locked)
                         }
-                        .with_locked_automation(locked),
-                        ArrangementClipboard::Clips(clipboard) => Command::PasteClipsInto {
-                            clipboard: Arc::clone(clipboard),
-                            target,
+                        ArrangementClipboard::Clips(clipboard) => {
+                            Command::from(hex_project::ClipCommand::PasteClipsInto {
+                                clipboard: Arc::clone(clipboard),
+                                target,
+                            })
+                            .with_locked_automation(locked)
                         }
-                        .with_locked_automation(locked),
                     },
                     ctx.worker
                         .media
@@ -262,20 +267,22 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     &mut ctx.worker.doc.session,
                     match clipboard {
                         ArrangementClipboard::Range(clipboard) => {
-                            Command::InsertTimeRangeOnSourceTracks {
+                            Command::from(hex_project::ClipCommand::InsertTimeRangeOnSourceTracks {
                                 clipboard: Arc::clone(clipboard),
                                 track,
                                 frame,
-                            }
+                            })
                             .with_locked_automation(locked)
                         }
-                        ArrangementClipboard::Clips(clipboard) => Command::PasteClips {
-                            clipboard: Arc::clone(clipboard),
-                            track,
-                            frame,
-                            insert: true,
+                        ArrangementClipboard::Clips(clipboard) => {
+                            Command::from(hex_project::ClipCommand::PasteClips {
+                                clipboard: Arc::clone(clipboard),
+                                track,
+                                frame,
+                                insert: true,
+                            })
+                            .with_locked_automation(locked)
                         }
-                        .with_locked_automation(locked),
                     },
                     ctx.worker
                         .media
@@ -344,19 +351,23 @@ fn handle_paste(
     match resident_audio::execute_paste_command(
         &mut ctx.worker.doc.session,
         match clipboard {
-            ArrangementClipboard::Range(clipboard) => Command::PasteTimeRangeOnSourceTracks {
-                clipboard: Arc::clone(clipboard),
-                track,
-                frame,
+            ArrangementClipboard::Range(clipboard) => {
+                Command::from(hex_project::ClipCommand::PasteTimeRangeOnSourceTracks {
+                    clipboard: Arc::clone(clipboard),
+                    track,
+                    frame,
+                })
+                .with_locked_automation(locked)
             }
-            .with_locked_automation(locked),
-            ArrangementClipboard::Clips(clipboard) => Command::PasteClips {
-                clipboard: Arc::clone(clipboard),
-                track,
-                frame,
-                insert: false,
+            ArrangementClipboard::Clips(clipboard) => {
+                Command::from(hex_project::ClipCommand::PasteClips {
+                    clipboard: Arc::clone(clipboard),
+                    track,
+                    frame,
+                    insert: false,
+                })
+                .with_locked_automation(locked)
             }
-            .with_locked_automation(locked),
         },
         audition,
         ctx.worker

@@ -165,7 +165,9 @@ fn lane_cursor_snap_inversion_and_empty_project_clicks(cx: &mut TestAppContext) 
     editor.update(cx, |v, cx| {
         let track = v.state.as_ref().unwrap().project.tracks()[0].id();
         v.service
-            .submit(Request::Edit(Command::RemoveTrack(track)))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(track),
+            )))
             .unwrap();
         let event = next(&v.service);
         assert!(event.error.is_none());
@@ -188,20 +190,23 @@ fn shift_click_selects_section_blocks_in_header_and_body_without_time_ranges(
         let (handle, editor, ids) = fixture(cx);
         editor.update(cx, |view, cx| {
             for command in [
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "hidden empty track".into(),
-                },
-                Command::SetTempoPoint {
+                }),
+                Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: BeatTime::ONE,
                     tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-                },
-                Command::SetArrangementSectionRange {
+                }),
+                Command::from(hex_project::SectionCommand::SetArrangementSectionRange {
                     section: ids[0],
                     start: BeatTime::from_ratio(1, 7).unwrap(),
                     end: BeatTime::from_ratio(27, 7).unwrap(),
-                },
+                }),
             ] {
-                let request = if matches!(command, Command::SetArrangementSectionRange { .. }) {
+                let request = if matches!(
+                    (command).as_section(),
+                    Some(hex_project::SectionCommand::SetArrangementSectionRange { .. })
+                ) {
                     Request::EditArrangementSection {
                         project_generation: view.project_generation,
                         revision: view.state.as_ref().unwrap().revision,
@@ -321,12 +326,12 @@ fn shift_click_selects_every_section_between_anchor_and_click(cx: &mut TestAppCo
             assert!(view.enqueue(Request::EditArrangementSection {
                 project_generation: view.project_generation,
                 revision: view.state.as_ref().unwrap().revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: name.into(),
                     color: ElementColor::Green,
                     start: BeatTime::from_quarters(start).unwrap(),
                     end: BeatTime::from_quarters(end).unwrap(),
-                },
+                }),
             }));
             let event = next(&view.service);
             assert!(event.error.is_none(), "{:?}", event.error);
@@ -702,9 +707,11 @@ fn consecutive_keyboard_section_copies_keep_both_receipts_and_latest_rows(cx: &m
 fn unrelated_worker_completion_preserves_existing_status(cx: &mut TestAppContext) {
     let (_handle, editor, _ids) = fixture(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "other".into()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "other".into()
+            }
+        ))));
     });
     let mut event = editor.read_with(cx, |view, _| next(&view.service));
     assert!(event.error.is_none());
@@ -732,12 +739,16 @@ fn pointer_copy_keeps_a_different_queued_duplicate_ordered(cx: &mut TestAppConte
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
         view.select_section_metadata(Some(ids[0]));
-        view.section_metadata(Command::DuplicateArrangementSectionAt {
-            section: ids[0],
-            target: ids[0],
-            after: true,
-        });
-        view.section_metadata(Command::DuplicateArrangementSection(ids[1]));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSectionAt {
+                section: ids[0],
+                target: ids[0],
+                after: true,
+            },
+        ));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(ids[1]),
+        ));
     });
     let deadline = crate::test_wait::hang_deadline();
     let first = loop {
@@ -767,8 +778,12 @@ fn project_replacement_retires_both_section_receipts(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
         view.select_section_metadata(Some(ids[0]));
-        view.section_metadata(Command::DuplicateArrangementSection(ids[0]));
-        view.section_metadata(Command::DuplicateArrangementSection(ids[0]));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(ids[0]),
+        ));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(ids[0]),
+        ));
     });
     let deadline = crate::test_wait::hang_deadline();
     let first = loop {
@@ -830,15 +845,15 @@ fn play_uses_applied_successor_while_both_section_receipts_wait(cx: &mut TestApp
     use std::sync::atomic::Ordering::Acquire;
 
     let commands = vec![
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        },
-        Command::AddArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "section".into(),
             color: ElementColor::Blue,
             start: BeatTime::from_quarters(8).unwrap(),
             end: BeatTime::from_quarters(12).unwrap(),
-        },
+        }),
     ];
     let mut fixture = super::super::super::worker_ui_fixture::open_with_section_support(
         cx, commands, false, true,
@@ -852,8 +867,12 @@ fn play_uses_applied_successor_while_both_section_receipts_wait(cx: &mut TestApp
         view.interaction.play_start_at_beginning = false;
         let expected = view.playback_start_frame();
         let revision = view.state.as_ref().unwrap().revision;
-        view.section_metadata(Command::DuplicateArrangementSection(section));
-        view.section_metadata(Command::DuplicateArrangementSection(section));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section),
+        ));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section),
+        ));
         (revision, expected)
     });
     let deadline = crate::test_wait::hang_deadline();

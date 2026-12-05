@@ -96,11 +96,11 @@ mod tests {
         let beat = BeatTime::ONE.raw();
         let context = AudioTransformPreparation::default();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let warp = default_audio_warp(
@@ -110,31 +110,35 @@ mod tests {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
         let original = prepare(&editor, &media, &context);
         let full = editor.project().clip(clip).unwrap().duration();
         let full_pcm = render(&original, 0, full as usize, 83);
-        let scope = |end| Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::ScopeRange {
-                start: beat / 4,
-                end,
-                looping: true,
-            },
+        let scope = |end| {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::ScopeRange {
+                    start: beat / 4,
+                    end,
+                    looping: true,
+                },
+            })
         };
         editor.execute(scope(beat * 3 / 4)).unwrap();
         let current = editor.project().clip(clip).unwrap();
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: current.start() + 3 * current.duration(),
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: current.start() + 3 * current.duration(),
+                    },
                 },
-            })
+            ))
             .unwrap();
         let before = prepare(&editor, &media, &context);
         let current = editor.project().clip(clip).unwrap();
@@ -142,13 +146,13 @@ mod tests {
         let expected = render(&before, start, length, 83);
         let destination = beat * 5 / 4;
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Place {
                     event: 1,
                     start: destination as i64,
                 },
-            })
+            }))
             .unwrap();
         let moved = prepare(&editor, &media, &context);
         assert_eq!(render(&moved, start, length, 83), expected);
@@ -174,19 +178,19 @@ mod tests {
         };
         run(
             &mut editor,
-            Command::SetClipFades {
+            Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            },
+            }),
         );
         run(
             &mut editor,
-            Command::MoveClip {
+            Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 16_000,
-            },
+            }),
         );
         let project = editor.project();
         let warp = default_audio_warp(
@@ -197,18 +201,20 @@ mod tests {
         .unwrap();
         run(
             &mut editor,
-            Command::SetAudioClipWarp {
+            Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            },
+            }),
         );
         let context = AudioTransformPreparation::default();
         let neutral = prepare(&editor, &media, &context);
         let pcm = neutral.arrangement().audio_clip_views()[0].audio.frames();
         let beat = BeatTime::ONE.raw();
-        let resize = |operation| Command::ResizeAudioClipView { clip, operation };
+        let resize = |operation| {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView { clip, operation })
+        };
         for command in [
-            Command::EditAudioEvents {
+            Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetFade {
                     event: 1,
@@ -217,7 +223,7 @@ mod tests {
                             .unwrap(),
                     ),
                 },
-            },
+            }),
             resize(AudioViewResizeOperation::RepeatOuterEnd {
                 project_frame: 40_000,
             }),
@@ -229,10 +235,10 @@ mod tests {
             resize(AudioViewResizeOperation::PlayStart {
                 position: 3 * beat / 8,
             }),
-            Command::SetClipFadeEnvelope {
+            Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
                 clip,
                 fade: ClipFade::new(24_000, 0, 9_700, 7_500).unwrap(),
-            },
+            }),
         ] {
             run(&mut editor, command);
         }
@@ -240,10 +246,10 @@ mod tests {
             if !looping {
                 run(
                     &mut editor,
-                    Command::SetClipLooping {
+                    Command::from(hex_project::ClipCommand::SetClipLooping {
                         clip,
                         looping: false,
-                    },
+                    }),
                 );
             }
             let accepted = prepare(&editor, &media, &context);

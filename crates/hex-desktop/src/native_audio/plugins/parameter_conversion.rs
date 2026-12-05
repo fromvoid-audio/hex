@@ -287,13 +287,15 @@ mod tests {
     fn replaced_source_cannot_supply_a_completed_conversion() {
         let mut project = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         let Created::Device(device) = project
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_engine::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_engine::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device")
@@ -393,13 +395,15 @@ mod tests {
 
         let mut project = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         let Created::Device(device) = project
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_engine::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_engine::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device")

@@ -6,24 +6,24 @@ fn b(n: u64) -> BeatTime {
 fn fixture() -> (Editor, crate::TrackId, ClipId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: b(0),
             length: b(12),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(crate::MidiCommand::SetMidiClipSource {
         clip,
         source_length: b(4),
         source_start: b(0),
@@ -31,16 +31,16 @@ fn fixture() -> (Editor, crate::TrackId, ClipId) {
         loop_end: b(4),
         looping: true,
         length: b(12),
-    })
+    }))
     .unwrap();
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(crate::MidiCommand::AddMidiNote {
         clip,
         start: b(2),
         duration: b(2),
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })
+    }))
     .unwrap();
     (e, track, clip)
 }
@@ -55,10 +55,10 @@ fn span_activation_preserves_source_law_fresh_ids_and_history() {
         e.project().time_range_has_active_clips(&range),
         Ok(Some(true))
     );
-    e.execute(Command::SetTimeRangeActive {
+    e.execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
         range: range.clone(),
         active: false,
-    })
+    }))
     .unwrap();
     let clips = e.project().track(track).unwrap().midi_clips();
     assert_eq!(clips.len(), 3);
@@ -148,19 +148,19 @@ fn window_chases_crossing_gates_and_counts_tiny_huge_offset_without_expansion() 
 #[test]
 fn activation_refusal_preserves_ids_state_and_redo() {
     let (mut e, _, clip) = fixture();
-    e.execute(Command::SetClipActive {
+    e.execute(Command::from(crate::ClipCommand::SetClipActive {
         clip,
         active: false,
-    })
+    }))
     .unwrap();
     assert!(e.undo());
     let before = e.project().snapshot();
     let range = TimeRange::new(vec![crate::TrackId(u64::MAX)], 1, 2).unwrap();
     assert!(
-        e.execute(Command::SetTimeRangeActive {
+        e.execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
             range,
             active: false
-        })
+        }))
         .is_err()
     );
     assert_eq!(e.project().snapshot(), before);
@@ -206,26 +206,26 @@ fn fragmented_id_exhaustion_is_atomic_and_same_activation_does_not_split() {
     )
     .unwrap();
     let before = e.project().snapshot();
-    e.execute(Command::SetTimeRangeActive {
+    e.execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
         range: range.clone(),
         active: true,
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().snapshot(), before);
     assert!(!e.can_undo());
     assert!(
-        e.execute(Command::SetTimeRangeActive {
+        e.execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
             range,
             active: false
-        })
+        }))
         .is_err()
     );
     assert_eq!(e.project().snapshot(), before);
     assert!(!e.can_undo());
-    e.execute(Command::SetClipActive {
+    e.execute(Command::from(crate::ClipCommand::SetClipActive {
         clip,
         active: false,
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().clip_active(clip), Some(false));
 }
@@ -233,7 +233,9 @@ fn fragmented_id_exhaustion_is_atomic_and_same_activation_does_not_split() {
 #[test]
 fn partial_activation_preserves_the_reversed_loop_phase() {
     let (mut editor, track, clip) = fixture();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::ReverseClips(vec![clip])))
+        .unwrap();
     let original = editor
         .project()
         .midi_clip(clip)
@@ -243,10 +245,10 @@ fn partial_activation_preserves_the_reversed_loop_phase() {
     let frame = |n| editor.project().tempo_map().beat_to_frame(b(n)).unwrap();
     let range = TimeRange::new(vec![track], frame(3), frame(8)).unwrap();
     editor
-        .execute(Command::SetTimeRangeActive {
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
             range,
             active: false,
-        })
+        }))
         .unwrap();
     let clips = editor.project().track(track).unwrap().midi_clips();
     assert_eq!(

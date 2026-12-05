@@ -166,35 +166,37 @@ fn prepared_note_chase_resource_and_page_constructors_match_direct_starts() {
         use hex_project::{BeatTime, Command, Created, Editor, Project, TrackDeviceSlot};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "note".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "note".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("instrument track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let cancelled = AtomicBool::new(false);
@@ -319,19 +321,21 @@ fn prepared_note_chase_off_refuses_private_scope_before_construction_or_replay()
         use hex_project::{Command, Created, Editor, Project};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::ImportDeviceAsset {
-                path: "original.wav".into(),
-                sample_rate: 48_000,
-                frames: 4,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAsset {
+                    path: "original.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 4,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")
         };
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "sampler".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -346,7 +350,9 @@ fn prepared_note_chase_off_refuses_private_scope_before_construction_or_replay()
             }])
             .unwrap();
         editor
-            .execute(Command::InsertInstrument { track, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument { track, state },
+            ))
             .unwrap();
         let project = editor.project();
         let cancelled = AtomicBool::new(false);
@@ -768,12 +774,14 @@ fn history_preparation_profile() {
         let setup = Instant::now();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "history profile".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "history profile".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("expected instrument track")
@@ -799,30 +807,32 @@ fn history_preparation_profile() {
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument,
+                    state,
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected MIDI clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         let track_effect_id = snapshot.next_id;

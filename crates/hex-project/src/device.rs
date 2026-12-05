@@ -78,7 +78,7 @@
 //! identities in one prepared history transaction. Reuse DeviceInitialization
 //! and worker preset/default publication; do not apply children piecemeal or
 //! claim future modulation/provider capabilities from an empty serialized stub.
-use crate::{Command, DeviceId, Invalid, Project, TrackId};
+use crate::{Command, DeviceCommand, DeviceId, Invalid, Project, TrackId};
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 
 #[cfg(test)]
@@ -154,8 +154,8 @@ impl Project {
     /// Commands that change routing, identity or other model owners refuse.
     pub fn preview_device_edit(&self, command: &Command) -> Result<Self, Invalid> {
         if !matches!(
-            command,
-            Command::ReplaceDeviceState { .. } | Command::ManualDeviceEdit { .. }
+            command.as_device(),
+            Some(DeviceCommand::ReplaceDeviceState { .. } | DeviceCommand::ManualDeviceEdit { .. })
         ) {
             return Err(Invalid("command has no device-state preview"));
         }

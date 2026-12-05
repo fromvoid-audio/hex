@@ -173,47 +173,53 @@ fn marker_drag_at_nonzero_arrangement_placement_acks_once_and_preserves_other_st
 ) {
     let (mut visual, editor, environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::MoveMidiClip {
-            clip,
-            track: v.selected_track.unwrap(),
-            start: beat(8)
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::MoveMidiClip {
+                clip,
+                track: v.selected_track.unwrap(),
+                start: beat(8)
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNotes {
-            clip,
-            notes: vec![
-                MidiNoteInsert {
-                    active: true,
-                    start: beat(0),
-                    duration: beat(1),
-                    pitch: 60,
-                    channel: 2,
-                    velocity: 37
-                },
-                MidiNoteInsert {
-                    active: true,
-                    start: beat(2),
-                    duration: beat(1),
-                    pitch: 64,
-                    channel: 2,
-                    velocity: 93
-                },
-            ]
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNotes {
+                clip,
+                notes: vec![
+                    MidiNoteInsert {
+                        active: true,
+                        start: beat(0),
+                        duration: beat(1),
+                        pitch: 60,
+                        channel: 2,
+                        velocity: 37
+                    },
+                    MidiNoteInsert {
+                        active: true,
+                        start: beat(2),
+                        duration: beat(1),
+                        pitch: 64,
+                        channel: 2,
+                        velocity: 93
+                    },
+                ]
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: beat(4),
-            source_start: beat(0),
-            loop_start: beat(1),
-            loop_end: beat(3),
-            looping: true,
-            length: beat(4)
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: beat(4),
+                source_start: beat(0),
+                loop_start: beat(1),
+                loop_end: beat(3),
+                looping: true,
+                length: beat(4)
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| {
@@ -304,12 +310,12 @@ fn one_shot_marker_drag_moves_the_arrangement_region_and_keeps_notes_at_their_so
 ) {
     let (mut visual, editor, environment, clip) = fixture(cx);
     for command in [
-        Command::MoveMidiClip {
+        Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip,
             track: editor.read_with(&visual, |v, _| v.selected_track.unwrap()),
             start: beat(8),
-        },
-        Command::AddMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: [(0, 60), (2, 64)]
                 .map(|(start, pitch)| MidiNoteInsert {
@@ -321,7 +327,7 @@ fn one_shot_marker_drag_moves_the_arrangement_region_and_keeps_notes_at_their_so
                     velocity: 90,
                 })
                 .to_vec(),
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -390,21 +396,23 @@ fn session_marker_uses_its_own_source_and_blank_click_and_unchanged_drag_are_noo
 ) {
     let (mut visual, editor, environment, arrangement) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "start scene".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "start scene".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let clip = editor.update(&mut visual, |v, cx| {
@@ -490,10 +498,12 @@ fn marker_cancels_on_escape_focus_viewport_competing_ack_and_clip_retirement(
             }
             3 => {
                 editor.update(&mut visual, |v, _| {
-                    assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-                        track: v.selected_track.unwrap(),
-                        name: "new context".into()
-                    })))
+                    assert!(v.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::RenameTrack {
+                            track: v.selected_track.unwrap(),
+                            name: "new context".into()
+                        }
+                    ))))
                 });
                 pump(&editor, &mut visual);
             }
@@ -637,15 +647,17 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
 ) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: beat(4),
-            source_start: beat(0),
-            loop_start: beat(0),
-            loop_end: beat(4),
-            looping: true,
-            length: beat(4),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: beat(4),
+                source_start: beat(0),
+                loop_start: beat(0),
+                loop_end: beat(4),
+                looping: true,
+                length: beat(4),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
 

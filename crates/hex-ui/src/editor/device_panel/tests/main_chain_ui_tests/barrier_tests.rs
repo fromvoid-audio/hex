@@ -193,7 +193,9 @@ fn effect_bus_interposed_canonical_edit_refuses_add_before_terminal_release(
         assert!(v.enqueue_device_barrier(Request::Undo));
         // A canonical edit arriving through Service before the local Commit terminal.
         v.service
-            .submit(Request::Edit(Command::MasterGain { gain: 0.75 }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::MasterGain { gain: 0.75 },
+            )))
             .unwrap();
         let change = receive_service_event(&v.service);
         assert_eq!(
@@ -304,16 +306,20 @@ fn effect_bus_invalid_deferred_intent_cannot_finalize_unrelated_live_control(
 ) {
     let (editor, mut visual, device) = main_window(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddReturnTrack {
-            name: "removed".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "removed".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let missing = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.return_tracks()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RemoveReturnTrack(missing))))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveReturnTrack(missing)
+        ))))
     });
     pump(&editor, &mut visual);
     begin(&editor, &mut visual, device);

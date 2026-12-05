@@ -150,7 +150,11 @@ fn saved_values(old: &Value, current: &Value, path: &str) {
 fn check_history_and_roundtrip(project: hex_project::Project) {
     assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
     let mut editor = Editor::new(project.clone(), 8).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.625 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.625,
+        }))
+        .unwrap();
     assert!(editor.undo());
     assert_eq!(*editor.project(), project);
     assert!(editor.redo());

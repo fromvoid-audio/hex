@@ -57,19 +57,19 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
         for i in 0..count {
             assert!(matches!(
                 model
-                    .execute(Command::AddTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddTrack {
                         name: format!("track {i}")
-                    })
+                    }))
                     .unwrap(),
                 Created::Track(_)
             ));
         }
         if let Some(track) = model.project().tracks().first().map(|track| track.id()) {
             model
-                .execute(Command::SetTrackColor {
+                .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                     track,
                     color: ElementColor::Orange,
-                })
+                }))
                 .unwrap();
         }
         let project = model.project().clone();
@@ -139,10 +139,10 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
             if let Some(track) = ids.first() {
                 let mut changed = Editor::new(project.clone(), 8).unwrap();
                 changed
-                    .execute(Command::SetTrackColor {
+                    .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                         track: *track,
                         color: ElementColor::Orange,
-                    })
+                    }))
                     .unwrap();
                 assert_eq!(changed.project().tracks()[0].color(), ElementColor::Orange);
                 publish(view, changed.project().clone());
@@ -155,10 +155,10 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                 for color in [ElementColor::Blue, ElementColor::Orange] {
                     assert_ne!(changed.project().tracks()[0].color(), color);
                     changed
-                        .execute(Command::SetTrackColor {
+                        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                             track: *track,
                             color,
-                        })
+                        }))
                         .unwrap();
                     assert_eq!(changed.project().tracks()[0].color(), color);
                     publish(view, changed.project().clone());
@@ -175,7 +175,11 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                     );
                     previous = recolored;
                 }
-                changed.execute(Command::RemoveTrack(*track)).unwrap();
+                changed
+                    .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                        *track,
+                    )))
+                    .unwrap();
                 publish(view, changed.project().clone());
                 assert!(
                     view.project_spectrum_layers(now).is_empty(),
@@ -373,9 +377,9 @@ fn project_spectrum_keeps_workspace_with_populated_details_and_returns(cx: &mut 
     let mut canonical = Editor::new(project, 8).unwrap();
     for index in 0..4 {
         canonical
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: format!("return {index}"),
-            })
+            }))
             .unwrap();
     }
     let (handle, editor) = editor_window(cx, canonical.project().clone(), Arc::default());

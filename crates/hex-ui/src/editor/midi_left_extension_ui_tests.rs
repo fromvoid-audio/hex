@@ -71,31 +71,37 @@ fn fixture_with_note(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "fresh left resize".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "fresh left resize".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let track = event.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::from_quarters(4).unwrap(),
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let clip = event.state.project.track(track).unwrap().midi_clips()[0].id();
     let event = if with_note {
         service
-            .submit(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ONE,
-                duration: BeatTime::ONE,
-                pitch: 64,
-                channel: 2,
-                velocity: 97,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ONE,
+                    duration: BeatTime::ONE,
+                    pitch: 64,
+                    channel: 2,
+                    velocity: 97,
+                },
+            )))
             .unwrap();
         next(&service)
     } else {

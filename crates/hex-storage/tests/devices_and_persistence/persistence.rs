@@ -6,17 +6,17 @@ use std::fs;
 fn project() -> Project {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let (track, clip) = match editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "Case Preserved".into(),
             path: "Media/Drum.WAV".into(),
             sample_rate: 48_000,
             frames: 200,
-        })
+        }))
         .unwrap()
     {
         Created::Imported { track, asset, clip } => {
             let loop_clip = match editor
-                .execute(Command::PlaceClip {
+                .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                     track,
                     asset,
                     start: 300,
@@ -24,54 +24,60 @@ fn project() -> Project {
                     source_offset: 20,
                     source_length: 3,
                     looping: true,
-                })
+                }))
                 .unwrap()
             {
                 Created::Clip(id) => id,
                 _ => panic!("wrong loop clip result"),
             };
             editor
-                .execute(Command::SplitClip {
+                .execute(Command::from(hex_project::ClipCommand::SplitClip {
                     clip: loop_clip,
                     frame: 302,
-                })
+                }))
                 .unwrap();
             (track, clip)
         }
         _ => panic!("wrong import result"),
     };
     editor
-        .execute(Command::Gain { track, gain: 0.375 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.375,
+        }))
         .unwrap();
     editor
-        .execute(Command::Mute { track, muted: true })
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 123,
             duration: 77,
             source_offset: 11,
             source_length: 99,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(8).unwrap(),
             tempo: Tempo::new(93_500_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_ratio(5, 2).unwrap(),
             meter: Meter::new(7, 8).unwrap(),
-        })
+        }))
         .unwrap();
     // Deleted IDs must not be reused when reopening.
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "discarded".into(),
-        })
+        }))
         .unwrap();
     editor.undo();
     editor.project().clone()
@@ -83,7 +89,9 @@ fn roundtrip_complete_current_state_and_highwater() {
     assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
     let mut editor = Editor::new(decode(&encode(&project).unwrap()).unwrap(), 8).unwrap();
     let id = match editor
-        .execute(Command::AddTrack { name: "new".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "new".into(),
+        }))
         .unwrap()
     {
         Created::Track(id) => id.value(),
@@ -97,20 +105,20 @@ fn current_format_roundtrips_return_devices_sends_and_strict_fields() {
     let mut editor = Editor::new(project(), 32).unwrap();
     let track = editor.project().tracks()[0].id();
     let return_track = match editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "Verb return".into(),
-        })
+        }))
         .unwrap()
     {
         Created::ReturnTrack(id) => id,
         other => panic!("wrong return result: {other:?}"),
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.625,
-        })
+        }))
         .unwrap();
     let effect_state = NativeDeviceState::new(
         DeviceTypeId::new("vendor.future-return-effect").unwrap(),
@@ -119,21 +127,23 @@ fn current_format_roundtrips_return_devices_sends_and_strict_fields() {
     )
     .unwrap();
     let device = match editor
-        .execute(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: effect_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: effect_state.clone(),
+            },
+        ))
         .unwrap()
     {
         Created::Device(id) => id,
         other => panic!("wrong return device result: {other:?}"),
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let with_returns = editor.project().clone();
     let bytes = encode(&with_returns).unwrap();
@@ -172,18 +182,18 @@ fn current_format_roundtrips_return_devices_sends_and_strict_fields() {
 fn eq8_nondefault_independent_banks_roundtrip_as_generic_opaque_state() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "eq8 storage".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let return_track = match editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "eq8 return".into(),
-        })
+        }))
         .unwrap()
     {
         Created::ReturnTrack(id) => id,
@@ -223,18 +233,20 @@ fn eq8_nondefault_independent_banks_roundtrip_as_generic_opaque_state() {
     }
     let eq8 = NativeDeviceState::new(DeviceTypeId::from_static("hex.eq8"), 1, payload).unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: eq8.clone(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: eq8.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: eq8.clone(),
+            },
+        ))
         .unwrap();
 
     let project = editor.project().clone();
@@ -253,9 +265,9 @@ fn eq8_nondefault_independent_banks_roundtrip_as_generic_opaque_state() {
 fn schema_fourteen_roundtrips_generic_opaque_device_envelopes() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "devices".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -268,11 +280,11 @@ fn schema_fourteen_roundtrips_generic_opaque_device_envelopes() {
     )
     .unwrap();
     let first = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: first_state,
-        })
+        }))
         .unwrap()
     {
         Created::Device(id) => id,
@@ -285,21 +297,21 @@ fn schema_fourteen_roundtrips_generic_opaque_device_envelopes() {
     )
     .unwrap();
     let second = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: Some(first),
             state: second_state.clone(),
-        })
+        }))
         .unwrap()
     {
         Created::Device(id) => id,
         _ => panic!("device"),
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: first,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
     let bytes = encode(&project).unwrap();
@@ -366,12 +378,14 @@ fn registered_operator_authored_feedback_roundtrips_as_opaque_state() {
 fn check_operator_opaque_roundtrip(state_version: u32) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "operator state".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "operator state".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -435,10 +449,12 @@ fn check_operator_opaque_roundtrip(state_version: u32) {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
 
     let encoded = encode(editor.project()).unwrap();
@@ -451,12 +467,14 @@ fn current_format_preserves_opaque_instrument_state_and_requires_its_field() {
     let mut current = Project::new(48_000).unwrap();
     let mut editor = Editor::new(current.clone(), 8).unwrap();
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "opaque".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "opaque".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -471,10 +489,12 @@ fn current_format_preserves_opaque_instrument_state_and_requires_its_field() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: opaque.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: opaque.clone(),
+            },
+        ))
         .unwrap();
     let bytes = encode(editor.project()).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -499,12 +519,14 @@ fn current_format_preserves_opaque_instrument_state_and_requires_its_field() {
 fn schema_sixteen_roundtrips_chain_position_and_rejects_malformed_positions() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "chain".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "chain".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -518,23 +540,23 @@ fn schema_sixteen_roundtrips_chain_position_and_rejects_malformed_positions() {
         .unwrap()
         .id();
     let effect = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(DeviceTypeId::new("test.effect").unwrap(), 1, vec![1])
                 .unwrap(),
-        })
+        }))
         .unwrap()
     {
         Created::Device(id) => id,
         _ => panic!("effect"),
     };
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: instrument,
             track,
             before: None,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().track(track).unwrap().instrument_position(),
@@ -576,37 +598,37 @@ fn schema_sixteen_roundtrips_chain_position_and_rejects_malformed_positions() {
 fn schema_twelve_persists_arrangement_midi_and_session_audio_sources_strictly() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(3).unwrap(),
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(1, 2).unwrap(),
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 60,
             channel: 2,
             velocity: 99,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: BeatTime::from_quarters(6).unwrap(),
             source_start: BeatTime::from_quarters(1).unwrap(),
@@ -614,87 +636,93 @@ fn schema_twelve_persists_arrangement_midi_and_session_audio_sources_strictly() 
             loop_end: BeatTime::from_quarters(5).unwrap(),
             looping: true,
             length: BeatTime::from_quarters(3).unwrap(),
-        })
+        }))
         .unwrap();
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene one".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let audio_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("audio track"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "../fixtures/session.wav".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         _ => panic!("asset"),
     };
     let audio_clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track: audio_track,
-            scene,
-            name: "one shot".into(),
-            asset,
-            source_start: 13,
-            source_end: 77,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: audio_track,
+                scene,
+                name: "one shot".into(),
+                asset,
+                source_start: 13,
+                source_end: 77,
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
         _ => panic!("audio clip"),
     };
     let session_clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session name".into(),
-            source_length: BeatTime::from_quarters(5).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session name".into(),
+                source_length: BeatTime::from_quarters(5).unwrap(),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
         _ => panic!("session clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::from_quarters(1).unwrap(),
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 72,
             channel: 1,
             velocity: 111,
-        })
+        }))
         .unwrap();
     let stop_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "stop scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     editor
-        .execute(Command::SetSessionStopCell {
-            track,
-            scene: stop_scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track,
+                scene: stop_scene,
+            },
+        ))
         .unwrap();
     let project = editor.project().clone();
     let bytes = encode(&project).unwrap();
@@ -825,21 +853,23 @@ fn malformed_unknown_future_and_large_invalid_documents_refused() {
 fn current_format_roundtrips_converted_media_phase_loop_tempo_and_meter() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let (track, asset) = match editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "converted".into(),
-            path: "Media/Source-44100.wav".into(),
-            source_sample_rate: 44_100,
-            source_frames: 44_100,
-            playback_frames: 48_000,
-            conversion_version: 1,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "converted".into(),
+                path: "Media/Source-44100.wav".into(),
+                source_sample_rate: 44_100,
+                source_frames: 44_100,
+                playback_frames: 48_000,
+                conversion_version: 1,
+            },
+        ))
         .unwrap()
     {
         Created::Imported { track, asset, .. } => (track, asset),
         _ => panic!("wrong import result"),
     };
     let loop_clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 48_000,
@@ -847,42 +877,42 @@ fn current_format_roundtrips_converted_media_phase_loop_tempo_and_meter() {
             source_offset: 20,
             source_length: 3,
             looping: true,
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("wrong loop clip result"),
     };
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: loop_clip,
             frame: 48_002,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track,
             exclusive: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 100,
             end: 300,
             enabled: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(8).unwrap(),
             tempo: Tempo::new(93_500_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_ratio(5, 2).unwrap(),
             meter: Meter::new(7, 8).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
     let bytes = encode(&project).unwrap();
@@ -967,59 +997,63 @@ fn current_format_roundtrips_converted_media_phase_loop_tempo_and_meter() {
 fn current_session_midi_and_stop_cells_roundtrip() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "keys".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session midi".into(),
-            source_length: BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session midi".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
         _ => panic!("session clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_quarters(1).unwrap(),
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 64,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap();
     let stop_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "stop marker scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("stop scene"),
     };
     editor
-        .execute(Command::SetSessionStopCell {
-            track,
-            scene: stop_scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track,
+                scene: stop_scene,
+            },
+        ))
         .unwrap();
     let expected = editor.project().clone();
     let current = encode(&expected).unwrap();
@@ -1059,12 +1093,12 @@ fn non_utf8_path_refused_without_lossy_rewrite() {
     use std::os::unix::ffi::OsStringExt;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: std::ffi::OsString::from_vec(vec![b'a', 255]).into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .unwrap();
     assert!(encode(editor.project()).is_err());
 }
@@ -1074,42 +1108,42 @@ fn resized_midi_clip_roundtrips_retained_notes_and_source_marker() {
     let beat = |n| BeatTime::from_quarters(n).expect("small beat");
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 12).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "hybrid".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(4),
             length: beat(8),
-        })
+        }))
         .expect("clip")
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(2),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note");
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(6),
             duration: beat(2),
             pitch: 67,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .expect("sustained note");
     let notes = editor
         .project()
@@ -1118,24 +1152,24 @@ fn resized_midi_clip_roundtrips_retained_notes_and_source_marker() {
         .notes()
         .to_vec();
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             beat: beat(7),
-        })
+        }))
         .expect("left resize");
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             beat: beat(15),
-        })
+        }))
         .expect("right resize");
     let Created::Clip(right_id) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: beat(11),
-        })
+        }))
         .expect("split")
     else {
         panic!("right clip")
@@ -1179,11 +1213,11 @@ fn host_output_trim_roundtrips_and_rejects_invalid_gain() {
         .with_output_gain_db(-9.5)
         .unwrap();
     let Created::Device(id) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("device");
@@ -1214,12 +1248,12 @@ fn invalid_host_input_gain_refuses_loading() {
     let mut editor = Editor::new(project(), 8).unwrap();
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(DeviceTypeId::from_static("test.device"), 1, vec![])
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let mut json: serde_json::Value =
         serde_json::from_slice(&encode(editor.project()).unwrap()).unwrap();
@@ -1232,33 +1266,35 @@ fn current_audio_clip_gains_roundtrip_and_refuse_invalid_values() {
     let mut editor = Editor::new(project(), 8).unwrap();
     let clip = editor.project().tracks()[0].clips()[0].id();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip,
             millidb: -6_000,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "gain".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(session) = editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")
     };
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: session,
             millidb: 3_000,
-        })
+        }))
         .unwrap();
     let bytes = encode(editor.project()).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -1294,21 +1330,25 @@ fn historical_layout_admission_has_no_blanket_document_byte_ceiling() {
 fn compressor_sidechain_roundtrips_and_requires_schema_upgrade_consent() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(source) = editor
-        .execute(Command::AddTrack { name: "key".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "key".into(),
+        }))
         .unwrap()
     else {
         panic!("source")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: NativeDeviceState::new(
-                DeviceTypeId::from_static("hex.compressor"),
-                3,
-                vec![0; 32],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.compressor"),
+                    3,
+                    vec![0; 32],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("compressor")
@@ -1321,10 +1361,10 @@ fn compressor_sidechain_roundtrips_and_requires_schema_upgrade_consent() {
     assert_eq!(reopened, original);
     assert!(reopened.sidechains().is_empty());
     editor
-        .execute(Command::SetSidechain {
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
             device,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let routed = editor.project();
     assert!(token.requires_save_confirmation(routed).unwrap());
@@ -1355,24 +1395,26 @@ fn track_tags_upgrade_schema69_preserve_complete_state_and_original_bytes() {
     let mut editor = Editor::new(project(), 16).unwrap();
     let track = editor.project().tracks()[0].id();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: NativeDeviceState::new(
-                DeviceTypeId::from_static("hex.compressor"),
-                3,
-                vec![0; 32],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.compressor"),
+                    3,
+                    vec![0; 32],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("compressor")
     };
     editor
-        .execute(Command::SetSidechain {
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
             device,
             source: Some(track),
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
     let dir = crate::common::TempDir::new("hex-track-tags");
@@ -1383,13 +1425,13 @@ fn track_tags_upgrade_schema69_preserve_complete_state_and_original_bytes() {
     assert_eq!(reopened, original);
     assert_eq!(hex_storage::schema_version_for(&reopened), 69);
     editor
-        .execute(Command::SetTrackTags {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
             track,
             tags: vec![
                 hex_project::TrackTag::new("drums").unwrap(),
                 hex_project::TrackTag::new("lowend").unwrap(),
             ],
-        })
+        }))
         .unwrap();
     assert!(token.requires_save_confirmation(editor.project()).unwrap());
     let new = dir.join("schema72.hex");

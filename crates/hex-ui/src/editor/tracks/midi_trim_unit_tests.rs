@@ -4,25 +4,25 @@ fn split_midi_trim_preview_keeps_the_retained_source_window() {
     let b = |n| BeatTime::from_quarters(n).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: b(0),
             length: b(12),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: b(4),
             source_start: b(0),
@@ -30,23 +30,25 @@ fn split_midi_trim_preview_keeps_the_retained_source_window() {
             loop_end: b(4),
             looping: true,
             length: b(12),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: b(2),
             duration: b(2),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTimeRangeActive {
-            range: TimeRange::new(vec![track], 72_000, 192_000).unwrap(),
-            active: false,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetTimeRangeActive {
+                range: TimeRange::new(vec![track], 72_000, 192_000).unwrap(),
+                active: false,
+            },
+        ))
         .unwrap();
     let project = editor.project();
     let tail = &project.track(track).unwrap().midi_clips()[2];

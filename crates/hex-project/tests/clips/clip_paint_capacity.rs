@@ -10,25 +10,25 @@ fn beat(v: u64) -> BeatTime {
 fn at_capacity(covered: usize) -> (Editor, TrackId, ClipId, Vec<ClipId>) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "hybrid".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "immutable.wav".into(),
             sample_rate: 48_000,
             frames: 200_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Clip(audio) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 48_000,
@@ -36,28 +36,28 @@ fn at_capacity(covered: usize) -> (Editor, TrackId, ClipId, Vec<ClipId>) {
             source_offset: 12_000,
             source_length: 96_000,
             looping: true,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: audio,
             fade_in: 24_000,
             fade_out: 24_000,
-        })
+        }))
         .unwrap();
     let mut victims = Vec::new();
     for index in 0..covered {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_raw(
                     beat(4).raw() + (index as u64 * beat(1).raw() / covered as u64),
                 ),
                 length: BeatTime::from_raw(beat(1).raw() / covered as u64),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi")
@@ -65,11 +65,11 @@ fn at_capacity(covered: usize) -> (Editor, TrackId, ClipId, Vec<ClipId>) {
         victims.push(clip);
     }
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(20),
             length: beat(1),
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let mut next = snapshot.next_id;
@@ -103,11 +103,11 @@ fn count(p: &Project) -> usize {
         .sum()
 }
 fn paint(track: TrackId) -> Command {
-    Command::PlaceMidiClipWithOverwrite {
+    Command::from(hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
         track,
         start: beat(4),
         length: beat(1),
-    }
+    })
 }
 #[test]
 fn clip_paint_capacity_admits_two_midi_replacements_between_retained_audio_fragments() {
@@ -156,10 +156,10 @@ fn clip_paint_capacity_refuses_invalid_final_and_prepare_failure_atomically() {
     for covered in [0, 2] {
         let (mut editor, track, audio, _) = at_capacity(covered);
         editor
-            .execute(Command::RenameClip {
+            .execute(Command::from(hex_project::ClipCommand::RenameClip {
                 clip: audio,
                 name: "redo marker".into(),
-            })
+            }))
             .unwrap();
         assert!(editor.undo());
         let before = editor.project().snapshot();

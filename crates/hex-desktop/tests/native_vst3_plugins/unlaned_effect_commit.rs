@@ -107,21 +107,25 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     // Repeat the same verified file so the measurement never relies on the
     // original short clip still covering the current playback position.
     let asset = imported.state.project.assets().next().unwrap().id();
-    h.run(Request::Edit(Command::PlaceClip {
-        track,
-        asset,
-        start: 32_768,
-        duration: 32_768 * 256,
-        source_offset: 0,
-        source_length: 32_768,
-        looping: true,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 32_768,
+            duration: 32_768 * 256,
+            source_offset: 0,
+            source_length: 32_768,
+            looping: true,
+        },
+    )));
     let (applied, _) = h.applied(applied);
     let (applied, group) = if arrangement != Arrangement::Direct {
-        let event = h.run(Request::Edit(Command::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
-            name: "compensated source group".into(),
-        }));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "compensated source group".into(),
+            },
+        )));
         assert!(event.error.is_none(), "grouping: {:?}", event.error);
         let Some(Created::Track(group)) = event.created else {
             panic!("group track was not created");
@@ -138,11 +142,13 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     let node_id = hex_engine::eq::NodeId::new(800).unwrap();
     let node = hex_engine::eq::Node::new(node_id, 90.97308, 0.0, 0).unwrap();
     eq.add(node).unwrap();
-    let with_eq = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: eq.encode().unwrap(),
-    }));
+    let with_eq = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        },
+    )));
     assert!(
         with_eq.error.is_none(),
         "native EQ insertion: {:?}",
@@ -545,30 +551,36 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
 }
 
 fn insert_instrument_phrase(h: &mut ResidentHarness, mut applied: u64) -> (Event, u64) {
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "unrelated instrument".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "unrelated instrument".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track was not created");
     };
     applied = h.applied(applied).0;
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_ratio(8, 1).unwrap(),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_ratio(8, 1).unwrap(),
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip was not created");
     };
     applied = h.applied(applied).0;
-    let note = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::from_ratio(32, 125).unwrap(),
-        duration: BeatTime::from_ratio(7, 1).unwrap(),
-        pitch: 60,
-        channel: 0,
-        velocity: 88,
-    }));
+    let note = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::from_ratio(32, 125).unwrap(),
+            duration: BeatTime::from_ratio(7, 1).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 88,
+        },
+    )));
     assert!(note.error.is_none(), "{:?}", note.error);
     applied = h.applied(applied).0;
     let insert = request(&note.state, PluginEffectDestination::Instrument(track));

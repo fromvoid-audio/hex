@@ -126,7 +126,9 @@ fn native_filter_display_fits_reuses_cache_and_follows_real_control_history(
     assert!(visual.debug_bounds("operator-filter-response").is_none());
     select_filter(&mut visual, device);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveInstrument { track })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track }
+        ))));
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0

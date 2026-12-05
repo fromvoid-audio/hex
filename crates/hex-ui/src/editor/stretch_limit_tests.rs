@@ -90,11 +90,13 @@ fn fixture_with_source_frames(
     let clip = event.state.project.tracks()[0].clips()[0].id();
     let track = event.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::MoveClip {
-            clip,
-            track,
-            start: u64::from(source_frames),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::MoveClip {
+                clip,
+                track,
+                start: u64::from(source_frames),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -261,17 +263,18 @@ fn validated_reversal_and_final_mouseup_commit_exact_command_across_pitch_and_mo
                 mode,
             )
             .unwrap();
-            assert!(view.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                clip,
-                settings: Some(settings)
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(settings)
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::SetAudioClipPitch {
-                clip,
-                cents: pitch
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch { clip, cents: pitch }
+            ))));
         });
         pump(&editor, &mut visual);
         visual.run_until_parked();
@@ -411,21 +414,25 @@ fn large_invalid_expansion_releases_last_validated_frame_both_edges(cx: &mut Tes
         if edge == TrimEdge::Left {
             editor.update(&mut visual, |view, _| {
                 let track = view.state.as_ref().unwrap().project.tracks()[0].id();
-                assert!(view.enqueue(Request::Edit(Command::MoveClip {
-                    clip,
-                    track,
-                    start: frames(1_000_000)
-                })));
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::MoveClip {
+                        clip,
+                        track,
+                        start: frames(1_000_000)
+                    }
+                ))));
             });
             pump(&editor, &mut visual);
         }
         editor.update(&mut visual, |view, _| {
             let track = view.state.as_ref().unwrap().project.tracks()[0].id();
-            assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::from_quarters(128).unwrap(),
-                length: hex_project::BeatTime::ONE,
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::from_quarters(128).unwrap(),
+                    length: hex_project::BeatTime::ONE,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |view, cx| {

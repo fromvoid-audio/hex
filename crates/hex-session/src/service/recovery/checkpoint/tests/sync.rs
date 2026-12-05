@@ -23,9 +23,11 @@ fn staged_edit_keeps_audio_control_polling_during_checkpoint() {
     .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let before = next(&service);
     wait_for_journal(&path, &before.state.project);
@@ -35,7 +37,11 @@ fn staged_edit_keeps_audio_control_polling_during_checkpoint() {
         .lock()
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
-    let locator = |frame| Request::Edit(Command::AddArrangementLocator { frame });
+    let locator = |frame| {
+        Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame },
+        ))
+    };
     service.submit(locator(24_000)).unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     assert_eq!(next(&service).state.revision, before.state.revision + 1);
@@ -97,9 +103,9 @@ fn locator_recovery_timing_records_scheduling_without_blocking_on_held_checkpoin
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::AddArrangementLocator {
-            frame: 48_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 },
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     // Edit ACK must arrive immediately while the checkpoint gate is still held.
@@ -126,17 +132,23 @@ fn unread_track_switch_view_retains_latest_consecutive_commit() {
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let track = next(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let first = next(&service);
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let second = next(&service);
     let view = service.try_track_switch_view().unwrap();
@@ -168,11 +180,13 @@ fn committed_time_range_view_and_ack_precede_checkpoint_completion() {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::CopyTimeRangeTo {
-            range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
-            track,
-            frame: 24_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyTimeRangeTo {
+                range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
+                track,
+                frame: 24_000,
+            },
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let terminal = next(&service);
@@ -190,11 +204,13 @@ fn committed_time_range_view_and_ack_precede_checkpoint_completion() {
     assert!(Arc::ptr_eq(&state, &terminal.state));
     wait_for_journal(&path, &state.project);
     service
-        .submit(Request::Edit(Command::CopyTimeRangeTo {
-            range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
-            track,
-            frame: u64::MAX,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyTimeRangeTo {
+                range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
+                track,
+                frame: u64::MAX,
+            },
+        )))
         .unwrap();
     let refused = next(&service);
     assert!(refused.error.is_some());
@@ -299,9 +315,11 @@ fn check_consecutive_locator_adds(conflict: bool) {
     .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let initial_event = next(&service);
     let initial = initial_event.state.revision;
@@ -313,9 +331,9 @@ fn check_consecutive_locator_adds(conflict: bool) {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::AddArrangementLocator {
-            frame: 24_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 24_000 },
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let first = next(&service);
@@ -323,9 +341,9 @@ fn check_consecutive_locator_adds(conflict: bool) {
         std::fs::write(&path, b"another writer's journal").unwrap();
     }
     service
-        .submit(Request::Edit(Command::AddArrangementLocator {
-            frame: 48_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 },
+        )))
         .unwrap();
     let second = next(&service);
     let until = Instant::now() + Duration::from_millis(180);
@@ -424,9 +442,11 @@ fn locator_worker_fixture(
     .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     wait_for_journal(&path, &added.state.project);
@@ -450,7 +470,9 @@ fn hold_locator_checkpoint(
 
 fn submit_locator(service: &Service, frame: u64) {
     service
-        .submit(Request::Edit(Command::AddArrangementLocator { frame }))
+        .submit(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame },
+        )))
         .unwrap();
 }
 
@@ -563,7 +585,9 @@ fn check_locator_custody(close_consumer: bool) {
     let (entered, release) = hold_locator_checkpoint(&path);
     for frame in [24_000, 48_000] {
         expected
-            .execute(Command::AddArrangementLocator { frame })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame },
+            ))
             .unwrap();
         submit_locator(&service, frame);
         if frame == 24_000 {
@@ -667,9 +691,11 @@ fn locator_checkpoint_does_not_block_mixed_edits_and_coalesces_journal() {
         Some(Created::ArrangementLocator(_))
     ));
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "later".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "later".into(),
+            },
+        )))
         .unwrap();
     let later = next(&service);
     assert!(matches!(later.created, Some(Created::Track(_))));
@@ -714,11 +740,13 @@ fn check_consecutive_time_range_copies(conflict: bool) {
     for start in [0, 24_000] {
         let range = hex_project::TimeRange::new(vec![track], start, start + 24_000).unwrap();
         service
-            .submit(Request::Edit(Command::CopyTimeRangeTo {
-                range,
-                track,
-                frame: start + 24_000,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::CopyTimeRangeTo {
+                    range,
+                    track,
+                    frame: start + 24_000,
+                },
+            )))
             .unwrap();
         if start == 0 {
             entered.recv_timeout(Duration::from_millis(500)).unwrap();
@@ -839,10 +867,12 @@ fn check_time_copy_custody_on_exit(close_consumer: bool) {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     for start in [0, 24_000] {
-        let make = || Command::CopyTimeRangeTo {
-            range: hex_project::TimeRange::new(vec![track], start, start + 24_000).unwrap(),
-            track,
-            frame: start + 24_000,
+        let make = || {
+            Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
+                range: hex_project::TimeRange::new(vec![track], start, start + 24_000).unwrap(),
+                track,
+                frame: start + 24_000,
+            })
         };
         expected.execute(make()).unwrap();
         service.submit(Request::Edit(make())).unwrap();
@@ -914,10 +944,12 @@ fn check_time_copy_document_fence(open: bool) {
     let track = prepare_paste(&service, &journal);
     let mut expected =
         hex_project::Editor::new(hex_storage::load_journal(&journal).unwrap(), 16).unwrap();
-    let command = || Command::CopyTimeRangeTo {
-        range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
-        track,
-        frame: 24_000,
+    let command = || {
+        Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
+            range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
+            track,
+            frame: 24_000,
+        })
     };
     expected.execute(command()).unwrap();
     let (entered_tx, entered) = std::sync::mpsc::sync_channel(1);
@@ -990,11 +1022,13 @@ fn third_time_copy_coalesces_without_waiting_for_in_flight_checkpoint() {
     let mut terminals = Vec::new();
     for start in [0, 24_000, 48_000] {
         service
-            .submit(Request::Edit(Command::CopyTimeRangeTo {
-                range: hex_project::TimeRange::new(vec![track], start, start + 24_000).unwrap(),
-                track,
-                frame: start + 24_000,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::CopyTimeRangeTo {
+                    range: hex_project::TimeRange::new(vec![track], start, start + 24_000).unwrap(),
+                    track,
+                    frame: start + 24_000,
+                },
+            )))
             .unwrap();
         if start == 0 {
             entered.recv_timeout(Duration::from_millis(500)).unwrap();
@@ -1036,16 +1070,20 @@ fn track_switch_does_not_wait_for_pending_time_copy_checkpoint() {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::CopyTimeRangeTo {
-            range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
-            track,
-            frame: 24_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyTimeRangeTo {
+                range: hex_project::TimeRange::new(vec![track], 0, 24_000).unwrap(),
+                track,
+                frame: 24_000,
+            },
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let first = next(&service);
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let second = next(&service);
     assert!(first.error.is_none() && second.error.is_none());
@@ -1069,29 +1107,35 @@ fn rapid_mixed_edits_coalesce_checkpoints_and_ack_without_fsync_delay() {
     let mut service = Service::with_recovery(48_000, 64, 8_000_000, path.clone()).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "piano".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "piano".into(),
+            },
+        )))
         .unwrap();
     let track = next(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let placed = next(&service);
     let clip = placed.state.project.track(track).unwrap().midi_clips()[0].id();
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .unwrap();
     let with_note = next(&service);
     let Some(Created::Note(note)) = with_note.created else {
@@ -1116,7 +1160,9 @@ fn rapid_mixed_edits_coalesce_checkpoints_and_ack_without_fsync_delay() {
     }
 
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     entered_1.recv_timeout(Duration::from_millis(500)).unwrap();
     let mut latest = next(&service);
@@ -1125,23 +1171,23 @@ fn rapid_mixed_edits_coalesce_checkpoints_and_ack_without_fsync_delay() {
     for step in 1_u64..=15 {
         let request = match step % 4 {
             0 => Request::Undo,
-            1 => Request::Edit(Command::MoveMidiClip {
+            1 => Request::Edit(Command::from(hex_project::MidiCommand::MoveMidiClip {
                 clip,
                 track,
                 start: BeatTime::from_quarters(step).unwrap(),
-            }),
-            2 => Request::Edit(Command::UpdateMidiNote {
+            })),
+            2 => Request::Edit(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60 + (step as u8 % 12),
                 channel: 0,
                 velocity: 100,
-            }),
-            _ => Request::Edit(Command::ToggleSolo {
+            })),
+            _ => Request::Edit(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: true,
-            }),
+            })),
         };
         service.submit(request).unwrap();
         latest = next(&service);
@@ -1168,20 +1214,20 @@ fn rapid_mixed_edits_coalesce_checkpoints_and_ack_without_fsync_delay() {
     // 2. Measure real recovery-enabled worker edit-to-ACK latency for clip move,
     // note move, mute toggle, and undo (each must stay well clear of 3x fsync latency).
     for request in [
-        Request::Edit(Command::MoveMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip,
             track,
             start: BeatTime::from_quarters(2).unwrap(),
-        }),
-        Request::Edit(Command::UpdateMidiNote {
+        })),
+        Request::Edit(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: BeatTime::ONE,
             duration: BeatTime::ONE,
             pitch: 67,
             channel: 0,
             velocity: 100,
-        }),
-        Request::Edit(Command::ToggleMute(track)),
+        })),
+        Request::Edit(Command::from(hex_project::TrackCommand::ToggleMute(track))),
         Request::Undo,
     ] {
         let started = Instant::now();

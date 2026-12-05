@@ -143,21 +143,25 @@ pub(in crate::editor) fn fixture_with_service(
     let original = source.clips()[0].id();
     let asset = source.clips()[0].asset();
     service
-        .submit(Request::Edit(Command::RemoveClip(original)))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::RemoveClip(original),
+        )))
         .unwrap();
     next(&service);
     let mut clips = Vec::new();
     for i in 0..3 {
         service
-            .submit(Request::Edit(Command::PlaceClip {
-                track,
-                asset,
-                start: 48_000 + i * 48_000,
-                duration: 24_000,
-                source_offset: i * 24_000,
-                source_length: 24_000,
-                looping: false,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::PlaceClip {
+                    track,
+                    asset,
+                    start: 48_000 + i * 48_000,
+                    duration: 24_000,
+                    source_offset: i * 24_000,
+                    source_length: 24_000,
+                    looping: false,
+                },
+            )))
             .unwrap();
         let event = next(&service);
         let Created::Clip(clip) = event.created.unwrap() else {
@@ -167,7 +171,9 @@ pub(in crate::editor) fn fixture_with_service(
     }
     // Consume the current worker state without making a synthetic project view.
     service
-        .submit(Request::Edit(Command::Gain { track, gain: 1.0 }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain { track, gain: 1.0 },
+        )))
         .unwrap();
     let event = next(&service);
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -351,10 +357,12 @@ fn group_pending_or_actual_revision_change_refuses_all_members_without_losing_in
         let target = begin_group(&mut visual, &clips);
         let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
         let event = editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::RenameClip {
-                clip: clips[0],
-                name: "independent rename".into()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::RenameClip {
+                    clip: clips[0],
+                    name: "independent rename".into()
+                }
+            ))));
             next(&v.service)
         });
         if hold_ack {
@@ -476,7 +484,9 @@ fn mixed_audio_midi_group_uses_real_track_offsets_or_refuses_whole_vertical_move
         let mut targets = Vec::new();
         for name in ["middle", "last"] {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::AddMidiTrack { name: name.into() })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiTrack { name: name.into() }
+                ))));
             });
             pump(&editor, &mut visual);
             targets.push(editor.read_with(&visual, |v, _| {
@@ -491,11 +501,13 @@ fn mixed_audio_midi_group_uses_real_track_offsets_or_refuses_whole_vertical_move
             }));
         }
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track: targets[0],
-                start: hex_project::BeatTime::from_quarters(6).unwrap(),
-                length: hex_project::BeatTime::ONE
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track: targets[0],
+                    start: hex_project::BeatTime::from_quarters(6).unwrap(),
+                    length: hex_project::BeatTime::ONE
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let midi = editor.read_with(&visual, |v, _| {
@@ -509,14 +521,16 @@ fn mixed_audio_midi_group_uses_real_track_offsets_or_refuses_whole_vertical_move
                 .id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip: midi,
-                start: hex_project::BeatTime::ZERO,
-                duration: hex_project::BeatTime::ONE,
-                pitch: 69,
-                channel: 0,
-                velocity: 100
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip: midi,
+                    start: hex_project::BeatTime::ZERO,
+                    duration: hex_project::BeatTime::ONE,
+                    pitch: 69,
+                    channel: 0,
+                    velocity: 100
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let anchor = clips[1];
@@ -665,9 +679,11 @@ fn group_vertical_autoscroll_invalidates_all_previews_before_repaint(cx: &mut Te
     let mut visual = VisualTestContext::from_window(handle, cx);
     for index in 0..24 {
         editor.update(&mut visual, |v, _cx| {
-            v.enqueue(Request::Edit(Command::AddTrack {
-                name: format!("scroll {index}"),
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("scroll {index}"),
+                },
+            )))
         });
         pump(&editor, &mut visual);
     }
@@ -1159,11 +1175,13 @@ fn copied_mixed_group_selects_actual_worker_births_then_next_drag_moves_only_cop
         v.state.as_ref().unwrap().project.tracks()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::from_quarters(8).unwrap(),
-            length: hex_project::BeatTime::ONE
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::from_quarters(8).unwrap(),
+                length: hex_project::BeatTime::ONE
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let midi = editor.read_with(&visual, |v, _| {
@@ -1177,31 +1195,37 @@ fn copied_mixed_group_selects_actual_worker_births_then_next_drag_moves_only_cop
             .id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip: midi,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::ONE,
-            pitch: 64,
-            channel: 2,
-            velocity: 91
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: midi,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::ONE,
+                pitch: 64,
+                channel: 2,
+                velocity: 91
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiTrack {
-            name: "copy row".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "copy row".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let audio_track = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.tracks()[1].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::CopyClipTo {
-            clip: clips[0],
-            track: audio_track,
-            start: 48_000
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyClipTo {
+                clip: clips[0],
+                track: audio_track,
+                start: 48_000
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let audio = editor.read_with(&visual, |v, _| {
@@ -1225,10 +1249,12 @@ fn copied_mixed_group_selects_actual_worker_births_then_next_drag_moves_only_cop
     });
     let authored = hex_project::ClipFade::new(duration, 0, 320, 640).unwrap();
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetClipFadeEnvelope {
-            clip: audio,
-            fade: authored
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip: audio,
+                fade: authored
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     // MIDI is born first in row order, then its NoteId, then the copied Audio
@@ -1385,7 +1411,7 @@ fn group_copy_deferred_submission_counts_only_own_fifo_terminal_and_actual_refus
         let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
         editor.update(&mut visual, |v, cx| {
             let track = v.state.as_ref().unwrap().project.tracks()[0].id();
-            let command = Command::MoveClipsWithOverwrite {
+            let command = Command::from(hex_project::ClipCommand::MoveClipsWithOverwrite {
                 clips: clips[..2].to_vec(),
                 anchor: clips[0],
                 track,
@@ -1395,7 +1421,7 @@ fn group_copy_deferred_submission_counts_only_own_fifo_terminal_and_actual_refus
                     480_000
                 }),
                 copy: true,
-            };
+            });
             let intent = super::super::group_copy::Pending::capture(v, &command).unwrap();
             // Force the normal deferred queue route. The earlier REAL worker
             // SaveCurrent refusal cannot change this untitled document revision.
@@ -1516,9 +1542,11 @@ fn integration_group_console_refuses_partial_primary_copy(cx: &mut TestAppContex
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     editor.update(&mut visual, |view, cx| {
-        assert!(view.enqueue(Request::Edit(Command::AddScene {
-            name: "group target".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "group target".into(),
+            }
+        ))));
         cx.notify();
     });
     pump(&editor, &mut visual);
@@ -1587,9 +1615,11 @@ fn console_midi_primary_group_cell_insertion_and_stale_release_are_atomic(cx: &m
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.update(|window, _| window.activate_window());
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddMidiTrack {
-                name: "group midi".into(),
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "group midi".into(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let track = editor.read_with(&visual, |v, _| {
@@ -1603,11 +1633,13 @@ fn console_midi_primary_group_cell_insertion_and_stale_release_are_atomic(cx: &m
                 .id()
         });
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::from_quarters(6).unwrap(),
-                length: hex_project::BeatTime::ONE,
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::from_quarters(6).unwrap(),
+                    length: hex_project::BeatTime::ONE,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let midi = editor.read_with(&visual, |v, _| {
@@ -1621,20 +1653,24 @@ fn console_midi_primary_group_cell_insertion_and_stale_release_are_atomic(cx: &m
                 .id()
         });
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-                clip: midi,
-                start: hex_project::BeatTime::ZERO,
-                duration: hex_project::BeatTime::ONE,
-                pitch: 69,
-                channel: 0,
-                velocity: 100,
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip: midi,
+                    start: hex_project::BeatTime::ZERO,
+                    duration: hex_project::BeatTime::ONE,
+                    pitch: 69,
+                    channel: 0,
+                    velocity: 100,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddScene {
-                name: "midi group target".into(),
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "midi group target".into(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let scene = editor.read_with(&visual, |v, _| {
@@ -1655,7 +1691,9 @@ fn console_midi_primary_group_cell_insertion_and_stale_release_are_atomic(cx: &m
         if stale {
             // A genuine worker revision, not a fabricated stale Project/Event.
             editor.update(&mut visual, |view, _| {
-                assert!(view.enqueue(Request::Edit(Command::Gain { track, gain: 0.75 })));
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::Gain { track, gain: 0.75 }
+                ))));
             });
             pump(&editor, &mut visual);
         }
@@ -1744,9 +1782,11 @@ fn console_single_audio_arrangement_payload_still_copies_once_with_one_history_s
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddScene {
-            name: "single target".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "single target".into(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (track, scene, asset, before) = editor.read_with(&visual, |view, _| {
@@ -1843,9 +1883,11 @@ fn alias_group_drag_selects_worker_births_and_survives_delayed_ack(cx: &mut Test
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "alias destination".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "alias destination".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let (track, before) = editor.read_with(&visual, |v, _| {
@@ -1907,9 +1949,11 @@ fn alias_drag_to_new_track_keeps_insertion_preview_and_selects_birth(cx: &mut Te
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "destination".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let (source, next) = editor.read_with(&visual, |v, _| {

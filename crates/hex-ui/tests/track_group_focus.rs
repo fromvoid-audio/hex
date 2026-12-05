@@ -16,7 +16,9 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let add = |editor: &mut Editor, name: &str| {
         let Created::Track(id) = editor
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -27,19 +29,19 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     let outside = add(&mut editor, "outside");
     for (track, start, length) in [(inside, 2, 1), (outside, 0, 2)] {
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(start).unwrap(),
                 length: BeatTime::from_quarters(length).unwrap(),
-            })
+            }))
             .unwrap();
     }
     let group = |editor: &mut Editor, track: TrackId| {
         let Created::Track(id) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -50,12 +52,14 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     let outer = group(&mut editor, inner);
     let unrelated = group(&mut editor, outside);
     let Created::ArrangementSection(section) = editor
-        .execute(Command::AddArrangementSection {
-            name: "selected".into(),
-            color: hex_project::ElementColor::Cyan,
-            start: BeatTime::from_quarters(2).unwrap(),
-            end: BeatTime::from_quarters(3).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "selected".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: BeatTime::from_quarters(2).unwrap(),
+                end: BeatTime::from_quarters(3).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
@@ -106,10 +110,10 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     );
     let mut moved = Editor::new(project.clone(), 8).unwrap();
     moved
-        .execute(Command::MoveTracksBefore {
+        .execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
             tracks: TrackSelectionIds::new(&[inner]).unwrap(),
             before: Some(unrelated),
-        })
+        }))
         .unwrap();
     assert_eq!(moved.project().track(inner).unwrap().parent_group(), None);
     assert_eq!(
@@ -196,7 +200,11 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     projection.rebuild(1, 1, project, &[section], None);
     assert_eq!(projection.tracks, BTreeSet::from([outer, inner, inside]));
     projection.toggle_fold(inner);
-    editor.execute(Command::UngroupTrack(inner)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::UngroupTrack(
+            inner,
+        )))
+        .unwrap();
     projection.rebuild(1, 2, editor.project(), &[section], None);
     assert!(!projection.folded(inner));
     assert!(projection.tracks.contains(&inside));
@@ -210,7 +218,11 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     indent.reconcile(1, 2, editor.project());
     assert_eq!(indent.pixels(inside), 4.0);
     assert_eq!(indent.pixels(outside), 4.0);
-    editor.execute(Command::UngroupTrack(outer)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::UngroupTrack(
+            outer,
+        )))
+        .unwrap();
     // A replacement document invalidates even if revisions happen to match.
     indent.reconcile(2, 2, editor.project());
     assert_eq!(indent.pixels(inside), 0.0);
@@ -276,9 +288,9 @@ fn new_track_exception_expires_without_repinning_on_history_or_focus_changes() {
     state.rebuild(1, 1, f.model.project(), &f.sections[..1], None);
     let Created::Track(first) = f
         .model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first new".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -299,9 +311,9 @@ fn new_track_exception_expires_without_repinning_on_history_or_focus_changes() {
     state.reveal_created_track(first);
     let Created::Track(second) = f
         .model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second new".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -326,11 +338,13 @@ fn new_track_exception_expires_without_repinning_on_history_or_focus_changes() {
     assert!(!state.tracks.contains(&second));
     state.reveal_created_track(second);
     f.model
-        .execute(Command::SetArrangementSectionRange {
-            section: f.sections[0],
-            start: BeatTime::ZERO,
-            end: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::SetArrangementSectionRange {
+                section: f.sections[0],
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+            },
+        ))
         .unwrap();
     state.rebuild(1, 7, f.model.project(), &f.sections[..1], Some(second));
     assert!(
@@ -360,25 +374,29 @@ fn section_projection_follows_canonical_tempo_range_and_removal() {
     state.enabled = true;
     state.rebuild(1, 1, f.model.project(), &f.sections[..1], None);
     f.model
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     state.rebuild(1, 2, f.model.project(), &f.sections[..1], None);
     assert_eq!(state.ranges.as_ref(), &[(96_000, 144_000)]);
     assert_eq!(state.indices, [3]);
     f.model
-        .execute(Command::SetArrangementSectionRange {
-            section: f.sections[0],
-            start: BeatTime::ZERO,
-            end: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::SetArrangementSectionRange {
+                section: f.sections[0],
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+            },
+        ))
         .unwrap();
     state.rebuild(1, 3, f.model.project(), &f.sections[..1], None);
     assert_eq!(state.indices, [1, 2]);
     f.model
-        .execute(Command::RemoveArrangementSection(f.sections[0]))
+        .execute(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(f.sections[0]),
+        ))
         .unwrap();
     state.rebuild(1, 4, f.model.project(), &f.sections[..1], None);
     assert!(state.enabled);
@@ -391,10 +409,10 @@ fn tag_and_section_filters_intersect_only_in_arrangement_and_never_change_projec
     let tag = hex_project::TrackTag::new("drums").unwrap();
     for track in &f.tracks[..2] {
         f.model
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track: *track,
                 tags: vec![tag.clone()],
-            })
+            }))
             .unwrap();
     }
     let before = f.model.project().snapshot();
@@ -406,10 +424,10 @@ fn tag_and_section_filters_intersect_only_in_arrangement_and_never_change_projec
     assert_eq!(projection.console_indices, [0, 1]);
     assert_eq!(f.model.project().snapshot(), before);
     f.model
-        .execute(Command::SetTrackTags {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
             track: f.tracks[1],
             tags: Vec::new(),
-        })
+        }))
         .unwrap();
     projection.rebuild(1, 2, f.model.project(), &f.sections[..1], None);
     assert!(projection.indices.is_empty());
@@ -424,10 +442,10 @@ fn gap_queries_preserve_group_closure_and_ignore_ordinary_fold_or_tag_filtering(
     for _ in 0..2 {
         let Created::Track(group) = f
             .model
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -497,11 +515,11 @@ fn gap_queries_preserve_group_closure_and_ignore_ordinary_fold_or_tag_filtering(
 fn gap_queries_deduplicate_adjacent_rows_and_handle_all_hidden_or_all_visible() {
     let mut f = model();
     f.model
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: f.tracks[2],
             start: hex_project::BeatTime::from_quarters(2).unwrap(),
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap();
     let mut state = State::default();
     state.enabled = true;
@@ -513,11 +531,11 @@ fn gap_queries_deduplicate_adjacent_rows_and_handle_all_hidden_or_all_visible() 
     assert!(state.hidden_after(3));
     for track in [f.tracks[0], f.tracks[4]] {
         f.model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::from_quarters(2).unwrap(),
                 length: hex_project::BeatTime::ONE,
-            })
+            }))
             .unwrap();
     }
     state.rebuild(1, 2, f.model.project(), &[f.sections[0]], None);
@@ -537,7 +555,9 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let add = |editor: &mut Editor, name: &str| {
         let Created::Track(id) = editor
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -546,30 +566,32 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
     };
     let tracks: Vec<_> = (0..6).map(|i| add(&mut editor, &format!("t{i}"))).collect();
     let Created::Track(interior_group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[tracks[1]]).unwrap(),
             name: "interior".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("interior group")
     };
     let Created::Track(trailing_group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[tracks[4], tracks[5]]).unwrap(),
             name: "trailing".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("trailing group")
     };
     let Created::ArrangementSection(section) = editor
-        .execute(Command::AddArrangementSection {
-            name: "s0".into(),
-            color: hex_project::ElementColor::Cyan,
-            start: BeatTime::from_quarters(1).unwrap(),
-            end: BeatTime::from_quarters(2).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "s0".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: BeatTime::from_quarters(1).unwrap(),
+                end: BeatTime::from_quarters(2).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
@@ -577,20 +599,20 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
     // Put clips inside the section on all tracks that will remain visible under folding.
     for track in [tracks[0], tracks[2], tracks[3]] {
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(1).unwrap(),
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap();
     }
     let tag = hex_project::TrackTag::new("keep").unwrap();
     for track in [tracks[2], tracks[3], trailing_group, tracks[4]] {
         editor
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track,
                 tags: vec![tag.clone()],
-            })
+            }))
             .unwrap();
     }
     let project = editor.project();
@@ -607,11 +629,11 @@ fn gap_queries_exclude_folded_and_tag_filtered_gaps_with_zero_false_positives() 
     let mut editor2 = Editor::new(project.clone(), 16).unwrap();
     for track in [tracks[1], tracks[4]] {
         editor2
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(1).unwrap(),
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap();
     }
     let project2 = editor2.project();
@@ -732,7 +754,9 @@ mod source_tag_projection_tests {
         let mut tracks = Vec::new();
         for name in ["kick", "hat", "bass"] {
             let Created::Track(track) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -742,10 +766,10 @@ mod source_tag_projection_tests {
         let drums = TrackTag::new("drums").unwrap();
         for track in &tracks[..2] {
             editor
-                .execute(Command::SetTrackTags {
+                .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                     track: *track,
                     tags: vec![drums.clone()],
-                })
+                }))
                 .unwrap();
         }
         let canonical = editor.project().clone();
@@ -779,19 +803,19 @@ mod source_tag_projection_tests {
         let tag = TrackTag::new("drums").unwrap();
         for index in 0..100 {
             let Created::Track(track) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("track {index}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             if index % 2 == 0 {
                 editor
-                    .execute(Command::SetTrackTags {
+                    .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                         track,
                         tags: vec![tag.clone()],
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -830,7 +854,9 @@ mod source_hierarchy_indent_tests {
         let mut ids = Vec::new();
         for name in ["a", "b", "c"] {
             let Created::Track(id) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -838,34 +864,34 @@ mod source_hierarchy_indent_tests {
             ids.push(id);
         }
         let Created::Track(inner) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&ids[..2]).unwrap(),
                 name: "inner".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("inner group")
         };
         let Created::Track(outer) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[inner, ids[2]]).unwrap(),
                 name: "outer".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("outer group")
         };
         editor
-            .execute(Command::SetTrackColor {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track: outer,
                 color: ElementColor::Red,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTrackColor {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track: inner,
                 color: ElementColor::Blue,
-            })
+            }))
             .unwrap();
         let mut projection = HierarchyIndent::default();
         projection.reconcile(1, 1, editor.project());
@@ -877,10 +903,10 @@ mod source_hierarchy_indent_tests {
         );
         assert_eq!(projection.pixels(ids[0]), 8.0);
         editor
-            .execute(Command::SetTrackColor {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track: outer,
                 color: ElementColor::Green,
-            })
+            }))
             .unwrap();
         projection.reconcile(1, 2, editor.project());
         assert_eq!(

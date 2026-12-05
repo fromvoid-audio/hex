@@ -190,11 +190,13 @@ pub fn shared_source_project(
         .into());
     }
     let mut editor = Editor::new(Project::new(SAMPLE_RATE)?, 1)?;
-    let Created::NativeSource(source) = editor.execute(Command::CreateNativeSource {
-        name: "shared operator".into(),
-        devices: vec![state],
-        instrument_index: 0,
-    })?
+    let Created::NativeSource(source) = editor.execute(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "shared operator".into(),
+            devices: vec![state],
+            instrument_index: 0,
+        },
+    ))?
     else {
         return Err("shared source fixture did not create a native source".into());
     };
@@ -207,33 +209,35 @@ pub fn shared_source_project(
     let mut contributors = Vec::with_capacity(tracks);
     let clip_length = BeatTime::from_quarters(128)?;
     for track_index in 0..tracks {
-        let Created::Track(track) = editor.execute(Command::AddMidiTrack {
-            name: format!("operator contributor {track_index:03}"),
-        })?
+        let Created::Track(track) =
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: format!("operator contributor {track_index:03}"),
+            }))?
         else {
             return Err("shared source fixture did not create a MIDI track".into());
         };
-        editor.execute(Command::BindTrackSource {
+        editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })?;
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: clip_length,
-        })?
+        }))?;
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: clip_length,
+            }))?
         else {
             return Err("shared source fixture did not create a MIDI clip".into());
         };
         for note_index in 0..notes_per_track {
-            editor.execute(Command::AddMidiNote {
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(120)?,
                 pitch: 48 + ((track_index + note_index) % 36) as u8,
                 channel: 0,
                 velocity: 100,
-            })?;
+            }))?;
         }
         contributors.push(track);
     }

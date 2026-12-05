@@ -948,16 +948,18 @@ mod earliest_content_tests {
 
         let late_audio_start = crate::MAX_ARRANGEMENT_PREROLL_FRAMES + 48_000;
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrackAt {
-                name: "audio".into(),
-                before_track: None,
-                start: late_audio_start,
-                path: "late.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 480,
-                playback_frames: 480,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                    name: "audio".into(),
+                    before_track: None,
+                    start: late_audio_start,
+                    path: "late.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 480,
+                    playback_frames: 480,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("imported audio track")
@@ -972,35 +974,37 @@ mod earliest_content_tests {
         );
 
         let Created::Track(midi_track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "midi".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "midi".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("midi track")
         };
         let Created::Clip(midi_clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: midi_track,
                 start: BeatTime::from_quarters(4).unwrap(),
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: midi_clip,
                 start: BeatTime::from_quarters(1).unwrap(),
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let mixed =
             PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)

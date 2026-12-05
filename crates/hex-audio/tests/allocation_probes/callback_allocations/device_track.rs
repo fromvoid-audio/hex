@@ -9,12 +9,12 @@ fn zero_latency_device_edits_keep_track_pdc_pcm_and_callback_allocation_free()
         track: delayed,
         asset: a,
         ..
-    } = editor.execute(Command::ImportAudioTrack {
+    } = editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
         name: "delayed".into(),
         path: "memory/a.wav".into(),
         sample_rate: RATE,
         frames: 4096,
-    })?
+    }))?
     else {
         return Err("delayed track".into());
     };
@@ -22,20 +22,20 @@ fn zero_latency_device_edits_keep_track_pdc_pcm_and_callback_allocation_free()
         track: edited,
         asset: b,
         ..
-    } = editor.execute(Command::ImportAudioTrack {
+    } = editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
         name: "edited".into(),
         path: "memory/b.wav".into(),
         sample_rate: RATE,
         frames: 4096,
-    })?
+    }))?
     else {
         return Err("edited track".into());
     };
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: delayed,
         before: None,
         state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))?,
-    })?;
+    }))?;
     let media = BTreeMap::from([
         (a, Audio::new(RATE, vec![[0.25, -0.125]; 4096])?),
         (b, Audio::new(RATE, vec![[0.125, -0.0625]; 4096])?),
@@ -60,17 +60,18 @@ fn zero_latency_device_edits_keep_track_pdc_pcm_and_callback_allocation_free()
     measured_block(&mut callback, &mut actual);
     oracle.render(&mut expected)?;
     assert_eq!(actual, expected);
-    let Created::Device(eq) = editor.execute(Command::InsertDevice {
-        track: edited,
-        before: None,
-        state: hex_devices::eq::EqState::default().encode()?,
-    })?
+    let Created::Device(eq) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: edited,
+            before: None,
+            state: hex_devices::eq::EqState::default().encode()?,
+        }))?
     else {
         return Err("eq device".into());
     };
     for remove in [false, true] {
         if remove {
-            editor.execute(Command::RemoveDevice(eq))?;
+            editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(eq)))?;
         }
         let revision = Arc::new(PreparedRevision::prepare(
             editor.project(),

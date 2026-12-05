@@ -118,14 +118,14 @@ fn sealed_take_cannot_be_bound_to_another_parameter_device_or_track_gain_target(
     let mut devices = Vec::new();
     for _ in 0..2 {
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                     "hex.utility",
                 ))
                 .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("utility device")
@@ -251,14 +251,14 @@ fn changed_scalar_source_is_not_reported_as_changed_audio_media() {
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture device")
@@ -383,14 +383,14 @@ fn scalar_case(target: DeviceAutomationTarget, mixed: bool) -> f32 {
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture device")
@@ -675,24 +675,24 @@ fn delayed_scalar_native_publication_reads_stage_origins_without_callback_alloca
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.limiter",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture device")
@@ -842,14 +842,14 @@ fn conflicting_scalar_key_facts_across_selected_domains_refuse_before_publicatio
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture device")

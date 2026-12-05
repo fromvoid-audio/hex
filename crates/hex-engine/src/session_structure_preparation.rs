@@ -649,9 +649,9 @@ fn interleaved_scenes_require_unique_track_keys_and_ordered_indices() {
     let mut scenes = Vec::new();
     for _ in 0..2 {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
@@ -660,16 +660,18 @@ fn interleaved_scenes_require_unique_track_keys_and_ordered_indices() {
     }
     for _ in 0..3 {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         for &scene in &scenes {
             editor
-                .execute(Command::SetSessionStopCell { track, scene })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetSessionStopCell { track, scene },
+                ))
                 .unwrap();
         }
     }

@@ -243,10 +243,10 @@ impl SamplerEdit {
                     edit.value,
                 )?;
                 session.command_service_snapshot_with_native(
-                    Command::ReplaceDeviceState {
+                    Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device: edit.device,
                         state,
-                    },
+                    }),
                     admission,
                     Some((context, audio, &edit.cancel)),
                 )

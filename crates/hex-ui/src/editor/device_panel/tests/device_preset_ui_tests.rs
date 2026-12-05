@@ -168,10 +168,12 @@ fn return_and_main_menu_ownership_refuses_a_stale_action_and_saves_the_main_stat
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: main_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: main_state.clone(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let main = state.project.main_devices()[0].id();
@@ -563,10 +565,12 @@ fn nested_device_control_and_preset_menu_target_the_child(cx: &mut TestAppContex
         .descriptor
         .id;
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent,
+                state: original.clone(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     assert!(event.error.is_none(), "{:?}", event.error);

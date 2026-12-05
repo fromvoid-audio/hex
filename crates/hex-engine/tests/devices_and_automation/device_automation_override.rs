@@ -23,24 +23,26 @@ struct Fixture {
 fn fixture(definition: &dyn NativeDeviceDefinition, rate: u32, frames: usize) -> Fixture {
     let mut editor = Editor::new(Project::new(rate).unwrap(), 32).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "override".into(),
-            path: "original-override.wav".into(),
-            source_sample_rate: rate,
-            source_frames: frames as u64,
-            playback_frames: frames as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "override".into(),
+                path: "original-override.wav".into(),
+                source_sample_rate: rate,
+                source_frames: frames as u64,
+                playback_frames: frames as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: definition.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -79,11 +81,13 @@ fn provider_lane(
         .normalize(descriptor, value)
         .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device: f.device,
-            parameter: id,
-            points: vec![point(normalized)],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device: f.device,
+                parameter: id,
+                points: vec![point(normalized)],
+            },
+        ))
         .unwrap();
 }
 fn revision(f: &Fixture) -> Arc<PreparedRevision> {
@@ -308,11 +312,13 @@ fn native_provider_read_manual_base_and_reenable_preserve_independent_targets_an
         live.render(&mut block).unwrap();
         close(&block, &expected);
         f.editor
-            .execute(Command::ManualDeviceEdit {
-                device: f.device,
-                state: manual_state.clone(),
-                targets: vec![Target::Parameter(parameter)],
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ManualDeviceEdit {
+                    device: f.device,
+                    state: manual_state.clone(),
+                    targets: vec![Target::Parameter(parameter)],
+                },
+            ))
             .unwrap();
         let device = f.editor.project().device(f.device).unwrap();
         assert_eq!(device.state(), &manual_state);
@@ -370,11 +376,13 @@ fn native_provider_read_manual_base_and_reenable_preserve_independent_targets_an
         }
         close(&block, &expected);
         f.editor
-            .execute(Command::SetDeviceAutomationReadSelection {
-                device: f.device,
-                target: Target::Parameter(parameter),
-                selection: Read::Authored,
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device: f.device,
+                    target: Target::Parameter(parameter),
+                    selection: Read::Authored,
+                },
+            ))
             .unwrap();
         assert_eq!(
             f.editor.project().device(f.device).unwrap().state(),
@@ -421,10 +429,12 @@ fn typed_host_input_and_output_override_independently_around_nonlinear_dsp() {
         )
         .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: f.device,
-            state: base.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: f.device,
+                state: base.clone(),
+            },
+        ))
         .unwrap();
     for (target, gain) in [
         (Target::HostInputGain, HostGain::ZERO),
@@ -434,11 +444,13 @@ fn typed_host_input_and_output_override_independently_around_nonlinear_dsp() {
         ),
     ] {
         f.editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device: f.device,
-                target,
-                points: vec![point(gain.normalized())],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: f.device,
+                    target,
+                    points: vec![point(gain.normalized())],
+                },
+            ))
             .unwrap();
     }
     let original = f
@@ -467,11 +479,13 @@ fn typed_host_input_and_output_override_independently_around_nonlinear_dsp() {
             0 => (HostGain::ZERO, output_curve),
             1 => {
                 f.editor
-                    .execute(Command::ManualDeviceEdit {
-                        device: f.device,
-                        state: base.clone().with_input_gain_millidb(-6000).unwrap(),
-                        targets: vec![Target::HostInputGain],
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ManualDeviceEdit {
+                            device: f.device,
+                            state: base.clone().with_input_gain_millidb(-6000).unwrap(),
+                            targets: vec![Target::HostInputGain],
+                        },
+                    ))
                     .unwrap();
                 assert_eq!(
                     f.editor
@@ -496,21 +510,25 @@ fn typed_host_input_and_output_override_independently_around_nonlinear_dsp() {
                     .with_output_gain_millidb(3000)
                     .unwrap();
                 f.editor
-                    .execute(Command::ManualDeviceEdit {
-                        device: f.device,
-                        state,
-                        targets: vec![Target::HostOutputGain],
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ManualDeviceEdit {
+                            device: f.device,
+                            state,
+                            targets: vec![Target::HostOutputGain],
+                        },
+                    ))
                     .unwrap();
                 (input_base, output_base)
             }
             3 => {
                 f.editor
-                    .execute(Command::SetDeviceAutomationReadSelection {
-                        device: f.device,
-                        target: Target::HostInputGain,
-                        selection: Read::Authored,
-                    })
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                            device: f.device,
+                            target: Target::HostInputGain,
+                            selection: Read::Authored,
+                        },
+                    ))
                     .unwrap();
                 assert_eq!(
                     f.editor
@@ -525,7 +543,11 @@ fn typed_host_input_and_output_override_independently_around_nonlinear_dsp() {
                 (HostGain::ZERO, output_base)
             }
             _ => {
-                f.editor.execute(Command::ReenableDeviceAutomation).unwrap();
+                f.editor
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::ReenableDeviceAutomation,
+                    ))
+                    .unwrap();
                 (HostGain::ZERO, output_curve)
             }
         };
@@ -578,10 +600,12 @@ fn overridden_limiter_output_lane_keeps_points_and_reenables_at_delayed_content_
         )
         .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: f.device,
-            state: base.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: f.device,
+                state: base.clone(),
+            },
+        ))
         .unwrap();
     let step = BeatTime::from_raw(1 << 28);
     assert_eq!(
@@ -590,18 +614,20 @@ fn overridden_limiter_output_lane_keeps_points_and_reenables_at_delayed_content_
     );
     let down = HostGain::from_millidb(-6000).unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device: f.device,
-            target: Target::HostOutputGain,
-            points: vec![
-                point(HostGain::ZERO.normalized()),
-                AutomationPoint {
-                    beat: step,
-                    value: AutomationValue::new(down.normalized()).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: f.device,
+                target: Target::HostOutputGain,
+                points: vec![
+                    point(HostGain::ZERO.normalized()),
+                    AutomationPoint {
+                        beat: step,
+                        value: AutomationValue::new(down.normalized()).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     let original = f.editor.project().device(f.device).unwrap().automation()[0]
         .points
@@ -610,14 +636,20 @@ fn overridden_limiter_output_lane_keeps_points_and_reenables_at_delayed_content_
     for selection in [Read::Authored, Read::Base, Read::Authored] {
         if selection == Read::Base {
             f.editor
-                .execute(Command::ManualDeviceEdit {
-                    device: f.device,
-                    state: base.clone().with_output_gain_millidb(3000).unwrap(),
-                    targets: vec![Target::HostOutputGain],
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ManualDeviceEdit {
+                        device: f.device,
+                        state: base.clone().with_output_gain_millidb(3000).unwrap(),
+                        targets: vec![Target::HostOutputGain],
+                    },
+                ))
                 .unwrap();
         } else {
-            f.editor.execute(Command::ReenableDeviceAutomation).unwrap();
+            f.editor
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReenableDeviceAutomation,
+                ))
+                .unwrap();
         }
         let expected: Vec<_> = (0..FRAMES + DELAY)
             .map(|frame| {
@@ -693,16 +725,22 @@ fn boolean_and_choice_overrides_preserve_typed_base_values_and_resume_authored_a
             )
             .unwrap();
         f.editor
-            .execute(Command::ManualDeviceEdit {
-                device: f.device,
-                state,
-                targets: vec![Target::Parameter(parameter)],
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ManualDeviceEdit {
+                    device: f.device,
+                    state,
+                    targets: vec![Target::Parameter(parameter)],
+                },
+            ))
             .unwrap();
         for prepared in [false, true] {
             close(&fresh(&f, prepared, BLOCK), &[SIGNAL; BLOCK]);
         }
-        f.editor.execute(Command::ReenableDeviceAutomation).unwrap();
+        f.editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReenableDeviceAutomation,
+            ))
+            .unwrap();
         assert_eq!(
             f.editor.project().device(f.device).unwrap().automation(),
             retained

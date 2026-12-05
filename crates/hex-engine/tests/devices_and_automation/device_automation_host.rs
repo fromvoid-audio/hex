@@ -30,49 +30,51 @@ fn fixture(id: DeviceTypeId, frames: usize) -> Fixture {
 fn fixture_owner(id: DeviceTypeId, frames: usize, owner: u8) -> Fixture {
     let mut e = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Imported { track, asset, .. } = e
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "host".into(),
-            path: "host-trim-original.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: frames as u64,
-            playback_frames: frames as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "host".into(),
+                path: "host-trim-original.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: frames as u64,
+                playback_frames: frames as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let state = hex_engine::default_native_device_state(id).unwrap();
     let command = match owner {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
-        1 => Command::InsertMainDevice {
+        }),
+        1 => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
         _ => {
             let Created::ReturnTrack(return_track) = e
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
-            e.execute(Command::SetReturnSend {
+            e.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
                 before: None,
                 state,
-            }
+            })
         }
     };
     let Created::Device(device) = e.execute(command).unwrap() else {
@@ -97,18 +99,22 @@ fn fixture_owner(id: DeviceTypeId, frames: usize, owner: u8) -> Fixture {
     }
 }
 fn lane(f: &mut Fixture, target: Target, points: Vec<AutomationPoint>) {
-    f.e.execute(Command::ReplaceDeviceAutomationTarget {
-        device: f.device,
-        target,
-        points,
-    })
+    f.e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device: f.device,
+            target,
+            points,
+        },
+    ))
     .unwrap();
 }
 fn state(f: &mut Fixture, state: NativeDeviceState) {
-    f.e.execute(Command::ReplaceDeviceState {
-        device: f.device,
-        state,
-    })
+    f.e.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: f.device,
+            state,
+        },
+    ))
     .unwrap();
 }
 fn render(f: &Fixture, prepared: bool, frames: usize, part: usize) -> Vec<[f32; 2]> {
@@ -223,10 +229,10 @@ fn host_only_memoryless_utility_linear_clock_clear_history_and_bypass() {
     assert!(f.e.undo());
     assert!(f.e.undo());
     close(&render(&f, true, 4101, 93), &expected);
-    f.e.execute(Command::SetDeviceBypass {
+    f.e.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
         device: f.device,
         bypassed: true,
-    })
+    }))
     .unwrap();
     close(&render(&f, true, 4101, 29), &original);
 }
@@ -236,34 +242,37 @@ fn actual_main_and_return_owners_apply_trim_and_bypass_static_law() {
     for on_main in [false, true] {
         let mut f = fixture(hex_devices::utility::UTILITY_TYPE_ID, 32);
         let original = render(&f, false, 32, 8);
-        f.e.execute(Command::RemoveDevice(f.device)).unwrap();
+        f.e.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            f.device,
+        )))
+        .unwrap();
         let state =
             hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
         let command = if on_main {
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            }
+            })
         } else {
             let Created::ReturnTrack(bus) =
-                f.e.execute(Command::AddReturnTrack {
+                f.e.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "host return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
-            f.e.execute(Command::SetReturnSend {
+            f.e.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: f.e.project().tracks()[0].id(),
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state,
-            }
+            })
         };
         let Created::Device(device) = f.e.execute(command).unwrap() else {
             panic!("device")
@@ -287,10 +296,10 @@ fn actual_main_and_return_owners_apply_trim_and_bypass_static_law() {
             .collect();
         close(&render(&f, false, 32, 3), &expected);
         close(&render(&f, true, 32, 7), &expected);
-        f.e.execute(Command::SetDeviceBypass {
+        f.e.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
         let expected: Vec<_> = original
             .iter()
@@ -306,34 +315,43 @@ fn actual_main_and_return_owners_apply_trim_and_bypass_static_law() {
 fn shared_source_and_instrument_host_targets_are_retained_but_refused_before_playback() {
     let mut e = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::NativeSource(source) = e
-        .execute(Command::CreateNativeSource {
-            name: "shared".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
     };
     for name in ["one", "two"] {
-        let Created::Track(track) = e.execute(Command::AddTrack { name: name.into() }).unwrap()
+        let Created::Track(track) = e
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
         else {
             panic!("track")
         };
-        e.execute(Command::BindTrackSource {
+        e.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     }
-    e.execute(Command::CreateNativeSource {
-        name: "retained chain".into(),
-        devices: vec![
-            hex_project::default_instrument_state().unwrap(),
-            hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap(),
-        ],
-        instrument_index: 0,
-    })
+    e.execute(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "retained chain".into(),
+            devices: vec![
+                hex_project::default_instrument_state().unwrap(),
+                hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID)
+                    .unwrap(),
+            ],
+            instrument_index: 0,
+        },
+    ))
     .unwrap();
     let ids: Vec<_> = e
         .project()
@@ -348,11 +366,13 @@ fn shared_source_and_instrument_host_targets_are_retained_but_refused_before_pla
             device,
             Target::HostInputGain
         ));
-        e.execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: Target::HostInputGain,
-            points: vec![point(BeatTime::ZERO, 0.0)],
-        })
+        e.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: Target::HostInputGain,
+                points: vec![point(BeatTime::ZERO, 0.0)],
+            },
+        ))
         .unwrap();
     }
     let snapshot = e.project().snapshot();
@@ -623,11 +643,13 @@ fn limiter_structural_values(
                     .unwrap()
                     .automation()
                     .to_vec();
-            f.e.execute(Command::SetDeviceAutomationReadSelection {
-                device: f.device,
-                target: Target::Parameter(parameter),
-                selection: Read::Base,
-            })
+            f.e.execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device: f.device,
+                    target: Target::Parameter(parameter),
+                    selection: Read::Base,
+                },
+            ))
             .unwrap();
             assert_eq!(latency(&f), maximum);
             let expected_base: Vec<_> = (0usize..1024)
@@ -637,11 +659,13 @@ fn limiter_structural_values(
                 })
                 .collect();
             close(&render(&f, true, 1024, 19), &expected_base);
-            f.e.execute(Command::SetDeviceAutomationReadSelection {
-                device: f.device,
-                target: Target::Parameter(parameter),
-                selection: Read::Authored,
-            })
+            f.e.execute(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device: f.device,
+                    target: Target::Parameter(parameter),
+                    selection: Read::Authored,
+                },
+            ))
             .unwrap();
             assert_eq!(latency(&f), maximum);
             assert_eq!(f.e.project().device(f.device).unwrap().automation(), saved);
@@ -701,11 +725,13 @@ fn flexible_eq_output_gain_reaches_all_owners_both_renderers_and_read_selections
         for selection in [Read::Base, Read::Authored] {
             actual
                 .e
-                .execute(Command::SetDeviceAutomationReadSelection {
-                    device: actual.device,
-                    target: Target::Parameter(OUTPUT_GAIN),
-                    selection,
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                        device: actual.device,
+                        target: Target::Parameter(OUTPUT_GAIN),
+                        selection,
+                    },
+                ))
                 .unwrap();
             close(
                 &render(&actual, true, 1024, 19),
@@ -806,11 +832,13 @@ fn flexible_eq_nodes_reach_all_owners_renderers_base_and_seek() {
             for selection in [Read::Base, Read::Authored] {
                 actual
                     .e
-                    .execute(Command::SetDeviceAutomationReadSelection {
-                        device: actual.device,
-                        target: Target::Parameter(parameter),
-                        selection,
-                    })
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                            device: actual.device,
+                            target: Target::Parameter(parameter),
+                            selection,
+                        },
+                    ))
                     .unwrap();
                 close(
                     &render(&actual, true, 1024, 19),
@@ -911,11 +939,13 @@ fn flexible_eq_modes_reach_all_owners_renderers_base_and_seek() {
             for selection in [Read::Base, Read::Authored] {
                 actual
                     .e
-                    .execute(Command::SetDeviceAutomationReadSelection {
-                        device: actual.device,
-                        target: Target::Parameter(parameter),
-                        selection,
-                    })
+                    .execute(Command::from(
+                        hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                            device: actual.device,
+                            target: Target::Parameter(parameter),
+                            selection,
+                        },
+                    ))
                     .unwrap();
                 close(
                     &render(&actual, true, 1024, 19),

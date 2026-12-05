@@ -360,19 +360,19 @@ mod tests {
     fn draw_coordinate_mapping_clamps_during_motion_and_rejects_offroll_release() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "draw".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track expected")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip expected")
@@ -412,19 +412,19 @@ mod tests {
     fn created_range_selects_only_ids_in_the_current_clip() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "draw".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track expected")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip expected")
@@ -441,10 +441,10 @@ mod tests {
             });
         }
         let Created::Notes { first, last, .. } = editor
-            .execute(Command::AddMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip,
                 notes: insert,
-            })
+            }))
             .unwrap()
         else {
             panic!("notes range expected")

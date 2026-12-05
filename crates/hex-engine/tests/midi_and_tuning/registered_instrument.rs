@@ -171,12 +171,15 @@ fn two_registered_analytic_definitions_prepare_arrangement_and_session_notes() {
     let mut tracks = Vec::new();
     for (name, definition) in [("left", &left), ("right", &right)] {
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: name.into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: name.into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -189,37 +192,39 @@ fn two_registered_analytic_definitions_prepare_arrangement_and_session_notes() {
             .unwrap()
             .id();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument,
-                state: registry.default_state(definition.type_id()).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument,
+                    state: registry.default_state(definition.type_id()).unwrap(),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("arrangement clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         tracks.push(track);
     }
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -228,25 +233,27 @@ fn two_registered_analytic_definitions_prepare_arrangement_and_session_notes() {
         .iter()
         .map(|track| {
             let Created::SessionClip(clip) = editor
-                .execute(Command::CreateSessionMidiClip {
-                    track: *track,
-                    scene,
-                    name: "source".into(),
-                    source_length: BeatTime::from_quarters(4).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track: *track,
+                        scene,
+                        name: "source".into(),
+                        source_length: BeatTime::from_quarters(4).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("session clip")
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
             clip
         })
@@ -304,10 +311,12 @@ fn two_registered_analytic_definitions_prepare_arrangement_and_session_notes() {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: first_device,
-            state: registry.default_state(right.type_id()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: first_device,
+                state: registry.default_state(right.type_id()).unwrap(),
+            },
+        ))
         .unwrap();
     let changed_type = PreparedSessionInventory::prepare_with_media_and_instrument_registry(
         editor.project(),
@@ -349,10 +358,10 @@ fn two_registered_analytic_definitions_prepare_arrangement_and_session_notes() {
     assert_eq!(untouched_track_output, [[-0.25, 0.75]]);
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: first_device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let bypassed = PreparedSessionInventory::prepare_with_media_and_instrument_registry(
         editor.project(),

@@ -93,15 +93,18 @@ pub(crate) fn prefix(
     let cell = match target {
         ConsoleDestination::Cell { track, scene } => {
             if project.session_cell(track, scene).is_some() {
-                commands.push(Command::ClearSessionCell { track, scene });
+                commands.push(Command::from(hex_project::ClipCommand::ClearSessionCell {
+                    track,
+                    scene,
+                }));
             }
             ResolvedCell { track, scene }
         }
         ConsoleDestination::InsertScene { track, before } => {
-            let command = Command::InsertScene {
+            let command = Command::from(hex_project::ClipCommand::InsertScene {
                 name: format!("scene {}", project.scenes().len() + 1),
                 before,
-            };
+            });
             // The existing projected-Editor law allocates the actual ID on the
             // captured clone. The unchanged canonical batch repeats that command;
             // it never scans for a latest ID or commits this projected history.
@@ -119,10 +122,10 @@ pub(crate) fn prefix(
             scene,
         } => {
             let mut projected = Editor::new(project.clone(), 1)?;
-            let command = Command::InsertTrack {
+            let command = Command::from(hex_project::TrackCommand::InsertTrack {
                 name: track_name.into(),
                 before_track,
-            };
+            });
             let Created::Track(track) = projected.execute(command.clone())? else {
                 return Err(SessionError::Invalid(
                     "console insertion did not create a track",
@@ -130,17 +133,17 @@ pub(crate) fn prefix(
             };
             commands.push(command);
             if let Some(gain) = new_track_gain {
-                let gain_command = Command::Gain { track, gain };
+                let gain_command = Command::from(hex_project::TrackCommand::Gain { track, gain });
                 projected.execute(gain_command.clone())?;
                 commands.push(gain_command);
             }
             let scene = match scene {
                 SessionSceneTarget::Existing(scene) => scene,
                 SessionSceneTarget::Insert { before } => {
-                    let command = Command::InsertScene {
+                    let command = Command::from(hex_project::ClipCommand::InsertScene {
                         name: format!("scene {}", project.scenes().len() + 1),
                         before,
-                    };
+                    });
                     let Created::Scene(scene) = projected.execute(command.clone())? else {
                         return Err(SessionError::Invalid(
                             "console insertion did not create a scene",

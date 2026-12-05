@@ -4,12 +4,14 @@ fn b(n: u64) -> BeatTime {
 }
 fn section(editor: &mut Editor, name: &str, start: u64, end: u64) -> SectionId {
     let Created::ArrangementSection(id) = editor
-        .execute(Command::AddArrangementSection {
-            name: name.into(),
-            color: ElementColor::Cyan,
-            start: b(start),
-            end: b(end),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: name.into(),
+                color: ElementColor::Cyan,
+                start: b(start),
+                end: b(end),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
@@ -19,42 +21,44 @@ fn section(editor: &mut Editor, name: &str, start: u64, end: u64) -> SectionId {
 fn fixture() -> (Editor, SectionId, SectionId) {
     let mut e = Editor::new(Project::new(8_000).unwrap(), 32).unwrap();
     let Created::Imported { track, clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "original.wav".into(),
             sample_rate: 8_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
-    e.execute(Command::SetClipLooping {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip,
         looping: true,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetClipSourcePhase { clip, phase: 173 })
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 173 },
+    ))
+    .unwrap();
     let Created::Track(midi) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(midi_clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi,
             start: b(0),
             length: b(12),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip: midi_clip,
         source_length: b(3),
         source_start: b(0),
@@ -62,38 +66,40 @@ fn fixture() -> (Editor, SectionId, SectionId) {
         loop_end: b(3),
         looping: true,
         length: b(12),
-    })
+    }))
     .unwrap();
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip: midi_clip,
         start: BeatTime::from_ratio(1, 2).unwrap(),
         duration: b(2),
         pitch: 60,
         channel: 0,
         velocity: 90,
-    })
+    }))
     .unwrap();
-    e.execute(Command::ReplaceMidiClipVolume {
-        clip: midi_clip,
-        volume: hex_project::MidiClipVolume::new(
-            vec![
-                hex_project::MidiClipVolumePoint::linear(
-                    b(0),
-                    hex_project::MidiClipGain::new(0.2).unwrap(),
-                ),
-                hex_project::MidiClipVolumePoint::linear(
-                    b(1),
-                    hex_project::MidiClipGain::new(0.9).unwrap(),
-                ),
-                hex_project::MidiClipVolumePoint::linear(
-                    b(3),
-                    hex_project::MidiClipGain::new(0.4).unwrap(),
-                ),
-            ],
-            b(3),
-        )
-        .unwrap(),
-    })
+    e.execute(Command::from(
+        hex_project::MidiCommand::ReplaceMidiClipVolume {
+            clip: midi_clip,
+            volume: hex_project::MidiClipVolume::new(
+                vec![
+                    hex_project::MidiClipVolumePoint::linear(
+                        b(0),
+                        hex_project::MidiClipGain::new(0.2).unwrap(),
+                    ),
+                    hex_project::MidiClipVolumePoint::linear(
+                        b(1),
+                        hex_project::MidiClipGain::new(0.9).unwrap(),
+                    ),
+                    hex_project::MidiClipVolumePoint::linear(
+                        b(3),
+                        hex_project::MidiClipGain::new(0.4).unwrap(),
+                    ),
+                ],
+                b(3),
+            )
+            .unwrap(),
+        },
+    ))
     .unwrap();
     assert_eq!(e.project().track(track).unwrap().clips().len(), 1);
     let a = section(&mut e, "intro", 2, 4);
@@ -141,11 +147,11 @@ fn section_drag_copies_use_stable_destinations_fresh_identity_and_one_history_st
             .unwrap()
             .clone();
         let before = editor.project().clone();
-        let command = Command::DuplicateArrangementSectionAt {
+        let command = Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section: source,
             target: if target_chorus { c } else { a },
             after,
-        };
+        });
         assert!(command.requires_section_publication());
         let preview = editor
             .project()
@@ -197,31 +203,31 @@ fn section_clip_layout_preview_matches_the_committed_candidate_without_mutation(
     use hex_project::TrimEdge;
     let (editor, a, c) = fixture();
     for command in [
-        Command::ReorderSectionAfter {
+        Command::from(hex_project::SectionCommand::ReorderSectionAfter {
             section: a,
             after: c,
-        },
-        Command::ReorderSectionBefore {
+        }),
+        Command::from(hex_project::SectionCommand::ReorderSectionBefore {
             section: c,
             before: a,
-        },
-        Command::ResizeArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: a,
             edge: TrimEdge::Right,
             length: b(3),
-        },
-        Command::ResizeArrangementSectionEdge {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section: c,
             edge: TrimEdge::Left,
             boundary: b(8),
-        },
-        Command::DeleteArrangementSection(a),
-        Command::DuplicateArrangementSection(c),
-        Command::DuplicateArrangementSectionAt {
+        }),
+        Command::from(hex_project::SectionCommand::DeleteArrangementSection(a)),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(c)),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section: c,
             target: a,
             after: false,
-        },
+        }),
     ] {
         let before = editor.project().clone();
         let preview = before.preview_section_layout(&command).unwrap();
@@ -231,10 +237,10 @@ fn section_clip_layout_preview_matches_the_committed_candidate_without_mutation(
         assert_ne!(&preview, &before, "{command:?} must change the layout");
         assert_eq!(&preview, committed.project(), "{command:?}");
     }
-    let marker_only = Command::MoveArrangementSectionMarker {
+    let marker_only = Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
         section: a,
         start: b(1),
-    };
+    });
     assert!(
         editor
             .project()
@@ -242,11 +248,17 @@ fn section_clip_layout_preview_matches_the_committed_candidate_without_mutation(
             .is_err()
     );
     let mut stale = Editor::new(editor.project().clone(), 32).unwrap();
-    stale.execute(Command::RemoveArrangementSection(a)).unwrap();
+    stale
+        .execute(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(a),
+        ))
+        .unwrap();
     assert!(
         stale
             .project()
-            .preview_section_layout(&Command::DeleteArrangementSection(a))
+            .preview_section_layout(&Command::from(
+                hex_project::SectionCommand::DeleteArrangementSection(a)
+            ))
             .is_err()
     );
 }
@@ -255,22 +267,26 @@ fn section_clip_layout_preview_matches_the_committed_candidate_without_mutation(
 fn stale_section_copy_destinations_preserve_the_project_and_redo() {
     let (mut editor, source, stale) = fixture();
     editor
-        .execute(Command::RemoveArrangementSection(stale))
+        .execute(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(stale),
+        ))
         .unwrap();
     editor
-        .execute(Command::RenameArrangementSection {
-            section: source,
-            name: "temporary".into(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::RenameArrangementSection {
+                section: source,
+                name: "temporary".into(),
+            },
+        ))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     for (section, target) in [(source, stale), (stale, source)] {
-        let command = Command::DuplicateArrangementSectionAt {
+        let command = Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section,
             target,
             after: true,
-        };
+        });
         assert!(
             editor
                 .project()
@@ -286,21 +302,27 @@ fn stale_section_copy_destinations_preserve_the_project_and_redo() {
 fn metadata_is_marker_only_and_overlap_refusals_preserve_redo() {
     let (mut e, a, c) = fixture();
     let tracks = e.project().tracks().to_vec();
-    e.execute(Command::RenameArrangementSection {
-        section: a,
-        name: "Introduction".into(),
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::RenameArrangementSection {
+            section: a,
+            name: "Introduction".into(),
+        },
+    ))
     .unwrap();
-    e.execute(Command::SetArrangementSectionColor {
-        section: a,
-        color: ElementColor::Rose,
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::SetArrangementSectionColor {
+            section: a,
+            color: ElementColor::Rose,
+        },
+    ))
     .unwrap();
-    e.execute(Command::SetArrangementSectionRange {
-        section: a,
-        start: b(1),
-        end: b(5),
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::SetArrangementSectionRange {
+            section: a,
+            start: b(1),
+            end: b(5),
+        },
+    ))
     .unwrap();
     assert_eq!(e.project().tracks(), tracks);
     assert_eq!(
@@ -311,22 +333,22 @@ fn metadata_is_marker_only_and_overlap_refusals_preserve_redo() {
     let before = e.project().snapshot();
     assert!(e.can_redo());
     for cmd in [
-        Command::SetArrangementSectionRange {
+        Command::from(hex_project::SectionCommand::SetArrangementSectionRange {
             section: a,
             start: b(3),
             end: b(8),
-        },
-        Command::AddArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "overlap".into(),
             color: ElementColor::Red,
             start: b(8),
             end: b(9),
-        },
-        Command::SetArrangementSectionRange {
+        }),
+        Command::from(hex_project::SectionCommand::SetArrangementSectionRange {
             section: c,
             start: b(7),
             end: b(7),
-        },
+        }),
     ] {
         assert!(e.execute(cmd).is_err());
         assert_eq!(e.project().snapshot(), before);
@@ -364,10 +386,12 @@ fn unequal_gapped_both_direction_reorders_move_all_audio_midi_crossings_with_one
             }
         }
         expected.sort();
-        e.execute(Command::ReorderSectionBefore {
-            section: source,
-            before: target,
-        })
+        e.execute(Command::from(
+            hex_project::SectionCommand::ReorderSectionBefore {
+                section: source,
+                before: target,
+            },
+        ))
         .unwrap();
         assert_eq!(events(e.project()), expected);
         let old = Project::from_snapshot(before.clone()).unwrap();
@@ -464,10 +488,12 @@ fn first_section_can_move_after_last_across_unequal_gapped_sections_with_history
         }
     }
     expected.sort();
-    e.execute(Command::ReorderSectionAfter {
-        section: first,
-        after: last,
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ReorderSectionAfter {
+            section: first,
+            after: last,
+        },
+    ))
     .unwrap();
 
     let sections = e.project().arrangement_sections();
@@ -508,28 +534,32 @@ fn first_section_can_move_after_last_across_unequal_gapped_sections_with_history
 #[test]
 fn prepare_failure_and_noop_preserve_all_ids_history_and_redo() {
     let (mut e, a, c) = fixture();
-    e.execute(Command::RenameArrangementSection {
-        section: a,
-        name: "changed".into(),
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::RenameArrangementSection {
+            section: a,
+            name: "changed".into(),
+        },
+    ))
     .unwrap();
     assert!(e.undo());
     let before = e.project().snapshot();
     let result = e.execute_prepared::<(), hex_project::Invalid>(
-        Command::ReorderSectionBefore {
+        Command::from(hex_project::SectionCommand::ReorderSectionBefore {
             section: c,
             before: a,
-        },
+        }),
         |_| Err(hex_project::Invalid("injected preparation refusal")),
     );
     assert!(result.is_err());
     assert_eq!(e.project().snapshot(), before);
     assert!(e.can_redo());
     assert!(!e.can_undo());
-    e.execute(Command::ReorderSectionBefore {
-        section: a,
-        before: a,
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ReorderSectionBefore {
+            section: a,
+            before: a,
+        },
+    ))
     .unwrap();
     assert_eq!(e.project().snapshot(), before);
     assert!(e.can_redo());
@@ -538,31 +568,33 @@ fn prepare_failure_and_noop_preserve_all_ids_history_and_redo() {
 fn tempo_meter_and_loop_follow_explicit_song_permutation_policy() {
     let (mut e, a, c) = fixture();
     for (beat, bpm) in [(0, 120), (3, 80), (6, 150), (9, 90)] {
-        e.execute(Command::SetTempoPoint {
+        e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: b(beat),
             tempo: Tempo::new(bpm * 1_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     }
-    e.execute(Command::SetMeterPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
         beat: b(8),
         meter: hex_project::Meter::new(3, 4).unwrap(),
-    })
+    }))
     .unwrap();
     let start = e.project().tempo_map().beat_to_frame(b(1)).unwrap();
     let end = e.project().tempo_map().beat_to_frame(b(11)).unwrap();
-    e.execute(Command::SetLoopRegion {
+    e.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start,
         end,
         enabled: true,
-    })
+    }))
     .unwrap();
     let old = e.project().clone();
     let preview = old.preview_section_reorder(c, a).unwrap();
-    e.execute(Command::ReorderSectionBefore {
-        section: c,
-        before: a,
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ReorderSectionBefore {
+            section: c,
+            before: a,
+        },
+    ))
     .unwrap();
     for beat in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] {
         let mapped = preview.map_beat(b(beat)).unwrap();
@@ -608,17 +640,17 @@ fn bounded_gain_splice_and_dense_midi_expansion_fail_without_consuming_source_or
     seed = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     let before = seed.project().snapshot();
     for command in [
-        Command::ReorderSectionBefore {
+        Command::from(hex_project::SectionCommand::ReorderSectionBefore {
             section: c,
             before: a,
-        },
-        Command::ResizeArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: a,
             edge: hex_project::TrimEdge::Right,
             length: b(3),
-        },
-        Command::DeleteArrangementSection(a),
-        Command::DuplicateArrangementSection(a),
+        }),
+        Command::from(hex_project::SectionCommand::DeleteArrangementSection(a)),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(a)),
     ] {
         assert!(seed.execute(command).is_err());
         assert_eq!(seed.project().snapshot(), before);
@@ -627,25 +659,25 @@ fn bounded_gain_splice_and_dense_midi_expansion_fail_without_consuming_source_or
     assert!(!seed.can_undo());
     let mut e = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "dense".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: b(0),
             length: b(12),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     let raw = BeatTime::from_raw(1);
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: raw,
         source_start: b(0),
@@ -653,33 +685,33 @@ fn bounded_gain_splice_and_dense_midi_expansion_fail_without_consuming_source_or
         loop_end: raw,
         looping: true,
         length: b(12),
-    })
+    }))
     .unwrap();
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: b(0),
         duration: raw,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })
+    }))
     .unwrap();
     let a = section(&mut e, "intro", 2, 4);
     let c = section(&mut e, "chorus", 7, 10);
     let before = e.project().snapshot();
     let mut e = Editor::new(e.project().clone(), 8).unwrap();
     for command in [
-        Command::ReorderSectionBefore {
+        Command::from(hex_project::SectionCommand::ReorderSectionBefore {
             section: c,
             before: a,
-        },
-        Command::ResizeArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: a,
             edge: hex_project::TrimEdge::Right,
             length: b(3),
-        },
-        Command::DeleteArrangementSection(a),
-        Command::DuplicateArrangementSection(a),
+        }),
+        Command::from(hex_project::SectionCommand::DeleteArrangementSection(a)),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(a)),
     ] {
         assert!(e.execute(command).is_err());
         assert_eq!(e.project().snapshot(), before);
@@ -696,11 +728,11 @@ fn outer_audio_placements_section_edits_are_atomic_and_retain_history() {
     ] {
         let (mut seed, a, c) = fixture();
         let clip_id = seed.project().tracks()[0].clips()[0].id();
-        seed.execute(Command::SetClipFades {
+        seed.execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: clip_id,
             fade_in: 997,
             fade_out: 1601,
-        })
+        }))
         .unwrap();
         let clip = seed.project().tracks()[0].clips()[0].clone();
         let mut edit = clip.audio_event_root();
@@ -715,17 +747,17 @@ fn outer_audio_placements_section_edits_are_atomic_and_retain_history() {
         snapshot.tracks[0].audio_clips_mut().unwrap()[0].edit = Some(edit);
         let seed = Project::from_snapshot(snapshot).unwrap();
         for command in [
-            Command::ReorderSectionBefore {
+            Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                 section: c,
                 before: a,
-            },
-            Command::DuplicateArrangementSection(a),
-            Command::DeleteArrangementSection(a),
-            Command::ResizeArrangementSection {
+            }),
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(a)),
+            Command::from(hex_project::SectionCommand::DeleteArrangementSection(a)),
+            Command::from(hex_project::SectionCommand::ResizeArrangementSection {
                 section: a,
                 edge: hex_project::TrimEdge::Left,
                 length: b(3),
-            },
+            }),
         ] {
             let mut e = Editor::new(seed.clone(), 8).unwrap();
             let before = e.project().snapshot();
@@ -766,15 +798,15 @@ fn outer_audio_placements_section_edits_are_atomic_and_retain_history() {
 #[test]
 fn same_signature_midbar_anchors_retain_bar_origins_after_section_reorder() {
     let (mut e, a, c) = fixture();
-    e.execute(Command::SetMeterPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
         beat: b(3),
         meter: hex_project::Meter::COMMON_TIME,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetTempoPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: b(3),
         tempo: Tempo::DEFAULT,
-    })
+    }))
     .unwrap();
     assert_eq!(
         e.project().meter_map().position(b(3)).unwrap().bar_start(),
@@ -783,10 +815,12 @@ fn same_signature_midbar_anchors_retain_bar_origins_after_section_reorder() {
     let preview = e.project().preview_section_reorder(c, a).unwrap();
     let marker = preview.map_beat(b(3)).unwrap();
     assert_eq!(marker, b(6));
-    e.execute(Command::ReorderSectionBefore {
-        section: c,
-        before: a,
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ReorderSectionBefore {
+            section: c,
+            before: a,
+        },
+    ))
     .unwrap();
     assert!(
         e.project()
@@ -823,32 +857,36 @@ fn end_growth_inserts_empty_time_without_stretching_audio_or_rephasing_midi() {
     let (mut e, section_id, _) = fixture();
     let before_events = events(e.project());
     let original_audio = e.project().tracks()[0].clips()[0].clone();
-    e.execute(Command::SetTempoPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: b(5),
         tempo: Tempo::new(80_000_000).unwrap(),
-    })
+    }))
     .unwrap();
     let loop_start = e.project().tempo_map().beat_to_frame(b(1)).unwrap();
     let loop_end = e.project().tempo_map().beat_to_frame(b(11)).unwrap();
-    e.execute(Command::SetLoopRegion {
+    e.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: loop_start,
         end: loop_end,
         enabled: true,
-    })
+    }))
     .unwrap();
     let preview = e
         .project()
-        .preview_arrangement_section_edit(&Command::ResizeArrangementSection {
+        .preview_arrangement_section_edit(&Command::from(
+            hex_project::SectionCommand::ResizeArrangementSection {
+                section: section_id,
+                edge: hex_project::TrimEdge::Right,
+                length: b(4),
+            },
+        ))
+        .unwrap();
+    e.execute(Command::from(
+        hex_project::SectionCommand::ResizeArrangementSection {
             section: section_id,
             edge: hex_project::TrimEdge::Right,
             length: b(4),
-        })
-        .unwrap();
-    e.execute(Command::ResizeArrangementSection {
-        section: section_id,
-        edge: hex_project::TrimEdge::Right,
-        length: b(4),
-    })
+        },
+    ))
     .unwrap();
 
     let marker = e.project().arrangement_section(section_id).unwrap();
@@ -895,11 +933,13 @@ fn end_growth_inserts_empty_time_without_stretching_audio_or_rephasing_midi() {
 #[test]
 fn start_growth_inserts_prefix_and_keeps_the_section_start_fixed() {
     let (mut e, section_id, _) = fixture();
-    e.execute(Command::ResizeArrangementSection {
-        section: section_id,
-        edge: hex_project::TrimEdge::Left,
-        length: b(4),
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ResizeArrangementSection {
+            section: section_id,
+            edge: hex_project::TrimEdge::Left,
+            length: b(4),
+        },
+    ))
     .unwrap();
 
     let marker = e.project().arrangement_section(section_id).unwrap();
@@ -924,21 +964,25 @@ fn both_edge_shrinks_remove_time_at_the_edge_and_close_the_gap() {
         let target_length = if edge == hex_project::TrimEdge::Left {
             // Make the old section longer than the new one so this catches
             // deleting target_length instead of old_length - target_length.
-            e.execute(Command::SetArrangementSectionRange {
-                section: section_id,
-                start: b(2),
-                end: b(6),
-            })
+            e.execute(Command::from(
+                hex_project::SectionCommand::SetArrangementSectionRange {
+                    section: section_id,
+                    start: b(2),
+                    end: b(6),
+                },
+            ))
             .unwrap();
             b(3)
         } else {
             b(1)
         };
-        e.execute(Command::ResizeArrangementSection {
-            section: section_id,
-            edge,
-            length: target_length,
-        })
+        e.execute(Command::from(
+            hex_project::SectionCommand::ResizeArrangementSection {
+                section: section_id,
+                edge,
+                length: target_length,
+            },
+        ))
         .unwrap();
 
         let marker = e.project().arrangement_section(section_id).unwrap();
@@ -977,37 +1021,43 @@ fn both_edge_shrinks_remove_time_at_the_edge_and_close_the_gap() {
 fn deleting_a_section_removes_its_time_and_ripples_both_tracks_left() {
     let (mut e, section_id, _) = fixture();
     let audio_track = e.project().tracks()[0].id();
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track: audio_track,
-        points: vec![
-            hex_project::GainPoint {
-                beat: b(0),
-                gain: 1.0,
-                incoming_gain: None,
-                outgoing: hex_project::GainInterpolation::Linear,
-            },
-            hex_project::GainPoint {
-                beat: b(2),
-                gain: 0.8,
-                incoming_gain: Some(0.6),
-                outgoing: hex_project::GainInterpolation::Linear,
-            },
-            hex_project::GainPoint {
-                beat: b(4),
-                gain: 0.3,
-                incoming_gain: Some(0.2),
-                outgoing: hex_project::GainInterpolation::Step,
-            },
-        ],
-    })
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+            track: audio_track,
+            points: vec![
+                hex_project::GainPoint {
+                    beat: b(0),
+                    gain: 1.0,
+                    incoming_gain: None,
+                    outgoing: hex_project::GainInterpolation::Linear,
+                },
+                hex_project::GainPoint {
+                    beat: b(2),
+                    gain: 0.8,
+                    incoming_gain: Some(0.6),
+                    outgoing: hex_project::GainInterpolation::Linear,
+                },
+                hex_project::GainPoint {
+                    beat: b(4),
+                    gain: 0.3,
+                    incoming_gain: Some(0.2),
+                    outgoing: hex_project::GainInterpolation::Step,
+                },
+            ],
+        },
+    ))
     .unwrap();
     let before = e.project().snapshot();
     let preview = e
         .project()
-        .preview_arrangement_section_edit(&Command::DeleteArrangementSection(section_id))
+        .preview_arrangement_section_edit(&Command::from(
+            hex_project::SectionCommand::DeleteArrangementSection(section_id),
+        ))
         .unwrap();
-    e.execute(Command::DeleteArrangementSection(section_id))
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::SectionCommand::DeleteArrangementSection(section_id),
+    ))
+    .unwrap();
 
     assert!(e.project().arrangement_section(section_id).is_none());
     let clips = e.project().tracks()[0].clips();
@@ -1044,69 +1094,73 @@ fn deleting_a_section_removes_its_time_and_ripples_both_tracks_left() {
 #[test]
 fn duplication_copies_midi_gain_touch_tempo_and_meter_with_fresh_identities() {
     let (mut e, _, section_id) = fixture();
-    e.execute(Command::SetTempoPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: b(8),
         tempo: Tempo::new(90_000_000).unwrap(),
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetMeterPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
         beat: b(8),
         meter: hex_project::Meter::new(3, 4).unwrap(),
-    })
+    }))
     .unwrap();
     let audio_track = e.project().tracks()[0].id();
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track: audio_track,
-        points: vec![
-            hex_project::GainPoint {
-                beat: b(0),
-                gain: 1.0,
-                incoming_gain: None,
-                outgoing: hex_project::GainInterpolation::Linear,
-            },
-            hex_project::GainPoint {
-                beat: b(8),
-                gain: 0.5,
-                incoming_gain: None,
-                outgoing: hex_project::GainInterpolation::Linear,
-            },
-        ],
-    })
-    .unwrap();
-    e.execute(Command::SpliceGainTouch {
-        track: audio_track,
-        expected_epoch: 0,
-        span: hex_project::GainTouchSpan {
-            source_start: b(7),
-            start: b(7),
-            end: b(9),
-            context: hex_project::GainTouchContext {
-                recording_epoch: 1,
-                project_generation: 0,
-                canonical_revision: 1,
-                audio_revision: 1,
-                transport_epoch: 1,
-                gesture_epoch: 1,
-                gesture_serial: 1,
-                sample_rate: 8_000,
-                loop_pass: 0,
-            },
-            steps: vec![
-                hex_project::GainTouchStep {
-                    beat: b(7),
-                    gain: 0.4,
-                    origin_beat: b(7),
-                    source_sequence: 1,
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+            track: audio_track,
+            points: vec![
+                hex_project::GainPoint {
+                    beat: b(0),
+                    gain: 1.0,
+                    incoming_gain: None,
+                    outgoing: hex_project::GainInterpolation::Linear,
                 },
-                hex_project::GainTouchStep {
+                hex_project::GainPoint {
                     beat: b(8),
-                    gain: 0.8,
-                    origin_beat: b(8),
-                    source_sequence: 2,
+                    gain: 0.5,
+                    incoming_gain: None,
+                    outgoing: hex_project::GainInterpolation::Linear,
                 },
             ],
         },
-    })
+    ))
+    .unwrap();
+    e.execute(Command::from(
+        hex_project::AutomationCommand::SpliceGainTouch {
+            track: audio_track,
+            expected_epoch: 0,
+            span: hex_project::GainTouchSpan {
+                source_start: b(7),
+                start: b(7),
+                end: b(9),
+                context: hex_project::GainTouchContext {
+                    recording_epoch: 1,
+                    project_generation: 0,
+                    canonical_revision: 1,
+                    audio_revision: 1,
+                    transport_epoch: 1,
+                    gesture_epoch: 1,
+                    gesture_serial: 1,
+                    sample_rate: 8_000,
+                    loop_pass: 0,
+                },
+                steps: vec![
+                    hex_project::GainTouchStep {
+                        beat: b(7),
+                        gain: 0.4,
+                        origin_beat: b(7),
+                        source_sequence: 1,
+                    },
+                    hex_project::GainTouchStep {
+                        beat: b(8),
+                        gain: 0.8,
+                        origin_beat: b(8),
+                        source_sequence: 2,
+                    },
+                ],
+            },
+        },
+    ))
     .unwrap();
     let old_midi = e.project().tracks()[1].midi_clips()[0].clone();
     let old_events = events(e.project());
@@ -1121,11 +1175,15 @@ fn duplication_copies_midi_gain_touch_tempo_and_meter_with_fresh_identities() {
     let before = e.project().snapshot();
     let preview = e
         .project()
-        .preview_arrangement_section_edit(&Command::DuplicateArrangementSection(section_id))
+        .preview_arrangement_section_edit(&Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section_id),
+        ))
         .unwrap();
 
     let Created::ArrangementSection(copy_id) = e
-        .execute(Command::DuplicateArrangementSection(section_id))
+        .execute(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section_id),
+        ))
         .unwrap()
     else {
         panic!("duplicate section result")
@@ -1238,11 +1296,13 @@ fn prefix_growth_does_not_extend_an_adjacent_preceding_marker() {
     let mut e = Editor::new(Project::new(8000).unwrap(), 8).unwrap();
     let first = section(&mut e, "first", 0, 2);
     let second = section(&mut e, "second", 2, 4);
-    e.execute(Command::ResizeArrangementSection {
-        section: second,
-        edge: hex_project::TrimEdge::Left,
-        length: b(3),
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ResizeArrangementSection {
+            section: second,
+            edge: hex_project::TrimEdge::Left,
+            length: b(3),
+        },
+    ))
     .unwrap();
     assert_eq!(
         (
@@ -1266,8 +1326,10 @@ fn nonadjacent_merge_keeps_earliest_identity_and_music_through_history() {
     let middle = section(&mut e, "bridge", 4, 6);
     let before = e.project().snapshot();
     let music = e.project().tracks().to_vec();
-    e.execute(Command::MergeArrangementSections(vec![last, first, last]))
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::SectionCommand::MergeArrangementSections(vec![last, first, last]),
+    ))
+    .unwrap();
     assert_eq!(e.project().arrangement_sections().len(), 1);
     let merged = e.project().arrangement_section(first).unwrap();
     assert_eq!(
@@ -1277,9 +1339,9 @@ fn nonadjacent_merge_keeps_earliest_identity_and_music_through_history() {
     assert!(e.project().arrangement_section(middle).is_none());
     assert!(
         e.project()
-            .preview_arrangement_section_edit(&Command::MergeArrangementSections(vec![
-                first, middle
-            ]))
+            .preview_arrangement_section_edit(&Command::from(
+                hex_project::SectionCommand::MergeArrangementSections(vec![first, middle])
+            ))
             .is_err()
     );
     assert_eq!(e.project().tracks(), music);
@@ -1292,25 +1354,30 @@ fn nonadjacent_merge_keeps_earliest_identity_and_music_through_history() {
 fn deleting_a_section_preserves_gain_before_first_authored_point() {
     let (mut e, first, _) = fixture();
     let track = e.project().tracks()[0].id();
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track,
-        points: vec![
-            hex_project::GainPoint {
-                beat: b(3),
-                gain: 0.3,
-                outgoing: hex_project::GainInterpolation::Linear,
-                incoming_gain: None,
-            },
-            hex_project::GainPoint {
-                beat: b(8),
-                gain: 0.8,
-                outgoing: hex_project::GainInterpolation::Step,
-                incoming_gain: None,
-            },
-        ],
-    })
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+            track,
+            points: vec![
+                hex_project::GainPoint {
+                    beat: b(3),
+                    gain: 0.3,
+                    outgoing: hex_project::GainInterpolation::Linear,
+                    incoming_gain: None,
+                },
+                hex_project::GainPoint {
+                    beat: b(8),
+                    gain: 0.8,
+                    outgoing: hex_project::GainInterpolation::Step,
+                    incoming_gain: None,
+                },
+            ],
+        },
+    ))
     .unwrap();
-    e.execute(Command::DeleteArrangementSection(first)).unwrap();
+    e.execute(Command::from(
+        hex_project::SectionCommand::DeleteArrangementSection(first),
+    ))
+    .unwrap();
     let points = e.project().track(track).unwrap().gain_envelope();
     assert_eq!(points[0].beat, b(0));
     assert_eq!(points[0].gain, 0.3);
@@ -1320,8 +1387,10 @@ fn deleting_a_section_preserves_gain_before_first_authored_point() {
 #[test]
 fn duplication_does_not_retrigger_original_gates_at_the_copy_capture_start() {
     let (mut e, _, last) = fixture();
-    e.execute(Command::DuplicateArrangementSection(last))
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::SectionCommand::DuplicateArrangementSection(last),
+    ))
+    .unwrap();
     assert!(
         events(e.project()).contains(&(BeatTime::from_ratio(13, 2).unwrap().raw(), b(2).raw(), 60)),
         "original gate crossing beat7 must remain continuous until8.5"
@@ -1339,10 +1408,12 @@ fn section_splices_keep_exact_authored_musical_start_before_the_edit() {
     for kind in 0..3 {
         let (mut e, first, last) = fixture();
         let clip = e.project().tracks()[0].clips()[0].id();
-        e.execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
         let authored = BeatTime::from_ratio(1, 7).unwrap();
         let frame = e.project().tempo_map().beat_to_frame(authored).unwrap();
@@ -1352,13 +1423,15 @@ fn section_splices_keep_exact_authored_musical_start_before_the_edit() {
         audio.start = frame;
         let mut e = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
         e.execute(match kind {
-            0 => Command::ResizeArrangementSection {
+            0 => Command::from(hex_project::SectionCommand::ResizeArrangementSection {
                 section: first,
                 edge: hex_project::TrimEdge::Right,
                 length: b(3),
-            },
-            1 => Command::DeleteArrangementSection(first),
-            _ => Command::DuplicateArrangementSection(last),
+            }),
+            1 => Command::from(hex_project::SectionCommand::DeleteArrangementSection(first)),
+            _ => Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                last,
+            )),
         })
         .unwrap();
         assert_eq!(
@@ -1372,38 +1445,42 @@ fn section_splices_keep_exact_authored_musical_start_before_the_edit() {
 fn empty_prefix_holds_effective_touch_gain_without_restarting_unchanged_meter() {
     let (mut e, first, _) = fixture();
     let track = e.project().tracks()[0].id();
-    e.execute(Command::SpliceGainTouch {
-        track,
-        expected_epoch: 0,
-        span: hex_project::GainTouchSpan {
-            source_start: b(1),
-            start: b(1),
-            end: b(5),
-            context: hex_project::GainTouchContext {
-                recording_epoch: 1,
-                project_generation: 0,
-                canonical_revision: 1,
-                audio_revision: 1,
-                transport_epoch: 1,
-                gesture_epoch: 1,
-                gesture_serial: 1,
-                sample_rate: 8000,
-                loop_pass: 0,
+    e.execute(Command::from(
+        hex_project::AutomationCommand::SpliceGainTouch {
+            track,
+            expected_epoch: 0,
+            span: hex_project::GainTouchSpan {
+                source_start: b(1),
+                start: b(1),
+                end: b(5),
+                context: hex_project::GainTouchContext {
+                    recording_epoch: 1,
+                    project_generation: 0,
+                    canonical_revision: 1,
+                    audio_revision: 1,
+                    transport_epoch: 1,
+                    gesture_epoch: 1,
+                    gesture_serial: 1,
+                    sample_rate: 8000,
+                    loop_pass: 0,
+                },
+                steps: vec![hex_project::GainTouchStep {
+                    beat: b(1),
+                    gain: 0.4,
+                    origin_beat: b(1),
+                    source_sequence: 1,
+                }],
             },
-            steps: vec![hex_project::GainTouchStep {
-                beat: b(1),
-                gain: 0.4,
-                origin_beat: b(1),
-                source_sequence: 1,
-            }],
         },
-    })
+    ))
     .unwrap();
-    e.execute(Command::ResizeArrangementSection {
-        section: first,
-        edge: hex_project::TrimEdge::Left,
-        length: b(3),
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ResizeArrangementSection {
+            section: first,
+            edge: hex_project::TrimEdge::Left,
+            length: b(3),
+        },
+    ))
     .unwrap();
     let lane = e.project().track(track).unwrap().gain_lane();
     assert_eq!(
@@ -1423,27 +1500,33 @@ fn empty_prefix_holds_effective_touch_gain_without_restarting_unchanged_meter() 
 #[test]
 fn failed_section_splice_preparation_preserves_redo_ids_and_canonical_sources() {
     let (mut e, first, last) = fixture();
-    e.execute(Command::RenameArrangementSection {
-        section: first,
-        name: "temporary".into(),
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::RenameArrangementSection {
+            section: first,
+            name: "temporary".into(),
+        },
+    ))
     .unwrap();
     assert!(e.undo());
     let before = e.project().snapshot();
     for command in [
-        Command::ResizeArrangementSection {
+        Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: first,
             edge: hex_project::TrimEdge::Left,
             length: b(3),
-        },
-        Command::ResizeArrangementSectionEdge {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section: first,
             edge: hex_project::TrimEdge::Left,
             boundary: b(3),
-        },
-        Command::DeleteArrangementSection(first),
-        Command::DuplicateArrangementSection(first),
-        Command::MergeArrangementSections(vec![last, first]),
+        }),
+        Command::from(hex_project::SectionCommand::DeleteArrangementSection(first)),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            first,
+        )),
+        Command::from(hex_project::SectionCommand::MergeArrangementSections(vec![
+            last, first,
+        ])),
     ] {
         let result = e.execute_prepared::<(), hex_project::Invalid>(command, |_| {
             Err(hex_project::Invalid("injected preparation refusal"))
@@ -1453,28 +1536,32 @@ fn failed_section_splice_preparation_preserves_redo_ids_and_canonical_sources() 
         assert!(e.can_redo());
     }
     for command in [
-        Command::ResizeArrangementSection {
+        Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: first,
             edge: hex_project::TrimEdge::Left,
             length: b(0),
-        },
-        Command::ResizeArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: first,
             edge: hex_project::TrimEdge::Right,
             length: BeatTime::from_raw(u64::MAX),
-        },
-        Command::ResizeArrangementSectionEdge {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section: first,
             edge: hex_project::TrimEdge::Left,
             boundary: b(4),
-        },
-        Command::ResizeArrangementSectionEdge {
+        }),
+        Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section: first,
             edge: hex_project::TrimEdge::Right,
             boundary: b(8),
-        },
-        Command::MergeArrangementSections(vec![first, first]),
-        Command::MergeArrangementSections(vec![]),
+        }),
+        Command::from(hex_project::SectionCommand::MergeArrangementSections(vec![
+            first, first,
+        ])),
+        Command::from(hex_project::SectionCommand::MergeArrangementSections(
+            vec![],
+        )),
     ] {
         assert!(e.execute(command).is_err());
         assert_eq!(e.project().snapshot(), before);
@@ -1488,22 +1575,26 @@ fn shared_seam_preserves_outer_span_and_markers_or_clears_only_crossed_music_ato
         for boundary in [b(3), b(5)] {
             let (mut editor, left, right) = fixture();
             editor
-                .execute(Command::SetArrangementSectionRange {
-                    section: right,
-                    start: b(4),
-                    end: b(10),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::SetArrangementSectionRange {
+                        section: right,
+                        start: b(4),
+                        end: b(10),
+                    },
+                ))
                 .unwrap();
             let other = section(&mut editor, "later", 12, 14);
             let before = editor.project().snapshot();
             let outside = editor.project().arrangement_section(other).unwrap().clone();
             let music = events(editor.project());
-            let command = Command::ResizeArrangementSectionBoundary {
-                left,
-                right,
-                boundary,
-                marker_only,
-            };
+            let command = Command::from(
+                hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                    left,
+                    right,
+                    boundary,
+                    marker_only,
+                },
+            );
             assert_eq!(command.requires_section_publication(), !marker_only);
             let preview = editor
                 .project()
@@ -1562,26 +1653,32 @@ fn shared_seam_invalid_or_refused_preparation_preserves_redo_and_original_state(
     // Gapped markers are not shared boundaries.
     assert!(
         editor
-            .execute(Command::ResizeArrangementSectionBoundary {
-                left,
-                right,
-                boundary: b(5),
-                marker_only: true
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                    left,
+                    right,
+                    boundary: b(5),
+                    marker_only: true
+                }
+            ))
             .is_err()
     );
     editor
-        .execute(Command::SetArrangementSectionRange {
-            section: right,
-            start: b(4),
-            end: b(10),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::SetArrangementSectionRange {
+                section: right,
+                start: b(4),
+                end: b(10),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::RenameArrangementSection {
-            section: left,
-            name: "draft".into(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::RenameArrangementSection {
+                section: left,
+                name: "draft".into(),
+            },
+        ))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
@@ -1594,12 +1691,14 @@ fn shared_seam_invalid_or_refused_preparation_preserves_redo_and_original_state(
         ] {
             assert!(
                 editor
-                    .execute(Command::ResizeArrangementSectionBoundary {
-                        left: a,
-                        right: c,
-                        boundary,
-                        marker_only
-                    })
+                    .execute(Command::from(
+                        hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                            left: a,
+                            right: c,
+                            boundary,
+                            marker_only
+                        }
+                    ))
                     .is_err()
             );
             assert_eq!(editor.project().snapshot(), before);
@@ -1608,12 +1707,14 @@ fn shared_seam_invalid_or_refused_preparation_preserves_redo_and_original_state(
         assert!(
             editor
                 .execute_prepared::<(), hex_project::Invalid>(
-                    Command::ResizeArrangementSectionBoundary {
-                        left,
-                        right,
-                        boundary: b(5),
-                        marker_only
-                    },
+                    Command::from(
+                        hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                            left,
+                            right,
+                            boundary: b(5),
+                            marker_only
+                        }
+                    ),
                     |_| Err(hex_project::Invalid("refused shared seam preparation")),
                 )
                 .is_err()
@@ -1635,11 +1736,11 @@ fn isolated_edges_preserve_other_sections_and_clear_only_the_crossed_interval() 
         let before = editor.project().snapshot();
         let original = editor.project().arrangement_section(left).unwrap().clone();
         let music = events(editor.project());
-        let command = Command::ResizeArrangementSectionEdge {
+        let command = Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section: left,
             edge,
             boundary,
-        };
+        });
         let preview = editor
             .project()
             .preview_arrangement_section_edit(&command)
@@ -1699,10 +1800,10 @@ fn isolated_edges_preserve_other_sections_and_clear_only_the_crossed_interval() 
 fn marker_split_preserves_music_and_left_identity_with_one_history_step() {
     let (mut editor, id, other) = fixture();
     let before = editor.project().snapshot();
-    let command = Command::SplitArrangementSection {
+    let command = Command::from(hex_project::SectionCommand::SplitArrangementSection {
         section: id,
         at: b(3),
-    };
+    });
     assert!(!command.requires_section_publication());
     let preview = editor
         .project()
@@ -1762,15 +1863,18 @@ fn marker_split_preserves_music_and_left_identity_with_one_history_step() {
 fn marker_split_refusals_preserve_source_ids_and_redo() {
     let (mut editor, id, _) = fixture();
     editor
-        .execute(Command::RenameArrangementSection {
-            section: id,
-            name: "renamed".into(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::RenameArrangementSection {
+                section: id,
+                name: "renamed".into(),
+            },
+        ))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().snapshot();
     for at in [b(0), b(2), b(4), b(5), BeatTime::from_raw(u64::MAX)] {
-        let command = Command::SplitArrangementSection { section: id, at };
+        let command =
+            Command::from(hex_project::SectionCommand::SplitArrangementSection { section: id, at });
         assert!(
             editor
                 .project()
@@ -1781,10 +1885,10 @@ fn marker_split_refusals_preserve_source_ids_and_redo() {
         assert_eq!(editor.project().snapshot(), before);
         assert!(editor.can_redo());
     }
-    let command = Command::SplitArrangementSection {
+    let command = Command::from(hex_project::SectionCommand::SplitArrangementSection {
         section: id,
         at: b(3),
-    };
+    });
     let result: Result<(_, ()), hex_project::Invalid> = editor
         .execute_prepared(command.clone(), |_| {
             Err(hex_project::Invalid("injected split preparation refusal"))
@@ -1793,7 +1897,9 @@ fn marker_split_refusals_preserve_source_ids_and_redo() {
     assert_eq!(editor.project().snapshot(), before);
     assert!(editor.can_redo());
     editor
-        .execute(Command::RemoveArrangementSection(id))
+        .execute(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(id),
+        ))
         .unwrap();
     let removed = editor.project().snapshot();
     assert!(editor.execute(command).is_err());
@@ -1805,10 +1911,12 @@ fn marker_split_refusals_preserve_source_ids_and_redo() {
     let before = exhausted.project().snapshot();
     assert!(
         exhausted
-            .execute(Command::SplitArrangementSection {
-                section: id,
-                at: b(3)
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::SplitArrangementSection {
+                    section: id,
+                    at: b(3)
+                }
+            ))
             .is_err()
     );
     assert_eq!(exhausted.project().snapshot(), before);
@@ -1841,10 +1949,12 @@ fn marker_split_at_section_capacity_refuses_without_history_or_id_changes() {
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::SplitArrangementSection {
-                section: id,
-                at: b(3)
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::SplitArrangementSection {
+                    section: id,
+                    at: b(3)
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -1853,42 +1963,44 @@ fn marker_split_at_section_capacity_refuses_without_history_or_id_changes() {
 
 fn meter_edit_command(operation: usize, a: SectionId, c: SectionId) -> Command {
     match operation {
-        0 => Command::ReorderSectionBefore {
+        0 => Command::from(hex_project::SectionCommand::ReorderSectionBefore {
             section: c,
             before: a,
-        },
-        1 => Command::ReorderSectionAfter {
+        }),
+        1 => Command::from(hex_project::SectionCommand::ReorderSectionAfter {
             section: a,
             after: c,
-        },
-        2 => Command::ResizeArrangementSection {
+        }),
+        2 => Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: a,
             edge: hex_project::TrimEdge::Right,
             length: b(3),
-        },
-        3 => Command::ResizeArrangementSection {
+        }),
+        3 => Command::from(hex_project::SectionCommand::ResizeArrangementSection {
             section: a,
             edge: hex_project::TrimEdge::Left,
             length: b(1),
-        },
-        4 => Command::DeleteArrangementSection(a),
-        5 => Command::DuplicateArrangementSection(a),
-        6 => Command::ResizeArrangementSectionEdge {
+        }),
+        4 => Command::from(hex_project::SectionCommand::DeleteArrangementSection(a)),
+        5 => Command::from(hex_project::SectionCommand::DuplicateArrangementSection(a)),
+        6 => Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section: a,
             edge: hex_project::TrimEdge::Right,
             boundary: b(5),
-        },
-        7 => Command::ResizeArrangementSectionEdge {
+        }),
+        7 => Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
             section: a,
             edge: hex_project::TrimEdge::Left,
             boundary: b(3),
-        },
-        _ => Command::ResizeArrangementSectionBoundary {
-            left: a,
-            right: c,
-            boundary: b(5),
-            marker_only: false,
-        },
+        }),
+        _ => Command::from(
+            hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                left: a,
+                right: c,
+                boundary: b(5),
+                marker_only: false,
+            },
+        ),
     }
 }
 
@@ -1897,11 +2009,13 @@ fn equal_meter_section_edits_do_not_create_boundaries_or_restart_bars() {
     for operation in 0..9 {
         let (mut e, a, c) = fixture();
         if operation == 8 {
-            e.execute(Command::SetArrangementSectionRange {
-                section: c,
-                start: b(4),
-                end: b(10),
-            })
+            e.execute(Command::from(
+                hex_project::SectionCommand::SetArrangementSectionRange {
+                    section: c,
+                    start: b(4),
+                    end: b(10),
+                },
+            ))
             .unwrap();
         }
         let before = e.project().snapshot();
@@ -1944,10 +2058,10 @@ fn reorder_preserves_real_meter_changes_and_explicit_origins_when_beat_zero_move
                     (6, hex_project::Meter::COMMON_TIME),
                     (7, hex_project::Meter::COMMON_TIME),
                 ] {
-                    e.execute(Command::SetMeterPoint {
+                    e.execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                         beat: b(beat),
                         meter,
-                    })
+                    }))
                     .unwrap();
                 }
             }
@@ -1959,15 +2073,15 @@ fn reorder_preserves_real_meter_changes_and_explicit_origins_when_beat_zero_move
             }
             .unwrap();
             e.execute(if forward {
-                Command::ReorderSectionAfter {
+                Command::from(hex_project::SectionCommand::ReorderSectionAfter {
                     section: a,
                     after: c,
-                }
+                })
             } else {
-                Command::ReorderSectionBefore {
+                Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                     section: c,
                     before: a,
-                }
+                })
             })
             .unwrap();
             for eighth in 0..80 {
@@ -2007,15 +2121,19 @@ fn repeated_equal_meter_reorders_do_not_accumulate_bar_resets() {
     let (mut e, a, c) = fixture();
     let original = e.project().meter_map().clone();
     for _ in 0..8 {
-        e.execute(Command::ReorderSectionBefore {
-            section: c,
-            before: a,
-        })
+        e.execute(Command::from(
+            hex_project::SectionCommand::ReorderSectionBefore {
+                section: c,
+                before: a,
+            },
+        ))
         .unwrap();
-        e.execute(Command::ReorderSectionAfter {
-            section: c,
-            after: a,
-        })
+        e.execute(Command::from(
+            hex_project::SectionCommand::ReorderSectionAfter {
+                section: c,
+                after: a,
+            },
+        ))
         .unwrap();
         assert_eq!(e.project().meter_map(), &original);
     }
@@ -2026,11 +2144,13 @@ fn section_splices_preserve_effective_mixed_meter_on_all_retained_content() {
     for operation in 0..9 {
         let (mut e, a, c) = fixture();
         if operation == 8 {
-            e.execute(Command::SetArrangementSectionRange {
-                section: c,
-                start: b(4),
-                end: b(10),
-            })
+            e.execute(Command::from(
+                hex_project::SectionCommand::SetArrangementSectionRange {
+                    section: c,
+                    start: b(4),
+                    end: b(10),
+                },
+            ))
             .unwrap();
         }
         for (beat, meter) in [
@@ -2039,10 +2159,10 @@ fn section_splices_preserve_effective_mixed_meter_on_all_retained_content() {
             (6, hex_project::Meter::COMMON_TIME),
             (9, hex_project::Meter::COMMON_TIME),
         ] {
-            e.execute(Command::SetMeterPoint {
+            e.execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat: b(beat),
                 meter,
-            })
+            }))
             .unwrap();
         }
         let old = e.project().clone();
@@ -2122,23 +2242,25 @@ fn moving_and_duplicating_sections_preserve_a_single_global_tempo_clock() {
         for micro_bpm in [120_000_000, 143_000_000, 180_000_000] {
             let mut editor = Editor::new(Project::new(rate).unwrap(), 32).unwrap();
             editor
-                .execute(Command::SetProjectTempo {
+                .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: Tempo::new(micro_bpm).unwrap(),
-                })
+                }))
                 .unwrap();
             let first = section(&mut editor, "first", 0, 2);
             let last = section(&mut editor, "last", 4, 7);
             let clock = editor.project().tempo_map().clone();
             for command in [
-                Command::ReorderSectionAfter {
+                Command::from(hex_project::SectionCommand::ReorderSectionAfter {
                     section: first,
                     after: last,
-                },
-                Command::ReorderSectionBefore {
+                }),
+                Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                     section: first,
                     before: last,
-                },
-                Command::DuplicateArrangementSection(first),
+                }),
+                Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                    first,
+                )),
             ] {
                 editor.execute(command).unwrap();
                 assert_eq!(
@@ -2159,30 +2281,32 @@ fn moving_and_duplicating_sections_preserve_a_single_global_tempo_clock() {
 fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_fences() {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: b(0),
             tempo: Tempo::new(143_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let tempo = editor.project().tempo_map().clone();
     let frame = |beat| tempo.beat_to_frame(b(beat)).unwrap();
     assert_eq!((frame(1), frame(2), frame(3)), (3_357, 6_713, 10_070));
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "aligned.wav".into(),
             sample_rate: 8_000,
             frames: frame(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
     };
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let source = section(&mut editor, "section", 0, 1);
     let mut snapshot = editor.project().snapshot();
@@ -2198,7 +2322,9 @@ fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_f
     for end in 2..=7 {
         let before = editor.project().snapshot();
         let Created::ArrangementSection(copy) = editor
-            .execute(Command::DuplicateArrangementSection(selected))
+            .execute(Command::from(
+                hex_project::SectionCommand::DuplicateArrangementSection(selected),
+            ))
             .unwrap_or_else(|error| panic!("duplicate ending at beat {end}: {error:?}"))
         else {
             panic!("section copy")
@@ -2253,10 +2379,12 @@ fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_f
     {
         let sections = editor.project().arrangement_sections();
         editor
-            .execute(Command::ReorderSectionAfter {
-                section: sections[from].id(),
-                after: sections[to].id(),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::ReorderSectionAfter {
+                    section: sections[from].id(),
+                    after: sections[to].id(),
+                },
+            ))
             .unwrap();
         assert_eq!(sizes(editor.project()), original);
         let clips = editor.project().tracks()[0].clips();
@@ -2266,7 +2394,7 @@ fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_f
                 .all(|pair| pair[0].start() + pair[0].duration() <= pair[1].start())
         );
         let selected = editor.project().arrangement_sections()[from].id();
-        let paste = Command::PasteArrangementSection {
+        let paste = Command::from(hex_project::SectionCommand::PasteArrangementSection {
             clipboard: editor
                 .project()
                 .capture_arrangement_section(selected)
@@ -2275,10 +2403,20 @@ fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_f
             at: b(to as u64),
             gap_name: "gap".into(),
             gap_color: ElementColor::Blue,
-        };
+        });
         for (command, expected) in [
-            (Command::DeleteArrangementSection(selected), 6),
-            (Command::DuplicateArrangementSection(selected), 8),
+            (
+                Command::from(hex_project::SectionCommand::DeleteArrangementSection(
+                    selected,
+                )),
+                6,
+            ),
+            (
+                Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                    selected,
+                )),
+                8,
+            ),
             (paste, 8),
         ] {
             editor.execute(command).unwrap();
@@ -2306,7 +2444,9 @@ fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_f
     clips[1].fade = clips[0].fade;
     let mut legacy = Editor::new(Project::from_snapshot(legacy).unwrap(), 16).unwrap();
     legacy
-        .execute(Command::DuplicateArrangementSection(section))
+        .execute(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section),
+        ))
         .unwrap();
     let clips = legacy.project().tracks()[0].clips();
     assert!(
@@ -2328,25 +2468,27 @@ fn repeated_duplicates_at_a_fractional_tempo_keep_musical_audio_editable() {
     // every splice added same-tempo points.
     let mut e = Editor::new(Project::new(8_000).unwrap(), 64).unwrap();
     let Created::Imported { clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "loop.wav".into(),
             sample_rate: 8_000,
             frames: 9_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
-    e.execute(Command::SetTempoPoint {
+    e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: b(0),
         tempo: Tempo::new(143_000_000).unwrap(),
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetAudioClipMusical {
-        clip,
-        enabled: true,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip,
+            enabled: true,
+        },
+    ))
     .unwrap();
     let mut snapshot = e.project().snapshot();
     let audio = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -2357,16 +2499,20 @@ fn repeated_duplicates_at_a_fractional_tempo_keep_musical_audio_editable() {
     section(&mut e, "b", 3, 8);
     for round in 0..12 {
         let Created::ArrangementSection(copy) = e
-            .execute(Command::DuplicateArrangementSection(first))
+            .execute(Command::from(
+                hex_project::SectionCommand::DuplicateArrangementSection(first),
+            ))
             .unwrap_or_else(|error| panic!("round {round} first: {error:?}"))
         else {
             panic!("copy identity")
         };
         // Explicit recoloring remains independent of the duplication color draw.
-        e.execute(Command::SetArrangementSectionColor {
-            section: copy,
-            color: ElementColor::Cyan,
-        })
+        e.execute(Command::from(
+            hex_project::SectionCommand::SetArrangementSectionColor {
+                section: copy,
+                color: ElementColor::Cyan,
+            },
+        ))
         .unwrap();
         let ending_at_clip = e
             .project()
@@ -2380,15 +2526,19 @@ fn repeated_duplicates_at_a_fractional_tempo_keep_musical_audio_editable() {
             .map(|s| s.id());
         if let Some(section) = ending_at_clip {
             let Created::ArrangementSection(copy) = e
-                .execute(Command::DuplicateArrangementSection(section))
+                .execute(Command::from(
+                    hex_project::SectionCommand::DuplicateArrangementSection(section),
+                ))
                 .unwrap_or_else(|error| panic!("round {round} fence: {error:?}"))
             else {
                 panic!("copy identity")
             };
-            e.execute(Command::SetArrangementSectionColor {
-                section: copy,
-                color: ElementColor::Cyan,
-            })
+            e.execute(Command::from(
+                hex_project::SectionCommand::SetArrangementSectionColor {
+                    section: copy,
+                    color: ElementColor::Cyan,
+                },
+            ))
             .unwrap();
         }
         assert_eq!(

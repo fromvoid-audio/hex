@@ -41,19 +41,19 @@ fn fixture() -> (
 ) {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Clip(id) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: b(1, 1),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
@@ -67,18 +67,18 @@ fn fixture() -> (
         (b(3, 4), 67, 75),
     ] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: id,
                 start,
                 duration: b(1, 8),
                 pitch,
                 channel: 0,
                 velocity,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: id,
             source_length: b(1, 1),
             source_start: b(1, 4),
@@ -86,7 +86,7 @@ fn fixture() -> (
             loop_end: b(1, 1),
             looping: false,
             length: b(1, 1),
-        })
+        }))
         .unwrap();
     let timing = PreparedTempoMap::prepare(editor.project().tempo_map().clone(), 8000).unwrap();
     let clip = editor.project().midi_clip(id).unwrap();

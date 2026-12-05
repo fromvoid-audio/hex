@@ -453,7 +453,9 @@ impl EditorView {
             .as_ref()
             .is_some_and(|s| ids.iter().any(|id| s.project.clip_alias(*id).is_some()))
         {
-            self.enqueue(Request::Edit(hex_project::Command::MakeClipsUnique(ids)));
+            self.enqueue(Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::MakeClipsUnique(ids),
+            )));
         }
     }
 }

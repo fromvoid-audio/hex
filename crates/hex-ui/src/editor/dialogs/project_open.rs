@@ -371,9 +371,9 @@ mod tests {
     ) {
         let mut project = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = project
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "unsaved track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");

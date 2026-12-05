@@ -635,17 +635,21 @@ mod status_tests {
         let mut model =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Track(track) = model
-            .execute(hex_project::Command::AddMidiTrack { name: "pad".into() })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiTrack { name: "pad".into() },
+            ))
             .unwrap()
         else {
             panic!("expected midi track");
         };
         model
-            .execute(hex_project::Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::ZERO,
-                length: hex_project::BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::ZERO,
+                    length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap();
         // Without unbounded-tail devices, no time selection keeps automatic range `(0, None)`.
         assert_eq!(resolve_export_range(Some(model.project()), None), (0, None));
@@ -662,11 +666,13 @@ mod status_tests {
         let reverb =
             hex_engine::default_native_device_state(hex_devices::reverb::REVERB_TYPE_ID).unwrap();
         let hex_project::Created::Device(device) = model
-            .execute(hex_project::Command::InsertDevice {
-                track,
-                before: None,
-                state: reverb,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: reverb,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected device");
@@ -678,7 +684,9 @@ mod status_tests {
 
         // Bypassing the unbounded-tail device restores automatic finite-tail sizing.
         model
-            .execute(hex_project::Command::ToggleDeviceBypass { device })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            ))
             .unwrap();
         assert_eq!(resolve_export_range(Some(model.project()), None), (0, None));
     }

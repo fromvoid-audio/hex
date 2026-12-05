@@ -37,7 +37,9 @@ fn prepare_on_before_ack(
     let (private, enqueue, _) = h.probe_next_native_publication();
     let (submitted, release) = h.probe_next_submitted_device_insert();
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     let until = Instant::now() + Duration::from_secs(2);
     loop {
@@ -99,10 +101,10 @@ fn saved_off_main_reopens_without_worker_then_installs_fresh_stopped_on() {
     let device = saved.project.main_devices()[0].id();
     let mut editor = hex_project::Editor::new(saved.project.clone(), 8).unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off_path = saved.files.0.join("saved-off-main.hex");
     hex_storage::save_new(&off_path, editor.project()).unwrap();
@@ -169,10 +171,12 @@ fn saved_off_main_reopens_without_worker_then_installs_fresh_stopped_on() {
     let parked_catalog = saved.files.0.join("catalog-parked.json");
     fs::rename(&saved.catalog, &parked_catalog).unwrap();
     h.service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device,
-            bypassed: false,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: false,
+            },
+        )))
         .unwrap();
     let refused = edits::ordinary_terminal(&mut h);
     assert!(refused.error.is_some());
@@ -247,10 +251,10 @@ fn play_after_source_free_on_staging_keeps_canonical_off() {
     let device = saved.project.main_devices()[0].id();
     let mut editor = hex_project::Editor::new(saved.project.clone(), 8).unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let path = saved.files.0.join("off-race.hex");
     hex_storage::save_new(&path, editor.project()).unwrap();
@@ -319,7 +323,9 @@ fn play_after_source_free_on_staging_keeps_canonical_off() {
     // Off remains authoritative after refusal; running On must not take the old fallback.
     let records = h.plugin_records.load(Acquire);
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     let running = edits::ordinary_terminal(&mut h);
     assert!(running.error.is_some());

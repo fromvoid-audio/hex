@@ -144,7 +144,9 @@ impl EditorView {
         generation: u64,
     ) {
         if self.scene_edit_is_current(scene, revision, generation)
-            && self.enqueue(Request::Edit(Command::DuplicateScene(scene)))
+            && self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::DuplicateScene(scene),
+            )))
         {
             self.session_grid.pending_scene_duplicate =
                 Some(crate::editor::PendingSceneDuplicate {
@@ -174,10 +176,12 @@ impl EditorView {
             return;
         };
         if self.scene_edit_is_current(scene, revision, generation) {
-            self.enqueue(Request::Edit(Command::MoveScene {
-                scene: target.scene,
-                before: target.before,
-            }));
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::MoveScene {
+                    scene: target.scene,
+                    before: target.before,
+                },
+            )));
         }
     }
 
@@ -484,12 +488,14 @@ impl EditorView {
             self.error = Some("session cell is occupied".into());
             return;
         }
-        self.enqueue(Request::Edit(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "midi clip".into(),
-            source_length: BeatTime::from_quarters(4).unwrap_or(BeatTime::ONE),
-        }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "midi clip".into(),
+                source_length: BeatTime::from_quarters(4).unwrap_or(BeatTime::ONE),
+            },
+        )));
     }
 
     pub(super) fn copy_arrangement_midi_to_session(&mut self, track: TrackId, scene: SceneId) {
@@ -526,10 +532,9 @@ impl EditorView {
             self.error = Some("session destination cell is unavailable".into());
             return;
         }
-        self.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
-            source,
-            scene,
-        }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession { source, scene },
+        )));
     }
 
     pub(super) fn copy_arrangement_audio_to_session(&mut self, track: TrackId, scene: SceneId) {
@@ -568,16 +573,17 @@ impl EditorView {
             self.error = Some("session destination cell is unavailable".into());
             return;
         }
-        self.enqueue(Request::Edit(Command::CopyArrangementAudioClipToSession {
-            source,
-            scene,
-        }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession { source, scene },
+        )));
     }
 
     pub(super) fn set_session_stop_cell(&mut self, track: TrackId, scene: SceneId) {
         if self.edit_pending() {
             return;
         }
-        self.enqueue(Request::Edit(Command::SetSessionStopCell { track, scene }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell { track, scene },
+        )));
     }
 }

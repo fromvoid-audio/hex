@@ -479,27 +479,27 @@ mod tests {
         );
         let mut editor = Editor::new(Project::new(48000).unwrap(), 32).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         let owners = [
             ProcessorChainOwner::Track(track.value()),
@@ -510,20 +510,20 @@ mod tests {
         let mut stages = Vec::new();
         for owner in owners {
             let command = match owner {
-                ProcessorChainOwner::Track(_) => Command::InsertDevice {
+                ProcessorChainOwner::Track(_) => Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state.clone(),
-                },
-                ProcessorChainOwner::Return(_) => Command::InsertReturnDevice {
+                }),
+                ProcessorChainOwner::Return(_) => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
                     state: state.clone(),
-                },
-                _ => Command::InsertMainDevice {
+                }),
+                _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state: state.clone(),
-                },
+                }),
             };
             let Created::Device(id) = editor.execute(command).unwrap() else {
                 panic!("device")

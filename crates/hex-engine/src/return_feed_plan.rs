@@ -160,7 +160,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         let ids = std::array::from_fn::<_, 4, _>(|_| {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: "bus".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "bus".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return")
@@ -169,24 +171,28 @@ mod tests {
         });
         for [source, destination] in [[ids[0], ids[1]], [ids[1], ids[2]], [ids[2], ids[3]]] {
             editor
-                .execute(Command::SetReturnFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                     source,
                     destination,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
         }
         let old = ReturnFeedPlan::prepare(editor.project()).unwrap();
-        editor.execute(Command::RemoveReturnTrack(ids[1])).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+                ids[1],
+            )))
+            .unwrap();
         let new = ReturnFeedPlan::prepare(editor.project()).unwrap();
         assert!(new.keeps_feeds_after_removal(&old, 1));
 
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                 source: ids[2],
                 destination: ids[3],
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         let changed = ReturnFeedPlan::prepare(editor.project()).unwrap();
         assert!(!changed.keeps_feeds_after_removal(&old, 1));
@@ -198,7 +204,9 @@ mod tests {
         let mut ids = Vec::new();
         for _ in 0..16 {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: "bus".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "bus".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return")

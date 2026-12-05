@@ -582,7 +582,9 @@ mod barrier_unit_tests {
     fn retire_failed_finalize_barriers_drops_unit_preset_and_default_saves() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -590,11 +592,11 @@ mod barrier_unit_tests {
         let utility = DeviceTypeId::from_static("hex.utility");
         let state = hex_engine::default_native_device_state(utility).unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device");
@@ -703,20 +705,20 @@ mod tests {
         use std::sync::Arc;
         let mut project = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = project
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "plugin control".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Device(device) = project
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, vec![1])
                     .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
@@ -764,9 +766,11 @@ mod tests {
                 .push_back(Request::SaveCurrent);
             view.device_panel
                 .gesture_barriers
-                .push_back(Request::Edit(Command::AddTrack {
-                    name: "after lost source".into(),
-                }));
+                .push_back(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "after lost source".into(),
+                    },
+                )));
             view.persistence.saving_project = true;
             assert!(view.acknowledge_device_gesture(&GestureAck {
                 key,
@@ -796,9 +800,9 @@ mod tests {
         use std::sync::Arc;
         let mut project = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = project
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "preview".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -856,9 +860,11 @@ mod tests {
                 .push_back(Request::SaveCurrent);
             view.device_panel
                 .gesture_barriers
-                .push_back(Request::Edit(Command::AddTrack {
-                    name: "after cancellation".into(),
-                }));
+                .push_back(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "after cancellation".into(),
+                    },
+                )));
             view.persistence.saving_project = true;
             let refusal = GestureAck {
                 key,
@@ -996,9 +1002,11 @@ mod unit_tests {
         let mut project =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
         let hex_project::Created::Track(track) = project
-            .execute(hex_project::Command::AddTrack {
-                name: "default owner".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "default owner".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -1009,11 +1017,13 @@ mod unit_tests {
         )
         .unwrap();
         let hex_project::Created::Device(device) = project
-            .execute(hex_project::Command::InsertDevice {
-                track,
-                before: None,
-                state,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("device");
@@ -1039,9 +1049,11 @@ mod unit_tests {
                     name: "deferred".into(),
                 },
             },
-            Request::Edit(hex_project::Command::AddTrack {
-                name: "later edit".into(),
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "later edit".into(),
+                },
+            )),
             Request::Export("deferred.wav".into()),
             Request::ExportRange {
                 path: "deferred-range.wav".into(),
@@ -1143,15 +1155,19 @@ mod admission_tests {
     ) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "a".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "a".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::AddTrack { name: "b".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "b".into(),
+            }))
             .unwrap();
         let tracks: Vec<_> = editor.project().tracks().iter().map(|t| t.id()).collect();
         let device = editor.project().tracks()[0].instrument().unwrap().id();
@@ -1281,19 +1297,23 @@ mod admission_tests {
                 view.receive(event);
             }
             view.service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "audio".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "audio".into(),
+                    },
+                )))
                 .unwrap();
             let event = recv_event(&view.service);
             view.receive(event);
             let track = view.state.as_ref().unwrap().project.tracks()[0].id();
             view.service
-                .submit(Request::Edit(Command::InsertDevice {
-                    track,
-                    before: None,
-                    state: utility_state,
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertDevice {
+                        track,
+                        before: None,
+                        state: utility_state,
+                    },
+                )))
                 .unwrap();
             let event = recv_event(&view.service);
             view.receive(event);

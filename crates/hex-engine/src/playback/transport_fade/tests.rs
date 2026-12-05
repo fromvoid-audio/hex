@@ -13,12 +13,12 @@ const CLIP: u64 = 20_000;
 fn dc_project() -> (Project, BTreeMap<hex_project::AssetId, Audio>) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "dc".into(),
             path: "dc.wav".into(),
             sample_rate: RATE,
             frames: CLIP,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result");

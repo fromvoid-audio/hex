@@ -1180,9 +1180,9 @@ fn unavailable_output_keeps_canonical_editing_and_saving_available(retained_fail
         }
     ));
     service
-        .submit(Request::Edit(hex_project::Command::MasterGain {
-            gain: 0.5,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 0.5 },
+        )))
         .unwrap();
     let edited = next();
     assert!(edited.error.is_none());
@@ -1251,9 +1251,9 @@ fn hung_initial_open_times_out_to_offline_editing() {
         } if error.to_string().contains("did not open in time")
     ));
     service
-        .submit(Request::Edit(hex_project::Command::MasterGain {
-            gain: 0.5,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 0.5 },
+        )))
         .unwrap();
     let edited = next();
     assert!(edited.error.is_none());
@@ -1331,32 +1331,34 @@ fn canonical_service_installs_verified_mixed_rate_and_empty_successors_despite_l
     // remains genuinely refused by the verified candidate constructor while
     // keeping verified ownership) to prove refusal behind the full queue.
     let imported_track = imported.state.project.tracks()[0].id();
-    let refused = h.run(Request::Edit(hex_project::Command::SpliceGainTouch {
-        track: imported_track,
-        expected_epoch: 0,
-        span: hex_project::GainTouchSpan {
-            source_start: hex_project::BeatTime::ZERO,
-            start: hex_project::BeatTime::ZERO,
-            end: hex_project::BeatTime::ONE,
-            context: hex_project::GainTouchContext {
-                recording_epoch: 1,
-                project_generation: a.project_generation,
-                canonical_revision: a.editor_revision,
-                audio_revision: actual_a.audio_revision,
-                transport_epoch: 1,
-                gesture_epoch: 1,
-                gesture_serial: 1,
-                sample_rate: 48_000,
-                loop_pass: 0,
+    let refused = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::AutomationCommand::SpliceGainTouch {
+            track: imported_track,
+            expected_epoch: 0,
+            span: hex_project::GainTouchSpan {
+                source_start: hex_project::BeatTime::ZERO,
+                start: hex_project::BeatTime::ZERO,
+                end: hex_project::BeatTime::ONE,
+                context: hex_project::GainTouchContext {
+                    recording_epoch: 1,
+                    project_generation: a.project_generation,
+                    canonical_revision: a.editor_revision,
+                    audio_revision: actual_a.audio_revision,
+                    transport_epoch: 1,
+                    gesture_epoch: 1,
+                    gesture_serial: 1,
+                    sample_rate: 48_000,
+                    loop_pass: 0,
+                },
+                steps: vec![hex_project::GainTouchStep {
+                    beat: hex_project::BeatTime::ZERO,
+                    gain: 0.75,
+                    origin_beat: hex_project::BeatTime::ZERO,
+                    source_sequence: 1,
+                }],
             },
-            steps: vec![hex_project::GainTouchStep {
-                beat: hex_project::BeatTime::ZERO,
-                gain: 0.75,
-                origin_beat: hex_project::BeatTime::ZERO,
-                source_sequence: 1,
-            }],
         },
-    }));
+    )));
     let b = h.context.unwrap();
     assert_ne!(a, b);
     assert!(refused.playback.is_none());
@@ -1732,11 +1734,13 @@ fn verified_repitch_publishes_worker_audio_through_native_candidate() {
     let imported = h.run(Request::Import(path));
     h.applied(h.context.unwrap());
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let neutral = h.run(Request::Edit(hex_project::Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
+    let neutral = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
     h.applied(h.context.unwrap());
     let warp = hex_project::default_audio_warp(
         neutral.state.project.clip(clip).unwrap(),
@@ -1744,10 +1748,12 @@ fn verified_repitch_publishes_worker_audio_through_native_candidate() {
         hex_project::WarpMode::RePitch,
     )
     .unwrap();
-    let edited = h.run(Request::Edit(hex_project::Command::SetAudioClipWarp {
-        clip,
-        settings: Some(warp),
-    }));
+    let edited = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(warp),
+        },
+    )));
     assert!(edited.playback.is_none());
     h.applied(h.context.unwrap());
     play_from_start_expecting(&mut h, 0.25);
@@ -1792,11 +1798,13 @@ fn verified_long_repitch_publishes_worker_audio_through_native_candidate() {
     let imported = h.run(Request::Import(path));
     h.applied(h.context.unwrap());
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let neutral = h.run(Request::Edit(hex_project::Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
+    let neutral = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
     h.applied(h.context.unwrap());
     let warp = hex_project::default_audio_warp(
         neutral.state.project.clip(clip).unwrap(),
@@ -1804,10 +1812,12 @@ fn verified_long_repitch_publishes_worker_audio_through_native_candidate() {
         hex_project::WarpMode::RePitch,
     )
     .unwrap();
-    let edited = h.run(Request::Edit(hex_project::Command::SetAudioClipWarp {
-        clip,
-        settings: Some(warp),
-    }));
+    let edited = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(warp),
+        },
+    )));
     assert!(edited.playback.is_none());
     h.applied(h.context.unwrap());
     play_from_start_expecting(&mut h, 0.25);

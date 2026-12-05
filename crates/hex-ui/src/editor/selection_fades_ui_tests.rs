@@ -123,13 +123,13 @@ fn cmd_f_respects_focused_context_and_explicit_search_intent(cx: &mut TestAppCon
                 v.state.as_ref().unwrap().project.tracks()[1].id()
             });
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(hex_session::service::Request::Edit(
-                    Command::PlaceMidiClip {
+                assert!(v.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
                         track,
                         start: hex_project::BeatTime::ZERO,
                         length: hex_project::BeatTime::ONE,
                     }
-                )))
+                ))))
             });
             pump(&editor, &mut visual);
             Some(editor.read_with(&visual, |v, _| {
@@ -233,18 +233,18 @@ fn crossfade_controls_remain_editable_above_overlapping_clip_bodies(cx: &mut Tes
         (track.id(), track.clips()[0].id())
     });
     for command in [
-        Command::SetClipLooping {
+        Command::from(hex_project::ClipCommand::SetClipLooping {
             clip: left,
             looping: true,
-        },
-        Command::CopyClipTo {
+        }),
+        Command::from(hex_project::ClipCommand::CopyClipTo {
             clip: left,
             track,
             start: 96_000,
-        },
-        Command::CreateArrangementFades {
+        }),
+        Command::from(hex_project::ClipCommand::CreateArrangementFades {
             range: hex_project::TimeRange::new(vec![track], 88_000, 104_000).unwrap(),
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(hex_session::service::Request::Edit(command)));

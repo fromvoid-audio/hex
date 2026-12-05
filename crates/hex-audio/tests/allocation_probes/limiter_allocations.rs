@@ -59,22 +59,24 @@ fn retained_meter_backing_charge_includes_the_actual_arc_padding() {
 fn limiter_standard_soft_clip_true_peak_and_ms_callbacks_allocate_nothing() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "limiter callback".into(),
-            path: "memory/limiter-callback.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "limiter callback".into(),
+                path: "memory/limiter-callback.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("audio source track")
     };
     let Created::ReturnTrack(return_track) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "limiter return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return track")
@@ -113,20 +115,22 @@ fn limiter_standard_soft_clip_true_peak_and_ms_callbacks_allocate_nothing() {
         ParameterValue::Choice(1),
     );
     let Created::Device(track_device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: track_limiter,
-        })
+        }))
         .unwrap()
     else {
         panic!("track Limiter")
     };
     let Created::Device(main_device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: main_limiter,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: main_limiter,
+            },
+        ))
         .unwrap()
     else {
         panic!("Main Limiter")
@@ -141,11 +145,13 @@ fn limiter_standard_soft_clip_true_peak_and_ms_callbacks_allocate_nothing() {
         LIMITER
     );
     let Created::Device(return_device) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: return_limiter,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: return_limiter,
+            },
+        ))
         .unwrap()
     else {
         panic!("Return Limiter")
@@ -160,11 +166,11 @@ fn limiter_standard_soft_clip_true_peak_and_ms_callbacks_allocate_nothing() {
         LIMITER
     );
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        })
+        }))
         .unwrap();
 
     let samples: Vec<[f32; 2]> = (0..4096)
@@ -223,10 +229,12 @@ fn limiter_standard_soft_clip_true_peak_and_ms_callbacks_allocate_nothing() {
             ParameterValue::Float(1.0),
         );
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: track_device,
-                state: changed,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: track_device,
+                    state: changed,
+                },
+            ))
             .unwrap();
         let next_revision = Arc::new(
             PreparedRevision::prepare(

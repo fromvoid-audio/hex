@@ -222,10 +222,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     times.clear();
     for index in 0..RUNS {
         let started = Instant::now();
-        editor.execute(Command::Gain {
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
             track,
             gain: if index % 2 == 0 { 0.2 } else { 0.1 },
-        })?;
+        }))?;
         let prepared = PreparedSessionInventory::prepare(
             editor.project(),
             Arc::clone(&table),
@@ -242,14 +242,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     times.clear();
     for _ in 0..RUNS / 2 {
         let started = Instant::now();
-        let created = editor.execute(Command::AddMidiNote {
+        let created = editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_quarters(3)?,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })?;
+        }))?;
         let prepared = PreparedSessionInventory::prepare(
             editor.project(),
             Arc::clone(&table),
@@ -265,7 +265,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err("expected created note".into());
         };
         let started = Instant::now();
-        editor.execute(Command::RemoveMidiNote(note))?;
+        editor.execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+            note,
+        )))?;
         let prepared = PreparedSessionInventory::prepare(
             editor.project(),
             Arc::clone(&table),
@@ -291,10 +293,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for index in 0..RUNS {
         let started = Instant::now();
         let (_, prepared) = editor.execute_prepared(
-            Command::Gain {
+            Command::from(hex_project::TrackCommand::Gain {
                 track,
                 gain: if index % 2 == 0 { 0.2 } else { 0.1 },
-            },
+            }),
             |candidate| {
                 PreparedRevision::prepare(
                     candidate,

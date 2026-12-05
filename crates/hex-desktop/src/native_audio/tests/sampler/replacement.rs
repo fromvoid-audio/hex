@@ -82,7 +82,9 @@ fn configured_current(
     }
     let mut editor = hex_project::Editor::new(original, 16).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     let configured = files.0.join("configured.hex");
     hex_storage::save_new(&configured, editor.project()).unwrap();
@@ -679,14 +681,16 @@ fn unassigned_sampler_replacement_commits_and_undoes_through_private_fence() {
     h.run(Request::SaveNew(saved.clone()));
     let mut project = hex_project::Editor::new(hex_storage::load(&saved).unwrap(), 16).unwrap();
     project
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        })
+        }))
         .unwrap();
     let state = project.project().device(device).unwrap().state().clone();
     project
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     let empty = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
@@ -694,11 +698,13 @@ fn unassigned_sampler_replacement_commits_and_undoes_through_private_fence() {
     )
     .unwrap();
     let hex_project::Created::NativeSource(empty_source) = project
-        .execute(Command::CreateNativeSource {
-            name: "empty".into(),
-            devices: vec![empty],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "empty".into(),
+                devices: vec![empty],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("empty source")

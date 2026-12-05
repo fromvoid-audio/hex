@@ -57,10 +57,12 @@ fn exercise(
     let fixture_state = NativeDeviceState::new(fixture_type, 1, Vec::new()).unwrap();
     let mut model = Editor::new((*state.project).clone(), 16).unwrap();
     model
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: fixture_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: fixture_state.clone(),
+            },
+        ))
         .unwrap();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     editor.update(cx, |view, cx| {
@@ -429,7 +431,9 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, _, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .unwrap();
     receive_service_event(&service);
     service
@@ -515,7 +519,9 @@ fn generic_fm4_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAp
         })
     );
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveInstrument { track })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.state

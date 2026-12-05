@@ -10,10 +10,10 @@ fn rotating_work_is_revision_local_and_preserves_audio_midi_groups_and_returns()
             let child = editor.project().tracks()[0].id();
             for name in ["inner", "outer"] {
                 let Created::Track(group) = editor
-                    .execute(Command::GroupTracks {
+                    .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                         tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
                         name: name.into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("group");
@@ -56,16 +56,16 @@ fn rotating_work_is_revision_local_and_preserves_audio_midi_groups_and_returns()
         let before = editor.project().tracks()[0].id();
         if !groups {
             editor
-                .execute(Command::RenameTrack {
+                .execute(Command::from(hex_project::TrackCommand::RenameTrack {
                     track: moved,
                     name: "renamed".into(),
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::MoveTrackBefore {
+                .execute(Command::from(hex_project::TrackCommand::MoveTrackBefore {
                     track: moved,
                     before: Some(before),
-                })
+                }))
                 .unwrap();
         }
         let replacement = prepare_audio(editor.project());
@@ -161,30 +161,34 @@ fn per_device_render_work_is_opt_in_preserves_pcm_and_stays_disjoint_from_track_
     )
     .unwrap();
     let Created::Device(track_fx) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track device");
     };
     let Created::Device(return_fx) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: utility.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: utility.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("return device");
     };
     let Created::Device(main_fx) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: utility,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility,
+            },
+        ))
         .unwrap()
     else {
         panic!("main device");

@@ -58,10 +58,12 @@ fn typed_units_do_not_mutate_canonical_solo_or_history(cx: &mut TestAppContext) 
     );
     // A worker round trip fences any accidentally enqueued shortcut command.
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-            track,
-            name: "fence".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "fence".into()
+            }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.state
@@ -121,10 +123,12 @@ fn numeric_text_owns_uppercase_space_and_direct_solo_actions(cx: &mut TestAppCon
     bend_control(&editor, cx, device)
         .read_with(cx, |control, _| assert_eq!(control.display_text(), "s l S"));
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-            track,
-            name: "fence".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "fence".into()
+            }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.state

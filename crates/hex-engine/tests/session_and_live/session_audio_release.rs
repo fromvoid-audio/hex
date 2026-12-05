@@ -39,18 +39,18 @@ struct Fixture {
 fn fixture(streamed: bool) -> Fixture {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let mut scene = || {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
@@ -60,24 +60,26 @@ fn fixture(streamed: bool) -> Fixture {
     let (dc_scene, silent_scene) = (scene(), scene());
     let mut clip = |path: &str, scene| {
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: path.into(),
                 sample_rate: RATE,
                 frames: CLIP_FRAMES as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "clip".into(),
-                asset,
-                source_start: 0,
-                source_end: CLIP_FRAMES as u64,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "clip".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: CLIP_FRAMES as u64,
+                },
+            ))
             .unwrap()
         else {
             panic!("clip")

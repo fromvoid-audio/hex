@@ -78,20 +78,22 @@ fn aligned_effect_power(state: NativeDeviceState) {
     let uninterrupted = wet(&input[..3 * BLOCK]);
     let (mut editor, _, prepare) = resident_input(input.clone());
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("aligned native stage insertion");
     };
     let on = prepare(editor.project());
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off = prepare(editor.project());
     assert_eq!(on.arrangement().main_latency_frames(), LATENCY as u32);

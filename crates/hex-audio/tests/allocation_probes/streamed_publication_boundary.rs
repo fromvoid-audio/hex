@@ -74,44 +74,44 @@ fn ordinary_stream_publication(compensated: bool) {
         .fingerprint();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: file.path().to_path_buf(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     if compensated {
         let Created::Track(midi) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: midi,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: hex_project::BeatTime::ZERO,
                 duration: hex_project::BeatTime::ONE,
                 pitch: 60,
                 velocity: 90,
                 channel: 0,
-            })
+            }))
             .unwrap();
         let limiter = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Effect,
@@ -119,11 +119,11 @@ fn ordinary_stream_publication(compensated: bool) {
         )
         .unwrap();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: limiter,
-            })
+            }))
             .unwrap();
     }
     let expected = if compensated {

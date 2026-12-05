@@ -56,10 +56,12 @@ fn project_tempo_stale_revision_and_project_switch_retire_drafts(cx: &mut TestAp
         editor.update(cx, |view, cx| {
             let mut model = hex_project::Editor::new(project.clone(), 8).unwrap();
             model
-                .execute(hex_project::Command::SetTempoPoint {
-                    beat: hex_project::BeatTime::ZERO,
-                    tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::SetTempoPoint {
+                        beat: hex_project::BeatTime::ZERO,
+                        tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+                    },
+                ))
                 .unwrap();
             let old = view.state.as_ref().unwrap();
             view.state = Some(std::sync::Arc::new(hex_session::service::ViewState {
@@ -107,10 +109,12 @@ fn project_tempo_cursor_movement_cannot_retarget_an_active_draft(cx: &mut TestAp
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     model
-        .execute(hex_project::Command::SetTempoPoint {
-            beat: hex_project::BeatTime::from_quarters(2).unwrap(),
-            tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetTempoPoint {
+                beat: hex_project::BeatTime::from_quarters(2).unwrap(),
+                tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     let (handle, editor) =
         clip_drag_ui_test::editor_window(cx, model.project().clone(), Default::default());
@@ -215,7 +219,7 @@ fn project_tempo_direct_input_validation_cancel_focus_and_canonical_commit(
             .expect("canonical tempo command")
     });
     assert!(
-        matches!(command, hex_project::Command::SetProjectTempo { tempo } if tempo.micro_bpm() == 123_456_789)
+        matches!((command).as_track(), Some(hex_project::TrackCommand::SetProjectTempo { tempo }) if tempo.micro_bpm() == 123_456_789)
     );
     let mut model = hex_project::Editor::new(project.clone(), 8).unwrap();
     model.execute(command).unwrap();
@@ -284,9 +288,11 @@ fn playback_vector_controls_follow_actual_transport_status(cx: &mut TestAppConte
     cx.update(bind_editor_keys);
     let mut fixture = worker_ui_fixture::open_with_section_support(
         cx,
-        vec![hex_project::Command::AddTrack {
-            name: "transport".into(),
-        }],
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "transport".into(),
+            },
+        )],
         false,
         true,
     );
@@ -440,9 +446,9 @@ fn transport_edit_vectors_keep_history_commands_and_theme_colors(cx: &mut TestAp
     let count = editor.read_with(cx, |view, _| view.state().unwrap().project.tracks().len());
     editor.update(cx, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::AddMidiTrack {
+            hex_project::Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "history test".into()
-            }
+            })
         )))
     });
     pump(&editor, &mut visual);

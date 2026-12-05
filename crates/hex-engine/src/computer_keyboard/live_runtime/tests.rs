@@ -215,7 +215,9 @@ fn mutable_instrument_short_note_matches_its_exact_velocity_audition_oracle() {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     let project = editor.project();
     let input = input();
@@ -757,12 +759,14 @@ fn mpe_sustain_ownership_same_channel_reuse_stop_disconnect_and_full_queue_have_
     )
     .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "fm4-mpe".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: fm4_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4-mpe".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: fm4_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -1052,12 +1056,14 @@ fn mpe_member_and_master_pitch_bends_produce_independent_fm4_pcm_matching_exact_
     )
     .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "fm4-mpe-bend".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: fm4_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4-mpe-bend".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: fm4_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -1188,9 +1194,9 @@ fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusa
     let build_fm4_project = || -> (Project, hex_project::TrackId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "fm4-cc".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected midi track");
@@ -1202,7 +1208,11 @@ fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusa
             .instrument()
             .is_some()
         {
-            editor.execute(Command::RemoveInstrument { track }).unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
+                .unwrap();
         }
         let base = crate::default_native_device_state_for_class(
             crate::NativeDeviceClass::Instrument,
@@ -1217,10 +1227,12 @@ fn live_control_change_events_reach_fm4_with_two_source_isolation_invalid_refusa
         )
         .unwrap();
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: with_mod,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: with_mod,
+                },
+            ))
             .unwrap();
         (editor.project().clone(), track)
     };

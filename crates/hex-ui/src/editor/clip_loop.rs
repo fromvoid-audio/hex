@@ -5,7 +5,7 @@ use super::{
     midi_source_controls::{self, SourceValues},
     pending_edit::{Disposition, Receipt},
 };
-use hex_project::{AudioViewResizeOperation, Clip, ClipId, Command};
+use hex_project::{AudioViewResizeOperation, Clip, ClipCommand, ClipId, Command, MidiCommand};
 #[path = "audio_clip_loop.rs"]
 mod audio;
 use hex_session::service::{ArrangementPlayStartAudition, Event, Request};
@@ -233,7 +233,7 @@ impl EditorView {
                     displayed,
                     Some(preview),
                     MidiEdit::Resize(operation),
-                    Command::ResizeMidiClipView { clip, operation },
+                    Command::from(hex_project::MidiCommand::ResizeMidiClipView { clip, operation }),
                 );
             } else {
                 if let Some((first, last)) = selected {
@@ -358,7 +358,7 @@ impl EditorView {
             displayed,
             Some(preview),
             MidiEdit::Resize(operation),
-            Command::ResizeMidiClipView { clip, operation },
+            Command::from(hex_project::MidiCommand::ResizeMidiClipView { clip, operation }),
         );
     }
 
@@ -369,30 +369,39 @@ impl EditorView {
         let Some((command, edit, preview_clip)) = self.state.as_ref().and_then(|s| {
             let command = midi_source_controls::edit_command(&s.project, clip, values)?;
             let edit = match &command {
-                Command::ResizeMidiClipView { operation, .. } => MidiEdit::Resize(*operation),
-                Command::SetMidiClipSource { .. } => MidiEdit::Source(values),
-                Command::SetSessionMidiClipSource { .. } => MidiEdit::Session(values),
+                Command::Midi(cmd) => match cmd.as_ref() {
+                    MidiCommand::ResizeMidiClipView { operation, .. } => {
+                        MidiEdit::Resize(*operation)
+                    }
+                    MidiCommand::SetMidiClipSource { .. } => MidiEdit::Source(values),
+                    _ => return None,
+                },
+                Command::Clip(cmd) => match cmd.as_ref() {
+                    ClipCommand::SetSessionMidiClipSource { .. } => MidiEdit::Session(values),
+                    _ => return None,
+                },
                 _ => return None,
             };
-            let preview_clip = s
-                .project
-                .midi_clip(clip)
-                .and_then(|arrangement| match &command {
-                    Command::ResizeMidiClipView {
-                        operation: hex_project::MidiViewResizeOperation::PlayStart { source_start },
-                        ..
-                    } => arrangement.with_play_start(*source_start).ok(),
-                    Command::ResizeMidiClipView {
-                        operation:
-                            hex_project::MidiViewResizeOperation::ScopeRange {
-                                start,
-                                end,
-                                looping,
-                            },
-                        ..
-                    } => arrangement.with_scope_range(*start, *end, *looping).ok(),
-                    _ => None,
-                });
+            let preview_clip =
+                s.project
+                    .midi_clip(clip)
+                    .and_then(|arrangement| match command.as_midi() {
+                        Some(MidiCommand::ResizeMidiClipView {
+                            operation:
+                                hex_project::MidiViewResizeOperation::PlayStart { source_start },
+                            ..
+                        }) => arrangement.with_play_start(*source_start).ok(),
+                        Some(MidiCommand::ResizeMidiClipView {
+                            operation:
+                                hex_project::MidiViewResizeOperation::ScopeRange {
+                                    start,
+                                    end,
+                                    looping,
+                                },
+                            ..
+                        }) => arrangement.with_scope_range(*start, *end, *looping).ok(),
+                        _ => None,
+                    });
             Some((command, edit, preview_clip))
         }) else {
             return;
@@ -486,8 +495,12 @@ impl EditorView {
             receipt: Receipt::new(self.project_generation),
         });
         let command = match edit {
-            AudioEdit::Resize(operation) => Command::ResizeAudioClipView { clip, operation },
-            AudioEdit::Toggle(looping) => Command::SetClipLooping { clip, looping },
+            AudioEdit::Resize(operation) => {
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView { clip, operation })
+            }
+            AudioEdit::Toggle(looping) => {
+                Command::from(hex_project::ClipCommand::SetClipLooping { clip, looping })
+            }
         };
         if !self.enqueue(Request::Edit(command)) {
             self.retire_pending_clip_loop();
@@ -503,78 +516,92 @@ impl EditorView {
         else {
             return false;
         };
-        match (&p.preview, request) {
+        let Request::Edit(command) = request else {
+            return false;
+        };
+        match (&p.preview, command) {
             (
                 Preview::Audio {
                     edit: AudioEdit::Resize(operation),
                     ..
                 },
-                Request::Edit(Command::ResizeAudioClipView {
+                Command::Clip(cmd),
+            ) => matches!(
+                cmd.as_ref(),
+                ClipCommand::ResizeAudioClipView {
                     clip,
                     operation: actual,
-                }),
-            ) => *clip == p.clip && operation == actual,
+                } if *clip == p.clip && operation == actual
+            ),
             (
                 Preview::Audio {
                     edit: AudioEdit::Toggle(looping),
                     ..
                 },
-                Request::Edit(Command::SetClipLooping {
+                Command::Clip(cmd),
+            ) => matches!(
+                cmd.as_ref(),
+                ClipCommand::SetClipLooping {
                     clip,
                     looping: actual,
-                }),
-            ) => *clip == p.clip && looping == actual,
+                } if *clip == p.clip && looping == actual
+            ),
             (
                 Preview::Midi {
                     edit: MidiEdit::Resize(operation),
                     ..
                 },
-                Request::Edit(Command::ResizeMidiClipView {
+                Command::Midi(cmd),
+            ) => matches!(
+                cmd.as_ref(),
+                MidiCommand::ResizeMidiClipView {
                     clip,
                     operation: actual,
-                }),
-            ) => *clip == p.clip && operation == actual,
+                } if *clip == p.clip && operation == actual
+            ),
             (
                 Preview::Midi {
                     edit: MidiEdit::Source(v),
                     ..
                 },
-                Request::Edit(Command::SetMidiClipSource {
+                Command::Midi(cmd),
+            ) => matches!(
+                cmd.as_ref(),
+                MidiCommand::SetMidiClipSource {
                     clip,
                     source_length,
                     source_start,
                     looping,
                     length,
                     ..
-                }),
-            ) => {
-                *clip == p.clip
+                } if *clip == p.clip
                     && source_length.raw() == v.source_length
                     && source_start.raw() == v.source_start
                     && *looping == v.looping
                     && length.raw() == v.arrangement_length
-            }
+            ),
             (
                 Preview::Midi {
                     edit: MidiEdit::Session(v),
                     ..
                 },
-                Request::Edit(Command::SetSessionMidiClipSource {
+                Command::Clip(cmd),
+            ) => matches!(
+                cmd.as_ref(),
+                ClipCommand::SetSessionMidiClipSource {
                     clip,
                     source_length,
                     source_start,
                     loop_start,
                     loop_end,
                     looping,
-                }),
-            ) => {
-                *clip == p.clip
+                } if *clip == p.clip
                     && source_length.raw() == v.source_length
                     && source_start.raw() == v.source_start
                     && loop_start.raw() == v.loop_start
                     && loop_end.raw() == v.loop_end
                     && *looping == v.looping
-            }
+            ),
             _ => false,
         }
     }
@@ -621,10 +648,12 @@ impl EditorView {
             && event.state.revision == pending.revision
         {
             pending.receipt = Receipt::new(pending.generation);
-            return Some(Request::Edit(Command::ResizeAudioClipView {
-                clip: pending.clip,
-                operation,
-            }));
+            return Some(Request::Edit(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: pending.clip,
+                    operation,
+                },
+            )));
         }
         if disposition != Disposition::Waiting
             && let Some(pending) = self.audio_detail.clip_loop.pending.take()

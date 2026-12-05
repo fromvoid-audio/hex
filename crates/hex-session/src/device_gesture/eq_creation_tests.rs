@@ -10,7 +10,10 @@ fn fixture() -> (
 ) {
     let mut session = Session::new(48_000, 16, 0).unwrap();
     let (Created::Track(track), _) = session
-        .command_prepared_revision(Command::AddTrack { name: "eq".into() }, None)
+        .command_prepared_revision(
+            Command::from(hex_project::TrackCommand::AddTrack { name: "eq".into() }),
+            None,
+        )
         .unwrap()
     else {
         panic!("track")
@@ -24,11 +27,11 @@ fn fixture() -> (
         .unwrap();
     let (Created::Device(device), prepared) = session
         .command_prepared_revision(
-            Command::InsertDevice {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             None,
         )
         .unwrap()
@@ -261,7 +264,7 @@ fn creation_coalescer_keeps_reserved_terminal_and_worker_rejects_changed_origin(
         .unwrap();
     session
         .command_prepared_revision(
-            Command::ReplaceDeviceState { device, state },
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
             Some(&prepared),
         )
         .unwrap();

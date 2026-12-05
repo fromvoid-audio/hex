@@ -36,9 +36,9 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     let added = edit(
         &mut h,
         &mut applied,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "bounce".into(),
-        },
+        }),
     );
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
@@ -121,19 +121,23 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     edit(
         &mut h,
         &mut applied,
-        Command::ReplaceDeviceState { device, state },
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
     );
-    edit(&mut h, &mut applied, Command::Gain { track, gain: 0.5 });
+    edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
+    );
     let offset = BeatTime::from_raw(BeatTime::ONE.raw() / 128);
     let length = BeatTime::from_raw(BeatTime::ONE.raw() / 16);
     let placed = edit(
         &mut h,
         &mut applied,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: offset,
             length,
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
@@ -141,7 +145,7 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     edit(
         &mut h,
         &mut applied,
-        Command::SetMidiClipSource {
+        Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: BeatTime::ONE,
             source_start: offset,
@@ -149,19 +153,19 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
             loop_end: BeatTime::ONE,
             looping: false,
             length,
-        },
+        }),
     );
     edit(
         &mut h,
         &mut applied,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: offset,
             duration: length,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        },
+        }),
     );
     let before = h.run(Request::ImportToNewTrack {
         path: other.wav(48_000, 8192),
@@ -228,9 +232,9 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     let scene = edit(
         &mut h,
         &mut applied,
-        Command::AddScene {
+        Command::from(hex_project::ClipCommand::AddScene {
             name: "bounce scene".into(),
-        },
+        }),
     );
     let Some(Created::Scene(scene)) = scene.created else {
         panic!("scene")
@@ -238,10 +242,10 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     let copied = edit(
         &mut h,
         &mut applied,
-        Command::CopyArrangementMidiToSession {
+        Command::from(hex_project::ClipCommand::CopyArrangementMidiToSession {
             source: clip,
             scene,
-        },
+        }),
     );
     let Some(SessionCellContent::Midi(cell)) = copied.state.project.session_cell(track, scene)
     else {
@@ -251,14 +255,14 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     let selected = edit(
         &mut h,
         &mut applied,
-        Command::SetSessionMidiClipSource {
+        Command::from(hex_project::ClipCommand::SetSessionMidiClipSource {
             clip: cell,
             source_length: BeatTime::ONE,
             source_start: offset,
             loop_start: offset,
             loop_end: BeatTime::from_raw(offset.raw() + length.raw()),
             looping: true,
-        },
+        }),
     );
     let session_frames = selected.state.project.midi_bounce_range(cell).unwrap().1;
     assert_eq!(session_frames, range.1);
@@ -368,11 +372,11 @@ fn track_bounce_in_place_and_its_history_apply_while_playing() {
     let inserted = edit(
         &mut h,
         &mut applied,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
+        }),
     );
     h.audio
         .as_mut()
@@ -452,9 +456,9 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     let added_receiver = edit(
         &mut h,
         &mut applied,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "synth receiver".into(),
-        },
+        }),
     );
     let Some(Created::Track(receiver_track)) = added_receiver.created else {
         panic!("receiver track")
@@ -483,10 +487,10 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::RenameNativeSource {
+        Command::from(hex_project::DeviceCommand::RenameNativeSource {
             source: synth_source,
             name: "retained sine lead".into(),
-        },
+        }),
     );
     let synth_state = inserted_synth
         .state
@@ -500,10 +504,10 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::ReplaceDeviceState {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device: synth_device,
             state: synth_state,
-        },
+        }),
     );
     let local_utility = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -515,19 +519,19 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track: receiver_track,
             before: None,
             state: local_utility,
-        },
+        }),
     );
 
     let added_sampler = edit(
         &mut h,
         &mut applied,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler track".into(),
-        },
+        }),
     );
     let Some(Created::Track(sampler_track)) = added_sampler.created else {
         panic!("sampler track")
@@ -571,10 +575,10 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::RenameNativeSource {
+        Command::from(hex_project::DeviceCommand::RenameNativeSource {
             source: sampler_source,
             name: "retained constant sampler".into(),
-        },
+        }),
     );
     let sampler_state = loaded_sampler
         .state
@@ -588,19 +592,19 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::ReplaceDeviceState {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device: sampler_device,
             state: sampler_state,
-        },
+        }),
     );
 
     // 2. Bind a second contributor track to the SAME retained synth and place simultaneous MIDI.
     let added_contributor = edit(
         &mut h,
         &mut applied,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "synth contributor".into(),
-        },
+        }),
     );
     let Some(Created::Track(contributor_track)) = added_contributor.created else {
         panic!("contributor track")
@@ -608,20 +612,20 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor_track,
             source: Some(synth_source),
-        },
+        }),
     );
     for (track, pitch) in [(receiver_track, 60_u8), (contributor_track, 67_u8)] {
         let placed = edit(
             &mut h,
             &mut applied,
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            },
+            }),
         );
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("midi clip")
@@ -629,14 +633,14 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         edit(
             &mut h,
             &mut applied,
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch,
                 channel: 0,
                 velocity: 110,
-            },
+            }),
         );
     }
     h.audio
@@ -661,10 +665,12 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
 
     // 3. Whole-track in-place bounce on the contributor track: contributor prints to audio
     // and unlinks, while receiver + retained synth stay intact and Undo/Redo works in one step.
-    let before_bounce = h.run(Request::Edit(Command::Gain {
-        track: contributor_track,
-        gain: 1.0,
-    }));
+    let before_bounce = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::Gain {
+            track: contributor_track,
+            gain: 1.0,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let bounced = super::resident_sections::run_callback(
         &mut h,
@@ -741,7 +747,11 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     // 4. Delete printed track, receiver track, and sampler track: BOTH retained sources
     // survive with zero linked tracks and persist across a cold disk save.
     for track in [contributor_track, receiver_track, sampler_track] {
-        edit(&mut h, &mut applied, Command::RemoveTrack(track));
+        edit(
+            &mut h,
+            &mut applied,
+            Command::from(hex_project::TrackCommand::RemoveTrack(track)),
+        );
     }
     let saved = h.run(Request::SaveNew(saved_path.clone()));
     assert!(saved.save_complete, "{:?}", saved.error);
@@ -824,9 +834,9 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         let added = edit(
             &mut h,
             &mut applied,
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "reused synth".into(),
-            },
+            }),
         );
         let Some(Created::Track(track)) = added.created else {
             panic!("fresh synth track")
@@ -834,19 +844,19 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         edit(
             &mut h,
             &mut applied,
-            Command::BindTrackSource {
+            Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(synth_source),
-            },
+            }),
         );
         let placed = edit(
             &mut h,
             &mut applied,
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            },
+            }),
         );
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("fresh synth clip")
@@ -854,14 +864,14 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         edit(
             &mut h,
             &mut applied,
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 64,
                 channel: 0,
                 velocity: 120,
-            },
+            }),
         );
         track
     };
@@ -869,9 +879,9 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         let added = edit(
             &mut h,
             &mut applied,
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "reused sampler".into(),
-            },
+            }),
         );
         let Some(Created::Track(track)) = added.created else {
             panic!("fresh sampler track")
@@ -879,19 +889,19 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         edit(
             &mut h,
             &mut applied,
-            Command::BindTrackSource {
+            Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(sampler_source),
-            },
+            }),
         );
         let placed = edit(
             &mut h,
             &mut applied,
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            },
+            }),
         );
         let Some(Created::Clip(clip)) = placed.created else {
             panic!("fresh sampler clip")
@@ -899,14 +909,14 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         edit(
             &mut h,
             &mut applied,
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            },
+            }),
         );
         track
     };
@@ -937,7 +947,9 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     // 6. Explicit manager deletion only: deleting a referenced source refuses cleanly;
     // unlinking then deleting removes the source, and Undo restores exact identity/state.
     h.service
-        .submit(Request::Edit(Command::RemoveNativeSource(sampler_source)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(sampler_source),
+        )))
         .unwrap();
     let refused_delete = h.next();
     assert!(refused_delete.error.is_some());
@@ -951,15 +963,17 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::BindTrackSource {
+        Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: fresh_sampler_track,
             source: None,
-        },
+        }),
     );
     let deleted = edit(
         &mut h,
         &mut applied,
-        Command::RemoveNativeSource(sampler_source),
+        Command::from(hex_project::DeviceCommand::RemoveNativeSource(
+            sampler_source,
+        )),
     );
     assert!(
         deleted

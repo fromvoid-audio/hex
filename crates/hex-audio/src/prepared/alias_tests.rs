@@ -22,38 +22,42 @@ fn measured(callback: &mut Callback, output: &mut [Frame]) {
 fn alias_edit_unique_removal_and_shutdown_do_not_reclaim_sources_in_callback() {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "aliases".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "aliases".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let Created::Clips { first: alias, .. } = editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
         .unwrap()
     else {
         panic!("alias")
@@ -62,16 +66,20 @@ fn alias_edit_unique_removal_and_shutdown_do_not_reclaim_sources_in_callback() {
     let mut output = [[0.0; 2]; 127];
     for edit in [
         None,
-        Some(Command::AddMidiNote {
+        Some(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: alias,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 90,
-        }),
-        Some(Command::MakeClipsUnique(vec![alias])),
-        Some(Command::RemoveMidiClip(clip)),
+        })),
+        Some(Command::from(hex_project::ClipCommand::MakeClipsUnique(
+            vec![alias],
+        ))),
+        Some(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            clip,
+        ))),
     ] {
         if let Some(edit) = edit {
             editor.execute(edit).unwrap();
@@ -112,38 +120,42 @@ fn alias_edit_unique_removal_and_shutdown_do_not_reclaim_sources_in_callback() {
 fn alias_source_edit_undo_redo_reaches_active_callback_without_allocations() {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "aliases".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "aliases".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let Created::Clips { first: alias, .. } = editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
         .unwrap()
     else {
         panic!("alias")
@@ -205,23 +217,25 @@ fn alias_source_edit_undo_redo_reaches_active_callback_without_allocations() {
     let reference = |with_added_note: bool| {
         let mut reference = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
         let Created::Track(track) = reference
-            .execute(Command::InsertTrackWithDevice {
-                name: "reference".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "reference".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("reference track")
         };
         for start in [BeatTime::ZERO, BeatTime::ONE] {
             let Created::Clip(clip) = reference
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("reference clip")
@@ -232,14 +246,14 @@ fn alias_source_edit_undo_redo_reaches_active_callback_without_allocations() {
                     .take(if with_added_note { 2 } else { 1 })
             {
                 reference
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::ZERO,
                         duration: BeatTime::ONE,
                         pitch,
                         channel: 0,
                         velocity,
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -256,14 +270,14 @@ fn alias_source_edit_undo_redo_reaches_active_callback_without_allocations() {
     let original = publish(&editor, &mut control, &mut callback, &mut output);
     assert_eq!(original, expected_original);
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: alias,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap();
     let changed = editor.project().snapshot();
     let edited = publish(&editor, &mut control, &mut callback, &mut output);

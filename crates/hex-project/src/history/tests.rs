@@ -4,10 +4,10 @@ mod staged_edit_tests {
     use crate::history::*;
 
     fn insert() -> Command {
-        Command::InsertMainDevice {
+        Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: crate::default_instrument_state().unwrap(),
-        }
+        })
     }
 
     #[test]
@@ -71,9 +71,9 @@ mod staged_edit_tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -81,21 +81,23 @@ mod staged_edit_tests {
         let mut devices = Vec::new();
         for _ in 0..4 {
             let Created::Device(device) = editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(crate::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: crate::default_instrument_state().unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("device");
             };
             devices.push(device);
         }
-        let reorder = || Command::ReorderDevices {
-            owner: DeviceChainOwner::Track(track),
-            selected: DeviceSelectionIds::new(&[devices[0], devices[2]]).unwrap(),
-            before: None,
+        let reorder = || {
+            Command::from(crate::DeviceCommand::ReorderDevices {
+                owner: DeviceChainOwner::Track(track),
+                selected: DeviceSelectionIds::new(&[devices[0], devices[2]]).unwrap(),
+                before: None,
+            })
         };
         let original = editor.project().clone();
         editor.execute(reorder()).unwrap();
@@ -133,9 +135,9 @@ mod staged_edit_tests {
             .execute_many_prepared::<(), Invalid>(
                 vec![
                     reorder(),
-                    Command::SetTrackGains {
+                    Command::from(crate::TrackCommand::SetTrackGains {
                         gains: vec![(track, 0.5)],
-                    },
+                    }),
                 ],
                 |_, _| Ok(()),
             )
@@ -185,7 +187,9 @@ mod staged_edit_tests {
         assert!(!other.can_undo());
 
         let stale = editor.stage_edit(insert()).unwrap();
-        editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::MasterGain { gain: 0.5 }))
+            .unwrap();
         assert!(editor.try_undo().unwrap());
         assert_eq!(editor.project(), &original);
         assert!(editor.commit_staged_edit(stale).is_err());
@@ -200,10 +204,12 @@ mod staged_edit_tests {
     #[test]
     fn a_staged_no_op_keeps_redo_and_a_batch_invalidates_older_candidates() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
-        editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::MasterGain { gain: 0.5 }))
+            .unwrap();
         assert!(editor.undo());
         let no_op = editor
-            .stage_edit(Command::MasterGain { gain: 1.0 })
+            .stage_edit(Command::from(crate::TrackCommand::MasterGain { gain: 1.0 }))
             .unwrap();
         editor.commit_staged_edit(no_op).unwrap();
         assert!(!editor.can_undo());
@@ -211,9 +217,10 @@ mod staged_edit_tests {
 
         let older = editor.stage_edit(insert()).unwrap();
         editor
-            .execute_many_prepared(vec![Command::MasterGain { gain: 0.7 }], |_, _| {
-                Ok::<_, Invalid>(())
-            })
+            .execute_many_prepared(
+                vec![Command::from(crate::TrackCommand::MasterGain { gain: 0.7 })],
+                |_, _| Ok::<_, Invalid>(()),
+            )
             .unwrap();
         assert!(editor.commit_staged_edit(older).is_err());
         assert!(editor.project().main_devices().is_empty());
@@ -227,28 +234,28 @@ mod retained_source_batch_tests {
     fn editor_with_receiver(retained: bool) -> (Editor, crate::TrackId, crate::SourceId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
+            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![crate::default_instrument_state().unwrap()],
                 instrument_index: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!("source")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track: receiver,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         if retained {
@@ -263,10 +270,10 @@ mod retained_source_batch_tests {
         for unlink in [false, true] {
             let (mut editor, receiver, source) = editor_with_receiver(true);
             editor
-                .execute(Command::RenameTrack {
+                .execute(Command::from(crate::TrackCommand::RenameTrack {
                     track: receiver,
                     name: "changed".into(),
-                })
+                }))
                 .unwrap();
             assert!(editor.undo());
             let before = editor.project().snapshot();
@@ -274,21 +281,21 @@ mod retained_source_batch_tests {
             let redo = editor.can_redo();
             let mut called = false;
             let command = if unlink {
-                Command::BindTrackSource {
+                Command::from(crate::DeviceCommand::BindTrackSource {
                     track: receiver,
                     source: None,
-                }
+                })
             } else {
-                Command::SetNativeSourceReceiver {
+                Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
                     source,
                     track: None,
-                }
+                })
             };
             let result = editor.execute_many_prepared(
                 vec![
-                    Command::AddTrack {
+                    Command::from(crate::TrackCommand::AddTrack {
                         name: "temporary".into(),
-                    },
+                    }),
                     command,
                 ],
                 |_, _| {
@@ -314,18 +321,18 @@ mod retained_source_batch_tests {
             editor
                 .execute_many_prepared(
                     vec![
-                        Command::SetNativeSourceReceiver {
+                        Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
                             source,
                             track: None,
-                        },
-                        Command::SetNativeSourceReceiver {
+                        }),
+                        Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
                             source,
                             track: Some(receiver),
-                        },
-                        Command::RenameTrack {
+                        }),
+                        Command::from(crate::TrackCommand::RenameTrack {
                             track: receiver,
                             name: "renamed".into(),
-                        },
+                        }),
                     ],
                     |_, _| Ok::<(), Invalid>(()),
                 )
@@ -340,28 +347,28 @@ mod retained_source_batch_tests {
 
     fn add_peer(editor: &mut Editor, source: crate::SourceId) -> crate::TrackId {
         let Created::Track(peer) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "peer".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("peer")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track: peer,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         peer
     }
 
     fn group(editor: &mut Editor, tracks: &[crate::TrackId]) -> crate::TrackId {
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
                 tracks: crate::TrackSelectionIds::new(tracks).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -381,10 +388,10 @@ mod retained_source_batch_tests {
                 receiver
             };
             editor
-                .execute(Command::RenameTrack {
+                .execute(Command::from(crate::TrackCommand::RenameTrack {
                     track: peer,
                     name: "changed".into(),
-                })
+                }))
                 .unwrap();
             assert!(editor.undo());
             let before = editor.project().snapshot();
@@ -392,17 +399,23 @@ mod retained_source_batch_tests {
             let mut prepared = false;
             let result = if mode == 1 {
                 editor
-                    .execute_many_prepared(vec![Command::RemoveTrack(target)], |_, _| {
-                        prepared = true;
-                        Ok::<(), Invalid>(())
-                    })
+                    .execute_many_prepared(
+                        vec![Command::from(crate::TrackCommand::RemoveTrack(target))],
+                        |_, _| {
+                            prepared = true;
+                            Ok::<(), Invalid>(())
+                        },
+                    )
                     .map(|_| ())
             } else {
                 editor
-                    .execute_prepared(Command::RemoveTrack(target), |_| {
-                        prepared = true;
-                        Ok::<(), Invalid>(())
-                    })
+                    .execute_prepared(
+                        Command::from(crate::TrackCommand::RemoveTrack(target)),
+                        |_| {
+                            prepared = true;
+                            Ok::<(), Invalid>(())
+                        },
+                    )
                     .map(|_| ())
             };
             assert!(result.is_err());
@@ -425,8 +438,8 @@ mod retained_source_batch_tests {
             });
             let before = editor.project().snapshot();
             let command = match group {
-                Some(group) => Command::RemoveTrack(group),
-                None => Command::RemoveTracks(vec![receiver, peer]),
+                Some(group) => Command::from(crate::TrackCommand::RemoveTrack(group)),
+                None => Command::from(crate::TrackCommand::RemoveTracks(vec![receiver, peer])),
             };
             editor.execute(command).unwrap();
             assert!(editor.project().track(receiver).is_none());
@@ -441,14 +454,18 @@ mod retained_source_batch_tests {
             assert!(editor.project().track(receiver).is_none());
         }
         let (mut editor, receiver, source) = editor_with_receiver(true);
-        editor.execute(Command::RemoveTrack(receiver)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::RemoveTrack(receiver)))
+            .unwrap();
         assert_eq!(
             editor.project().native_source(source).unwrap().receiver(),
             None
         );
         let (mut ordinary, receiver, source) = editor_with_receiver(false);
         let peer = add_peer(&mut ordinary, source);
-        ordinary.execute(Command::RemoveTrack(receiver)).unwrap();
+        ordinary
+            .execute(Command::from(crate::TrackCommand::RemoveTrack(receiver)))
+            .unwrap();
         assert!(ordinary.project().track(peer).is_some());
         assert_eq!(
             ordinary.project().native_source(source).unwrap().receiver(),
@@ -467,7 +484,9 @@ mod prepared_capacity_tests {
         assert!(!editor.try_redo().unwrap());
         for name in ["first", "second"] {
             editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(crate::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap();
         }
         assert!(editor.try_undo().unwrap());
@@ -483,7 +502,9 @@ mod prepared_capacity_tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
         for name in ["first", "second", "third"] {
             editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(crate::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap();
         }
         for expected_tracks in [2, 1] {
@@ -526,18 +547,18 @@ mod gain_touch_epoch_tests {
         for prepared in [false, true] {
             let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
             let Created::Track(id) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(crate::TrackCommand::AddTrack {
                     name: "touch".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             editor
-                .execute(Command::Gain {
+                .execute(Command::from(crate::TrackCommand::Gain {
                     track: id,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
             // Private metadata fixture: no production recording/adoption API is opened.
             Arc::make_mut(&mut editor.project).tracks[0]
@@ -603,12 +624,12 @@ mod batch_tests {
         let (results, tracks) = editor
             .execute_many_prepared(
                 vec![
-                    Command::AddTrack {
+                    Command::from(crate::TrackCommand::AddTrack {
                         name: "first".into(),
-                    },
-                    Command::AddTrack {
+                    }),
+                    Command::from(crate::TrackCommand::AddTrack {
                         name: "second".into(),
-                    },
+                    }),
                 ],
                 |candidate, results| {
                     calls += 1;
@@ -631,9 +652,9 @@ mod batch_tests {
     fn late_command_and_preparation_refusal_preserve_ids_and_redo() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "prior".into(),
-            })
+            }))
             .unwrap();
         assert!(editor.undo());
         let before = editor.project().clone();
@@ -642,12 +663,12 @@ mod batch_tests {
             editor
                 .execute_many_prepared(
                     vec![
-                        Command::AddTrack {
+                        Command::from(crate::TrackCommand::AddTrack {
                             name: "valid".into()
-                        },
-                        Command::AddTrack {
+                        }),
+                        Command::from(crate::TrackCommand::AddTrack {
                             name: String::new()
-                        }
+                        })
                     ],
                     |_, _| {
                         called = true;
@@ -663,9 +684,9 @@ mod batch_tests {
         assert!(
             editor
                 .execute_many_prepared(
-                    vec![Command::AddTrack {
+                    vec![Command::from(crate::TrackCommand::AddTrack {
                         name: "valid".into()
-                    }],
+                    })],
                     |_, _| Err::<(), _>(Invalid("preparation refused"))
                 )
                 .is_err()
@@ -678,9 +699,9 @@ mod batch_tests {
     fn empty_batch_preserves_redo_and_oversized_refuses_before_preparation() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "prior".into(),
-            })
+            }))
             .unwrap();
         editor.undo();
         let before = editor.project().clone();
@@ -695,7 +716,10 @@ mod batch_tests {
         assert!(
             editor
                 .execute_many_prepared(
-                    vec![Command::MasterGain { gain: 1.0 }; crate::MAX_CLIPS + 1],
+                    vec![
+                        Command::from(crate::TrackCommand::MasterGain { gain: 1.0 });
+                        crate::MAX_CLIPS + 1
+                    ],
                     |_, _| -> Result<(), Invalid> { panic!("must refuse before preparation") }
                 )
                 .is_err()

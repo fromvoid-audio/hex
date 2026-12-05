@@ -351,15 +351,17 @@ mod tests {
         let mut doc =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(key_track) = doc
-            .execute(Command::AddTrack { name: "key".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "key".into(),
+            }))
             .unwrap()
         else {
             panic!("key track");
         };
         let Created::Track(target_track) = doc
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("target track");
@@ -377,21 +379,21 @@ mod tests {
         )
         .unwrap();
         let _ = doc
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: target_track,
                 before: None,
                 state: comp_state,
-            })
+            }))
             .unwrap();
 
         let gate_state =
             crate::default_native_device_state(DeviceTypeId::from_static("hex.gate")).unwrap();
         let Created::Device(gate_id) = doc
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: target_track,
                 before: None,
                 state: gate_state,
-            })
+            }))
             .unwrap()
         else {
             panic!("gate device");
@@ -400,18 +402,18 @@ mod tests {
         let shifter_state =
             crate::default_native_device_state(DeviceTypeId::from_static("hex.shifter")).unwrap();
         let _ = doc
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: target_track,
                 before: None,
                 state: shifter_state,
-            })
+            }))
             .unwrap();
 
         // Route key_track -> Gate external sidechain.
-        doc.execute(Command::SetSidechain {
+        doc.execute(Command::from(hex_project::RoutingCommand::SetSidechain {
             device: gate_id,
             source: Some(key_track),
-        })
+        }))
         .unwrap();
 
         let revision = crate::PreparedRevision::prepare(

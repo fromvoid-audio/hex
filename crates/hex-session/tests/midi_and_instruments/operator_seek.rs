@@ -23,12 +23,14 @@ fn operator_preroll(lfo: Option<bool>) {
     const OPERATOR: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.operator");
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 16).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "operator seek".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "operator seek".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("MIDI track")
     else {
         panic!("expected MIDI track")
@@ -69,30 +71,32 @@ fn operator_preroll(lfo: Option<bool>) {
         }
     }
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        ))
         .expect("enable feedback");
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).expect("clip length"),
-        })
+        }))
         .expect("MIDI clip")
     else {
         panic!("expected MIDI clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 4).expect("note duration"),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("MIDI note");
     let revision = Arc::new(
         PreparedRevision::prepare(

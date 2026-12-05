@@ -116,9 +116,9 @@ mod tests {
             hex_project::Editor::new(hex_project::Project::new(48_000).expect("project"), 4)
                 .expect("editor");
         let hex_project::Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .expect("track")
         else {
             panic!("track");

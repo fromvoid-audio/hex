@@ -196,12 +196,12 @@ mod tests {
     fn source_with_latency(latency: bool) -> Arc<PreparedRevision> {
         let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "original.wav".into(),
                 sample_rate: 8_000,
                 frames: 32_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
@@ -217,10 +217,12 @@ mod tests {
                 )
                 .unwrap();
             editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: limiter,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: limiter,
+                    },
+                ))
                 .unwrap();
         }
         let audio = Audio::new(
@@ -669,61 +671,65 @@ mod tests {
                 use hex_project::{BeatTime, Tempo};
                 let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
                 editor
-                    .execute(Command::SetTempoPoint {
+                    .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                         beat: BeatTime::ZERO,
                         tempo: Tempo::new(123_000_000).unwrap(),
-                    })
+                    }))
                     .unwrap();
                 let Created::Track(track) = editor
-                    .execute(Command::InsertTrackWithDevice {
-                        name: "keys".into(),
-                        before_track: None,
-                        slot: hex_project::TrackDeviceSlot::Instrument,
-                        state: hex_project::default_instrument_state().unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::TrackCommand::InsertTrackWithDevice {
+                            name: "keys".into(),
+                            before_track: None,
+                            slot: hex_project::TrackDeviceSlot::Instrument,
+                            state: hex_project::default_instrument_state().unwrap(),
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("track")
                 };
                 let Created::Scene(scene) = editor
-                    .execute(Command::AddScene {
+                    .execute(Command::from(hex_project::ClipCommand::AddScene {
                         name: "scene".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("scene")
                 };
                 let Created::SessionClip(session_clip) = editor
-                    .execute(Command::CreateSessionMidiClip {
-                        track,
-                        scene,
-                        name: "source".into(),
-                        source_length: BeatTime::from_quarters(4).unwrap(),
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::CreateSessionMidiClip {
+                            track,
+                            scene,
+                            name: "source".into(),
+                            source_length: BeatTime::from_quarters(4).unwrap(),
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("clip")
                 };
                 let Created::Clip(arrangement_clip) = editor
-                    .execute(Command::PlaceMidiClip {
+                    .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                         track,
                         start: BeatTime::ZERO,
                         length: BeatTime::from_quarters(4).unwrap(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("clip")
                 };
                 for clip in [session_clip, arrangement_clip] {
                     editor
-                        .execute(Command::AddMidiNote {
+                        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                             clip,
                             start: BeatTime::ZERO,
                             duration: BeatTime::ONE,
                             pitch: 60,
                             channel: 0,
                             velocity: 100,
-                        })
+                        }))
                         .unwrap();
                 }
                 let source = Arc::new(

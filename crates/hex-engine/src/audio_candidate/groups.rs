@@ -584,11 +584,11 @@ mod tests {
         };
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 8,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let (mut old, _old_anchors, _, _) = stream_owner(editor.project());
         let state = crate::default_native_device_state_for_class(
@@ -597,10 +597,12 @@ mod tests {
         )
         .unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         let (mut unapproved, _unapproved_anchors, _, _) = stream_owner(editor.project());
         let (mut approved, _approved_anchors, _, _) = stream_owner(editor.project());
@@ -761,29 +763,31 @@ mod tests {
         };
         let mut editor = fixture.editor;
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: LOOP as u64,
                 enabled: true,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: crate::default_native_device_state_for_class(
-                    crate::NativeDeviceClass::Effect,
-                    crate::DeviceTypeId::from_static("hex.limiter"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Effect,
+                        crate::DeviceTypeId::from_static("hex.limiter"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         let (mut old, old_anchors, _, _) = stream_owner(editor.project());
         let latency = old.status().unwrap().main_output_latency_frames;
         assert!(latency > 0);
         editor
-            .execute(Command::SetProjectTempo {
+            .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                 tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let (mut next, next_anchors, _, _) = stream_owner(editor.project());
         old.apply_action(crate::PlaybackAction::Transport(
@@ -949,22 +953,26 @@ mod tests {
         let mut ids = vec![x];
         for name in ["y", "z"] {
             let Created::Track(id) = editor
-                .execute(Command::InsertTrackWithDevice {
-                    name: name.into(),
-                    before_track: None,
-                    slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
-                })
+                .execute(Command::from(
+                    hex_project::TrackCommand::InsertTrackWithDevice {
+                        name: name.into(),
+                        before_track: None,
+                        slot: hex_project::TrackDeviceSlot::Instrument,
+                        state: hex_project::default_instrument_state()
+                            .expect("fixture instrument state"),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("track")
             };
             editor
-                .execute(Command::RemoveInstrument { track: id })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track: id },
+                ))
                 .unwrap();
             editor
-                .execute(Command::PlaceClip {
+                .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                     track: id,
                     asset,
                     start: 0,
@@ -972,7 +980,7 @@ mod tests {
                     source_offset: 0,
                     source_length: 8,
                     looping: false,
-                })
+                }))
                 .unwrap();
             ids.push(id);
         }
@@ -1010,8 +1018,16 @@ mod tests {
         }
         let a_project = hex_project::Project::from_snapshot(snapshot).unwrap();
         let mut editor = Editor::new(a_project.clone(), 8).unwrap();
-        editor.execute(Command::RemoveTrack(ids[0])).unwrap();
-        editor.execute(Command::RemoveTrack(ids[1])).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                ids[0],
+            )))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                ids[1],
+            )))
+            .unwrap();
         let b_project = editor.project().clone();
         let c_project = b_project.clone();
         let (mut a, aa, ap, ac) = owner(&a_project);

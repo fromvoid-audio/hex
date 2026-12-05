@@ -6,31 +6,31 @@ fn beat(value: u64) -> BeatTime {
 fn fixture(midi: bool) -> (Editor, TrackId, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "paint".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let command = if midi {
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(2),
             length: beat(8),
-        }
+        })
     } else {
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "immutable.wav".into(),
                 sample_rate: 48_000,
                 frames: 200_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
-        Command::PlaceClip {
+        Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 48_000,
@@ -38,41 +38,41 @@ fn fixture(midi: bool) -> (Editor, TrackId, ClipId) {
             source_offset: 12_000,
             source_length: 96_000,
             looping: true,
-        }
+        })
     };
     let Created::Clip(clip) = editor.execute(command).unwrap() else {
         panic!("clip")
     };
     editor
-        .execute(Command::RenameClip {
+        .execute(Command::from(hex_project::ClipCommand::RenameClip {
             clip,
             name: "original".into(),
-        })
+        }))
         .unwrap();
     if midi {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: beat(8),
                 pitch: 63,
                 channel: 2,
                 velocity: 91,
-            })
+            }))
             .unwrap();
     } else {
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 24_000,
                 fade_out: 24_000,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipGain {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip,
                 millidb: -6_000,
-            })
+            }))
             .unwrap();
     }
     (editor, track, clip)
@@ -85,11 +85,13 @@ fn clip_paint_cuts_audio_and_midi_with_source_mapping_boundaries_and_one_undo() 
             let (mut editor, track, original) = fixture(midi);
             let before = editor.project().clone();
             let Created::Clip(painted) = editor
-                .execute(Command::PlaceMidiClipWithOverwrite {
-                    track,
-                    start: beat(start),
-                    length: beat(end - start),
-                })
+                .execute(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
+                        track,
+                        start: beat(start),
+                        length: beat(end - start),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("painted clip")
@@ -178,9 +180,9 @@ fn clip_paint_cuts_audio_and_midi_with_source_mapping_boundaries_and_one_undo() 
 fn clip_paint_refuses_invalid_stale_and_failed_preparation_without_partial_cuts() {
     let (mut editor, track, _) = fixture(false);
     let Created::Track(stale) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "stale".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -194,21 +196,23 @@ fn clip_paint_refuses_invalid_stale_and_failed_preparation_without_partial_cuts(
     ] {
         assert!(
             editor
-                .execute(Command::PlaceMidiClipWithOverwrite {
-                    track: target,
-                    start,
-                    length
-                })
+                .execute(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
+                        track: target,
+                        start,
+                        length
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
         assert!(editor.can_redo());
     }
-    let command = Command::PlaceMidiClipWithOverwrite {
+    let command = Command::from(hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
         track,
         start: beat(4),
         length: beat(1),
-    };
+    });
     let result: Result<_, Invalid> = editor.execute_validated(command.clone(), |candidate| {
         assert_eq!(candidate.track(track).unwrap().clips().len(), 2);
         Err(Invalid("injected preparation refusal"))

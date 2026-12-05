@@ -53,11 +53,13 @@ fn verified_granular_edits_publish_worker_audio_in_both_modes() {
         let imported = h.run(Request::Import(path.clone()));
         h.applied(h.context.unwrap());
         let clip = imported.state.project.tracks()[0].clips()[0].id();
-        let neutral = h.run(Request::Edit(hex_project::Command::SetClipFades {
-            clip,
-            fade_in: 0,
-            fade_out: 0,
-        }));
+        let neutral = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        )));
         h.applied(h.context.unwrap());
         let warp = hex_project::default_audio_warp(
             neutral.state.project.clip(clip).unwrap(),
@@ -65,10 +67,12 @@ fn verified_granular_edits_publish_worker_audio_in_both_modes() {
             mode,
         )
         .unwrap();
-        let edited = h.run(Request::Edit(hex_project::Command::SetAudioClipWarp {
-            clip,
-            settings: Some(warp),
-        }));
+        let edited = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(warp),
+            },
+        )));
         assert!(edited.playback.is_none());
         assert_eq!(
             edited
@@ -101,9 +105,11 @@ fn verified_granular_edits_publish_worker_audio_in_both_modes() {
             .1
             .metadata()
             .key();
-        let stretched = h.run(Request::Edit(hex_project::Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        }));
+        let stretched = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+            },
+        )));
         let stretched_source = stretched.state.canonical_audio_source.as_ref().unwrap();
         let stretched_key = stretched_source
             .required_granular_roots(1)
@@ -134,10 +140,9 @@ fn verified_granular_edits_publish_worker_audio_in_both_modes() {
             .unwrap()
             .applied_audio_source();
         fs::remove_file(path).unwrap();
-        let missing = h.run(Request::Edit(hex_project::Command::SetAudioClipPitch {
-            clip,
-            cents: 300,
-        }));
+        let missing = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 300 },
+        )));
         assert!(
             missing.error.is_none(),
             "canonical edit must remain editable"

@@ -48,9 +48,11 @@ fn fixture(
     visual.simulate_resize(size(px(1400.), px(800.)));
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "source".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, cx| {
@@ -58,11 +60,13 @@ fn fixture(
             start: 0,
             length: 384_000,
         });
-        assert!(v.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: old.start(),
-            end: old.end(),
-            enabled: old.enabled()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: old.start(),
+                end: old.end(),
+                enabled: old.enabled()
+            }
+        ))));
         cx.notify();
     });
     pump(&editor, &mut visual);
@@ -234,7 +238,9 @@ fn stale_toolbar_toggle_refusal_preserves_clear_history_and_repaints(cx: &mut Te
     // response, leaving the view stale for the actual toolbar toggle.
     editor.update(&mut visual, |v, _| {
         v.service
-            .submit(Request::Edit(Command::ClearLoopRegion))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::ClearLoopRegion,
+            )))
             .unwrap();
     });
     let cleared = hold_real_response(&editor, &mut visual);
@@ -384,7 +390,9 @@ fn replacement_loop_stays_painted_until_its_real_response_installs(cx: &mut Test
     pump(&editor, &mut visual);
     assert_eq!(painted_range(&mut visual), held);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::ClearLoopRegion)))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ClearLoopRegion
+        ))))
     });
     pump(&editor, &mut visual);
     assert!(visual.debug_bounds("loop-guide-start").is_none());
@@ -419,9 +427,11 @@ fn earlier_success_and_refusal_ack_do_not_retire_loop_replacement(cx: &mut TestA
         let (_environment, editor, mut visual) = fixture(cx, old);
         let held = begin_paint(&editor, &mut visual);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::MasterGain {
-                gain: if fail { f32::NAN } else { 0.5 }
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::MasterGain {
+                    gain: if fail { f32::NAN } else { 0.5 }
+                }
+            ))))
         });
         let end = rail_point(&mut visual, 0.5);
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
@@ -455,8 +465,9 @@ fn deferred_loop_is_stamped_only_when_the_real_request_is_submitted(cx: &mut Tes
     let held = begin_paint(&editor, &mut visual);
     // Existing UI backpressure queue; both entries will execute on real Service.
     editor.update(&mut visual, |v, _| {
-        v.pending_requests
-            .push_back(Request::Edit(Command::MasterGain { gain: 0.75 }))
+        v.pending_requests.push_back(Request::Edit(Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 0.75 },
+        )))
     });
     let end = rail_point(&mut visual, 0.5);
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
@@ -494,8 +505,9 @@ fn queue_refusal_restores_real_old_paint_without_inserting_loop_history(cx: &mut
     begin_paint(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
         for _ in 0..crate::editor::UI_REQUEST_CAPACITY {
-            v.pending_requests
-                .push_back(Request::Edit(Command::MasterGain { gain: 0.25 }));
+            v.pending_requests.push_back(Request::Edit(Command::from(
+                hex_project::TrackCommand::MasterGain { gain: 0.25 },
+            )));
         }
     });
     let end = rail_point(&mut visual, 0.5);
@@ -584,7 +596,9 @@ fn active_loop_retires_on_real_revision_or_document_replacement(cx: &mut TestApp
                     reservation: None,
                 }
             } else {
-                Request::Edit(Command::MasterGain { gain: 0.75 })
+                Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+                    gain: 0.75,
+                }))
             }))
         });
         pump(&editor, &mut visual);
@@ -687,8 +701,9 @@ fn another_paint_while_deferred_keeps_the_original_pending_intent(cx: &mut TestA
         fixture(cx, LoopRegion::new(24_000, 48_000, true).unwrap());
     let held = begin_paint(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        v.pending_requests
-            .push_back(Request::Edit(Command::MasterGain { gain: 0.75 }))
+        v.pending_requests.push_back(Request::Edit(Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 0.75 },
+        )))
     });
     let end = rail_point(&mut visual, 0.5);
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());

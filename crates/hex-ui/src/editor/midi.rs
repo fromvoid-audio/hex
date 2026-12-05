@@ -144,11 +144,13 @@ impl EditorView {
         self.midi_editor.piano_beat_start = 0;
         self.midi_editor.piano_beat_span = BeatTime::from_raw(4 * BeatTime::ONE.raw());
         self.midi_editor.selection.clear();
-        self.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: track.id(),
-            start,
-            length: BeatTime::from_raw(4 * BeatTime::ONE.raw()),
-        }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: track.id(),
+                start,
+                length: BeatTime::from_raw(4 * BeatTime::ONE.raw()),
+            },
+        )));
     }
 
     pub(super) fn nudge_midi_clip(&mut self, clip: ClipId, right: bool, platform: bool) {
@@ -193,11 +195,13 @@ impl EditorView {
         else {
             return;
         };
-        self.enqueue(Request::Edit(Command::MoveMidiClip {
-            clip,
-            track,
-            start: BeatTime::from_raw(start),
-        }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::MoveMidiClip {
+                clip,
+                track,
+                start: BeatTime::from_raw(start),
+            },
+        )));
     }
 
     pub(super) fn remove_selected_note(&mut self) {
@@ -215,9 +219,13 @@ impl EditorView {
         self.midi_editor.note_gesture = None;
         self.midi_editor.group_gesture = None;
         let accepted = if notes.len() == 1 {
-            self.enqueue(Request::Edit(Command::RemoveMidiNote(notes[0])))
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::RemoveMidiNote(notes[0]),
+            )))
         } else {
-            self.enqueue(Request::Edit(Command::RemoveMidiNotes { clip, notes }))
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::RemoveMidiNotes { clip, notes },
+            )))
         };
         if accepted {
             self.midi_editor.selection.clear();
@@ -467,26 +475,26 @@ impl EditorView {
             0
         };
         let command = if prefix > 0 {
-            Command::UpdateMidiNotesWithSourcePrefix {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
                 clip: clip_id,
                 prefix: BeatTime::from_raw(prefix),
                 notes: updates,
-            }
+            })
         } else if updates.iter().any(|note| {
             note.start
                 .raw()
                 .checked_add(note.duration.raw())
                 .is_none_or(|end| end > clip_length)
         }) {
-            Command::UpdateMidiNotesWithSourceExtent {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
                 clip: clip_id,
                 notes: updates,
-            }
+            })
         } else {
-            Command::UpdateMidiNotes {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip: clip_id,
                 notes: updates,
-            }
+            })
         };
         if prefix > 0 || self.midi_editor.audition.enabled {
             let already_auditioned = audition_len > 0
@@ -606,15 +614,15 @@ impl EditorView {
                 .checked_add(note.duration.raw())
                 .is_none_or(|end| end > clip_length)
         }) {
-            Command::UpdateMidiNotesWithSourceExtent {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
                 clip: clip_id,
                 notes: updates,
-            }
+            })
         } else {
-            Command::UpdateMidiNotes {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip: clip_id,
                 notes: updates,
-            }
+            })
         };
         self.enqueue(Request::Edit(command));
     }
@@ -788,7 +796,7 @@ impl EditorView {
         };
         self.finish_live_midi_marquees();
         let command = if grows_source {
-            Command::UpdateMidiNotesWithSourceExtent {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
                 clip: clip_id,
                 notes: vec![hex_project::MidiNoteUpdate {
                     note: note_id,
@@ -798,16 +806,16 @@ impl EditorView {
                     channel,
                     velocity,
                 }],
-            }
+            })
         } else {
-            Command::UpdateMidiNote {
+            Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note: note_id,
                 start: BeatTime::from_raw(start),
                 duration: BeatTime::from_raw(duration),
                 pitch,
                 channel,
                 velocity,
-            }
+            })
         };
         if self.midi_editor.audition.enabled && (start != old_start || pitch != old_pitch) {
             let already_auditioned = self.audition_midi_preview_bank(clip_id, &[(pitch, velocity)]);

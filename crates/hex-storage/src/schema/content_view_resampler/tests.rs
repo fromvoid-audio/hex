@@ -46,7 +46,7 @@ fn with_v2_view() -> Project {
     let track = e.project().tracks()[0].id();
     let asset = e.project().tracks()[0].clips()[0].asset();
     let Created::Clip(clip) = e
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 1_440_000,
@@ -54,17 +54,22 @@ fn with_v2_view() -> Project {
             source_offset: 0,
             source_length: 30_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("place")
     };
-    e.execute(Command::SetAudioClipMusical {
-        clip,
-        enabled: true,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip,
+            enabled: true,
+        },
+    ))
     .unwrap();
-    e.execute(Command::ReverseClips(vec![clip])).unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+        clip,
+    ])))
+    .unwrap();
     e.project().clone()
 }
 

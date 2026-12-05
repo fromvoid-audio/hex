@@ -8,25 +8,25 @@ use std::{collections::BTreeMap, sync::Arc};
 fn nested_effect_render_and_parent_power_handoff_do_not_allocate_or_free() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/unit.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -34,7 +34,7 @@ fn nested_effect_render_and_parent_power_handoff_do_not_allocate_or_free() {
             source_offset: 0,
             source_length: 4096,
             looping: false,
-        })
+        }))
         .unwrap();
     let definition = &hex_devices::utility::UTILITY_DEFINITION;
     let initial = definition.default_state().unwrap();
@@ -56,10 +56,12 @@ fn nested_effect_render_and_parent_power_handoff_do_not_allocate_or_free() {
             .unwrap(),
     ] {
         let Created::Device(id) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("effect")
@@ -67,10 +69,10 @@ fn nested_effect_render_and_parent_power_handoff_do_not_allocate_or_free() {
         ids.push(id);
     }
     editor
-        .execute(Command::ReparentDevice {
+        .execute(Command::from(hex_project::DeviceCommand::ReparentDevice {
             device: ids[1],
             parent: Some(ids[0]),
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25, -0.5]; 4096]).unwrap())]);
     let table = Arc::new(SineTable::new());
@@ -93,10 +95,10 @@ fn nested_effect_render_and_parent_power_handoff_do_not_allocate_or_free() {
     assert_eq!(output[511], [0.5, 0.25]);
     for bypassed in [true, false] {
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: ids[0],
                 bypassed,
-            })
+            }))
             .unwrap();
         let mut next = SessionPlayback::new(prepare(
             editor.project(),

@@ -10,22 +10,26 @@ fn midi_take_worker_refuses_stale_and_malformed_then_commits_one_history_edit_wi
     let service = Service::new(8_000, 8, 8_000_000).unwrap();
     next_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "record".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "record".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )))
         .unwrap();
     let added = next_event(&service);
     assert!(added.error.is_none(), "{:?}", added.error);
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let before = next_event(&service);
     let clip = before.state.project.tracks()[0].midi_clips()[0].id();

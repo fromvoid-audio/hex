@@ -6,26 +6,28 @@ use std::sync::Arc;
 fn copied_device_and_independent_instrument_roundtrip() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(source) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("source");
     };
     let Created::Track(destination) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "destination".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("destination");
     };
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument {
-            track: source,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: source,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument");
@@ -37,20 +39,20 @@ fn copied_device_and_independent_instrument_roundtrip() {
     )
     .unwrap();
     let Created::Device(effect) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: source,
             before: None,
             state: effect_state,
-        })
+        }))
         .unwrap()
     else {
         panic!("effect");
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: effect,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let selection = DeviceSelectionIds::new(&[instrument, effect]).unwrap();
     let clipboard = Arc::new(
@@ -60,11 +62,11 @@ fn copied_device_and_independent_instrument_roundtrip() {
             .unwrap(),
     );
     editor
-        .execute(Command::PasteDevices {
+        .execute(Command::from(hex_project::DeviceCommand::PasteDevices {
             clipboard,
             owner: DeviceChainOwner::Track(destination),
             before: None,
-        })
+        }))
         .unwrap();
     let bytes = hex_storage::encode(editor.project()).unwrap();
     assert_eq!(hex_storage::decode(&bytes).unwrap(), *editor.project());

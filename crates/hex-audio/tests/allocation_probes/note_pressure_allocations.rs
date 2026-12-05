@@ -376,12 +376,14 @@ mod live {
         let registry = NativeInstrumentRegistry::new(&definitions).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "pressure fixture".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: definition.default_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "pressure fixture".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: definition.default_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -389,24 +391,24 @@ mod live {
         // An earlier authored occurrence consumes a native ID without using
         // a keyboard token. The live PCM will fail if those IDs are conflated.
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(1).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw((1 << 32) / 12_000),
                 pitch: 48,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let revision = Arc::new(
             PreparedRevision::prepare_with_test_instrument_registry(

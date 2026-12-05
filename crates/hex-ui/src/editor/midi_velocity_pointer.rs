@@ -91,10 +91,10 @@ impl EditorView {
                                 Ok(Some(notes)) => view.submit_midi_drag_preview(
                                     key.context.scene.clip,
                                     super::super::midi_pending_drag::Frozen::Velocity(gesture),
-                                    Command::UpdateMidiNotes {
+                                    Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                                         clip: key.context.scene.clip,
                                         notes,
-                                    },
+                                    }),
                                 ),
                                 Ok(None) => {}
                                 Err(error) => view.error = Some(error.into()),

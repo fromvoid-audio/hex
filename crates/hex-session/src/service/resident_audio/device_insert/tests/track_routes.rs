@@ -14,24 +14,24 @@ fn route_fixture() -> (
         service.submit(Request::Edit(command)).unwrap();
         receive(&service)
     };
-    let Created::Track(track) = run(Command::AddTrack {
+    let Created::Track(track) = run(Command::from(hex_project::TrackCommand::AddTrack {
         name: "moving".into(),
-    })
+    }))
     .created
     .unwrap() else {
         panic!("track");
     };
-    let Created::Track(child) = run(Command::AddTrack {
+    let Created::Track(child) = run(Command::from(hex_project::TrackCommand::AddTrack {
         name: "child".into(),
-    })
+    }))
     .created
     .unwrap() else {
         panic!("track");
     };
-    let grouped = run(Command::GroupTracks {
+    let grouped = run(Command::from(hex_project::TrackCommand::GroupTracks {
         tracks: TrackSelectionIds::new(&[child]).unwrap(),
         name: "group".into(),
-    });
+    }));
     let Created::Track(group) = grouped.created.unwrap() else {
         panic!("group");
     };
@@ -39,13 +39,13 @@ fn route_fixture() -> (
 }
 
 fn reparent(track: TrackId, group: TrackId) -> Command {
-    Command::ReparentTracks {
+    Command::from(hex_project::TrackCommand::ReparentTracks {
         tracks: TrackSelectionIds::new(&[track]).unwrap(),
         destination: TrackDestination {
             parent_group: Some(group),
             before: None,
         },
-    }
+    })
 }
 
 fn submit(service: &Service, state: &ViewState, track: TrackId, group: TrackId) -> Event {
@@ -281,13 +281,13 @@ fn reparent_classification_is_single_resident_and_keeps_no_output_behavior() {
         .find(|candidate| candidate.parent_group() == Some(group))
         .unwrap()
         .id();
-    let multiple = Command::ReparentTracks {
+    let multiple = Command::from(hex_project::TrackCommand::ReparentTracks {
         tracks: TrackSelectionIds::new(&[track, child]).unwrap(),
         destination: TrackDestination {
             parent_group: Some(group),
             before: None,
         },
-    };
+    });
     assert_eq!(resident_graph_edit_operation(&multiple, false), None);
     fixture.lock().unwrap().active = None;
     assert!(!should_stage_resident_graph_edit(

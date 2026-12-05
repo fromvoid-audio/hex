@@ -1,15 +1,15 @@
 //! Audio clip trim, fade, gain, view-resize, looping, and source-phase commands.
 use super::geometry::interval_valid;
-use crate::edit::{Command, Created};
+use crate::edit::{ClipCommand, Command, Created};
 use crate::{ClipFade, Invalid, Project, TrimEdge};
 
 impl Project {
     pub(super) fn apply_trim_and_policy_command(
         &mut self,
-        command: Command,
+        command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
-            Command::TrimClipEndBy { clip, frames } => {
+            ClipCommand::TrimClipEndBy { clip, frames } => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 if original.looping || original.edit.is_some() {
                     let end = original
@@ -21,11 +21,11 @@ impl Project {
                     } else {
                         end.saturating_add(frames as u64)
                     };
-                    return self.apply(Command::TrimClipEdge {
+                    return self.apply(Command::from(crate::ClipCommand::TrimClipEdge {
                         clip,
                         edge: TrimEdge::Right,
                         frame: desired,
-                    });
+                    }));
                 }
                 let adjust = |value: u64| {
                     if frames < 0 {
@@ -37,15 +37,15 @@ impl Project {
                 let duration = adjust(original.duration).ok_or(Invalid("trim length overflow"))?;
                 let source_length =
                     adjust(original.source_length).ok_or(Invalid("trim source length overflow"))?;
-                self.apply(Command::TrimClip {
+                self.apply(Command::from(crate::ClipCommand::TrimClip {
                     clip,
                     start: original.start,
                     duration,
                     source_offset: original.source_offset,
                     source_length,
-                })
+                }))
             }
-            Command::TrimClip {
+            ClipCommand::TrimClip {
                 clip,
                 start,
                 duration,
@@ -82,7 +82,7 @@ impl Project {
                 target.fade = fade;
                 crate::clip_group::replace_audio(self, target)
             }
-            Command::TrimClipEdge { clip, edge, frame } => {
+            ClipCommand::TrimClipEdge { clip, edge, frame } => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 let asset_frames = self
                     .asset(original.asset)
@@ -96,7 +96,7 @@ impl Project {
                 )?;
                 crate::clip_group::replace_audio(self, trimmed)
             }
-            Command::TrimClipFadeEdge { clip, edge, frame } => {
+            ClipCommand::TrimClipFadeEdge { clip, edge, frame } => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 if !original.active() {
                     return Err(Invalid("fade edits are disabled for muted clips"));
@@ -109,10 +109,10 @@ impl Project {
                     original.preview_fade_edge_trim(edge, frame, asset_frames, self.tempo_map())?;
                 crate::clip_group::replace_audio(self, trimmed)
             }
-            Command::ResizeAudioClipView { clip, operation } => {
+            ClipCommand::ResizeAudioClipView { clip, operation } => {
                 crate::audio_edit::resize_view(self, clip, operation)
             }
-            Command::SetAudioClipGain { clip, millidb } => {
+            ClipCommand::SetAudioClipGain { clip, millidb } => {
                 let gain = crate::ClipGain::new(millidb)?;
                 if self.clip(clip).is_some() {
                     self.clip_mut(clip)?.gain = gain;
@@ -133,13 +133,13 @@ impl Project {
                 }
                 Ok(Created::None)
             }
-            Command::CreateArrangementFades { range } => {
+            ClipCommand::CreateArrangementFades { range } => {
                 crate::selection_fades::arrangement(self, &range)
             }
-            Command::CreateAudioEventFades { clip, start, end } => {
+            ClipCommand::CreateAudioEventFades { clip, start, end } => {
                 crate::selection_fades::event(self, clip, start, end)
             }
-            Command::SetClipFadeEnvelope { clip, fade } => {
+            ClipCommand::SetClipFadeEnvelope { clip, fade } => {
                 let target = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 if !target.active() {
                     return Err(Invalid("fade edits are disabled for muted clips"));
@@ -153,7 +153,7 @@ impl Project {
                 self.clip_mut(clip)?.fade = fade;
                 Ok(Created::None)
             }
-            Command::SetClipFades {
+            ClipCommand::SetClipFades {
                 clip,
                 fade_in,
                 fade_out,
@@ -170,7 +170,7 @@ impl Project {
                 self.clip_mut(clip)?.fade = fade;
                 Ok(Created::None)
             }
-            Command::SetClipLooping { clip, looping } => {
+            ClipCommand::SetClipLooping { clip, looping } => {
                 if self.clip(clip).is_some_and(|clip| clip.edit.is_some()) {
                     return crate::audio_edit::source_policy(self, clip, Some(looping), None);
                 }
@@ -183,7 +183,7 @@ impl Project {
                 }
                 Ok(Created::None)
             }
-            Command::SetClipSourcePhase { clip, phase } => {
+            ClipCommand::SetClipSourcePhase { clip, phase } => {
                 if self.clip(clip).is_some_and(|clip| clip.edit.is_some()) {
                     return crate::audio_edit::source_policy(self, clip, None, Some(phase));
                 }

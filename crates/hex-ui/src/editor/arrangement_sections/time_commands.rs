@@ -191,11 +191,14 @@ impl EditorView {
             }
         };
         self.error = None;
-        self.section_metadata(Command::DeleteArrangementTime { start, end });
+        self.section_metadata(Command::from(
+            hex_project::SectionCommand::DeleteArrangementTime { start, end },
+        ));
         if let Some(pending) = self.sections.pending.as_mut()
             && matches!(
-                pending.command,
-                Command::DeleteArrangementTime { start: s, end: e } if s == start && e == end
+                pending.command.as_section(),
+                Some(hex_project::SectionCommand::DeleteArrangementTime { start: s, end: e })
+                    if *s == start && *e == end
             )
         {
             pending.cut_clipboard = Some(captured);
@@ -233,12 +236,12 @@ impl EditorView {
             return true;
         };
         let (gap_name, gap_color) = section_appearance::new_marker(&state.project);
-        let command = Command::PasteArrangementSection {
+        let command = Command::from(hex_project::SectionCommand::PasteArrangementSection {
             clipboard: Arc::clone(&captured.clipboard),
             at,
             gap_name,
             gap_color,
-        };
+        });
         self.error = None;
         self.section_metadata(command);
         true
@@ -265,14 +268,16 @@ impl EditorView {
         let ((name, color), (gap_name, gap_color)) =
             Self::next_time_chunk_markers(&state.project, end);
         self.error = None;
-        self.section_metadata(Command::DuplicateArrangementTime {
-            start,
-            end,
-            name,
-            color,
-            gap_name,
-            gap_color,
-        });
+        self.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementTime {
+                start,
+                end,
+                name,
+                color,
+                gap_name,
+                gap_color,
+            },
+        ));
         true
     }
 
@@ -291,7 +296,9 @@ impl EditorView {
             return true;
         };
         self.error = None;
-        self.section_metadata(Command::DeleteArrangementTime { start, end });
+        self.section_metadata(Command::from(
+            hex_project::SectionCommand::DeleteArrangementTime { start, end },
+        ));
         true
     }
 
@@ -329,14 +336,16 @@ impl EditorView {
         let ((name, color), (gap_name, gap_color)) =
             Self::next_time_chunk_markers(&state.project, start);
         self.error = None;
-        self.section_metadata(Command::InsertArrangementTime {
-            start,
-            length,
-            name,
-            color,
-            gap_name,
-            gap_color,
-        });
+        self.section_metadata(Command::from(
+            hex_project::SectionCommand::InsertArrangementTime {
+                start,
+                length,
+                name,
+                color,
+                gap_name,
+                gap_color,
+            },
+        ));
         true
     }
 }

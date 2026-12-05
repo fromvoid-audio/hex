@@ -57,11 +57,13 @@ fn prepare_graph(
             })
     );
     if looped {
-        imported = h.run(Request::Edit(Command::SetLoopRegion {
-            start: 768,
-            end: 2304,
-            enabled: true,
-        }));
+        imported = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 768,
+                end: 2304,
+                enabled: true,
+            },
+        )));
         (imported_revision, _) = h.applied(imported_revision);
     }
     if upstream_limiter {
@@ -70,11 +72,13 @@ fn prepare_graph(
             hex_engine::DeviceTypeId::from_static("hex.limiter"),
         )
         .unwrap();
-        imported = h.run(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: limiter,
-        }));
+        imported = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: limiter,
+            },
+        )));
         (imported_revision, _) = h.applied(imported_revision);
     }
     h.service
@@ -115,9 +119,11 @@ fn run(streamed: bool) {
     }
 
     h.service
-        .submit(Request::Edit(Command::SetProjectTempo {
-            tempo: Tempo::new(90_000_000).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: Tempo::new(90_000_000).unwrap(),
+            },
+        )))
         .unwrap();
     let until = Instant::now() + Duration::from_secs(2);
     let mut edited = None;
@@ -297,9 +303,11 @@ fn delayed_effect_automation_follows_the_source_clock_at_a_live_tempo_cut() {
         .performance_frame
         .load(Acquire);
     h.service
-        .submit(Request::Edit(Command::SetProjectTempo {
-            tempo: Tempo::new(90_000_000).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: Tempo::new(90_000_000).unwrap(),
+            },
+        )))
         .unwrap();
     let until = Instant::now() + Duration::from_secs(2);
     let mut cut = None;
@@ -423,9 +431,11 @@ fn running_loop_tempo_edit_keeps_hosted_pcm_after_a_wrap() {
         let old_tempo = applied.state.project.tempo_map();
         playback
             .service
-            .submit(Request::Edit(Command::SetProjectTempo {
-                tempo: Tempo::new(90_000_000).unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetProjectTempo {
+                    tempo: Tempo::new(90_000_000).unwrap(),
+                },
+            )))
             .unwrap();
         let until = Instant::now() + Duration::from_secs(2);
         let mut terminal = None;

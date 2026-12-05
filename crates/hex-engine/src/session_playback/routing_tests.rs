@@ -19,12 +19,15 @@ fn fixture(routed: bool) -> Fixture {
     let mut tracks = Vec::new();
     for _ in 0..3 {
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "bus".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "bus".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -32,9 +35,9 @@ fn fixture(routed: bool) -> Fixture {
         tracks.push(track);
     }
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -43,12 +46,14 @@ fn fixture(routed: bool) -> Fixture {
     let mut notes = Vec::new();
     for (index, &track) in tracks.iter().enumerate() {
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "notes".into(),
-                source_length: beat(512),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "notes".into(),
+                    source_length: beat(512),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip")
@@ -61,14 +66,14 @@ fn fixture(routed: bool) -> Fixture {
         };
         for start in [0, 64] {
             let Created::Note(note) = editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: beat(start),
                     duration: beat(64),
                     pitch,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("note")
@@ -78,25 +83,25 @@ fn fixture(routed: bool) -> Fixture {
             }
         }
         let Created::Clip(arrangement) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: beat(512),
-            })
+            }))
             .unwrap()
         else {
             panic!("arrangement")
         };
         for start in [0, 64] {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip: arrangement,
                     start: beat(start),
                     duration: beat(64),
                     pitch,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
     }
@@ -109,30 +114,34 @@ fn fixture(routed: bool) -> Fixture {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: crate::default_native_device_state_for_class(
-                crate::NativeDeviceClass::Instrument,
-                hex_devices::fm4::device::FM4_TYPE_ID,
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: crate::default_native_device_state_for_class(
+                    crate::NativeDeviceClass::Instrument,
+                    hex_devices::fm4::device::FM4_TYPE_ID,
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::RemoveInstrument { track: tracks[0] })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: tracks[0] },
+        ))
         .unwrap();
     if routed {
         editor
-            .execute(Command::SetMidiSource {
+            .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
                 destination: tracks[1],
                 source: Some(tracks[0]),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetMidiSource {
+            .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
                 destination: tracks[2],
                 source: Some(tracks[1]),
-            })
+            }))
             .unwrap();
     }
     Fixture {
@@ -279,34 +288,36 @@ fn routed_midi_keeps_destination_audio_owner_independent() {
     let mut f = fixture(true);
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::Asset(asset) = f
         .editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::SessionClip(clip) = f
         .editor
-        .execute(Command::CreateSessionAudioClip {
-            track: f.tracks[1],
-            scene,
-            name: "audio".into(),
-            asset,
-            source_start: 0,
-            source_end: 1024,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: f.tracks[1],
+                scene,
+                name: "audio".into(),
+                asset,
+                source_start: 0,
+                source_end: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
@@ -354,10 +365,10 @@ fn routed_midi_layout_edit_refuses_before_mutation_and_gain_edit_carries_effecti
     );
     // Rewiring a chain to the same resolved root still changes the authored MIDI layout.
     f.editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: f.tracks[2],
             source: Some(f.tracks[0]),
-        })
+        }))
         .unwrap();
     let mut changed = SessionPlayback::new(prepare(&f, Some(revision.session()))).unwrap();
     assert!(changed.try_inherit_state_from(&mut active).is_err());
@@ -369,28 +380,28 @@ fn routed_midi_layout_edit_refuses_before_mutation_and_gain_edit_carries_effecti
     );
     assert!(f.editor.undo());
     f.editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: f.tracks[1],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let mut candidate = SessionPlayback::new(prepare(&f, Some(revision.session()))).unwrap();
     candidate.try_inherit_state_from(&mut active).unwrap();
     let mut first = fixture(false);
     first
         .editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: first.tracks[2],
             gain: 0.0,
-        })
+        }))
         .unwrap();
     let mut second = fixture(false);
     second
         .editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: second.tracks[1],
             gain: 0.0,
-        })
+        }))
         .unwrap();
     let mut first = start(prepare(&first, None), &first.clips[1..]);
     let mut second = start(prepare(&second, None), &second.clips[1..]);
@@ -430,14 +441,14 @@ fn routed_midi_source_edit_reconciles_each_destination_voice_against_local_sourc
         for &index in indices {
             fixture
                 .editor
-                .execute(Command::UpdateMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                     note: fixture.notes[index],
                     start: BeatTime::ZERO,
                     duration: beat(48),
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
     }
@@ -513,10 +524,12 @@ fn routed_session_operator_import_and_feedback_refusal_match_local_root_lifecycl
                 .id();
             fixture
                 .editor
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: operator.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: operator.clone(),
+                    },
+                ))
                 .unwrap();
         }
         let revision = prepare(&f, None);
@@ -545,10 +558,12 @@ fn routed_session_operator_import_and_feedback_refusal_match_local_root_lifecycl
                 .id();
             fixture
                 .editor
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: state.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: state.clone(),
+                    },
+                ))
                 .unwrap();
         }
         let mut next = SessionPlayback::new(prepare(&f, Some(revision.session()))).unwrap();
@@ -597,14 +612,16 @@ fn profile_real_midi_routed_graph() {
         let mut f = fixture(routed);
         for &clip in &f.clips {
             f.editor
-                .execute(Command::SetSessionMidiClipSource {
-                    clip,
-                    source_length: beat(512),
-                    source_start: BeatTime::ZERO,
-                    loop_start: BeatTime::ZERO,
-                    loop_end: beat(512),
-                    looping: true,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetSessionMidiClipSource {
+                        clip,
+                        source_length: beat(512),
+                        source_start: BeatTime::ZERO,
+                        loop_start: BeatTime::ZERO,
+                        loop_end: beat(512),
+                        looping: true,
+                    },
+                ))
                 .unwrap();
         }
         let mut runtime = start(
@@ -663,11 +680,11 @@ fn positive_delay_midi_routes_align_pcm_capture_and_source_launch_lifecycle() {
     let zero = prepare(&delayed, None);
     delayed
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: delayed.tracks[1],
             before: None,
             state: latency_fixture::Definition.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let revision = prepare_with_delay(&delayed);
     assert_eq!(revision.arrangement().main_latency_frames(), 7);

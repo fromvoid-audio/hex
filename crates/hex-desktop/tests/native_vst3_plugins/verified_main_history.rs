@@ -64,18 +64,20 @@ fn assert_running_verified_history(owner: HistoryOwner) {
         HistoryOwner::Main => (imported.state, PluginEffectDestination::Main, 0.25),
         HistoryOwner::Track => (imported.state, PluginEffectDestination::Track(track), 0.25),
         HistoryOwner::Return => {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "wet".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack { name: "wet".into() },
+            )));
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return track");
             };
             h.applied(h.context.unwrap());
-            let routed = h.run(Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain: 0.5,
-            }));
+            let routed = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 0.5,
+                },
+            )));
             h.applied(h.context.unwrap());
             (
                 routed.state,
@@ -101,7 +103,8 @@ fn assert_running_verified_history(owner: HistoryOwner) {
     h.applied(h.context.unwrap());
     wait(|| progress.lock().unwrap().source_bindings[0].is_some());
     let original = progress.lock().unwrap().source_bindings[0].unwrap().1;
-    let removed = h.run_verified_device_insert(Command::RemoveDevice(vst));
+    let removed =
+        h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::RemoveDevice(vst)));
     let predecessor = h.applied(h.context.unwrap());
     await_verified_retirement(&h, &progress);
     h.audio

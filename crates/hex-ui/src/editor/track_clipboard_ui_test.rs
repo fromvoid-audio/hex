@@ -42,10 +42,10 @@ fn nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends
     };
     edit(
         &mut visual,
-        Command::GroupTracks {
+        Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&ids[..2]).unwrap(),
             name: "inner".into(),
-        },
+        }),
     );
     let inner = editor.read_with(&visual, |view, _| {
         view.state
@@ -60,27 +60,27 @@ fn nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends
     });
     edit(
         &mut visual,
-        Command::GroupTracks {
+        Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[inner, ids[2]]).unwrap(),
             name: "outer".into(),
-        },
+        }),
     );
     let outer = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.tracks()[0].id()
     });
     edit(
         &mut visual,
-        Command::SetTrackColor {
+        Command::from(hex_project::TrackCommand::SetTrackColor {
             track: outer,
             color: ElementColor::Red,
-        },
+        }),
     );
     edit(
         &mut visual,
-        Command::SetTrackColor {
+        Command::from(hex_project::TrackCommand::SetTrackColor {
             track: inner,
             color: ElementColor::Violet,
-        },
+        }),
     );
     visual.run_until_parked();
     let fold_button = selector("group-fold", outer);
@@ -669,16 +669,20 @@ fn console_fold_hides_cells_navigation_and_invalidates_column_frame(cx: &mut Tes
     use hex_session::service::Request;
     let (mut visual, editor, ids) = live_tracks(cx, 8, false);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&ids[..2]).unwrap(),
-            name: "group".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&ids[..2]).unwrap(),
+                name: "group".into(),
+            }
+        ))));
     });
     receive(&mut visual, &editor);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddScene {
-            name: "scene".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "scene".into()
+            }
+        ))))
     });
     receive(&mut visual, &editor);
     let (group, scene) = editor.read_with(&visual, |view, _| {

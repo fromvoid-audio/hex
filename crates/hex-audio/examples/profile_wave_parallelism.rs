@@ -26,14 +26,16 @@ fn build_dense_project(track_count: usize, grouped: bool) -> Arc<PreparedRevisio
 
     for i in 0..track_count {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: format!("track-{i}"),
-                path: format!("memory/track-{i}.wav").into(),
-                source_sample_rate: SAMPLE_RATE,
-                source_frames: SOURCE_FRAMES as u64,
-                playback_frames: SOURCE_FRAMES as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: format!("track-{i}"),
+                    path: format!("memory/track-{i}.wav").into(),
+                    source_sample_rate: SAMPLE_RATE,
+                    source_frames: SOURCE_FRAMES as u64,
+                    playback_frames: SOURCE_FRAMES as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected imported track");
@@ -54,22 +56,22 @@ fn build_dense_project(track_count: usize, grouped: bool) -> Arc<PreparedRevisio
                 .unwrap(),
         ] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                })
+                }))
                 .unwrap();
         }
         if !grouped {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: hex_devices::reverb::REVERB_DEFINITION
                         .default_state()
                         .unwrap(),
-                })
+                }))
                 .unwrap();
         }
         tracks.push(track);
@@ -82,10 +84,10 @@ fn build_dense_project(track_count: usize, grouped: bool) -> Arc<PreparedRevisio
         for g in 0..group_count {
             let slice = &tracks[g * per_group..(g + 1) * per_group];
             let Created::Track(group) = editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: TrackSelectionIds::new(slice).unwrap(),
                     name: format!("group-{g}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("expected group");
@@ -97,40 +99,42 @@ fn build_dense_project(track_count: usize, grouped: bool) -> Arc<PreparedRevisio
                     .unwrap(),
             ] {
                 editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track: group,
                         before: None,
                         state,
-                    })
+                    }))
                     .unwrap();
             }
             groups.push(group);
         }
         for r in 0..4 {
             let Created::ReturnTrack(ret) = editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: format!("return-{r}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("expected return");
             };
             editor
-                .execute(Command::InsertReturnDevice {
-                    return_track: ret,
-                    before: None,
-                    state: hex_devices::reverb::REVERB_DEFINITION
-                        .default_state()
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: ret,
+                        before: None,
+                        state: hex_devices::reverb::REVERB_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    },
+                ))
                 .unwrap();
             for &group in &groups {
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track: group,
                         return_track: ret,
                         gain: 0.2,
-                    })
+                    }))
                     .unwrap();
             }
         }

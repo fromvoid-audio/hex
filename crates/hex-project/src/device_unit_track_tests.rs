@@ -3,26 +3,26 @@ use crate::{Command, Created, DeviceId, DeviceSelectionIds, Editor, Project, Tra
 fn fixture(position: usize) -> (Editor, TrackId, TrackId, DeviceId, Vec<DeviceId>) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
     };
     let Created::Track(other) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("other")
     };
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument")
@@ -30,11 +30,11 @@ fn fixture(position: usize) -> (Editor, TrackId, TrackId, DeviceId, Vec<DeviceId
     let mut ids = Vec::new();
     for _ in 0..7 {
         let Created::Device(id) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("effect")
@@ -64,17 +64,17 @@ fn fixture(position: usize) -> (Editor, TrackId, TrackId, DeviceId, Vec<DeviceId
 
 fn command(mixed: bool, device: DeviceId, track: TrackId, before: Option<DeviceId>) -> Command {
     if mixed {
-        Command::MoveTrackDevice {
+        Command::from(crate::DeviceCommand::MoveTrackDevice {
             device,
             track,
             before,
-        }
+        })
     } else {
-        Command::MoveDevice {
+        Command::from(crate::DeviceCommand::MoveDevice {
             device,
             track,
             before,
-        }
+        })
     }
 }
 
@@ -82,26 +82,28 @@ fn command(mixed: bool, device: DeviceId, track: TrackId, before: Option<DeviceI
 fn selected_track_move_keeps_subtrees_and_instrument_in_source_order() {
     let (mut editor, source, destination, instrument, ids) = fixture(4);
     let Created::Device(existing) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: destination,
             before: None,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("destination effect")
     };
-    let move_selected = |ids: &[DeviceId]| Command::MoveTrackDevices {
-        source,
-        selected: DeviceSelectionIds::new(ids).unwrap(),
-        destination,
+    let move_selected = |ids: &[DeviceId]| {
+        Command::from(crate::DeviceCommand::MoveTrackDevices {
+            source,
+            selected: DeviceSelectionIds::new(ids).unwrap(),
+            destination,
+        })
     };
     let selected = [ids[6], instrument, ids[2], ids[0]];
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: destination,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap();
     let occupied = editor.project().snapshot();
     assert!(editor.execute(move_selected(&selected)).is_err());
@@ -172,10 +174,12 @@ fn selected_track_move_keeps_subtrees_and_instrument_in_source_order() {
 #[test]
 fn reorder_selection_normalizes_a_moving_child_anchor_and_keeps_serial_units() {
     let (mut editor, track, _, instrument, ids) = fixture(4);
-    let reorder = |selected: &[DeviceId], before| Command::ReorderDevices {
-        owner: crate::DeviceChainOwner::Track(track),
-        selected: DeviceSelectionIds::new(selected).unwrap(),
-        before: Some(before),
+    let reorder = |selected: &[DeviceId], before| {
+        Command::from(crate::DeviceCommand::ReorderDevices {
+            owner: crate::DeviceChainOwner::Track(track),
+            selected: DeviceSelectionIds::new(selected).unwrap(),
+            before: Some(before),
+        })
     };
     let original = editor.project().clone();
     assert!(
@@ -214,25 +218,25 @@ fn selected_track_move_uses_the_exact_track_binding_for_shared_instruments() {
     let (mut editor, receiver, source, instrument, _) = fixture(4);
     let retained = editor.project().track(receiver).unwrap().source_id();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track: source,
             source: retained,
-        })
+        }))
         .unwrap();
     let Created::Track(destination) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "destination".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("destination")
     };
     editor
-        .execute(Command::MoveTrackDevices {
+        .execute(Command::from(crate::DeviceCommand::MoveTrackDevices {
             source,
             selected: DeviceSelectionIds::new(&[instrument]).unwrap(),
             destination,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let receiver = project.track(receiver).unwrap();
@@ -344,7 +348,9 @@ fn self_invalid_placement_and_unsupported_transfer_preserve_the_track_and_histor
             assert_eq!(editor.project().snapshot(), before);
             assert!(!editor.can_undo());
         }
-        editor.execute(Command::RemoveDevice(ids[6])).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveDevice(ids[6])))
+            .unwrap();
         let removed = editor.project().snapshot();
         assert!(
             editor
@@ -373,10 +379,10 @@ fn transfer_fixture(
 ) {
     let (mut editor, source, target, _, ids) = fixture(source_gap);
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: target,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("target instrument")
@@ -384,11 +390,11 @@ fn transfer_fixture(
     let mut targets = Vec::new();
     for _ in 0..3 {
         let Created::Device(id) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: target,
                 before: None,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("target effect")
@@ -522,7 +528,9 @@ fn cross_track_capacity_placement_and_preparation_refusals_preserve_history() {
         assert!(reached.get());
         assert_eq!(editor.project().snapshot(), before);
         assert!(!editor.can_undo());
-        editor.execute(Command::RemoveDevice(ids[6])).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveDevice(ids[6])))
+            .unwrap();
         assert!(editor.undo());
         assert!(editor.can_redo());
         assert!(

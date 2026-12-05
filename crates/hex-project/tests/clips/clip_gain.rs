@@ -3,25 +3,25 @@ use hex_project::{ClipGain, ClipId, Command, Created, Editor, Project};
 fn fixture() -> (Editor, ClipId, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "gain.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -29,22 +29,26 @@ fn fixture() -> (Editor, ClipId, ClipId) {
             source_offset: 0,
             source_length: 8,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "one".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "one".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(session) = editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")
@@ -68,19 +72,19 @@ fn gain_range_neutral_and_atomic_history_cover_both_audio_domains() {
         for value in [-60_001, 24_001] {
             assert!(
                 editor
-                    .execute(Command::SetAudioClipGain {
+                    .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                         clip: id,
                         millidb: value
-                    })
+                    }))
                     .is_err()
             );
             assert_eq!(editor.project(), &before);
         }
         editor
-            .execute(Command::SetAudioClipGain {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip: id,
                 millidb: -6_000,
-            })
+            }))
             .unwrap();
         let changed = editor.project().clone();
         assert!(editor.undo());
@@ -108,13 +112,16 @@ fn gain_range_neutral_and_atomic_history_cover_both_audio_domains() {
 fn gain_survives_split_trim_and_arrangement_to_session_copy() {
     let (mut editor, clip, _) = fixture();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip,
             millidb: 3_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SplitClip { clip, frame: 4 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 4,
+        }))
         .unwrap();
     let track = editor.project().tracks()[0].id();
     assert!(
@@ -127,28 +134,30 @@ fn gain_survives_split_trim_and_arrangement_to_session_copy() {
             .all(|clip| clip.gain().millidb() == 3_000)
     );
     editor
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 1,
             duration: 3,
             source_offset: 1,
             source_length: 3,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap().gain().millidb(), 3_000);
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "copy".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(copy) = editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")
@@ -163,19 +172,21 @@ fn gain_survives_split_trim_and_arrangement_to_session_copy() {
         3_000
     );
     let Created::Scene(to_scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "duplicate".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(duplicate) = editor
-        .execute(Command::DuplicateSessionAudioCell {
-            track,
-            from_scene: scene,
-            to_scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateSessionAudioCell {
+                track,
+                from_scene: scene,
+                to_scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("duplicate")
@@ -195,13 +206,16 @@ fn gain_survives_split_trim_and_arrangement_to_session_copy() {
 fn duplicate_clip_reconstruction_preserves_gain_and_independent_history() {
     let (mut editor, clip, _) = fixture();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip,
             millidb: -6_000,
-        })
+        }))
         .unwrap();
     let original = editor.project().clip(clip).unwrap().clone();
-    let Created::Clip(duplicate) = editor.execute(Command::DuplicateClip(clip)).unwrap() else {
+    let Created::Clip(duplicate) = editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    else {
         panic!("duplicate")
     };
     assert_ne!(duplicate, clip);
@@ -209,10 +223,10 @@ fn duplicate_clip_reconstruction_preserves_gain_and_independent_history() {
     assert_eq!(copied.gain(), original.gain());
     assert_eq!(copied.start(), original.start() + original.duration());
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: duplicate,
             millidb: 3_000,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap().gain(), original.gain());
     assert!(editor.undo());

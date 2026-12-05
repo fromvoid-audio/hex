@@ -40,19 +40,20 @@ fn moved_range_is_silent_outside_clip_then_revealed_with_original_pcm_without_ca
     const DESTINATION: u64 = hex_project::MAX_AUDIO_DOMAIN_FRAMES + 4096;
     for block in [1, 7, 64, 512] {
         let mut editor = Editor::new(Project::new(48_000)?, 8)?;
-        let Created::Imported { clip, asset, .. } = editor.execute(Command::ImportAudioTrack {
-            name: "source".into(),
-            path: "original.wav".into(),
-            sample_rate: 48_000,
-            frames: 8192,
-        })?
+        let Created::Imported { clip, asset, .. } =
+            editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: "source".into(),
+                path: "original.wav".into(),
+                sample_rate: 48_000,
+                frames: 8192,
+            }))?
         else {
             return Err("import".into());
         };
-        editor.execute(Command::EditAudioEvents {
+        editor.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 2048 },
-        })?;
+        }))?;
         let media = BTreeMap::from([(asset, Audio::new(48_000, (0..8192).map(value).collect())?)]);
         let prepare = |e: &Editor| -> Result<Playback, Box<dyn Error>> {
             Ok(Playback::try_from_prepared_with_session(Arc::new(
@@ -72,14 +73,14 @@ fn moved_range_is_silent_outside_clip_then_revealed_with_original_pcm_without_ca
         render(&mut callback, &mut output)?;
         control.reclaim();
         let running_position = control.status.position.load(Acquire);
-        editor.execute(Command::EditAudioEvents {
+        editor.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::PlaceRange {
                 start: 0,
                 end: 2048,
                 destination: DESTINATION as i64,
             },
-        })?;
+        }))?;
         let revision = control
             .publish_with_policy_and_context_generation(
                 prepare(&editor)?,
@@ -115,11 +116,11 @@ fn moved_range_is_silent_outside_clip_then_revealed_with_original_pcm_without_ca
                 "untouched source, block{block}"
             );
         }
-        editor.execute(Command::TrimClipEdge {
+        editor.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: DESTINATION + 2048,
-        })?;
+        }))?;
         let revision = control
             .publish_with_policy_and_context_generation(
                 prepare(&editor)?,
@@ -155,24 +156,24 @@ fn negative_event_retains_live_cursor_and_original_pcm_on_left_extension_without
     for block in [1, 7, 64, 512] {
         let mut editor = Editor::new(Project::new(48_000)?, 8)?;
         let Created::Imported { clip, asset, track } =
-            editor.execute(Command::ImportAudioTrack {
+            editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: 8192,
-            })?
+            }))?
         else {
             return Err("import".into());
         };
-        editor.execute(Command::MoveClip {
+        editor.execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 8192,
-        })?;
-        editor.execute(Command::EditAudioEvents {
+        }))?;
+        editor.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 2048 },
-        })?;
+        }))?;
         let media = BTreeMap::from([(asset, Audio::new(48_000, (0..8192).map(value).collect())?)]);
         let prepare = |e: &Editor| -> Result<Playback, Box<dyn Error>> {
             Ok(Playback::try_from_prepared_with_session(Arc::new(
@@ -194,13 +195,13 @@ fn negative_event_retains_live_cursor_and_original_pcm_on_left_extension_without
         render(&mut callback, &mut output)?;
         control.reclaim();
         let running_position = control.status.position.load(Acquire);
-        editor.execute(Command::EditAudioEvents {
+        editor.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Place {
                 event: 1,
                 start: -4096,
             },
-        })?;
+        }))?;
         let revision = control
             .publish_with_policy_and_context_generation(
                 prepare(&editor)?,
@@ -236,11 +237,11 @@ fn negative_event_retains_live_cursor_and_original_pcm_on_left_extension_without
                 "untouched source, block{block}"
             );
         }
-        editor.execute(Command::TrimClipEdge {
+        editor.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 4096,
-        })?;
+        }))?;
         let revision = control
             .publish_with_policy_and_context_generation(
                 prepare(&editor)?,

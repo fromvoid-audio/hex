@@ -13,9 +13,9 @@ fn one_track_project() -> Project {
     let mut editor =
         Editor::new(Project::new(48_000).expect("project"), 8).expect("project editor");
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "arrangement".into(),
-        })
+        }))
         .expect("track");
     editor.project().clone()
 }
@@ -24,9 +24,9 @@ fn stateful_project() -> Project {
     let mut editor =
         Editor::new(Project::new(48_000).expect("project"), 8).expect("project editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "arrangement".into(),
-        })
+        }))
         .expect("track")
     {
         hex_project::Created::Track(track) => track,
@@ -48,11 +48,11 @@ fn stateful_project() -> Project {
         hex_engine::patch_native_device_parameter(&state, dc_remove.id, ParameterValue::Bool(true))
             .expect("stateful utility state");
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .expect("insert stateful utility");
     editor.project().clone()
 }
@@ -219,9 +219,9 @@ fn route_gate_refuses_audio_or_revision_mismatch() {
     let mut changed_project = project.clone();
     let mut editor = Editor::new(changed_project, 8).expect("project editor");
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "other".into(),
-        })
+        }))
         .expect("second track");
     changed_project = editor.project().clone();
     assert!(capture_arrangement_fence(&control, &changed_project, audio_revision).is_none());

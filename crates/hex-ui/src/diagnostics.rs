@@ -1007,9 +1007,9 @@ mod tests {
         next(&service);
         service
             .submit(hex_session::service::Request::Edit(
-                hex_project::Command::AddTrack {
+                hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                     name: "fixture".into(),
-                },
+                }),
             ))
             .unwrap();
         let initial = next(&service);
@@ -1023,10 +1023,10 @@ mod tests {
             let _action = action_scope(cx, "gain_fixture").unwrap();
             service
                 .submit(hex_session::service::Request::Edit(
-                    hex_project::Command::Gain {
+                    hex_project::Command::from(hex_project::TrackCommand::Gain {
                         track,
                         gain: f32::NAN,
-                    },
+                    }),
                 ))
                 .unwrap();
         });

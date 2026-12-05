@@ -197,7 +197,11 @@ fn original_30_to_33_writers_keep_all_saved_values_roundtrip_and_history() {
             assert!(project.main_devices().is_empty());
         }
         let mut editor = Editor::new(project.clone(), 8).unwrap();
-        editor.execute(Command::MasterGain { gain: 0.375 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.375,
+            }))
+            .unwrap();
         assert!(editor.undo());
         assert_eq!(*editor.project(), project);
         assert!(editor.redo());
@@ -377,7 +381,11 @@ fn original_explicit20_and22_midi_writers_preserve_policy_and_reject_mixed_layou
         saved_boundaries(&original, &current);
         assert_eq!(decode(&encoded).unwrap(), project);
         let mut editor = Editor::new(project.clone(), 8).unwrap();
-        editor.execute(Command::MasterGain { gain: 0.375 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.375,
+            }))
+            .unwrap();
         assert!(editor.undo());
         assert_eq!(*editor.project(), project);
         assert!(editor.redo());

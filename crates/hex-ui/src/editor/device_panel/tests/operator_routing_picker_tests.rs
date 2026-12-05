@@ -158,7 +158,9 @@ fn diagrams_stage_keyboard_choices_without_context_or_transport_edits_and_commit
     visual.simulate_click(field.center(), Modifiers::default());
     visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveInstrument { track })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -183,10 +185,12 @@ fn diagrams_stage_keyboard_choices_without_context_or_transport_edits_and_commit
         assert_eq!(preview.routing_popup, None);
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::BindTrackSource {
-            track,
-            source: Some(source)
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: Some(source)
+            }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.state

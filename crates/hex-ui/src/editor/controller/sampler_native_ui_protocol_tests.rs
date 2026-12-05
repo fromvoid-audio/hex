@@ -46,16 +46,16 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
     };
     receive();
     let command = if loaded_sampler {
-        hex_project::Command::AddMidiTrack {
+        hex_project::Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "ack sampler".into(),
-        }
+        })
     } else {
-        hex_project::Command::InsertTrackWithDevice {
+        hex_project::Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "ack fixture".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().unwrap(),
-        }
+        })
     };
     service.submit(Request::Edit(command)).unwrap();
     let mut event = receive();
@@ -863,23 +863,27 @@ fn native_sampler_applied_source_recovers_lost_submitted_metadata_without_legacy
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(16000).unwrap(), 4).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(hex_project::Command::AddMidiTrack {
-            name: "sampler".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "sampler".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(hex_project::Command::InsertInstrument {
-            track,
-            state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::new("hex.instrument.sampler").unwrap(),
-                1,
-                vec![],
-            )
-            .unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::DeviceTypeId::new("hex.instrument.sampler").unwrap(),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let state = ViewState {
         canonical_audio_source: event.state.canonical_audio_source.clone(),

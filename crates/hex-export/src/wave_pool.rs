@@ -886,41 +886,49 @@ mod tests {
         let frames = 2048_usize;
         let mut editor = Editor::new(Project::new(rate).unwrap(), 32).unwrap();
         let Created::ReturnTrack(ret_a) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "ret-a".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track a");
         };
         let Created::ReturnTrack(ret_b) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "ret-b".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track b");
         };
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: ret_a,
-                before: None,
-                state: default_native_device_state(DeviceTypeId::from_static("hex.reverb"))
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: ret_a,
+                    before: None,
+                    state: default_native_device_state(DeviceTypeId::from_static("hex.reverb"))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: ret_b,
-                before: None,
-                state: default_native_device_state(DeviceTypeId::from_static("hex.delay")).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: ret_b,
+                    before: None,
+                    state: default_native_device_state(DeviceTypeId::from_static("hex.delay"))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: default_native_device_state(DeviceTypeId::from_static("hex.eq8")).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: default_native_device_state(DeviceTypeId::from_static("hex.eq8"))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
 
         let chains: [&[&str]; 6] = [
@@ -935,14 +943,16 @@ mod tests {
         let mut tracks = Vec::with_capacity(chains.len());
         for (idx, devs) in chains.iter().enumerate() {
             let Created::Imported { track, asset, .. } = editor
-                .execute(Command::ImportPreparedAudioTrack {
-                    name: format!("t-{idx}"),
-                    path: format!("memory/t-{idx}.wav").into(),
-                    source_sample_rate: rate,
-                    source_frames: frames as u64,
-                    playback_frames: frames as u64,
-                    conversion_version: hex_project::IDENTITY_CONVERSION,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ImportPreparedAudioTrack {
+                        name: format!("t-{idx}"),
+                        path: format!("memory/t-{idx}.wav").into(),
+                        source_sample_rate: rate,
+                        source_frames: frames as u64,
+                        playback_frames: frames as u64,
+                        conversion_version: hex_project::IDENTITY_CONVERSION,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("import");
@@ -957,19 +967,19 @@ mod tests {
             media.insert(asset, Audio::new(rate, samples).unwrap());
             for dev in *devs {
                 editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track,
                         before: None,
                         state: default_native_device_state(DeviceTypeId::from_static(dev)).unwrap(),
-                    })
+                    }))
                     .unwrap();
             }
             editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: if idx % 2 == 0 { ret_a } else { ret_b },
                     gain: 0.2,
-                })
+                }))
                 .unwrap();
             tracks.push(track);
         }

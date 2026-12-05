@@ -282,7 +282,9 @@ mod tests {
     fn make_clip_ids(count: usize) -> Vec<ClipId> {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "t".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "t".into(),
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -290,11 +292,11 @@ mod tests {
         let mut ids = Vec::with_capacity(count);
         for i in 0..count {
             let Created::Clip(id) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::from_quarters(i as u64).unwrap(),
                     length: BeatTime::from_quarters(1).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip");

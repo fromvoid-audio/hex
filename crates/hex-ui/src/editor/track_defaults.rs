@@ -37,8 +37,11 @@ impl PendingEmptyTrack {
 }
 
 fn empty_track_key(request: &Request) -> Option<(Option<TrackId>, u32)> {
-    match request {
-        Request::Edit(Command::InsertDefaultTrackWithGain { before_track, gain }) => {
+    let Request::Edit(cmd) = request else {
+        return None;
+    };
+    match cmd.as_track() {
+        Some(hex_project::TrackCommand::InsertDefaultTrackWithGain { before_track, gain }) => {
             Some((*before_track, gain.to_bits()))
         }
         _ => None,
@@ -225,10 +228,9 @@ impl EditorView {
                     });
                 id
             });
-        let accepted = self.enqueue(Request::Edit(Command::InsertDefaultTrackWithGain {
-            before_track,
-            gain,
-        }));
+        let accepted = self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertDefaultTrackWithGain { before_track, gain },
+        )));
         if let Some(id) = preview {
             if accepted {
                 self.reveal_session_track_proposal(before_track);
@@ -526,7 +528,7 @@ mod tests {
             let existing = v.capture_audio_import_policy(make(AudioBatchDestination::Track { track: target, start: 0 })).unwrap();
             assert!(matches!(existing, Request::ImportAudioBatch { options, .. } if options.new_track_gain.is_none()));
             let mut project = hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 2).unwrap();
-            let hex_project::Created::Scene(scene) = project.execute(Command::AddScene { name: "scene".into() }).unwrap() else { panic!("scene") };
+            let hex_project::Created::Scene(scene) = project.execute(Command::from(hex_project::ClipCommand::AddScene { name: "scene".into() })).unwrap() else { panic!("scene") };
             let console = v.capture_audio_import_policy(make(AudioBatchDestination::Console(ConsoleDestination::Cell { track: target, scene }))).unwrap();
             assert!(matches!(console, Request::ImportAudioBatch { options, .. } if options.new_track_gain.is_none()));
             v.settings.track_defaults.loading = false;

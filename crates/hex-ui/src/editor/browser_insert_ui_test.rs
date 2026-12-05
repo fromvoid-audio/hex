@@ -81,7 +81,9 @@ fn fixture(
     receive_worker(&editor, cx, true);
     for name in ["selected", "other"] {
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddTrack { name: name.into() })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() }
+            ))))
         });
         receive_worker(&editor, cx, false);
     }
@@ -342,12 +344,12 @@ fn project_sample_search_keeps_case_insensitive_results_across_cached_repaints(
     let (project, _, _, _) = audio_project();
     let mut model = Editor::new(project, 1).unwrap();
     model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "kit".into(),
             path: "ΟΣ Kit.WAV".into(),
             sample_rate: 48_000,
             frames: 24,
-        })
+        }))
         .unwrap();
     let (_, editor) = editor_window(cx, model.project().clone(), Arc::default());
     editor.update(cx, |view, cx| {
@@ -382,12 +384,12 @@ fn project_sample_label_follows_the_selected_asset_when_rows_move(cx: &mut TestA
     let first = project.assets().next().unwrap().id();
     let mut model = Editor::new(project, 1).unwrap();
     model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "second".into(),
             path: "Zed.WAV".into(),
             sample_rate: 48_000,
             frames: 24,
-        })
+        }))
         .unwrap();
     let project = model.project();
     let (_, alternate) = editor_window(
@@ -603,12 +605,14 @@ fn project_sample_audition_uses_resident_audio_after_a_device_comparison(cx: &mu
     cx.run_until_parked();
     for request in [
         Request::Import(path),
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "comparison".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "comparison".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     ] {
         editor.update(cx, |view, _| {
             assert!(view.enqueue(request), "{:?}", view.error)
@@ -984,14 +988,14 @@ fn browser_insert_adaptive_grid_uses_tempo_meter_and_current_viewport(cx: &mut T
     for zoom in [48_000, 1_500_000] {
         let (handle, editor, _directory, _path) = fixture(cx);
         for command in [
-            Command::SetTempoPoint {
+            Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: hex_project::BeatTime::ZERO,
                 tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-            },
-            Command::SetMeterPoint {
+            }),
+            Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat: hex_project::BeatTime::ZERO,
                 meter: hex_project::Meter::new(3, 4).unwrap(),
-            },
+            }),
         ] {
             editor.update(cx, |view, _| assert!(view.enqueue(Request::Edit(command))));
             receive_worker(&editor, cx, false);
@@ -1047,7 +1051,9 @@ fn browser_insert_refuses_stale_target_busy_session_grid_and_missing_file_atomic
         let track = select_sample(&editor, visual);
         if refusal == 0 {
             editor.update(visual, |view, _| {
-                assert!(view.enqueue(Request::Edit(Command::RemoveTrack(track))))
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::RemoveTrack(track)
+                ))))
             });
             receive_worker(&editor, cx, false);
         }
@@ -1595,9 +1601,11 @@ fn rapid_enter_waits_behind_its_own_deferred_request_only(cx: &mut TestAppContex
         editor.update(visual, |view, _| {
             assert!(view.error.is_none(), "{:?}", view.error);
             assert_eq!(view.browser.pending_insertions.len(), 1);
-            assert!(view.enqueue(Request::Edit(Command::AddTrack {
-                name: "unrelated".into()
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "unrelated".into()
+                }
+            ))));
             assert_eq!(view.pending_requests.len(), 2);
             view.audio_pub.offline_cursor = start + 500;
         });

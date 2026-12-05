@@ -169,12 +169,14 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
     let saved_bytes = fs::read(&saved).unwrap();
     let mut changed = hex_project::Editor::new(on_disk.clone(), 4).unwrap();
     changed
-        .execute(hex_project::Command::ImportAudioTrack {
-            name: "external".into(),
-            path: other.clone(),
-            sample_rate: 48_000,
-            frames: 64,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::ImportAudioTrack {
+                name: "external".into(),
+                path: other.clone(),
+                sample_rate: 48_000,
+                frames: 64,
+            },
+        ))
         .unwrap();
     fs::write(&saved, hex_storage::encode(changed.project()).unwrap()).unwrap();
     refuse(&other);

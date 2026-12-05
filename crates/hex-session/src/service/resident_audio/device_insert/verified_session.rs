@@ -10,10 +10,10 @@ impl Session {
         command: &Command,
         previous: Option<&PreparedRevision>,
     ) -> bool {
-        let Command::ReparentTracks {
+        let Some(hex_project::TrackCommand::ReparentTracks {
             tracks,
             destination,
-        } = command
+        }) = command.as_track()
         else {
             return false;
         };
@@ -188,17 +188,22 @@ impl Session {
     ) -> Result<Option<Pending>, SessionError> {
         crate::validate_command_media(&command)?;
         let predecessor = self.verified_graph_predecessor(state)?;
-        let clipboard = matches!(&command, Command::PasteDevices { .. });
+        let clipboard = matches!(
+            command.as_device(),
+            Some(hex_project::DeviceCommand::PasteDevices { .. })
+        );
         let operation = if is_tempo_edit(&command) {
             Operation::Tempo
         } else if clipboard {
             Operation::Device(GraphEditOperation::InsertDevice)
         } else if proposal_control.is_some()
             && matches!(
-                &command,
-                Command::ReplaceMainDevice { .. }
-                    | Command::ReplaceReturnDevice { .. }
-                    | Command::ReplaceTrackDevice { .. }
+                command.as_device(),
+                Some(
+                    hex_project::DeviceCommand::ReplaceMainDevice { .. }
+                        | hex_project::DeviceCommand::ReplaceReturnDevice { .. }
+                        | hex_project::DeviceCommand::ReplaceTrackDevice { .. }
+                )
             )
         {
             Operation::Device(GraphEditOperation::ReplaceDevice)
@@ -466,7 +471,10 @@ impl Session {
         ),
         SessionError,
     > {
-        if !matches!(command, Command::CompareDevice { .. }) {
+        if !matches!(
+            command.as_device(),
+            Some(hex_project::DeviceCommand::CompareDevice { .. })
+        ) {
             return Err(SessionError::Invalid("comparison command required"));
         }
         let edit = self.editor.stage_edit(command)?;

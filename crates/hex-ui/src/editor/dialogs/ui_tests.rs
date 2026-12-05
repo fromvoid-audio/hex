@@ -102,9 +102,9 @@ fn add_track(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext) {
     pump(editor, cx, settled);
     editor.update(cx, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: "keep this".into()
-            }
+            })
         )))
     });
     pump(editor, cx, |view| {
@@ -384,9 +384,9 @@ fn one_open_action_offers_save_discard_cancel_after_selecting_a_file(cx: &mut Te
     );
     editor.update(cx, |view, cx| {
         assert!(!view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: "must refuse".into()
-            }
+            })
         )));
         view.save_project(cx);
         assert!(
@@ -423,9 +423,11 @@ fn saved_destination(
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     receive(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "destination".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
         .unwrap();
     let project = receive(&service).state.project.clone();
     let path = directory.0.join("destination.hex");
@@ -570,9 +572,9 @@ fn one_open_save_current_completes_original_selection_after_success(cx: &mut Tes
     });
     editor.update(cx, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: "saved before replacement".into(),
-            }
+            })
         )))
     });
     pump(&editor, cx, |view| {
@@ -660,9 +662,9 @@ fn one_open_save_failure_keeps_document_and_does_not_resume(cx: &mut TestAppCont
             });
             editor.update(cx, |view, _| {
                 assert!(view.enqueue(hex_session::service::Request::Edit(
-                    hex_project::Command::AddTrack {
+                    hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                         name: "unsaved second".into()
-                    }
+                    })
                 )))
             });
             pump(&editor, cx, |view| {
@@ -893,12 +895,14 @@ fn returned_open_refused_deferred_tuning_save_releases_intent_and_future_actions
     let (handle, editor) = directory.window(cx);
     pump(&editor, cx, settled);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertTrackWithDevice {
-            name: "notes".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "notes".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            }
+        ))))
     });
     pump(&editor, cx, |view| {
         settled(view) && !view.state.as_ref().unwrap().project.tracks().is_empty()
@@ -907,11 +911,13 @@ fn returned_open_refused_deferred_tuning_save_releases_intent_and_future_actions
         view.state.as_ref().unwrap().project.tracks()[0].id()
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE
+            }
+        ))))
     });
     pump(&editor, cx, settled);
     let clip = editor.read_with(cx, |view, _| {
@@ -925,14 +931,16 @@ fn returned_open_refused_deferred_tuning_save_releases_intent_and_future_actions
             .id()
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100
+            }
+        ))))
     });
     pump(&editor, cx, settled);
     let current_path = directory.0.join("current.hex");
@@ -962,9 +970,11 @@ fn returned_open_refused_deferred_tuning_save_releases_intent_and_future_actions
     assert_document_unchanged(&editor, cx, &before);
     assert_eq!(std::fs::read(&current_path).unwrap(), before_bytes);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "usable after refusal".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "usable after refusal".into()
+            }
+        ))))
     });
     pump(&editor, cx, settled);
     visual.dispatch_action(OpenProject);
@@ -1013,9 +1023,11 @@ fn returned_open_picker_admits_own_recovery_restore_without_admitting_edits(
     assert!(cx.did_prompt_for_paths());
     editor.update(cx, |view, _| {
         assert!(view.persistence.project_open.busy());
-        assert!(!view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "must not be inserted".into()
-        })));
+        assert!(!view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "must not be inserted".into()
+            }
+        ))));
         assert!(
             !view.enqueue(Request::RestorePlayback {
                 generation: generation + 1
@@ -1087,9 +1099,11 @@ fn selected_open_path_survives_owned_restore_before_render_and_opens_once(cx: &m
                 {
                     return;
                 }
-                assert!(!view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-                    name: "must not be inserted".into(),
-                })));
+                assert!(!view.enqueue(Request::Edit(hex_project::Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "must not be inserted".into(),
+                    }
+                ))));
                 assert!(!view.enqueue(Request::RestorePlayback {
                     generation: recovery + 1,
                 }));
@@ -1333,9 +1347,11 @@ fn one_new_waits_for_admitted_edits_and_stale_answers_cannot_replace_again(
         let generation = editor.read_with(cx, |view, _| view.project_generation);
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-                name: "pending before new".into()
-            })))
+            assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "pending before new".into()
+                }
+            ))))
         });
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
@@ -1393,9 +1409,9 @@ fn one_new_aborts_when_an_admitted_edit_is_refused_before_confirmation(cx: &mut 
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(cx, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::AddTrack {
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
                 name: String::new()
-            }
+            })
         )))
     });
     visual.update(|window, cx| {

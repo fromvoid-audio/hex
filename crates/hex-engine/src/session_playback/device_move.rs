@@ -162,12 +162,12 @@ mod tests {
         let mut assets = Vec::new();
         for index in 0..3 {
             let Created::Imported { track, asset, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: format!("track {index}"),
                     path: format!("{index}.wav").into(),
                     sample_rate: 48_000,
                     frames: 2048,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -178,11 +178,11 @@ mod tests {
             media.insert(asset, Audio::new(48_000, vec![frame; 2048]).unwrap());
         }
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[0],
                 before: None,
                 state: hex_devices::delay::DEFINITION.default_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("delay")
@@ -196,11 +196,13 @@ mod tests {
         let before_project = editor.project().clone();
         let before = prepare(&before_project);
         editor
-            .execute(Command::MoveTrackDevices {
-                source: tracks[0],
-                destination: tracks[1],
-                selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::MoveTrackDevices {
+                    source: tracks[0],
+                    destination: tracks[1],
+                    selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                },
+            ))
             .unwrap();
         let after = prepare(editor.project());
         // Only an unrelated third track is streamed. Both moved tracks retain
@@ -314,12 +316,12 @@ mod tests {
         let mut tracks = Vec::new();
         for index in 0..3 {
             let Created::Imported { track, asset, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: format!("track {index}"),
                     path: format!("multi-{index}.wav").into(),
                     sample_rate: 48_000,
                     frames: 2048,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -328,65 +330,65 @@ mod tests {
             media.insert(asset, Audio::new(48_000, vec![[0.2, -0.2]; 2048]).unwrap());
         }
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "send bus".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: tracks[0],
                 return_track: ret,
                 gain: 0.3,
-            })
+            }))
             .unwrap();
         // Track 0 has 3 devices: EQ8, Compressor (moved), Utility.
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[0],
                 before: None,
                 state: hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
-            })
+            }))
             .unwrap();
         let Created::Device(moved) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[0],
                 before: None,
                 state: hex_devices::compressor::COMPRESSOR_DEFINITION
                     .default_state()
                     .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("compressor")
         };
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[0],
                 before: None,
                 state: hex_devices::utility::UTILITY_DEFINITION
                     .default_state()
                     .unwrap(),
-            })
+            }))
             .unwrap();
         // Track 1 already has 2 devices: EQ8, Reverb.
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[1],
                 before: None,
                 state: hex_devices::eq8::EQ8_DEFINITION.default_state().unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: tracks[1],
                 before: None,
                 state: hex_devices::reverb::REVERB_DEFINITION
                     .default_state()
                     .unwrap(),
-            })
+            }))
             .unwrap();
 
         let table = Arc::new(crate::SineTable::new());
@@ -395,11 +397,13 @@ mod tests {
         };
         let before = prepare(editor.project());
         editor
-            .execute(Command::MoveTrackDevices {
-                source: tracks[0],
-                destination: tracks[1],
-                selected: DeviceSelectionIds::new(&[moved]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::MoveTrackDevices {
+                    source: tracks[0],
+                    destination: tracks[1],
+                    selected: DeviceSelectionIds::new(&[moved]).unwrap(),
+                },
+            ))
             .unwrap();
         let after = prepare(editor.project());
 

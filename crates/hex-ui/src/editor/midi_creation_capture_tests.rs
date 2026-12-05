@@ -229,7 +229,9 @@ fn linked_alias_creation_keeps_receipt_geometry_and_shared_one_step_history(
     } = open(cx);
     let original = editor.read_with(&visual, |v, _| v.detail_clip_id().unwrap());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::DuplicateAliasClips(vec![original]))));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![original])
+        ))));
     });
     pump(&editor, &mut visual);
     let alias = editor.read_with(&visual, |v, _| {

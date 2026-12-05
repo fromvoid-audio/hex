@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 fn track(editor: &mut Editor, name: &str) -> hex_project::TrackId {
     match editor
-        .execute(Command::AddTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
@@ -16,11 +18,11 @@ fn track(editor: &mut Editor, name: &str) -> hex_project::TrackId {
 
 fn audio_asset(editor: &mut Editor, path: &str, frames: u64) -> hex_project::AssetId {
     match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: path.into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
@@ -40,7 +42,7 @@ fn insert_opens_full_silent_rectangle_and_only_shifts_selected_rows() {
     let source = audio_asset(&mut editor, "source.wav", 240_000);
     let other_source = audio_asset(&mut editor, "other.wav", 240_000);
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: selected,
             asset: source,
             start: 0,
@@ -48,10 +50,10 @@ fn insert_opens_full_silent_rectangle_and_only_shifts_selected_rows() {
             source_offset: 100,
             source_length: 120_000,
             looping: true,
-        })
+        }))
         .expect("selected clip");
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: selected,
             asset: source,
             start: 120_000,
@@ -59,10 +61,10 @@ fn insert_opens_full_silent_rectangle_and_only_shifts_selected_rows() {
             source_offset: 0,
             source_length: 24_000,
             looping: false,
-        })
+        }))
         .expect("later selected clip");
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: other,
             asset: other_source,
             start: 120_000,
@@ -70,7 +72,7 @@ fn insert_opens_full_silent_rectangle_and_only_shifts_selected_rows() {
             source_offset: 0,
             source_length: 24_000,
             looping: false,
-        })
+        }))
         .expect("unselected clip");
     let other_before = editor.project().track(other).expect("other").clips()[0].clone();
     let clipboard = Arc::new(
@@ -82,11 +84,11 @@ fn insert_opens_full_silent_rectangle_and_only_shifts_selected_rows() {
     let before = editor.project().snapshot();
 
     editor
-        .execute(Command::InsertTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
             clipboard,
             track: selected,
             frame: 48_000,
-        })
+        }))
         .expect("insert");
 
     let clips = editor.project().track(selected).expect("selected").clips();
@@ -123,25 +125,25 @@ fn whole_midi_clip_keeps_source_ids_when_constant_tempo_shift_is_exact() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let destination = track(&mut editor, "destination");
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: destination,
             start: quarter(4),
             length: quarter(4),
-        })
+        }))
         .expect("midi")
     {
         Created::Clip(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: quarter(0),
             duration: quarter(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note");
     let original = editor
         .project()
@@ -159,11 +161,11 @@ fn whole_midi_clip_keeps_source_ids_when_constant_tempo_shift_is_exact() {
     );
 
     editor
-        .execute(Command::InsertTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
             clipboard,
             track: destination,
             frame: 48_000,
-        })
+        }))
         .expect("insert");
 
     let shifted = editor
@@ -183,31 +185,31 @@ fn insert_materializes_midi_at_exact_frames_across_tempo_changes() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let destination = track(&mut editor, "destination");
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: destination,
             start: quarter(0),
             length: quarter(4),
-        })
+        }))
         .expect("midi")
     {
         Created::Clip(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: quarter(0),
             duration: quarter(4),
             pitch: 64,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .expect("note");
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: quarter(2),
             tempo: Tempo::new(60_000_000).expect("tempo"),
-        })
+        }))
         .expect("tempo point");
     let clipboard = Arc::new(
         editor
@@ -216,11 +218,11 @@ fn insert_materializes_midi_at_exact_frames_across_tempo_changes() {
             .expect("copy"),
     );
     editor
-        .execute(Command::InsertTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
             clipboard,
             track: destination,
             frame: 24_000,
-        })
+        }))
         .expect("insert");
 
     let map = editor.project().tempo_map();
@@ -266,28 +268,28 @@ fn inserted_midi_loop_carry_becomes_finite_retriggered_gates() {
     let destination = track(&mut editor, "destination");
     let empty = track(&mut editor, "empty");
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: destination,
             start: quarter(0),
             length: quarter(4),
-        })
+        }))
         .expect("midi")
     {
         Created::Clip(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: quarter(0),
             duration: quarter(1),
             pitch: 65,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .expect("note");
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: quarter(1),
             source_start: BeatTime::ZERO,
@@ -295,7 +297,7 @@ fn inserted_midi_loop_carry_becomes_finite_retriggered_gates() {
             loop_end: quarter(1),
             looping: true,
             length: quarter(4),
-        })
+        }))
         .expect("loop");
     let clipboard = Arc::new(
         editor
@@ -305,11 +307,11 @@ fn inserted_midi_loop_carry_becomes_finite_retriggered_gates() {
     );
 
     editor
-        .execute(Command::InsertTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
             clipboard,
             track: destination,
             frame: 24_000,
-        })
+        }))
         .expect("insert");
 
     let midi = editor
@@ -343,28 +345,28 @@ fn loop_expansion_limit_refuses_insert_without_mutating_project() {
     let destination = track(&mut editor, "destination");
     let empty = track(&mut editor, "empty");
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: destination,
             start: quarter(0),
             length: quarter(4),
-        })
+        }))
         .expect("midi")
     {
         Created::Clip(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(1),
             pitch: 67,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .expect("note");
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: BeatTime::from_raw(1),
             source_start: BeatTime::ZERO,
@@ -372,7 +374,7 @@ fn loop_expansion_limit_refuses_insert_without_mutating_project() {
             loop_end: BeatTime::from_raw(1),
             looping: true,
             length: quarter(4),
-        })
+        }))
         .expect("dense loop");
     let clipboard = Arc::new(
         editor
@@ -385,11 +387,11 @@ fn loop_expansion_limit_refuses_insert_without_mutating_project() {
 
     assert!(
         editor
-            .execute(Command::InsertTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
                 clipboard,
                 track: destination,
                 frame: 0,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -474,11 +476,11 @@ fn clip_limit_refuses_split_insert_without_mutating_project() {
 
     assert!(
         editor
-            .execute(Command::InsertTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
                 clipboard,
                 track: destination,
                 frame: 24_000,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -499,11 +501,11 @@ fn insert_overflow_and_unavailable_rows_preserve_snapshot_and_prepare_failure_is
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::InsertTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
                 clipboard: clipboard.clone(),
                 track: second,
                 frame: 0,
-            })
+            }))
             .is_err()
     );
     let one_row = Arc::new(
@@ -514,19 +516,19 @@ fn insert_overflow_and_unavailable_rows_preserve_snapshot_and_prepare_failure_is
     );
     assert!(
         editor
-            .execute(Command::InsertTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
                 clipboard: one_row.clone(),
                 track: first,
                 frame: u64::MAX,
-            })
+            }))
             .is_err()
     );
     let rejected: Result<_, Invalid> = editor.execute_prepared(
-        Command::InsertTimeRange {
+        Command::from(hex_project::ClipCommand::InsertTimeRange {
             clipboard: one_row,
             track: first,
             frame: 0,
-        },
+        }),
         |_| Err(Invalid("compile refused")) as Result<(), Invalid>,
     );
     assert!(rejected.is_err());
@@ -546,11 +548,11 @@ fn inserting_empty_chunk_into_empty_rows_is_a_history_noop() {
     let before = editor.project().snapshot();
     let can_undo_before = editor.can_undo();
     editor
-        .execute(Command::InsertTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
             clipboard,
             track,
             frame: 48_000,
-        })
+        }))
         .expect("insert empty chunk");
     assert_eq!(editor.project().snapshot(), before);
     assert_eq!(editor.can_undo(), can_undo_before);

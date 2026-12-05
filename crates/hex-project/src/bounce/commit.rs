@@ -51,9 +51,9 @@ pub(super) fn commit_planned(
     };
     for clip in clear_only_clips {
         project.apply(if project.midi_clip(clip).is_some() {
-            Command::RemoveMidiClip(clip)
+            Command::from(crate::MidiCommand::RemoveMidiClip(clip))
         } else {
-            Command::RemoveClip(clip)
+            Command::from(crate::ClipCommand::RemoveClip(clip))
         })?;
     }
     for (index, (item, file)) in plan.into_iter().zip(files).enumerate() {
@@ -120,11 +120,13 @@ pub(super) fn commit_planned(
         let span = item.end - item.start;
         let (destination, start) = if let Some(placements) = &placements {
             let (track, start) = placements[index];
-            project.apply(Command::WithLockedAutomation(Box::new(
-                Command::DeleteTimeRange {
-                    range: TimeRange::new(vec![track], start, start + span)?,
-                },
-            )))?;
+            project.apply(Command::from(
+                crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
+                    crate::ClipCommand::DeleteTimeRange {
+                        range: TimeRange::new(vec![track], start, start + span)?,
+                    },
+                ))),
+            ))?;
             (track, start)
         } else if in_place && original.is_group() {
             (adopt_group_playback_child(project, item.track)?, file.start)
@@ -133,18 +135,20 @@ pub(super) fn commit_planned(
                 BounceTarget::Clips(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
                     for clip in &item.clips {
                         project.apply(if project.midi_clip(*clip).is_some() {
-                            Command::RemoveMidiClip(*clip)
+                            Command::from(crate::MidiCommand::RemoveMidiClip(*clip))
                         } else {
-                            Command::RemoveClip(*clip)
+                            Command::from(crate::ClipCommand::RemoveClip(*clip))
                         })?;
                     }
                 }
                 BounceTarget::Range(_) => {
-                    project.apply(Command::WithLockedAutomation(Box::new(
-                        Command::DeleteTimeRange {
-                            range: TimeRange::new(vec![item.track], item.start, item.end)?,
-                        },
-                    )))?;
+                    project.apply(Command::from(
+                        crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
+                            crate::ClipCommand::DeleteTimeRange {
+                                range: TimeRange::new(vec![item.track], item.start, item.end)?,
+                            },
+                        ))),
+                    ))?;
                 }
                 BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => {
                     return Err(Invalid("special bounce cannot be adopted in place"));
@@ -155,7 +159,9 @@ pub(super) fn commit_planned(
                     .track(item.track)
                     .is_some_and(|owner| owner.instrument().is_some())
                 {
-                    project.apply(Command::RemoveInstrument { track: item.track })?;
+                    project.apply(Command::from(crate::DeviceCommand::RemoveInstrument {
+                        track: item.track,
+                    }))?;
                 }
                 let owner = project
                     .tracks
@@ -215,28 +221,29 @@ pub(super) fn commit_planned(
         };
         // No overwrite: a release tail intersecting unselected material refuses the
         // entire private candidate instead of erasing or truncating either source.
-        let Created::Imported { clip, .. } = project.apply(Command::ImportPreparedAudioClip {
-            track: destination,
-            start,
-            path: file.path,
-            source_sample_rate: project.sample_rate(),
-            source_frames: file.frames,
-            playback_frames: file.frames,
-            conversion_version: crate::IDENTITY_CONVERSION,
-        })?
+        let Created::Imported { clip, .. } =
+            project.apply(Command::from(crate::ClipCommand::ImportPreparedAudioClip {
+                track: destination,
+                start,
+                path: file.path,
+                source_sample_rate: project.sample_rate(),
+                source_frames: file.frames,
+                playback_frames: file.frames,
+                conversion_version: crate::IDENTITY_CONVERSION,
+            }))?
         else {
             return Err(Invalid("bounce output was not adopted"));
         };
         // A new-track clip bounce keeps the selected span; the rendered release
         // tail stays in the file beyond the view end, revealed by extending it.
         if !in_place && matches!(target, BounceTarget::Clips(_)) && file.frames > span {
-            project.apply(Command::TrimClip {
+            project.apply(Command::from(crate::ClipCommand::TrimClip {
                 clip,
                 start,
                 duration: span,
                 source_offset: 0,
                 source_length: span,
-            })?;
+            }))?;
         }
         first.get_or_insert(clip);
         last = Some(clip);
@@ -245,10 +252,12 @@ pub(super) fn commit_planned(
     // a toggle could reactivate material that was already partly muted.
     if adoption == BounceAdoption::NewTracksMutingSources {
         match &target {
-            BounceTarget::Clips(clips) => project.apply(Command::EditClips {
-                clips: clips.clone(),
-                edit: crate::ClipEdit::Active { active: false },
-            })?,
+            BounceTarget::Clips(clips) => {
+                project.apply(Command::from(crate::ClipCommand::EditClips {
+                    clips: clips.clone(),
+                    edit: crate::ClipEdit::Active { active: false },
+                }))?
+            }
             BounceTarget::Range(range) => {
                 if let Some(group) = group_range_owner(project, range) {
                     project.add_group_output_mute(
@@ -257,16 +266,18 @@ pub(super) fn commit_planned(
                     )?;
                     Created::None
                 } else {
-                    project.apply(Command::SetTimeRangeActive {
+                    project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {
                         range: range.clone(),
                         active: false,
-                    })?
+                    }))?
                 }
             }
-            BounceTarget::MergedRange(range) => project.apply(Command::SetTimeRangeActive {
-                range: project.merged_bounce_range(range)?,
-                active: false,
-            })?,
+            BounceTarget::MergedRange(range) => {
+                project.apply(Command::from(crate::ClipCommand::SetTimeRangeActive {
+                    range: project.merged_bounce_range(range)?,
+                    active: false,
+                }))?
+            }
             BounceTarget::Track(_) | BounceTarget::Tracks(_) | BounceTarget::AudioGroup { .. } => {
                 return Err(Invalid("bounce and mute target changed"));
             }
@@ -303,7 +314,9 @@ pub(super) fn commit_planned(
                         .track(track)
                         .is_some_and(|owner| owner.instrument().is_some())
                     {
-                        project.apply(Command::RemoveInstrument { track })?;
+                        project.apply(Command::from(crate::DeviceCommand::RemoveInstrument {
+                            track,
+                        }))?;
                     }
                     let owner = project
                         .tracks

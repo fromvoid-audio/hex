@@ -11,26 +11,32 @@ pub(super) fn control_lanes_pending(
 }
 
 pub(super) fn is_track_switch(command: &Command) -> bool {
+    use hex_project::TrackCommand;
     matches!(
-        command,
-        Command::Mute { .. }
-            | Command::ToggleMute(_)
-            | Command::ToggleTracksMute(_)
-            | Command::ToggleSolo { .. }
-            | Command::ToggleSoloTracks { .. }
+        command.as_track(),
+        Some(
+            TrackCommand::Mute { .. }
+                | TrackCommand::ToggleMute(_)
+                | TrackCommand::ToggleTracksMute(_)
+                | TrackCommand::ToggleSolo { .. }
+                | TrackCommand::ToggleSoloTracks { .. }
+        )
     )
 }
 
 pub(super) fn is_section_copy(command: &Command) -> bool {
+    use hex_project::SectionCommand;
     matches!(
-        command,
-        Command::DuplicateArrangementSection(_)
-            | Command::DuplicateArrangementTime { .. }
-            | Command::InsertArrangementTime { .. }
-            | Command::DuplicateArrangementSectionAt { .. }
-            | Command::AppendArrangementSectionCopy { .. }
-            | Command::ReplaceArrangementSection { copy: true, .. }
-            | Command::PasteArrangementSection { .. }
+        command.as_section(),
+        Some(
+            SectionCommand::DuplicateArrangementSection(_)
+                | SectionCommand::DuplicateArrangementTime { .. }
+                | SectionCommand::InsertArrangementTime { .. }
+                | SectionCommand::DuplicateArrangementSectionAt { .. }
+                | SectionCommand::AppendArrangementSectionCopy { .. }
+                | SectionCommand::ReplaceArrangementSection { copy: true, .. }
+                | SectionCommand::PasteArrangementSection { .. }
+        )
     )
 }
 
@@ -81,12 +87,18 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
         ),
         Request::Edit(command) => {
             matches!(
-                command,
-                Command::SetLoopRegion { .. }
-                    | Command::ToggleLoopRegion
-                    | Command::ToggleDeviceBypass { .. }
-                    | Command::SetDeviceBypass { .. }
-                    | Command::ReplaceDeviceState { .. }
+                command.as_track(),
+                Some(
+                    hex_project::TrackCommand::SetLoopRegion { .. }
+                        | hex_project::TrackCommand::ToggleLoopRegion
+                )
+            ) || matches!(
+                command.as_device(),
+                Some(
+                    hex_project::DeviceCommand::ToggleDeviceBypass { .. }
+                        | hex_project::DeviceCommand::SetDeviceBypass { .. }
+                        | hex_project::DeviceCommand::ReplaceDeviceState { .. }
+                )
             ) || is_track_switch(command)
                 || resident_audio::device_insert::graph_edit_operation(command).is_some()
                 || resident_audio::device_insert::resident_graph_edit_operation(command, false)

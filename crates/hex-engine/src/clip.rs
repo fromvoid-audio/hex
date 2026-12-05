@@ -1145,12 +1145,14 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Imported { track, .. } = editor
-            .execute(hex_project::Command::ImportAudioTrack {
-                name: "a".into(),
-                path: "a.wav".into(),
-                sample_rate: 48_000,
-                frames: 64,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::ImportAudioTrack {
+                    name: "a".into(),
+                    path: "a.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 64,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected imported track");
@@ -1168,23 +1170,29 @@ mod tests {
         // Non-unity gain and non-zero fade allocate compact metadata matching the chained builders.
         let clip_id = plain_clip.id();
         editor
-            .execute(hex_project::Command::SetAudioClipGain {
-                clip: clip_id,
-                millidb: -6000,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipGain {
+                    clip: clip_id,
+                    millidb: -6000,
+                },
+            ))
             .unwrap();
         editor
-            .execute(hex_project::Command::SetClipFades {
-                clip: clip_id,
-                fade_in: 8,
-                fade_out: 8,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip: clip_id,
+                    fade_in: 8,
+                    fade_out: 8,
+                },
+            ))
             .unwrap();
         editor
-            .execute(hex_project::Command::SetClipActive {
-                clip: clip_id,
-                active: false,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::SetClipActive {
+                    clip: clip_id,
+                    active: false,
+                },
+            ))
             .unwrap();
         let edited = &editor.project().track(track).unwrap().clips()[0];
         let direct = Clip::direct_resident(audio.clone(), edited).unwrap();

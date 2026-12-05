@@ -21,18 +21,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A new musical-clock reversed clip names an explicit v2 read law (schema66).
     let track = e.project().tracks()[0].id();
     let asset = e.project().tracks()[0].clips()[0].asset();
-    let Created::Clip(clip) = e.execute(Command::PlaceClip { track, asset, start: 1_440_000, duration: 24_000, source_offset: 0, source_length: 30_000, looping: false })? else { return Err("place".into()) };
-    e.execute(Command::SetAudioClipMusical { clip, enabled: true })?;
-    e.execute(Command::ReverseClips(vec![clip]))?;
+    let Created::Clip(clip) = e.execute(Command::from(hex_project::ClipCommand::PlaceClip { track, asset, start: 1_440_000, duration: 24_000, source_offset: 0, source_length: 30_000, looping: false }))? else { return Err("place".into()) };
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipMusical { clip, enabled: true }))?;
+    e.execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])))?;
     // A loaded v2 sampler and an empty v2 sampler.
-    let Created::Asset(source) = e.execute(Command::ImportDeviceAsset { path: "Media/sampler.wav".into(), sample_rate: 48_000, frames: 4 })? else { return Err("asset".into()) };
-    let Created::Track(loaded) = e.execute(Command::AddMidiTrack { name: "sampler".into() })? else { return Err("track".into()) };
+    let Created::Asset(source) = e.execute(Command::from(hex_project::DeviceCommand::ImportDeviceAsset { path: "Media/sampler.wav".into(), sample_rate: 48_000, frames: 4 }))? else { return Err("asset".into()) };
+    let Created::Track(loaded) = e.execute(Command::from(hex_project::MidiCommand::AddMidiTrack { name: "sampler".into() }))? else { return Err("track".into()) };
     let state = NativeDeviceState::new(SAMPLER, 2, v2_payload())?
         .with_asset_references(vec![DeviceAssetReference { slot: DeviceAssetSlot::new(1)?, asset: DeviceAssetKey::new(source.value())? }])?
         .with_output_gain_millidb(-1500)?;
-    e.execute(Command::InsertInstrument { track: loaded, state })?;
-    let Created::Track(empty) = e.execute(Command::AddMidiTrack { name: "empty".into() })? else { return Err("track".into()) };
-    e.execute(Command::InsertInstrument { track: empty, state: NativeDeviceState::new(SAMPLER, 2, b"empty".to_vec())? })?;
+    e.execute(Command::from(hex_project::DeviceCommand::InsertInstrument { track: loaded, state }))?;
+    let Created::Track(empty) = e.execute(Command::from(hex_project::MidiCommand::AddMidiTrack { name: "empty".into() }))? else { return Err("track".into()) };
+    e.execute(Command::from(hex_project::DeviceCommand::InsertInstrument { track: empty, state: NativeDeviceState::new(SAMPLER, 2, b"empty".to_vec())? }))?;
     let encoded = hex_storage::encode(e.project())?;
     if hex_storage::schema_version_for(e.project()) != 66 { return Err("schema".into()); }
     if hex_storage::decode(&encoded)?.snapshot() != e.project().snapshot() { return Err("round trip".into()); }

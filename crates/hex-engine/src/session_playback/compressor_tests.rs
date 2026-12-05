@@ -248,7 +248,9 @@ fn compressor_parameter_revisions_keep_detector_and_gain_history_live() {
             )
             .expect("edited threshold");
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .expect("replace processor state");
     }
     let snapshot = editor.project().snapshot();

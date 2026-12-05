@@ -73,57 +73,57 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
     assert!(initial.playback.is_some());
     let track_event = edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "source".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("midi track expected")
     };
     let clip_event = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).expect("clip length"),
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = clip_event.created else {
         panic!("midi clip expected")
     };
     let note_event = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 120,
-        },
+        }),
     );
     let dry = rendered(&mut { note_event });
     assert!(dry.iter().any(|frame| frame[0].abs() > 0.001));
 
     let return_event = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send bus".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = return_event.created else {
         panic!("return track expected")
     };
     let sent_event = edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        },
+        }),
     );
     assert_eq!(
         sent_event
@@ -166,11 +166,11 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
     };
     let first_insert = edit(
         &service,
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: utility_state(),
-        },
+        }),
     );
     let Some(Created::Device(first)) = first_insert.created else {
         panic!("first return effect expected")
@@ -207,11 +207,11 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
 
     let second_insert = edit(
         &service,
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: utility_state(),
-        },
+        }),
     );
     let Some(Created::Device(second)) = second_insert.created else {
         panic!("second return effect expected")
@@ -234,10 +234,10 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
     assert!(inverted.playback.is_some());
     let reordered = edit(
         &service,
-        Command::MoveReturnDevice {
+        Command::from(hex_project::DeviceCommand::MoveReturnDevice {
             device: second,
             before: Some(first),
-        },
+        }),
     );
     let return_devices = reordered
         .state
@@ -259,10 +259,10 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
 
     let bypassed = edit(
         &service,
-        Command::SetDeviceBypass {
+        Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: second,
             bypassed: true,
-        },
+        }),
     );
     assert!(bypassed.state.project.device(second).unwrap().bypassed());
     let bypassed_pcm = rendered(&mut { bypassed });
@@ -285,7 +285,10 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
             .bypassed()
     );
 
-    let removed = edit(&service, Command::RemoveDevice(first));
+    let removed = edit(
+        &service,
+        Command::from(hex_project::DeviceCommand::RemoveDevice(first)),
+    );
     assert!(removed.state.project.device(first).is_none());
     assert_eq!(removed.state.project.return_tracks()[0].devices().len(), 1);
     let removed_pcm = rendered(&mut { removed });
@@ -310,11 +313,11 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
     // Existing regular-track ownership remains one movable instrument slot.
     let regular_utility = edit(
         &service,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility_state(),
-        },
+        }),
     );
     let Some(Created::Device(regular_effect)) = regular_utility.created else {
         panic!("regular effect expected")
@@ -329,11 +332,11 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
         .id();
     let instrument_moved = edit(
         &service,
-        Command::MoveTrackDevice {
+        Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: instrument,
             track,
             before: None,
-        },
+        }),
     );
     let chain = instrument_moved
         .state
@@ -405,32 +408,32 @@ fn removing_return_with_active_parameter_gesture_cancels_stale_owner() {
     wait(&service);
     let track_event = edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "regular source".into(),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let return_event = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = return_event.created else {
         panic!("return expected")
     };
     let inserted = edit(
         &service,
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .expect("Utility state"),
-        },
+        }),
     );
     let Some(Created::Device(device)) = inserted.created else {
         panic!("return device expected")
@@ -475,7 +478,9 @@ fn removing_return_with_active_parameter_gesture_cancels_stale_owner() {
         DeviceTypeId::from_static("hex.utility")
     );
     service
-        .submit(Request::Edit(Command::RemoveReturnTrack(return_track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveReturnTrack(return_track),
+        )))
         .expect("remove active return owner");
     let removed = wait(&service);
     assert!(
@@ -503,37 +508,37 @@ fn eq_eight_processes_on_regular_and_return_device_chains() {
     wait(&service);
     let track_event = edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "eq source".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let clip_event = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).expect("clip length"),
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = clip_event.created else {
         panic!("clip expected")
     };
     let note_event = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).expect("note duration"),
             pitch: 60,
             channel: 0,
             velocity: 120,
-        },
+        }),
     );
     let dry = rendered(&mut { note_event });
 
@@ -557,40 +562,40 @@ fn eq_eight_processes_on_regular_and_return_device_chains() {
     }
     let regular_insert = edit(
         &service,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: eq.clone(),
-        },
+        }),
     );
     let regular_pcm = rendered(&mut { regular_insert });
     assert_ne!(regular_pcm, dry, "regular-track EQ must affect playback");
 
     let return_event = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "eq return".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = return_event.created else {
         panic!("return track expected")
     };
     let sent_event = edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        },
+        }),
     );
     let sent_without_eq = rendered(&mut { sent_event });
     let return_insert = edit(
         &service,
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: eq,
-        },
+        }),
     );
     let return_pcm = rendered(&mut { return_insert });
     assert_ne!(
@@ -607,54 +612,54 @@ fn return_send_gesture_previews_transiently_and_save_barrier_commits_once() {
     wait(&service);
     let track_event = edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "source".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("midi track expected")
     };
     let clip_event = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).expect("clip length"),
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = clip_event.created else {
         panic!("midi clip expected")
     };
     edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 120,
-        },
+        }),
     );
     let return_event = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send bus".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = return_event.created else {
         panic!("return track expected")
     };
     let canonical_send = edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.25,
-        },
+        }),
     );
     let canonical_revision = canonical_send.state.revision;
     let canonical_pcm = rendered(&mut { canonical_send });
@@ -762,29 +767,29 @@ fn return_send_gesture_cancel_rebases_after_same_target_and_unrelated_edits() {
     wait(&service);
     let track_event = edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let return_event = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send bus".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = return_event.created else {
         panic!("return expected")
     };
     edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.25,
-        },
+        }),
     );
     let target = GestureTarget::ReturnSend {
         track,
@@ -812,10 +817,10 @@ fn return_send_gesture_cancel_rebases_after_same_target_and_unrelated_edits() {
 
     let unrelated = edit(
         &service,
-        Command::ReturnGain {
+        Command::from(hex_project::TrackCommand::ReturnGain {
             return_track,
             gain: 1.5,
-        },
+        }),
     );
     assert_eq!(unrelated.state.project.return_tracks()[0].gain(), 1.5);
     assert_eq!(
@@ -884,11 +889,11 @@ fn return_send_gesture_cancel_rebases_after_same_target_and_unrelated_edits() {
     let _ = wait(&service);
     let same_target = edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        },
+        }),
     );
     assert_eq!(
         same_target.state.project.track(track).unwrap().sends()[0].gain(),
@@ -934,29 +939,29 @@ fn rejected_send_gesture_values_and_removed_targets_never_change_canonical_state
     wait(&service);
     let track_event = edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let return_event = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send bus".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = return_event.created else {
         panic!("return expected")
     };
     let saved_revision = edit(
         &service,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.25,
-        },
+        }),
     )
     .state
     .revision;
@@ -1041,7 +1046,10 @@ fn rejected_send_gesture_values_and_removed_targets_never_change_canonical_state
         }))
         .expect("preview before target removal");
     let _ = wait(&service);
-    let removed = edit(&service, Command::RemoveReturnTrack(return_track));
+    let removed = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::RemoveReturnTrack(return_track)),
+    );
     assert!(removed.state.project.return_tracks().is_empty());
     assert!(
         removed

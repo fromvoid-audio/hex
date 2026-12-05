@@ -40,9 +40,9 @@ fn identity() -> Identity {
 fn editor() -> (Editor, TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "vst3 fixture".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -51,11 +51,11 @@ fn editor() -> (Editor, TrackId) {
 }
 fn insert(editor: &mut Editor, track: TrackId, state: NativeDeviceState) -> DeviceId {
     let Created::Device(id) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -95,10 +95,12 @@ fn current_file_and_history_preserve_exact_state_and_independent_project_instanc
     .with_host_metadata_from(&original)
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: first,
-            state: changed.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: first,
+                state: changed.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(editor.project().device(first).unwrap().state(), &changed);
     assert_eq!(editor.project().device(second).unwrap().state(), &original);
@@ -107,17 +109,17 @@ fn current_file_and_history_preserve_exact_state_and_independent_project_instanc
     assert!(editor.redo());
     assert_eq!(editor.project().device(first).unwrap().state(), &changed);
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: second,
             track,
             before: Some(first),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: second,
             bypassed: true,
-        })
+        }))
         .unwrap();
     hex_storage::save_new(&path, editor.project()).unwrap();
     let (loaded, token) = hex_storage::load_with_token(&path).unwrap();
@@ -224,11 +226,13 @@ fn large_project_state_reopens_complete_without_rewriting_the_predecessor() {
     let path = dir.0.join("before.hex");
     let (mut editor, track) = editor();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "retained reference.wav".into(),
-            sample_rate: 48_000,
-            frames: 48,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "retained reference.wav".into(),
+                sample_rate: 48_000,
+                frames: 48,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected imported asset")
@@ -249,15 +253,17 @@ fn large_project_state_reopens_complete_without_rewriting_the_predecessor() {
     .unwrap();
     let effect = insert(&mut editor, track, small.clone());
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device: effect,
-            target: DeviceAutomationTarget::Vst3 { parameter: 0 },
-            points: vec![AutomationPoint {
-                beat: BeatTime::ONE,
-                value: AutomationValue::new(0.25).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: effect,
+                target: DeviceAutomationTarget::Vst3 { parameter: 0 },
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ONE,
+                    value: AutomationValue::new(0.25).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     hex_storage::save_new(&path, editor.project()).unwrap();
     let before = fs::read(&path).unwrap();
@@ -286,22 +292,26 @@ fn large_project_state_reopens_complete_without_rewriting_the_predecessor() {
     );
     let opaque = NativeDeviceState::new(TYPE_ID, 777, vec![0xa3; 550_001]).unwrap();
     editor
-        .execute(Command::ReplaceDeviceComparison {
-            device: effect,
-            state,
-            comparison: Some(DeviceComparison::new(
-                DeviceVariant::B,
-                opaque.clone().with_host_metadata_from(&small).unwrap(),
-            )),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceComparison {
+                device: effect,
+                state,
+                comparison: Some(DeviceComparison::new(
+                    DeviceVariant::B,
+                    opaque.clone().with_host_metadata_from(&small).unwrap(),
+                )),
+            },
+        ))
         .unwrap();
     let authority = Vst3StateAuthority::new_on_control().unwrap();
     editor
-        .execute(Command::CreateNativeSource {
-            name: "unbound source".into(),
-            devices: vec![authority.approve_processing_on_control(opaque).unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unbound source".into(),
+                devices: vec![authority.approve_processing_on_control(opaque).unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap();
 
     let project = editor.project();

@@ -7,29 +7,35 @@ pub(super) fn project() -> (hex_project::Project, hex_project::TrackId) {
 pub(super) fn project_with_loop(duration: u64) -> (hex_project::Project, hex_project::TrackId) {
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "audio".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "audio".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -37,7 +43,7 @@ pub(super) fn project_with_loop(duration: u64) -> (hex_project::Project, hex_pro
             source_offset: 0,
             source_length: 8,
             looping: duration > 8,
-        })
+        }))
         .unwrap();
     let state = hex_engine::default_native_device_state(
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
@@ -115,18 +121,24 @@ pub(super) fn abc_project() -> (hex_project::Project, [hex_project::TrackId; 3])
     let mut ids = vec![x];
     for name in ["y", "z"] {
         let Created::Track(track) = edit
-            .execute(Command::InsertTrackWithDevice {
-                name: name.into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: name.into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
-        edit.execute(Command::RemoveInstrument { track }).unwrap();
-        edit.execute(Command::PlaceClip {
+        edit.execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
+        edit.execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -134,7 +146,7 @@ pub(super) fn abc_project() -> (hex_project::Project, [hex_project::TrackId; 3])
             source_offset: 0,
             source_length: 8,
             looping: false,
-        })
+        }))
         .unwrap();
         ids.push(track);
     }

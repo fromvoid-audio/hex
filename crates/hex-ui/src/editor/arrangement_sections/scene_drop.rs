@@ -232,12 +232,12 @@ impl EditorView {
             return false;
         };
         self.error = None;
-        let command = Command::PlaceLinkedScene {
+        let command = Command::from(hex_project::SectionCommand::PlaceLinkedScene {
             scene: drag.scene,
             start,
             end,
             color: drag.color,
-        };
+        });
         self.submit_section(command, display, drag.project_generation, drag.revision);
         true
     }

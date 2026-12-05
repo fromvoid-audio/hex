@@ -31,10 +31,10 @@ fn route(id: u64, from: u64, destination: ModulationDestination) -> DeviceModula
 fn fixture() -> (Editor, DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(id) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -67,10 +67,12 @@ fn authored_banks_survive_history_snapshots_recoloring_and_reordering_without_re
     let mut empty = editor.project().snapshot();
     let expected = bank();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: expected.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: expected.clone(),
+            },
+        ))
         .unwrap();
     let saved = editor.project().snapshot();
     empty.next_id = saved.next_id;
@@ -88,10 +90,12 @@ fn authored_banks_survive_history_snapshots_recoloring_and_reordering_without_re
     order.reverse();
     let reordered = DeviceModulation::new(order, expected.routes().to_vec()).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: reordered.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: reordered.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().device(id).unwrap().modulation(),
@@ -111,7 +115,9 @@ fn authored_banks_survive_history_snapshots_recoloring_and_reordering_without_re
         editor.project().device(id).unwrap().modulation(),
         &reordered
     );
-    editor.execute(Command::RemoveDevice(id)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevice(id)))
+        .unwrap();
     assert!(editor.project().device(id).is_none());
     assert!(editor.undo());
     assert_eq!(
@@ -125,10 +131,12 @@ fn reusing_a_slot_id_with_a_new_provider_cannot_retarget_its_existing_routes() {
     let (mut editor, device) = fixture();
     let original = bank();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: original.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: original.clone(),
+            },
+        ))
         .unwrap();
     let saved = editor.project().snapshot();
     let mut slots = original.sources().to_vec();
@@ -137,10 +145,12 @@ fn reusing_a_slot_id_with_a_new_provider_cannot_retarget_its_existing_routes() {
     let replacement = DeviceModulation::new(slots, original.routes().to_vec()).unwrap();
     assert!(
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: replacement
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: replacement
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), saved);
@@ -213,15 +223,17 @@ fn cycles_missing_sources_stale_providers_and_invalid_values_refuse_atomically()
         vst3_class: None,
     };
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: DeviceModulation::new(original.sources().to_vec(), routes).unwrap(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: DeviceModulation::new(original.sources().to_vec(), routes).unwrap(),
+            },
+        ))
         .unwrap();
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device: id,
                 state: NativeDeviceState::new(
                     DeviceTypeId::from_static("test.replacement"),
@@ -229,16 +241,18 @@ fn cycles_missing_sources_stale_providers_and_invalid_values_refuse_atomically()
                     vec![]
                 )
                 .unwrap()
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
     assert!(
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device: DeviceId(u64::MAX),
-                modulation: bank()
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation {
+                    device: DeviceId(u64::MAX),
+                    modulation: bank()
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -248,28 +262,30 @@ fn cycles_missing_sources_stale_providers_and_invalid_values_refuse_atomically()
 fn retained_instrument_has_one_canonical_modulation_bank_and_borrowed_bindings() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(id) = editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument")
     };
     let expected = bank_at(editor.project().snapshot().next_id);
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: expected.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: expected.clone(),
+            },
+        ))
         .unwrap();
     let snapshot = editor.project().snapshot();
     assert!(
@@ -300,10 +316,12 @@ fn retained_instrument_has_one_canonical_modulation_bank_and_borrowed_bindings()
 fn device_copy_and_move_preserve_local_mapping_identity_and_host_targets() {
     let (mut editor, id) = fixture();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: bank(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: bank(),
+            },
+        ))
         .unwrap();
     let clipboard = std::sync::Arc::new(
         editor
@@ -315,11 +333,11 @@ fn device_copy_and_move_preserve_local_mapping_identity_and_host_targets() {
             .unwrap(),
     );
     editor
-        .execute(Command::PasteDevices {
+        .execute(Command::from(crate::DeviceCommand::PasteDevices {
             clipboard,
             owner: crate::DeviceChainOwner::Main,
             before: None,
-        })
+        }))
         .unwrap();
     let copied = editor.project().main_devices()[1].id();
     assert_ne!(copied, id);
@@ -328,10 +346,10 @@ fn device_copy_and_move_preserve_local_mapping_identity_and_host_targets() {
         &bank()
     );
     editor
-        .execute(Command::MoveMainDevice {
+        .execute(Command::from(crate::DeviceCommand::MoveMainDevice {
             device: copied,
             before: Some(id),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().main_devices()[0].id(), copied);
     assert_eq!(
@@ -340,11 +358,11 @@ fn device_copy_and_move_preserve_local_mapping_identity_and_host_targets() {
     );
     // Intrinsic host trim targets remain meaningful across provider changes.
     editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
             device: copied,
             state: NativeDeviceState::new(DeviceTypeId::from_static("test.replacement"), 1, vec![])
                 .unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().device(copied).unwrap().modulation(),
@@ -372,10 +390,10 @@ fn per_device_and_project_capacity_refusals_preserve_the_last_valid_project() {
     let mut devices = Vec::new();
     for _ in 0..=MAX_PROJECT_MODULATORS / MAX_MODULATORS_PER_DEVICE {
         let Created::Device(id) = editor
-            .execute(Command::InsertMainDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
@@ -394,16 +412,20 @@ fn per_device_and_project_capacity_refusals_preserve_the_last_valid_project() {
     for &device in &devices[..devices.len() - 1] {
         let modulation = full(editor.project().snapshot().next_id);
         editor
-            .execute(Command::ReplaceDeviceModulation { device, modulation })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
             .unwrap();
     }
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device: *devices.last().unwrap(),
-                modulation: full(editor.project().snapshot().next_id)
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation {
+                    device: *devices.last().unwrap(),
+                    modulation: full(editor.project().snapshot().next_id)
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -414,43 +436,53 @@ fn removed_source_and_route_ids_cannot_be_reused_after_edits_or_history_branchin
     let (mut editor, device) = fixture();
     let old = bank();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: old.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: old.clone(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::default(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::default(),
+            },
+        ))
         .unwrap();
     let removed = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: old
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: old
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), removed);
     let fresh = bank_at(removed.next_id);
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: fresh.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: fresh.clone(),
+            },
+        ))
         .unwrap();
     let next = editor.project().snapshot().next_id;
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot().next_id, next);
     assert!(
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: fresh.clone()
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: fresh.clone()
+                }
+            ))
             .is_err()
     );
     assert!(editor.redo());
@@ -477,7 +509,9 @@ fn duplicating_a_slot_reserves_new_ids_and_copies_only_its_assignments() {
     let mut routes = original.routes().to_vec();
     routes.push(route(first + 4, first + 1, inbound));
     let original = DeviceModulation::new(original.sources().to_vec(), routes).unwrap();
-    let replace = |modulation| Command::ReplaceDeviceModulation { device, modulation };
+    let replace = |modulation| {
+        Command::from(crate::DeviceCommand::ReplaceDeviceModulation { device, modulation })
+    };
     editor.execute(replace(original.clone())).unwrap();
     let next = editor.project().next_identity();
     let copy = original.duplicate_source(id, next).unwrap();
@@ -570,10 +604,12 @@ fn removing_a_slot_modulator_removes_all_its_mappings_in_one_undoable_edit() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: initial.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: initial.clone(),
+            },
+        ))
         .unwrap();
 
     let after_remove = initial.remove_source(s1).unwrap();
@@ -584,10 +620,12 @@ fn removing_a_slot_modulator_removes_all_its_mappings_in_one_undoable_edit() {
     assert!(after_remove.remove_source(s1).is_err());
 
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: after_remove.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: after_remove.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().device(device).unwrap().modulation(),

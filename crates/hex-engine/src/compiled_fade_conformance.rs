@@ -24,20 +24,21 @@ fn sparse_project_with_island_size(
 ) -> Result<Project, Invalid> {
     let duration = DESTINATION + island;
     let mut editor = Editor::new(hex_project::Project::new(48_000)?, 8)?;
-    let Created::Imported { clip, asset, .. } = editor.execute(Command::ImportAudioTrack {
-        name: "source".into(),
-        path: "compiled-fade-fixture.wav".into(),
-        sample_rate: 48_000,
-        frames: island * 2,
-    })?
+    let Created::Imported { clip, asset, .. } =
+        editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "compiled-fade-fixture.wav".into(),
+            sample_rate: 48_000,
+            frames: island * 2,
+        }))?
     else {
         return Err(Invalid("compiled fade fixture import failed"));
     };
-    editor.execute(Command::SetClipFades {
+    editor.execute(Command::from(hex_project::ClipCommand::SetClipFades {
         clip,
         fade_in: 0,
         fade_out: 0,
-    })?;
+    }))?;
     for operation in [
         AudioEventEdit::Split { at: island },
         AudioEventEdit::Place {
@@ -45,13 +46,16 @@ fn sparse_project_with_island_size(
             start: DESTINATION as i64,
         },
     ] {
-        editor.execute(Command::EditAudioEvents { clip, operation })?;
+        editor.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation,
+        }))?;
     }
-    editor.execute(Command::TrimClipEdge {
+    editor.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip,
         edge: TrimEdge::Right,
         frame: duration,
-    })?;
+    }))?;
     let media = BTreeMap::from([(
         asset,
         Audio::new(48_000, vec![SOURCE; (island * 2) as usize])?,
@@ -179,11 +183,11 @@ mod tests {
         }
         let mut canonical = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Asset(asset) = canonical
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "streamed.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")

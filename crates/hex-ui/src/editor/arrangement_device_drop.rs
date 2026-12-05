@@ -332,17 +332,17 @@ mod tests {
     {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(empty_track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "empty".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("empty track");
         };
         let Created::Track(occupied_track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "occupied".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("occupied track");
@@ -353,10 +353,12 @@ mod tests {
         )
         .unwrap();
         let Created::Device(instrument) = editor
-            .execute(Command::InsertInstrument {
-                track: occupied_track,
-                state: sine,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: occupied_track,
+                    state: sine,
+                },
+            ))
             .unwrap()
         else {
             panic!("instrument");
@@ -368,32 +370,32 @@ mod tests {
             .source_id()
             .unwrap();
         let Created::Track(contributor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "contributor".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor");
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: contributor,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let Created::Track(member) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "member".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("member");
         };
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[member]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group");

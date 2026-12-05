@@ -24,36 +24,38 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("track count must be between 1 and 256".into());
     }
     let mut editor = Editor::new(Project::new(RATE)?, 1)?;
-    let scene = match editor.execute(Command::AddScene {
+    let scene = match editor.execute(Command::from(hex_project::ClipCommand::AddScene {
         name: "scene".into(),
-    })? {
+    }))? {
         Created::Scene(scene) => scene,
         _ => return Err("scene creation returned another object".into()),
     };
     for index in 0..tracks {
-        let track = match editor.execute(Command::AddMidiTrack {
+        let track = match editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: format!("keys {index}"),
-        })? {
+        }))? {
             Created::Track(track) => track,
             _ => return Err("track creation returned another object".into()),
         };
-        let clip = match editor.execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: format!("clip {index}"),
-            source_length: BeatTime::from_quarters(4)?,
-        })? {
+        let clip = match editor.execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: format!("clip {index}"),
+                source_length: BeatTime::from_quarters(4)?,
+            },
+        ))? {
             Created::SessionClip(clip) => clip,
             _ => return Err("clip creation returned another object".into()),
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4)?,
             pitch: 36 + (index % 48) as u8,
             channel: 0,
             velocity: 63,
-        })?;
+        }))?;
     }
     let revision = Arc::new(hex_engine::PreparedRevision::prepare(
         editor.project(),

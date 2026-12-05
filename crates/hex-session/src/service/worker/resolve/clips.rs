@@ -32,19 +32,25 @@ impl WorkerLoop {
                 if *captured_generation != project_generation || *captured_revision != revision {
                     Err("clip move canceled · project changed".to_owned())
                 } else if !match command {
-                    Command::MoveClipWithOverwrite { .. }
-                    | Command::MoveMidiClipWithOverwrite { .. }
-                    | Command::CopyClipTo { .. }
-                    | Command::CopyMidiClipTo { .. }
-                    | Command::MoveClipToNewTrack { .. }
-                    | Command::MoveMidiClipToNewTrack { .. }
-                    | Command::CopyClipToNewTrack { .. }
-                    | Command::CopyMidiClipToNewTrack { .. }
-                    | Command::DuplicateAliasClipToNewTrack { .. } => true,
-                    Command::MoveClipsWithOverwrite { clips, .. }
-                    | Command::DuplicateAliasClipsAt { clips, .. } => {
-                        !clips.is_empty() && clips.len() <= hex_project::MAX_CLIPS
-                    }
+                    Command::Clip(cmd) => match cmd.as_ref() {
+                        hex_project::ClipCommand::MoveClipWithOverwrite { .. }
+                        | hex_project::ClipCommand::CopyClipTo { .. }
+                        | hex_project::ClipCommand::MoveClipToNewTrack { .. }
+                        | hex_project::ClipCommand::CopyClipToNewTrack { .. }
+                        | hex_project::ClipCommand::DuplicateAliasClipToNewTrack { .. } => true,
+                        hex_project::ClipCommand::MoveClipsWithOverwrite { clips, .. }
+                        | hex_project::ClipCommand::DuplicateAliasClipsAt { clips, .. } => {
+                            !clips.is_empty() && clips.len() <= hex_project::MAX_CLIPS
+                        }
+                        _ => false,
+                    },
+                    Command::Midi(cmd) => matches!(
+                        cmd.as_ref(),
+                        hex_project::MidiCommand::MoveMidiClipWithOverwrite { .. }
+                            | hex_project::MidiCommand::CopyMidiClipTo { .. }
+                            | hex_project::MidiCommand::MoveMidiClipToNewTrack { .. }
+                            | hex_project::MidiCommand::CopyMidiClipToNewTrack { .. }
+                    ),
                     _ => false,
                 } {
                     Err("clip move canceled · invalid move request".into())
@@ -76,19 +82,23 @@ impl WorkerLoop {
                             .into(),
                     )
                 } else if session.project().clip(*source).is_some() {
-                    Ok(Command::CopyArrangementAudioClipToNewSessionTrack {
-                        source: *source,
-                        before_track: *before_track,
-                        scene: *scene,
-                        initial_gain: *initial_gain,
-                    })
+                    Ok(Command::from(
+                        hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
+                            source: *source,
+                            before_track: *before_track,
+                            scene: *scene,
+                            initial_gain: *initial_gain,
+                        },
+                    ))
                 } else if session.project().midi_clip(*source).is_some() {
-                    Ok(Command::CopyArrangementMidiToNewSessionTrack {
-                        source: *source,
-                        before_track: *before_track,
-                        scene: *scene,
-                        initial_gain: *initial_gain,
-                    })
+                    Ok(Command::from(
+                        hex_project::ClipCommand::CopyArrangementMidiToNewSessionTrack {
+                            source: *source,
+                            before_track: *before_track,
+                            scene: *scene,
+                            initial_gain: *initial_gain,
+                        },
+                    ))
                 } else {
                     Err("arrangement source no longer exists".into())
                 },
@@ -114,9 +124,9 @@ impl WorkerLoop {
                     Err("finish or cancel the active gesture before duplicating clips".into())
                 } else {
                     Ok(if matches!(&request, Request::DuplicateAliasClips { .. }) {
-                        Command::DuplicateAliasClips(clips.clone())
+                        Command::from(hex_project::ClipCommand::DuplicateAliasClips(clips.clone()))
                     } else {
-                        Command::DuplicateClips(clips.clone())
+                        Command::from(hex_project::ClipCommand::DuplicateClips(clips.clone()))
                     })
                 },
             ),
@@ -135,11 +145,13 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before duplicating clips".into())
                 } else {
-                    Ok(Command::DuplicateSessionCell {
-                        track: *track,
-                        scene: *scene,
-                        alias: *alias,
-                    })
+                    Ok(Command::from(
+                        hex_project::ClipCommand::DuplicateSessionCell {
+                            track: *track,
+                            scene: *scene,
+                            alias: *alias,
+                        },
+                    ))
                 },
             ),
             Request::GroupClips {
@@ -157,7 +169,9 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before grouping clips".into())
                 } else {
-                    Ok(Command::GroupClips(clips.clone()))
+                    Ok(Command::from(hex_project::ClipCommand::GroupClips(
+                        clips.clone(),
+                    )))
                 },
             ),
             Request::GroupTimeRange {
@@ -174,9 +188,13 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before grouping clips".into())
                 } else if *create_if_empty {
-                    Ok(Command::GroupTimeRangeOrCreate(range.clone()))
+                    Ok(Command::from(
+                        hex_project::ClipCommand::GroupTimeRangeOrCreate(range.clone()),
+                    ))
                 } else {
-                    Ok(Command::GroupTimeRange(range.clone()))
+                    Ok(Command::from(hex_project::ClipCommand::GroupTimeRange(
+                        range.clone(),
+                    )))
                 },
             ),
             Request::GroupAudioEvents {
@@ -196,11 +214,13 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before grouping audio events".into())
                 } else {
-                    Ok(Command::GroupAudioEventRange {
-                        clip: *clip,
-                        start: *start,
-                        end: *end,
-                    })
+                    Ok(Command::from(
+                        hex_project::ClipCommand::GroupAudioEventRange {
+                            clip: *clip,
+                            start: *start,
+                            end: *end,
+                        },
+                    ))
                 },
             ),
             _ => None,

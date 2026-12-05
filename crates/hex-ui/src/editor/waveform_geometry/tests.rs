@@ -15,12 +15,12 @@ fn frame_cache_keeps_held_overrange_through_commit_and_rechecks_replaced_source(
 
     let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "detail".into(),
             path: "detail.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("import detail clip");
@@ -80,7 +80,9 @@ fn frame_cache_keeps_held_overrange_through_commit_and_rechecks_replaced_source(
         })
     );
     model
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     assert!(Arc::ptr_eq(
         &held,
@@ -132,12 +134,12 @@ fn full_queue_retry_wakes_once_without_spinning_offscreen() {
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -206,12 +208,12 @@ fn overrange_scheduling_profile() {
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "profile".into(),
             path: "profile.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -299,12 +301,12 @@ fn overrange_ready_rebuild_profile() {
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "profile".into(),
             path: "profile.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -392,12 +394,12 @@ fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported clip")
@@ -586,12 +588,12 @@ fn delayed_old_decision_rebuilds_only_its_own_geometry() {
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -704,23 +706,23 @@ fn plain_clip_fade_shapes_peaks_and_changes_cache_identity() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "fade".into(),
             path: "fade.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported clip")
     };
     let neutral = editor.project().clip(clip).unwrap().clone();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 40,
             fade_out: 40,
-        })
+        }))
         .unwrap();
     let faded = editor.project().clip(clip).unwrap().clone();
     let peak = CachedPeak {
@@ -975,18 +977,18 @@ fn arrangement_clip_keeps_a_transient_in_its_visible_column() {
     let waveform = hex_media::waveform::summarize(&audio, 1_024).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "track".into(),
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 1_024_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported audio")
     };
     let Created::Clip(id) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -994,7 +996,7 @@ fn arrangement_clip_keeps_a_transient_in_its_visible_column() {
             source_offset: 0,
             source_length: 1_024_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("placed clip")
@@ -1430,19 +1432,19 @@ fn coarse_aligned_clips_share_only_equivalent_geometry() {
     let duration = 48_000;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: start,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported source")
     };
     let place = |editor: &mut Editor, track, source_offset| {
         let Created::Clip(id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start,
@@ -1450,7 +1452,7 @@ fn coarse_aligned_clips_share_only_equivalent_geometry() {
                 source_offset,
                 source_length: duration,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("placed clip")
@@ -1460,9 +1462,9 @@ fn coarse_aligned_clips_share_only_equivalent_geometry() {
     let first = place(&mut editor, track, 0);
     let others = [0, 1_024].map(|source_offset| {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "copy".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("added track")
@@ -1523,12 +1525,12 @@ fn coarse_clip_cache_reuses_paths_across_aligned_grid_shifts() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "coarse".into(),
             path: "coarse.wav".into(),
             sample_rate: 48_000,
             frames: 24_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported clip")
@@ -1776,12 +1778,12 @@ fn canonical_trim_and_lower_fade_resize_keep_loop_and_one_shot_outline_still() {
         clip: imported,
         ..
     } = fixture
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio source".into(),
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result")
@@ -1791,7 +1793,7 @@ fn canonical_trim_and_lower_fade_resize_keep_loop_and_one_shot_outline_still() {
     let mut editor = Editor::new(project, 8).unwrap();
     for looping in [false, true] {
         let Created::Clip(id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 4_000,
@@ -1799,7 +1801,7 @@ fn canonical_trim_and_lower_fade_resize_keep_loop_and_one_shot_outline_still() {
                 source_offset: 100,
                 source_length: if looping { 1701 } else { 84_000 },
                 looping,
-            })
+            }))
             .unwrap()
         else {
             panic!("placed clip")
@@ -2513,12 +2515,12 @@ fn arrangement_clip_and_prepared_exact_paint_overrange_markers_only_on_affected_
     use hex_project::{ClipFade, ClipGain, Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -2738,23 +2740,23 @@ fn transient_fade_preview_uses_single_slot_without_evicting_other_clips_and_grad
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip: clip_a, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "a".into(),
             path: "a.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import clip a");
     };
     let Created::Imported { clip: clip_b, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "b".into(),
             path: "b.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import clip b");
@@ -2994,12 +2996,12 @@ fn clip_detail_window_renders_exact_peaks_and_deep_zoom_sample_trace_at_nonzero_
     let total_source_frames = 500_000_usize;
     let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip: clip_id, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long-stem".into(),
             path: "long-stem.wav".into(),
             sample_rate: 48_000,
             frames: total_source_frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import long stem");
@@ -3070,12 +3072,12 @@ fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_rms_during_fade
         clip: clip_id,
         ..
     } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "warped".into(),
             path: "warped.wav".into(),
             sample_rate: 48_000,
             frames: frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import warped clip");
@@ -3087,10 +3089,10 @@ fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_rms_during_fade
     )
     .unwrap();
     model
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: clip_id,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
 
     let mut resident = BTreeMap::new();
@@ -3244,21 +3246,21 @@ fn prepared_exact_and_prepared_fade_render_rms_and_deep_zoom_sample_trace() {
 
     let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip: clip_id, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "processed".into(),
             path: "processed.wav".into(),
             sample_rate: 48_000,
             frames: frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
     };
     model
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: clip_id,
             cents: 100,
-        })
+        }))
         .unwrap();
     let clip = model.project().clip(clip_id).unwrap();
     let prepared = AudioClipWaveform {

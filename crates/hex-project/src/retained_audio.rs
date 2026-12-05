@@ -239,23 +239,25 @@ mod tests {
     fn plain_audio_clip_references_own_asset_and_has_no_retained_roots() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("a.wav"),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         let Created::Clip(clip_id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -263,7 +265,7 @@ mod tests {
                 source_offset: 0,
                 source_length: 24_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")

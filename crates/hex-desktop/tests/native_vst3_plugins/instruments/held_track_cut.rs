@@ -88,19 +88,23 @@ fn verify_direct_vst3_cut(after_cut: AfterCut) {
     ] {
         // The controlled SDK variant requires pitch 60 and channel 0 and
         // distinguishes simultaneous named note IDs by summed velocity.
-        h.run(Request::Edit(Command::AddMidiNote {
-            clip,
-            start,
-            duration,
-            velocity,
-            pitch: 60,
-            channel: 0,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start,
+                duration,
+                velocity,
+                pitch: 60,
+                channel: 0,
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
-    let mixed = h.run(Request::Edit(Command::SetTrackGains {
-        gains: vec![(donor, DONOR_GAIN), (receiver, RECEIVER_GAIN)],
-    }));
+    let mixed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(donor, DONOR_GAIN), (receiver, RECEIVER_GAIN)],
+        },
+    )));
     (applied, _) = h.applied(applied);
     let mut insert = request(&mixed.state, PluginEffectDestination::Instrument(donor));
     insert.selection = selected;
@@ -170,11 +174,13 @@ fn verify_direct_vst3_cut(after_cut: AfterCut) {
     }
     let mut expected = hex_project::Editor::new(before.state.project.as_ref().clone(), 8).unwrap();
     expected
-        .execute(Command::MoveTrackDevices {
-            source: donor,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            destination: receiver,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                destination: receiver,
+            },
+        ))
         .unwrap();
 
     let route = ObservedRoute {
@@ -254,9 +260,11 @@ fn verify_direct_vst3_cut(after_cut: AfterCut) {
     let destination_binding = match after_cut {
         AfterCut::Refresh => {
             let previous = status(&h).recording_source().unwrap();
-            let refreshed = h.run(Request::Edit(Command::SetTrackGains {
-                gains: vec![(donor, 0.5)],
-            }));
+            let refreshed = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetTrackGains {
+                    gains: vec![(donor, 0.5)],
+                },
+            )));
             assert!(refreshed.request_complete && refreshed.error.is_none());
             let deadline = Instant::now() + Duration::from_millis(800);
             loop {
@@ -495,7 +503,9 @@ fn install_move(
 
 fn add_lane(h: &mut ResidentHarness, applied: &mut u64, name: &str) -> (TrackId, ClipId) {
     let Created::Track(track) = h
-        .run(Request::Edit(Command::AddMidiTrack { name: name.into() }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack { name: name.into() },
+        )))
         .created
         .unwrap()
     else {
@@ -503,11 +513,13 @@ fn add_lane(h: &mut ResidentHarness, applied: &mut u64, name: &str) -> (TrackId,
     };
     (*applied, _) = h.applied(*applied);
     let Created::Clip(clip) = h
-        .run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .created
         .unwrap()
     else {

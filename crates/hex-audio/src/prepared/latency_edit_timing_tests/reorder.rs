@@ -27,12 +27,12 @@ fn assert_reorder(session: bool, grouped: bool) {
     let mut media = BTreeMap::new();
     let mut add_audio = |name: &str, pcm: Vec<Frame>| {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: format!("{name}.wav").into(),
                 sample_rate: RATE,
                 frames: FRAMES as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio track");
@@ -56,40 +56,40 @@ fn assert_reorder(session: bool, grouped: bool) {
         )
         .unwrap();
     let Created::Device(utility) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: invert,
-        })
+        }))
         .unwrap()
     else {
         panic!("utility");
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: feedback_delay(20.0),
-        })
+        }))
         .unwrap();
     if grouped {
         for (child, name) in [(track, "edited group"), (unrelated, "unrelated group")] {
             let Created::Track(group) = editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
                     name: name.into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group");
             };
             if child == unrelated {
                 editor
-                    .execute(Command::InsertDevice {
+                    .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                         track: group,
                         before: None,
                         state: feedback_delay(11.0),
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -104,7 +104,9 @@ fn assert_reorder(session: bool, grouped: bool) {
         // Independently render the unaffected Group's actual Delay, including
         // its entire pre-cut history; it must never restart or share the fade.
         let mut reference = Editor::new(editor.project().clone(), 8).unwrap();
-        reference.execute(Command::RemoveTrack(track)).unwrap();
+        reference
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+            .unwrap();
         let mut playback =
             Playback::try_from_prepared_with_session(prepare(reference.project(), &media)).unwrap();
         playback.apply(PlaybackCommand::Play);
@@ -113,24 +115,28 @@ fn assert_reorder(session: bool, grouped: bool) {
     let mut reference_editor = Editor::new(editor.project().clone(), 8).unwrap();
     let session_clip = session.then(|| {
         let clip = editor.project().track(track).unwrap().clips()[0].id();
-        editor.execute(Command::RemoveClip(clip)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "session".into(),
-                asset,
-                source_start: 0,
-                source_end: FRAMES as u64,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "session".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: FRAMES as u64,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip");
@@ -139,10 +145,14 @@ fn assert_reorder(session: bool, grouped: bool) {
     });
     let before = prepare(editor.project(), &media);
     reference_editor
-        .execute(Command::RemoveDevice(utility))
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            utility,
+        )))
         .unwrap();
     reference_editor
-        .execute(Command::RemoveTrack(unrelated))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            unrelated,
+        )))
         .unwrap();
     let mut shaped = input;
     if session {
@@ -201,11 +211,11 @@ fn assert_reorder(session: bool, grouped: bool) {
         }
     }
     editor
-        .execute(Command::ReorderDevices {
+        .execute(Command::from(hex_project::DeviceCommand::ReorderDevices {
             owner: hex_project::DeviceChainOwner::Track(track),
             selected: hex_project::DeviceSelectionIds::new(&[utility]).unwrap(),
             before: None,
-        })
+        }))
         .unwrap();
     let after = prepare(editor.project(), &media);
     for stop in [false, true] {

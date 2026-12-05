@@ -145,12 +145,14 @@ fn streamed_retained_restart_under_live_fence_keeps_audio_and_cursor() {
     let frames = 12_288;
     let mut editor = Editor::new(super::readiness::project_with_frames(frames), 16).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver track")
@@ -162,18 +164,18 @@ fn streamed_retained_restart_under_live_fence_keeps_audio_and_cursor() {
         .source_id()
         .unwrap();
     let Created::Track(peer) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer track")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
     let mut snapshot = original.snapshot();
@@ -851,62 +853,64 @@ fn ordinary_case(sampler: bool, keyboard: bool, grouped: bool, stop_restart: boo
         use hex_project::{BeatTime, Command, Created, Editor};
         let mut editor = Editor::new(project, 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "sampler".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::InsertInstrument {
+            .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track,
                 state:
                     hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(
                         frames, asset,
                     )
                     .unwrap(),
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         if keyboard {
             let audio_track = editor.project().tracks()[0].id();
             let Created::Scene(scene) = editor
-                .execute(Command::AddScene {
+                .execute(Command::from(hex_project::ClipCommand::AddScene {
                     name: "scene".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene")
             };
             let Created::SessionClip(clip) = editor
-                .execute(Command::CreateSessionAudioClip {
-                    track: audio_track,
-                    scene,
-                    name: "source".into(),
-                    asset,
-                    source_start: 0,
-                    source_end: 8,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track: audio_track,
+                        scene,
+                        name: "source".into(),
+                        asset,
+                        source_start: 0,
+                        source_end: 8,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("session clip")
@@ -939,26 +943,32 @@ fn ordinary_case(sampler: bool, keyboard: bool, grouped: bool, stop_restart: boo
             .map(|track| track.id())
             .collect();
         let hex_project::Created::Track(group) = editor
-            .execute(hex_project::Command::GroupTracks {
-                tracks: hex_project::TrackSelectionIds::new(&ids).unwrap(),
-                name: "group".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&ids).unwrap(),
+                    name: "group".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("group")
         };
         editor
-            .execute(hex_project::Command::Gain {
-                track: group,
-                gain: 0.5,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: group,
+                    gain: 0.5,
+                },
+            ))
             .unwrap();
         editor
-            .execute(hex_project::Command::SetAudioFeed {
-                source: hex_project::RoutingOwner::Track(ids[0]),
-                destination: group,
-                gain: 0.5,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::RoutingCommand::SetAudioFeed {
+                    source: hex_project::RoutingOwner::Track(ids[0]),
+                    destination: group,
+                    gain: 0.5,
+                },
+            ))
             .unwrap();
         project = editor.project().clone();
     }
@@ -1694,14 +1704,14 @@ fn file_tempo_cut_requests_future_page_and_missing_it_keeps_playing() {
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().assets().next().unwrap().id();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 6000,
             end: 6300,
             enabled: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state_for_class(
@@ -1709,7 +1719,7 @@ fn file_tempo_cut_requests_future_page_and_missing_it_keeps_playing() {
                 hex_engine::DeviceTypeId::from_static("hex.limiter"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let wav = stream_fixture::Wav::with_samples(frames.try_into().unwrap(), |_| 8192);
     let definition = wav.definition(asset, 11);
@@ -1723,9 +1733,9 @@ fn file_tempo_cut_requests_future_page_and_missing_it_keeps_playing() {
     let store = ResidentDeviceAssets::default();
     let old = compile(editor.project(), definition.metadata.clone(), &store);
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let (successor, resources) =
         compile_with_resources(editor.project(), vec![definition.metadata.clone()], &store);
@@ -2030,12 +2040,14 @@ fn pending_replacement_case(
     let mut editor = Editor::new(original, 16).unwrap();
     let receiver = if retained_restart {
         let Created::Track(receiver) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "receiver".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "receiver".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("receiver")
@@ -2047,43 +2059,43 @@ fn pending_replacement_case(
             .source_id()
             .unwrap();
         let Created::Track(peer) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "peer".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("peer")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: peer,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         Some(receiver)
     } else {
         None
     };
     let Created::Track(b_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "replacement".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("replacement track")
     };
     let Created::Asset(b_asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "replacement.wav".into(),
             sample_rate: 48_000,
             frames: if _quantized { frames * 2 } else { frames },
-        })
+        }))
         .unwrap()
     else {
         panic!("replacement asset")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: b_track,
             asset: b_asset,
             start: 0,
@@ -2091,26 +2103,26 @@ fn pending_replacement_case(
             source_offset: if _quantized { 2192 } else { 0 },
             source_length: frames,
             looping: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: b_track,
             muted: true,
-        })
+        }))
         .unwrap();
     let a_project = editor.project().clone();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: a_track,
             muted: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: b_track,
             muted: false,
-        })
+        }))
         .unwrap();
     let b_project = if let Some(receiver) = receiver {
         let mut snapshot = editor.project().snapshot();
@@ -3466,23 +3478,25 @@ fn candidate_two_domain_capacity_case(action: TwoDomainAfterPressure) {
     let mut assets = Vec::new();
     for name in ["old second", "new second"] {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: format!("{name}.wav").into(),
                 sample_rate: 48_000,
                 frames,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -3490,29 +3504,29 @@ fn candidate_two_domain_capacity_case(action: TwoDomainAfterPressure) {
                 source_offset: 0,
                 source_length: frames,
                 looping: false,
-            })
+            }))
             .unwrap();
         tracks.push(track);
         assets.push(asset);
     }
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: tracks[1],
             muted: true,
-        })
+        }))
         .unwrap();
     let old = editor.project().clone();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: tracks[0],
             muted: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: tracks[1],
             muted: false,
-        })
+        }))
         .unwrap();
     let next = editor.project().clone();
     let first_wav = stream_fixture::Wav::with_frames(8192);
@@ -3821,25 +3835,25 @@ fn partial_domain_readiness_case(replace_while_stalled: bool) {
     let first_asset = original.assets().next().unwrap().id();
     let mut editor = Editor::new(original, 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(second_asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "second.wav".into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset: second_asset,
             start: 0,
@@ -3847,11 +3861,14 @@ fn partial_domain_readiness_case(replace_while_stalled: bool) {
             source_offset: 0,
             source_length: frames,
             looping: false,
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
     editor
-        .execute(Command::Mute { track, muted: true })
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     let replacement_project = editor.project().clone();
     let first_wav = stream_fixture::Wav::with_frames(frames.try_into().unwrap());
@@ -4301,11 +4318,13 @@ fn prepared_audio_domain_gate_with_hold(action: GatedPageAction, settled: bool) 
     if action == GatedPageAction::ScopePause {
         let mut editor = hex_project::Editor::new(project, 4).unwrap();
         editor
-            .execute(hex_project::Command::SetLoopRegion {
-                start: 0,
-                end: frames,
-                enabled: true,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 0,
+                    end: frames,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         control.set_audio_diagnostics(AudioDiagnosticsFlags::READINESS);
         let replacement = control
@@ -5186,18 +5205,24 @@ fn ordinary_file_removal_rollback(cancel: bool) {
     let store = ResidentDeviceAssets::default();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Device(room) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_devices::reverb::REVERB_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::reverb::REVERB_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("reverb");
     };
     let wet = compile(editor.project(), metadata.clone(), &store);
-    editor.execute(Command::RemoveDevice(room)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            room,
+        )))
+        .unwrap();
 
     let (mut control, mut data, errors, mut retirement) = anchored();
     control
@@ -5381,34 +5406,40 @@ fn sixteen_aligned_streamed_tracks_cross_page_boundary_with_zero_starved_callbac
     let mut metadata = Vec::with_capacity(TRACKS);
     for idx in 0..TRACKS {
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddTrack {
-                name: format!("stream-{idx}"),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("stream-{idx}"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
         };
         let wav = stream_fixture::Wav::with_samples(frames as u32, |_| PCM_SAMPLE);
         let hex_project::Created::Asset(asset) = editor
-            .execute(hex_project::Command::AddAsset {
-                path: format!("stream-{idx}.wav").into(),
-                sample_rate: 48_000,
-                frames,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: format!("stream-{idx}.wav").into(),
+                    sample_rate: 48_000,
+                    frames,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset");
         };
         editor
-            .execute(hex_project::Command::PlaceClip {
-                track,
-                asset,
-                start: 0,
-                duration: frames,
-                source_offset: 0,
-                source_length: frames,
-                looping: false,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::PlaceClip {
+                    track,
+                    asset,
+                    start: 0,
+                    duration: frames,
+                    source_offset: 0,
+                    source_length: frames,
+                    looping: false,
+                },
+            ))
             .unwrap();
         let def = wav.definition(asset, 21);
         metadata.push(def.metadata.clone());
@@ -5552,45 +5583,53 @@ fn mid_arrangement_clip_entry_and_loop_wrap_render_with_zero_starved_callbacks()
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 0,
-            end: LOOP_END,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: LOOP_END,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let mut wavs = Vec::with_capacity(specs.len());
     let mut definitions = Vec::with_capacity(specs.len());
     let mut metadata = Vec::with_capacity(specs.len());
     for (idx, &(start, duration)) in specs.iter().enumerate() {
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddTrack {
-                name: format!("entry-{idx}"),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("entry-{idx}"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
         };
         let wav = stream_fixture::Wav::with_samples(duration as u32, |_| PCM_SAMPLE);
         let hex_project::Created::Asset(asset) = editor
-            .execute(hex_project::Command::AddAsset {
-                path: format!("entry-{idx}.wav").into(),
-                sample_rate: 48_000,
-                frames: duration,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: format!("entry-{idx}.wav").into(),
+                    sample_rate: 48_000,
+                    frames: duration,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset");
         };
         editor
-            .execute(hex_project::Command::PlaceClip {
-                track,
-                asset,
-                start,
-                duration,
-                source_offset: 0,
-                source_length: duration,
-                looping: false,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::PlaceClip {
+                    track,
+                    asset,
+                    start,
+                    duration,
+                    source_offset: 0,
+                    source_length: duration,
+                    looping: false,
+                },
+            ))
             .unwrap();
         let def = wav.definition(asset, 22);
         metadata.push(def.metadata.clone());

@@ -5,7 +5,7 @@ use super::{
     MixerLaneTarget, ParameterValue, Request, TrackId,
 };
 use hex_lattice_contract::ParameterId;
-use hex_project::{Project, TrackSelectionIds};
+use hex_project::{Project, TrackCommand, TrackSelectionIds};
 use hex_session::capture_midi::CaptureTransportClock;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -45,32 +45,33 @@ impl EditorView {
                 parameter,
                 value,
             } => Movement::Parameter(*device, *parameter, *value),
-            Request::Edit(Command::Gain { track, gain }) => {
-                Movement::Absolute(CaptureAutomationTarget::TrackGain { track: *track }, *gain)
-            }
-            Request::Edit(Command::SetTrackGains { gains })
-                if gains.len() <= hex_project::MAX_TRACKS =>
-            {
-                Movement::Gains(gains.clone())
-            }
-            Request::Edit(Command::Balance { track, .. } | Command::BalanceBy { track, .. }) => {
-                Movement::Balance(*track)
-            }
-            Request::Edit(Command::Mute { track, .. } | Command::ToggleMute(track)) => {
-                Movement::Mute(*track)
-            }
-            Request::Edit(Command::ToggleTracksMute(ids)) => Movement::Mutes(ids.clone()),
-            Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain,
-            }) => Movement::Absolute(
-                CaptureAutomationTarget::TrackMixer {
-                    track: *track,
-                    target: MixerLaneTarget::Send(*return_track),
-                },
-                *gain,
-            ),
+            Request::Edit(Command::Track(cmd)) => match cmd.as_ref() {
+                TrackCommand::Gain { track, gain } => {
+                    Movement::Absolute(CaptureAutomationTarget::TrackGain { track: *track }, *gain)
+                }
+                TrackCommand::SetTrackGains { gains } if gains.len() <= hex_project::MAX_TRACKS => {
+                    Movement::Gains(gains.clone())
+                }
+                TrackCommand::Balance { track, .. } | TrackCommand::BalanceBy { track, .. } => {
+                    Movement::Balance(*track)
+                }
+                TrackCommand::Mute { track, .. } | TrackCommand::ToggleMute(track) => {
+                    Movement::Mute(*track)
+                }
+                TrackCommand::ToggleTracksMute(ids) => Movement::Mutes(ids.clone()),
+                TrackCommand::SetReturnSend {
+                    track,
+                    return_track,
+                    gain,
+                } => Movement::Absolute(
+                    CaptureAutomationTarget::TrackMixer {
+                        track: *track,
+                        target: MixerLaneTarget::Send(*return_track),
+                    },
+                    *gain,
+                ),
+                _ => return None,
+            },
             _ => return None,
         };
         Some(DirectCapture {

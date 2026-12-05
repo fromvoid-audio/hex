@@ -40,11 +40,13 @@ impl WorkerLoop {
                     **type_id,
                 )
                 .map_err(|reason| format!("native instrument unavailable · {reason}"))?;
-                Ok(Command::CreateNativeSource {
-                    name: name.clone(),
-                    devices: vec![state],
-                    instrument_index: 0,
-                })
+                Ok(Command::from(
+                    hex_project::DeviceCommand::CreateNativeSource {
+                        name: name.clone(),
+                        devices: vec![state],
+                        instrument_index: 0,
+                    },
+                ))
             })()),
             Request::RenameRetainedSource {
                 project_generation: captured_generation,
@@ -72,13 +74,15 @@ impl WorkerLoop {
                     return Err("source edit canceled · source no longer exists".into());
                 }
                 match &request {
-                    Request::RenameRetainedSource { name, .. } => Ok(Command::RenameNativeSource {
-                        source: *source,
-                        name: name.clone(),
-                    }),
-                    Request::DeleteRetainedSource { .. } => {
-                        Ok(Command::RemoveNativeSource(*source))
-                    }
+                    Request::RenameRetainedSource { name, .. } => Ok(Command::from(
+                        hex_project::DeviceCommand::RenameNativeSource {
+                            source: *source,
+                            name: name.clone(),
+                        },
+                    )),
+                    Request::DeleteRetainedSource { .. } => Ok(Command::from(
+                        hex_project::DeviceCommand::RemoveNativeSource(*source),
+                    )),
                     _ => Err("source edit was not resolved".into()),
                 }
             })()),
@@ -119,10 +123,12 @@ impl WorkerLoop {
                 if *expected_receiver == Some(*track) {
                     return Err("source receiver is unchanged".into());
                 }
-                Ok(Command::SetNativeSourceReceiver {
-                    source: *source,
-                    track: Some(*track),
-                })
+                Ok(Command::from(
+                    hex_project::DeviceCommand::SetNativeSourceReceiver {
+                        source: *source,
+                        track: Some(*track),
+                    },
+                ))
             })()),
             Request::AppendSourceUtility {
                 project_generation: captured_generation,
@@ -172,10 +178,12 @@ impl WorkerLoop {
                     hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                 )
                 .map_err(|_| "mix is unavailable")?;
-                Ok(Command::InsertNestedDevice {
-                    parent: *instrument,
-                    state,
-                })
+                Ok(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: *instrument,
+                        state,
+                    },
+                ))
             })()),
             Request::RemoveSourceUtility {
                 project_generation: captured_generation,
@@ -223,7 +231,9 @@ impl WorkerLoop {
                         "source effect canceled · source chain changed or unsupported".into(),
                     );
                 }
-                Ok(Command::RemoveDevice(*effect))
+                Ok(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    *effect,
+                )))
             })()),
             Request::MoveSourceUtility {
                 project_generation: captured_generation,
@@ -303,11 +313,13 @@ impl WorkerLoop {
                         .and_then(|next| effects.get(next))
                         .map(hex_project::Device::id),
                 };
-                Ok(Command::MoveNativeSourceDevice {
-                    source: *source,
-                    device: *effect,
-                    before,
-                })
+                Ok(Command::from(
+                    hex_project::DeviceCommand::MoveNativeSourceDevice {
+                        source: *source,
+                        device: *effect,
+                        before,
+                    },
+                ))
             })()),
             Request::RebindNativeSource {
                 project_generation: captured_generation,
@@ -353,10 +365,10 @@ impl WorkerLoop {
                 }) {
                     return Err("choose another receiver before unlinking a shared source".into());
                 }
-                Ok(Command::BindTrackSource {
+                Ok(Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track: *track,
                     source: *source,
-                })
+                }))
             })()),
             Request::BindUnassignedNativeSource {
                 project_generation: captured_generation,
@@ -382,10 +394,10 @@ impl WorkerLoop {
                 } else if session.project().native_source(*source).is_none() {
                     Err("source assignment canceled · source no longer exists".into())
                 } else {
-                    Ok(Command::BindTrackSource {
+                    Ok(Command::from(hex_project::DeviceCommand::BindTrackSource {
                         track: *track,
                         source: Some(*source),
-                    })
+                    }))
                 },
             ),
             _ => None,

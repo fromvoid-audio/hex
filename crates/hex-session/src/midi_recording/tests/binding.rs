@@ -45,15 +45,15 @@ fn source_substitution_tempo_and_geometry_changes_refuse_without_consuming_the_t
     let replacement = Project::from_snapshot(project.snapshot()).unwrap();
     assert!(finish_take(&replacement, &binding, &captured, 12_000).is_err());
     for command in [
-        Command::SetProjectTempo {
+        Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(130_000_000).unwrap(),
-        },
-        Command::MoveMidiClip {
+        }),
+        Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip,
             track,
             start: beat(3),
-        },
-        Command::ReverseClips(vec![clip]),
+        }),
+        Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
     ] {
         let mut editor = Editor::new(project.clone(), 8).unwrap();
         editor.execute(command).unwrap();
@@ -149,12 +149,17 @@ fn unrelated_name_or_mixer_edits_do_not_substitute_an_unchanged_note_source() {
     let binding = MidiTakeBinding::capture(&project, track, clip).unwrap();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::RenameTrack {
+        .execute(Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: "new name".into(),
-        })
+        }))
         .unwrap();
-    editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(
         finish_take(
             editor.project(),
@@ -172,11 +177,11 @@ fn subframe_clip_edge_is_projected_inside_the_authored_source() {
     let (project, track, clip) = fixture();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip,
             track,
             start: BeatTime::from_raw(beat(2).raw() + 1),
-        })
+        }))
         .unwrap();
     let binding = MidiTakeBinding::capture(editor.project(), track, clip).unwrap();
     let command = finish_take(
@@ -197,8 +202,8 @@ fn subframe_clip_edge_is_projected_inside_the_authored_source() {
 fn unsupported_capture_targets_refuse_before_any_note_or_history_edit() {
     let (project, track, clip) = fixture();
     for command in [
-        Command::RemoveInstrument { track },
-        Command::SetMidiClipSource {
+        Command::from(hex_project::DeviceCommand::RemoveInstrument { track }),
+        Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: beat(1),
@@ -206,8 +211,8 @@ fn unsupported_capture_targets_refuse_before_any_note_or_history_edit() {
             loop_end: beat(4),
             looping: true,
             length: beat(2),
-        },
-        Command::SetMidiClipSource {
+        }),
+        Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: beat(1),
@@ -215,7 +220,7 @@ fn unsupported_capture_targets_refuse_before_any_note_or_history_edit() {
             loop_end: beat(4),
             looping: false,
             length: beat(4),
-        },
+        }),
     ] {
         let mut editor = Editor::new(project.clone(), 8).unwrap();
         editor.execute(command).unwrap();
@@ -231,10 +236,10 @@ fn inactive_or_retrimmed_clip_refuses_and_new_take_maps_playback_offset() {
     let binding = MidiTakeBinding::capture(&project, track, clip).unwrap();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     assert!(MidiTakeBinding::capture(editor.project(), track, clip).is_err());
     assert!(
@@ -248,11 +253,11 @@ fn inactive_or_retrimmed_clip_refuses_and_new_take_maps_playback_offset() {
     );
     assert!(editor.undo());
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             beat: BeatTime::from_ratio(5, 2).unwrap(),
-        })
+        }))
         .unwrap();
     assert!(
         finish_take(

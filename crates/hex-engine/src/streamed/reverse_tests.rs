@@ -37,12 +37,12 @@ fn reversed_stream_matches_resident_pcm_and_page_demands_across_boundaries() {
     let length = STREAM_PAGE_FRAMES * 2 + 17;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: length as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
@@ -151,12 +151,12 @@ fn reversed_loop_fade_and_seek_keep_exact_source_positions() {
     let length = STREAM_PAGE_FRAMES + 200;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: length as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
@@ -207,12 +207,12 @@ fn reversed_missing_page_fades_out_and_recovers_in_playback_order() {
     let length = STREAM_PAGE_FRAMES * 2 + 17;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: length as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
@@ -280,12 +280,12 @@ fn reversed_short_page_is_silent_only_for_unavailable_tail() {
     let length = STREAM_PAGE_FRAMES + 100;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: length as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
@@ -358,12 +358,12 @@ fn reversed_twenty_million_frame_region_uses_bounded_pages() {
     }
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: LENGTH,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");

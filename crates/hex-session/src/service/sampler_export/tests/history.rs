@@ -41,7 +41,7 @@ fn sampler_history_tight_admission_and_native_hook_refusal_preserve_project_edge
     .unwrap();
     let (_, changed) = session
         .command_service_snapshot(
-            Command::ReplaceDeviceState { device: id, state },
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device: id, state }),
             Admission {
                 current: Some(original.selection()),
                 ..Default::default()
@@ -134,9 +134,9 @@ fn sampler_history_refusal_never_finalizes_an_unrelated_active_gesture() {
     event(&service);
     let before = edit(
         &service,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "other".into(),
-        },
+        }),
     );
     let Some(Created::Track(track)) = before.created else {
         panic!("track")

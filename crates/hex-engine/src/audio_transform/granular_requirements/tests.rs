@@ -13,33 +13,37 @@ fn fixture_frames(
 ) -> (Editor, hex_project::ClipId, crate::StreamedSourceMetadata) {
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "audio".into(),
-            path: "original.wav".into(),
-            source_sample_rate: 8_000,
-            source_frames: frames / 2,
-            playback_frames: frames,
-            conversion_version: hex_project::SINC_CONVERSION_V2,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "audio".into(),
+                path: "original.wav".into(),
+                source_sample_rate: 8_000,
+                source_frames: frames / 2,
+                playback_frames: frames,
+                conversion_version: hex_project::SINC_CONVERSION_V2,
+            },
+        ))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase { clip, phase: 137 })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 137 },
+        ))
         .unwrap();
     let warp = hex_project::default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -48,28 +52,33 @@ fn fixture_frames(
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSourceGain {
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 40_000,
+                    },
+                    SourceGainPoint {
+                        frame: 4_000,
+                        gain_q16: 60_000,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 40_000,
-                },
-                SourceGainPoint {
-                    frame: 4_000,
-                    gain_q16: 60_000,
-                },
-            ],
-        })
-        .unwrap();
-    editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+            cents: 300,
+        }))
         .unwrap();
     let raw = crate::StreamedSourceMetadata::new(
         crate::StreamSourceKey::new(1, asset),
@@ -183,12 +192,12 @@ fn source_mismatches_and_unsupported_edits_cannot_rebind_a_requirement() {
     let requirement = requirement(&editor, clip, &raw);
     let cancel = AtomicBool::new(false);
     let Created::Imported { asset: other, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "other".into(),
             path: "other.wav".into(),
             sample_rate: 16_000,
             frames: 8_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
@@ -267,11 +276,11 @@ fn source_mismatches_and_unsupported_edits_cannot_rebind_a_requirement() {
         assert!(requirement.try_owned_root(&wrong, &cancel).is_err());
     }
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 5,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     assert!(
         StreamedGranularRequirement::new(

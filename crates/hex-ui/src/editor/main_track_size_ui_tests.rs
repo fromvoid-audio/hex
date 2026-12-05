@@ -135,12 +135,14 @@ fn main_resize_after_window_shrink_starts_from_painted_height(cx: &mut TestAppCo
 fn section_header_follows_current_main_height_when_overview_compacts_it(cx: &mut TestAppContext) {
     let mut model = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     model
-        .execute(Command::AddArrangementSection {
-            name: "section".into(),
-            color: hex_project::ElementColor::Blue,
-            start: hex_project::BeatTime::ZERO,
-            end: hex_project::BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "section".into(),
+                color: hex_project::ElementColor::Blue,
+                start: hex_project::BeatTime::ZERO,
+                end: hex_project::BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap();
     let (mut visual, editor) = project_window(cx, model.project().clone());
     let from = edge(&mut visual);

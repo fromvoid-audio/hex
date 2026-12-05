@@ -204,22 +204,26 @@ fn review_lifecycle_failed_tuning_terminal_refuses_save_as_and_deferred_export(
     let export_path = directory.join("must-not-export.freqs");
     let (_, editor) = window(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertTrackWithDevice {
-            name: "notes".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "notes".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            }
+        ))))
     });
     let added = next(&editor, cx);
     let track = added.state.project.tracks()[0].id();
     editor.update(cx, |view, _| {
         view.receive(added);
-        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE
+            }
+        ))));
     });
     let placed = next(&editor, cx);
     let Some(Created::Clip(clip)) = placed.created else {
@@ -227,14 +231,16 @@ fn review_lifecycle_failed_tuning_terminal_refuses_save_as_and_deferred_export(
     };
     editor.update(cx, |view, _| {
         view.receive(placed);
-        assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100
+            }
+        ))));
     });
     let authored = next(&editor, cx);
     editor.update(cx, |view, _| {
@@ -349,17 +355,21 @@ fn review_final_tuning_library_waits_for_latest_device_terminal(cx: &mut TestApp
         let path = directory.join("scale.freqs");
         let (_, editor) = window(cx);
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddMidiTrack {
-                name: "send".into()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "send".into()
+                }
+            ))))
         });
         let added = next(&editor, cx);
         let track = added.state.project.tracks()[0].id();
         editor.update(cx, |view, _| {
             view.receive(added);
-            assert!(view.enqueue(Request::Edit(Command::AddReturnTrack {
-                name: "return".into()
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "return".into()
+                }
+            ))));
         });
         let added = next(&editor, cx);
         let return_track = added.state.project.return_tracks()[0].id();
@@ -408,9 +418,11 @@ fn review_final_tuning_library_waits_for_latest_device_terminal(cx: &mut TestApp
                 view.device_panel.gesture.has_pending_terminal(),
                 "library barrier must reserve the latest local device terminal"
             );
-            assert!(view.enqueue(Request::Edit(Command::AddTrack {
-                name: "after library".into()
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "after library".into()
+                }
+            ))));
         });
         settle(&editor, cx);
         editor.read_with(cx, |view, _| {

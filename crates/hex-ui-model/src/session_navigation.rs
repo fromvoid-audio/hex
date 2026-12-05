@@ -209,50 +209,62 @@ mod tests {
     ) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(first_track) = editor
-            .execute(Command::AddMidiTrack { name: "one".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "one".into(),
+            }))
             .unwrap()
         else {
             panic!("first track")
         };
         let Created::Track(second_track) = editor
-            .execute(Command::AddMidiTrack { name: "two".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "two".into(),
+            }))
             .unwrap()
         else {
             panic!("second track")
         };
         let Created::Scene(first_scene) = editor
-            .execute(Command::AddScene { name: "one".into() })
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "one".into(),
+            }))
             .unwrap()
         else {
             panic!("first scene")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track: first_track,
-                scene: first_scene,
-                name: "pattern".into(),
-                source_length: BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: first_track,
+                    scene: first_scene,
+                    name: "pattern".into(),
+                    source_length: BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")
         };
         let Created::Scene(second_scene) = editor
-            .execute(Command::AddScene { name: "two".into() })
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "two".into(),
+            }))
             .unwrap()
         else {
             panic!("second scene")
         };
         editor
-            .execute(Command::SetSessionStopCell {
-                track: second_track,
-                scene: second_scene,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionStopCell {
+                    track: second_track,
+                    scene: second_scene,
+                },
+            ))
             .unwrap();
         let Created::Scene(third_scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "three".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("third scene")
@@ -440,7 +452,9 @@ mod tests {
         assert_eq!(resolve_scene_move(&project, third, Direction::Down), None);
         assert_eq!(resolve_scene_move(&project, third, Direction::Left), None);
         let mut editor = Editor::new(project, 8).unwrap();
-        editor.execute(Command::RemoveScene(third)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveScene(third)))
+            .unwrap();
         assert_eq!(
             resolve_scene_move(editor.project(), third, Direction::Up),
             None
@@ -456,9 +470,9 @@ mod tests {
         );
         let mut scene_only = Editor::new(empty, 4).unwrap();
         let Created::Scene(only_scene) = scene_only
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "only".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
@@ -471,8 +485,16 @@ mod tests {
         let stale_scene = first_scene;
         let stale_track = first_track;
         let mut editor = Editor::new(project.clone(), 9).unwrap();
-        editor.execute(Command::RemoveTrack(stale_track)).unwrap();
-        editor.execute(Command::RemoveScene(stale_scene)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                stale_track,
+            )))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveScene(
+                stale_scene,
+            )))
+            .unwrap();
         project = editor.project().clone();
         assert_eq!(
             resolve_navigation(

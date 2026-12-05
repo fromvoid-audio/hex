@@ -77,7 +77,9 @@ fn released_draw_erase_overwrite_and_extension_keep_geometry_until_real_terminal
             })
             .collect();
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::AddMidiNotes { clip, notes })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes { clip, notes }
+                ))))
             });
             pump(&editor, &mut visual);
         }
@@ -195,21 +197,21 @@ fn queued_draw_batch_matches_only_its_exact_variant_and_survives_earlier_termina
             panic!("ordinary draw batch");
         };
         assert_eq!(c, clip);
-        assert!(!v.pending_midi_drag_matches(&Request::Edit(
-            Command::EditMidiNotesWithSourceExtent {
+        assert!(!v.pending_midi_drag_matches(&Request::Edit(Command::from(
+            hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
                 clip: c,
                 remove: remove.clone(),
                 insert: insert.clone()
             }
-        )));
+        ))));
         insert[0].velocity -= 1;
-        assert!(
-            !v.pending_midi_drag_matches(&Request::Edit(Command::EditMidiNotes {
+        assert!(!v.pending_midi_drag_matches(&Request::Edit(Command::from(
+            hex_project::MidiCommand::EditMidiNotes {
                 clip: c,
                 remove,
                 insert
-            }))
-        );
+            }
+        ))));
     });
     // The real controller drains the earlier tuning terminal before submitting
     // the queued draw at the end of tick. The draw terminal remains unreceived.

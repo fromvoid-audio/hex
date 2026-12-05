@@ -246,17 +246,19 @@ mod tests {
     fn expressive_batch_authoring_preserves_distinct_notes_trims_points_and_refuses_invalid() {
         let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(crate::Command::AddMidiTrack { name: "mpe".into() })
+            .execute(crate::Command::from(crate::MidiCommand::AddMidiTrack {
+                name: "mpe".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(crate::Command::PlaceMidiClip {
+            .execute(crate::Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -279,10 +281,12 @@ mod tests {
         };
         assert!(
             editor
-                .execute(crate::Command::AddMidiNotesWithExpression {
-                    clip,
-                    notes: vec![invalid, valid]
-                })
+                .execute(crate::Command::from(
+                    crate::MidiCommand::AddMidiNotesWithExpression {
+                        clip,
+                        notes: vec![invalid, valid]
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
@@ -321,95 +325,99 @@ mod tests {
         // Invalid pitch bend (> 4800) must refuse without mutating.
         assert!(
             editor
-                .execute(crate::Command::AddMidiNotesWithExpression {
-                    clip,
-                    notes: vec![crate::MidiExpressiveNoteInsert {
-                        active: true,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::ONE,
-                        pitch: 60,
-                        channel: 1,
-                        velocity: 100,
-                        expression: crate::NoteExpression {
-                            pitch_offset_cents: 5000,
-                            timbre: 0,
-                            pressure: 0,
-                        },
-                        expression_points: Vec::new(),
-                    }],
-                })
+                .execute(crate::Command::from(
+                    crate::MidiCommand::AddMidiNotesWithExpression {
+                        clip,
+                        notes: vec![crate::MidiExpressiveNoteInsert {
+                            active: true,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::ONE,
+                            pitch: 60,
+                            channel: 1,
+                            velocity: 100,
+                            expression: crate::NoteExpression {
+                                pitch_offset_cents: 5000,
+                                timbre: 0,
+                                pressure: 0,
+                            },
+                            expression_points: Vec::new(),
+                        }],
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
 
         // Two overlapping notes on different pitches with distinct expression + same-pitch overwrite trimming points.
         editor
-            .execute(crate::Command::AddMidiNotesWithExpression {
-                clip,
-                notes: vec![
-                    crate::MidiExpressiveNoteInsert {
-                        active: true,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::from_quarters(2).unwrap(),
-                        pitch: 60,
-                        channel: 1,
-                        velocity: 100,
-                        expression: crate::NoteExpression {
-                            pitch_offset_cents: 200,
-                            timbre: 90,
-                            pressure: 80,
-                        },
-                        expression_points: vec![
-                            crate::NoteExpressionPoint {
-                                offset: BeatTime::ZERO,
+            .execute(crate::Command::from(
+                crate::MidiCommand::AddMidiNotesWithExpression {
+                    clip,
+                    notes: vec![
+                        crate::MidiExpressiveNoteInsert {
+                            active: true,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::from_quarters(2).unwrap(),
+                            pitch: 60,
+                            channel: 1,
+                            velocity: 100,
+                            expression: crate::NoteExpression {
                                 pitch_offset_cents: 200,
                                 timbre: 90,
                                 pressure: 80,
                             },
-                            crate::NoteExpressionPoint {
-                                offset: BeatTime::from_ratio(3, 2).unwrap(),
-                                pitch_offset_cents: 400,
-                                timbre: 100,
-                                pressure: 95,
+                            expression_points: vec![
+                                crate::NoteExpressionPoint {
+                                    offset: BeatTime::ZERO,
+                                    pitch_offset_cents: 200,
+                                    timbre: 90,
+                                    pressure: 80,
+                                },
+                                crate::NoteExpressionPoint {
+                                    offset: BeatTime::from_ratio(3, 2).unwrap(),
+                                    pitch_offset_cents: 400,
+                                    timbre: 100,
+                                    pressure: 95,
+                                },
+                            ],
+                        },
+                        crate::MidiExpressiveNoteInsert {
+                            active: true,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::from_quarters(2).unwrap(),
+                            pitch: 64,
+                            channel: 2,
+                            velocity: 105,
+                            expression: crate::NoteExpression {
+                                pitch_offset_cents: -300,
+                                timbre: 30,
+                                pressure: 110,
                             },
-                        ],
-                    },
-                    crate::MidiExpressiveNoteInsert {
-                        active: true,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::from_quarters(2).unwrap(),
-                        pitch: 64,
-                        channel: 2,
-                        velocity: 105,
-                        expression: crate::NoteExpression {
-                            pitch_offset_cents: -300,
-                            timbre: 30,
-                            pressure: 110,
+                            expression_points: vec![crate::NoteExpressionPoint {
+                                offset: BeatTime::ONE,
+                                pitch_offset_cents: -350,
+                                timbre: 25,
+                                pressure: 115,
+                            }],
                         },
-                        expression_points: vec![crate::NoteExpressionPoint {
-                            offset: BeatTime::ONE,
-                            pitch_offset_cents: -350,
-                            timbre: 25,
-                            pressure: 115,
-                        }],
-                    },
-                    // Overlaps pitch 60 starting at beat 1 -> trims first pitch 60 to duration 1 and drops its 1.5-beat point!
-                    crate::MidiExpressiveNoteInsert {
-                        active: true,
-                        start: BeatTime::ONE,
-                        duration: BeatTime::ONE,
-                        pitch: 60,
-                        channel: 3,
-                        velocity: 110,
-                        expression: crate::NoteExpression {
-                            pitch_offset_cents: 50,
-                            timbre: 60,
-                            pressure: 70,
+                        // Overlaps pitch 60 starting at beat 1 -> trims first pitch 60 to duration 1 and drops its 1.5-beat point!
+                        crate::MidiExpressiveNoteInsert {
+                            active: true,
+                            start: BeatTime::ONE,
+                            duration: BeatTime::ONE,
+                            pitch: 60,
+                            channel: 3,
+                            velocity: 110,
+                            expression: crate::NoteExpression {
+                                pitch_offset_cents: 50,
+                                timbre: 60,
+                                pressure: 70,
+                            },
+                            expression_points: Vec::new(),
                         },
-                        expression_points: Vec::new(),
-                    },
-                ],
-            })
+                    ],
+                },
+            ))
             .unwrap();
         let notes = editor.project().midi_clip(clip).unwrap().notes();
         assert_eq!(notes.len(), 3);
@@ -433,14 +441,14 @@ mod tests {
         assert_eq!(editor.project().snapshot(), after);
         for (duration, count) in [(BeatTime::ONE, 1), (BeatTime::from_ratio(1, 2).unwrap(), 0)] {
             editor
-                .execute(crate::Command::UpdateMidiNote {
+                .execute(crate::Command::from(crate::MidiCommand::UpdateMidiNote {
                     note: id,
                     start: BeatTime::ONE,
                     duration,
                     pitch: 64,
                     channel: 2,
                     velocity: 105,
-                })
+                }))
                 .unwrap();
             let moved = editor
                 .project()

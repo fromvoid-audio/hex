@@ -8,12 +8,12 @@ use hex_lattice_contract::{DeviceTypeId, NativeDeviceState, ParameterId};
 use super::super::test_support::{beat, fixture};
 
 fn paste_cmd(clipboard: &Arc<SectionClipboard>, at: u64) -> Command {
-    Command::PasteArrangementSection {
+    Command::from(crate::SectionCommand::PasteArrangementSection {
         clipboard: Arc::clone(clipboard),
         at: beat(at),
         gap_name: "gap".into(),
         gap_color: ElementColor::Rose,
-    }
+    })
 }
 
 fn geometry(sections: &[ArrangementSection]) -> Vec<(&str, ElementColor, BeatTime, BeatTime)> {
@@ -114,34 +114,38 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
     let track = editor.project().tracks()[0].id();
     // Add tempo, meter, gain, locator, and device automation inside [0, 4).
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(crate::TrackCommand::SetTempoPoint {
             beat: beat(2),
             tempo: Tempo::new(140_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(crate::TrackCommand::SetMeterPoint {
             beat: beat(2),
             meter: Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::UpsertTrackGainPoint {
-            track,
-            point: GainPoint {
-                beat: beat(1),
-                gain: 0.5,
-                outgoing: GainInterpolation::Linear,
-                incoming_gain: None,
+        .execute(Command::from(
+            crate::AutomationCommand::UpsertTrackGainPoint {
+                track,
+                point: GainPoint {
+                    beat: beat(1),
+                    gain: 0.5,
+                    outgoing: GainInterpolation::Linear,
+                    incoming_gain: None,
+                },
             },
-        })
+        ))
         .unwrap();
     let loc_frame = editor.project().tempo_map().beat_to_frame(beat(1)).unwrap();
     editor
-        .execute(Command::AddArrangementLocator { frame: loc_frame })
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementLocator { frame: loc_frame },
+        ))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(
@@ -150,7 +154,7 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
                 vec![1],
             )
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected device");
@@ -158,7 +162,7 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
     let parameter = ParameterId::from_static(1);
     let target = DeviceAutomationTarget::Parameter(parameter);
     let Created::Device(processor) = editor
-        .execute(Command::InsertMidiProcessor {
+        .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
             track: editor.project().tracks()[1].id(),
             state: NativeDeviceState::new(
                 DeviceTypeId::from_static("hex.midi.pitch"),
@@ -166,29 +170,31 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
                 vec![7, 0, 127, 0],
             )
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("pitch")
     };
     for device in [device, processor] {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: vec![
-                    AutomationPoint {
-                        beat: beat(0),
-                        value: AutomationValue::new(0.25).unwrap(),
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    AutomationPoint {
-                        beat: beat(3),
-                        value: AutomationValue::new(0.75).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: vec![
+                        AutomationPoint {
+                            beat: beat(0),
+                            value: AutomationValue::new(0.25).unwrap(),
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        AutomationPoint {
+                            beat: beat(3),
+                            value: AutomationValue::new(0.75).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
     }
 
@@ -205,18 +211,22 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
         .automation()
         .to_vec();
     editor
-        .execute(Command::WithLockedAutomation(Box::new(
-            Command::DeleteTimeRange {
-                range: range.clone(),
-            },
-        )))
+        .execute(Command::from(
+            crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
+                crate::ClipCommand::DeleteTimeRange {
+                    range: range.clone(),
+                },
+            ))),
+        ))
         .unwrap();
     assert_eq!(
         editor.project().device(processor).unwrap().automation(),
         processor_before.as_slice()
     );
     assert!(editor.undo());
-    editor.execute(Command::DeleteTimeRange { range }).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::DeleteTimeRange { range }))
+        .unwrap();
     assert_ne!(
         editor.project().device(processor).unwrap().automation(),
         processor_before.as_slice()
@@ -235,7 +245,9 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
             .unwrap(),
     );
     editor
-        .execute(Command::DeleteArrangementSection(source))
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(source),
+        ))
         .unwrap();
     assert_eq!(
         editor.project().device(device).unwrap().automation(),
@@ -243,7 +255,9 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
     );
     let second = editor.project().arrangement_sections()[0].id();
     editor
-        .execute(Command::DeleteArrangementSection(second))
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(second),
+        ))
         .unwrap();
     assert!(editor.project().arrangement_sections().is_empty());
 
@@ -305,11 +319,15 @@ fn paste_at_zero_in_empty_section_lane_adds_no_gap_and_validates_errors() {
             .unwrap(),
     );
     editor
-        .execute(Command::DeleteArrangementSection(source))
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(source),
+        ))
         .unwrap();
     let second = editor.project().arrangement_sections()[0].id();
     editor
-        .execute(Command::DeleteArrangementSection(second))
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(second),
+        ))
         .unwrap();
     let Created::ArrangementSection(pasted) = editor.execute(paste_cmd(&clipboard, 0)).unwrap()
     else {
@@ -332,12 +350,14 @@ fn paste_at_zero_in_empty_section_lane_adds_no_gap_and_validates_errors() {
     // Invalid gap name refuses cleanly.
     assert!(
         editor
-            .execute(Command::PasteArrangementSection {
-                clipboard: Arc::clone(&clipboard),
-                at: beat(8),
-                gap_name: "   ".into(),
-                gap_color: ElementColor::Rose,
-            })
+            .execute(Command::from(
+                crate::SectionCommand::PasteArrangementSection {
+                    clipboard: Arc::clone(&clipboard),
+                    at: beat(8),
+                    gap_name: "   ".into(),
+                    gap_color: ElementColor::Rose,
+                }
+            ))
             .is_err()
     );
 }
@@ -357,12 +377,14 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
     assert_eq!(chunk.length(), beat(4));
     assert_eq!(chunk.name(), "section 3");
     let Created::ArrangementSection(pasted) = editor
-        .execute(Command::PasteArrangementSection {
-            clipboard: Arc::clone(&chunk),
-            at: beat(8),
-            gap_name: "gap".into(),
-            gap_color: ElementColor::Rose,
-        })
+        .execute(Command::from(
+            crate::SectionCommand::PasteArrangementSection {
+                clipboard: Arc::clone(&chunk),
+                at: beat(8),
+                gap_name: "gap".into(),
+                gap_color: ElementColor::Rose,
+            },
+        ))
         .unwrap()
     else {
         panic!("pasted section");
@@ -376,10 +398,10 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
     assert_eq!(undone, before);
 
     // Delete arbitrary time [2, 6) trims left section to [0, 2) and right to [2, 4).
-    let delete_cmd = Command::DeleteArrangementTime {
+    let delete_cmd = Command::from(crate::SectionCommand::DeleteArrangementTime {
         start: beat(2),
         end: beat(6),
-    };
+    });
     assert!(delete_cmd.requires_section_publication());
     let delete_preview = editor
         .project()
@@ -408,14 +430,14 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
     assert!(editor.undo());
 
     // Duplicate arbitrary time [2, 6) inserts a new section at [6, 10) and splits the second section.
-    let dup_cmd = Command::DuplicateArrangementTime {
+    let dup_cmd = Command::from(crate::SectionCommand::DuplicateArrangementTime {
         start: beat(2),
         end: beat(6),
         name: "section 3".into(),
         color: ElementColor::Amber,
         gap_name: "gap".into(),
         gap_color: ElementColor::Rose,
-    };
+    });
     assert!(dup_cmd.requires_section_publication());
     let dup_preview = editor
         .project()
@@ -435,14 +457,14 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
     assert!(editor.undo());
 
     // Insert empty time [2, 6) splits first section at 2 and creates a new section [2, 6).
-    let insert_cmd = Command::InsertArrangementTime {
+    let insert_cmd = Command::from(crate::SectionCommand::InsertArrangementTime {
         start: beat(2),
         length: beat(4),
         name: "break".into(),
         color: ElementColor::Green,
         gap_name: "gap".into(),
         gap_color: ElementColor::Rose,
-    };
+    });
     assert!(insert_cmd.requires_section_publication());
     let insert_preview = editor
         .project()
@@ -464,22 +486,26 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
     // Invalid empty ranges refuse cleanly.
     assert!(
         editor
-            .execute(Command::DeleteArrangementTime {
-                start: beat(4),
-                end: beat(4),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::DeleteArrangementTime {
+                    start: beat(4),
+                    end: beat(4),
+                }
+            ))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::InsertArrangementTime {
-                start: beat(0),
-                length: BeatTime::ZERO,
-                name: "bad".into(),
-                color: ElementColor::Cyan,
-                gap_name: "gap".into(),
-                gap_color: ElementColor::Rose,
-            })
+            .execute(Command::from(
+                crate::SectionCommand::InsertArrangementTime {
+                    start: beat(0),
+                    length: BeatTime::ZERO,
+                    name: "bad".into(),
+                    color: ElementColor::Cyan,
+                    gap_name: "gap".into(),
+                    gap_color: ElementColor::Rose,
+                }
+            ))
             .is_err()
     );
 }
@@ -488,15 +514,15 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
 fn section_tail_copies_budget_only_retained_repeats() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClipWithNotes {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClipWithNotes {
             track,
             start: beat(0),
             length: beat(1),
@@ -508,14 +534,14 @@ fn section_tail_copies_budget_only_retained_repeats() {
                 velocity: 100,
                 active: true,
             }],
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     let end = crate::MAX_NOTES as u64 + 4;
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(1),
             source_start: beat(0),
@@ -523,16 +549,18 @@ fn section_tail_copies_budget_only_retained_repeats() {
             loop_end: beat(1),
             looping: true,
             length: beat(end),
-        })
+        }))
         .unwrap();
     let mut marker = |start| {
         let Created::ArrangementSection(id) = editor
-            .execute(Command::AddArrangementSection {
-                name: "end".into(),
-                color: ElementColor::Amber,
-                start: beat(start),
-                end: beat(start + 1),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: "end".into(),
+                    color: ElementColor::Amber,
+                    start: beat(start),
+                    end: beat(start + 1),
+                },
+            ))
             .unwrap()
         else {
             panic!("marker")
@@ -543,7 +571,9 @@ fn section_tail_copies_budget_only_retained_repeats() {
     let section = marker(end - 1);
     for reversed in [false, true] {
         if reversed {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(crate::ClipCommand::ReverseClips(vec![clip])))
+                .unwrap();
         }
         let capture = |start| {
             editor.project().capture_arrangement_time(
@@ -560,19 +590,24 @@ fn section_tail_copies_budget_only_retained_repeats() {
         assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 3);
         assert!(editor.undo());
         editor
-            .execute(Command::DuplicateArrangementTime {
-                start: beat(end - 2),
-                end: beat(end - 1),
-                name: "tail".into(),
-                color: ElementColor::Amber,
-                gap_name: "gap".into(),
-                gap_color: ElementColor::Rose,
-            })
+            .execute(Command::from(
+                crate::SectionCommand::DuplicateArrangementTime {
+                    start: beat(end - 2),
+                    end: beat(end - 1),
+                    name: "tail".into(),
+                    color: ElementColor::Amber,
+                    gap_name: "gap".into(),
+                    gap_color: ElementColor::Rose,
+                },
+            ))
             .unwrap();
         assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 3);
         assert!(editor.undo());
         editor
-            .execute(Command::ReorderSectionBefore { section, before })
+            .execute(Command::from(crate::SectionCommand::ReorderSectionBefore {
+                section,
+                before,
+            }))
             .unwrap();
         let project = editor.project();
         assert_eq!(
@@ -592,9 +627,9 @@ fn section_tail_copies_budget_only_retained_repeats() {
 fn inserting_time_counts_retained_linked_sources_once() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -611,12 +646,12 @@ fn inserting_time_counts_retained_linked_sources_once() {
         })
         .collect();
     let Created::Clip(original) = editor
-        .execute(Command::PlaceMidiClipWithNotes {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClipWithNotes {
             track,
             start: beat(0),
             length: beat(count as u64),
             notes,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -630,17 +665,21 @@ fn inserting_time_counts_retained_linked_sources_once() {
             .iter()
             .map(MidiClip::id)
             .collect();
-        editor.execute(Command::DuplicateAliasClips(ids)).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(ids)))
+            .unwrap();
     }
     editor
-        .execute(Command::InsertArrangementTime {
-            start: beat(0),
-            length: beat(1),
-            name: "time".into(),
-            color: ElementColor::Amber,
-            gap_name: "gap".into(),
-            gap_color: ElementColor::Rose,
-        })
+        .execute(Command::from(
+            crate::SectionCommand::InsertArrangementTime {
+                start: beat(0),
+                length: beat(1),
+                name: "time".into(),
+                color: ElementColor::Amber,
+                gap_name: "gap".into(),
+                gap_color: ElementColor::Rose,
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(project.midi_clip(original).unwrap().start(), beat(1));

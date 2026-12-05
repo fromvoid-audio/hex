@@ -132,18 +132,20 @@ mod tests {
         let mut editor = Editor::new(Project::new(sr).unwrap(), 32).unwrap();
         // 120 BPM => 1 quarter = 24_000 frames.
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "tone".into(),
                 path: "tone.wav".into(),
                 sample_rate: sr,
                 frames: 96_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected imported track");
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("expected return");
@@ -151,60 +153,66 @@ mod tests {
 
         // Pan sweeps from hard left (-1) at beat 0 to hard right (+1) at beat 2.
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: MixerLaneTarget::Balance,
-                points: vec![
-                    MixerAutomationPoint {
-                        beat: q(0),
-                        value: -1.0,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    MixerAutomationPoint {
-                        beat: q(2),
-                        value: 1.0,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Balance,
+                    points: vec![
+                        MixerAutomationPoint {
+                            beat: q(0),
+                            value: -1.0,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        MixerAutomationPoint {
+                            beat: q(2),
+                            value: 1.0,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         // Mute turns ON at beat 3.
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: MixerLaneTarget::Mute,
-                points: vec![
-                    MixerAutomationPoint {
-                        beat: q(0),
-                        value: 0.0,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                    MixerAutomationPoint {
-                        beat: q(3),
-                        value: 1.0,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Mute,
+                    points: vec![
+                        MixerAutomationPoint {
+                            beat: q(0),
+                            value: 0.0,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                        MixerAutomationPoint {
+                            beat: q(3),
+                            value: 1.0,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         // Return send ramps from 0.0 at beat 0 to 1.0 at beat 2 (no static send set!).
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: MixerLaneTarget::Send(ret),
-                points: vec![
-                    MixerAutomationPoint {
-                        beat: q(0),
-                        value: 0.0,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    MixerAutomationPoint {
-                        beat: q(2),
-                        value: 1.0,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Send(ret),
+                    points: vec![
+                        MixerAutomationPoint {
+                            beat: q(0),
+                            value: 0.0,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        MixerAutomationPoint {
+                            beat: q(2),
+                            value: 1.0,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
 
         let dc = Audio::new(sr, vec![[0.5, 0.5]; 96_000]).unwrap();
@@ -250,44 +258,46 @@ mod tests {
         let render_with = |interp: AutomationInterpolation| {
             let mut editor = Editor::new(Project::new(sr).unwrap(), 16).unwrap();
             let Created::Imported { track, asset, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: "src".into(),
                     path: "src.wav".into(),
                     sample_rate: sr,
                     frames: 50_000,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("expected track");
             };
             let state = UTILITY_DEFINITION.default_state().unwrap();
             let Created::Device(device) = editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("expected device");
             };
             editor
-                .execute(Command::ReplaceDeviceAutomationTarget {
-                    device,
-                    target: DeviceAutomationTarget::HostOutputGain,
-                    points: vec![
-                        AutomationPoint {
-                            beat: q(0),
-                            value: AutomationValue::new(0.0).unwrap(),
-                            outgoing: interp,
-                        },
-                        AutomationPoint {
-                            beat: q(2),
-                            value: AutomationValue::new(1.0).unwrap(),
-                            outgoing: AutomationInterpolation::Step,
-                        },
-                    ],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target: DeviceAutomationTarget::HostOutputGain,
+                        points: vec![
+                            AutomationPoint {
+                                beat: q(0),
+                                value: AutomationValue::new(0.0).unwrap(),
+                                outgoing: interp,
+                            },
+                            AutomationPoint {
+                                beat: q(2),
+                                value: AutomationValue::new(1.0).unwrap(),
+                                outgoing: AutomationInterpolation::Step,
+                            },
+                        ],
+                    },
+                ))
                 .unwrap();
             let dc = Audio::new(sr, vec![[0.25, 0.25]; 50_000]).unwrap();
             let media = BTreeMap::from([(asset, dc)]);
@@ -333,31 +343,36 @@ mod tests {
             asset: live_asset,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "synth".into(),
                 path: "live.wav".into(),
                 sample_rate: sr,
                 frames: 4_096,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected track");
         };
         // Set track gain to 0.5 — must remain LIVE when frozen!
-        editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.5,
+            }))
+            .unwrap();
 
         let live_audio = Audio::new(sr, vec![[0.2, 0.2]; 4_096]).unwrap();
         let frozen_audio = Audio::new(sr, vec![[0.8, 0.4]; 4_096]).unwrap();
 
         // Freeze the track with the verified rendered asset.
         let Created::Asset(frozen_asset) = editor
-            .execute(Command::FreezeTrack {
+            .execute(Command::from(hex_project::TrackCommand::FreezeTrack {
                 track,
                 path: "frozen/synth.wav".into(),
                 start: 0,
                 duration: 4_096,
                 frames: 4_096,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected frozen asset");
@@ -377,7 +392,11 @@ mod tests {
         assert!((out_frozen[100][1] - 0.2).abs() < 1e-5);
 
         // Unfreeze restores live audio [0.2, 0.2] * 0.5 == [0.1, 0.1]!
-        editor.execute(Command::UnfreezeTrack { track }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::UnfreezeTrack {
+                track,
+            }))
+            .unwrap();
         let compiled_live = compile::project(editor.project(), &media).unwrap();
         let mut r_live = Renderer::new(&compiled_live);
         r_live.play();

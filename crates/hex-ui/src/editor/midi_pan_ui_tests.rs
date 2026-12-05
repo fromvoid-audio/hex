@@ -61,10 +61,12 @@ fn middle_drag_moves_both_axes_without_editing_and_ack_keeps_blank_space(cx: &mu
     });
     visual.simulate_mouse_down(down, MouseButton::Middle, Modifiers::default());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-            track: v.selected_track.unwrap(),
-            name: "pan ack".into(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: v.selected_track.unwrap(),
+                name: "pan ack".into(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     for _ in 0..3 {
@@ -257,14 +259,16 @@ fn panned_note_and_velocity_hits_align_and_draw_can_grow_a_fully_blank_view(
 ) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(2).unwrap(),
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 93,
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(2).unwrap(),
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 93,
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let roll = visual.debug_bounds("midi-note-roll").unwrap();

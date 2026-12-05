@@ -13,7 +13,9 @@ impl EditorView {
                 .state
                 .as_ref()
                 .is_some_and(|state| state.project.arrangement_locator(id).is_some())
-            && self.enqueue(Request::Edit(Command::RemoveArrangementLocator(id)))
+            && self.enqueue(Request::Edit(Command::from(
+                hex_project::SectionCommand::RemoveArrangementLocator(id),
+            )))
         {
             self.locators.selected = None;
         }
@@ -79,10 +81,12 @@ impl EditorView {
         };
         let accepted = if edit.source.current(self) {
             let text = edit.input.read(cx).text().to_owned();
-            self.enqueue(Request::Edit(Command::RenameArrangementLocator {
-                locator: edit.source.id,
-                name: (!text.trim().is_empty()).then_some(text),
-            }))
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::SectionCommand::RenameArrangementLocator {
+                    locator: edit.source.id,
+                    name: (!text.trim().is_empty()).then_some(text),
+                },
+            )))
         } else {
             true
         };
@@ -219,10 +223,12 @@ impl EditorView {
                 id: drag.source.id,
                 frame: drag.preview,
             });
-            if !self.enqueue(Request::Edit(Command::MoveArrangementLocator {
-                locator: drag.source.id,
-                frame: drag.preview,
-            })) {
+            if !self.enqueue(Request::Edit(Command::from(
+                hex_project::SectionCommand::MoveArrangementLocator {
+                    locator: drag.source.id,
+                    frame: drag.preview,
+                },
+            ))) {
                 self.locators.refuse();
             }
         }

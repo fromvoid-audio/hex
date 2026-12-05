@@ -6,22 +6,24 @@ use hex_project::{AssetId, Command, Created, DeviceId, Editor, Invalid, Project}
 fn fixture() -> (Editor, DeviceId, AssetId) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Samples/Original.WAV".into(),
             sample_rate: 48000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset fixture")
     };
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sample source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sample source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track fixture")
@@ -51,15 +53,17 @@ fn replacement(
         .clone()
         .with_asset_references(references)
         .unwrap();
-    Command::ReplaceDeviceStateWithIdentityReservation {
-        automation: None,
-        device,
-        expected_state,
-        expected_variant: editor.project().device(device).unwrap().active_variant(),
-        state,
-        expected_next_id: editor.project().snapshot().next_id,
-        reserved_ids: 0,
-    }
+    Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+            automation: None,
+            device,
+            expected_state,
+            expected_variant: editor.project().device(device).unwrap().active_variant(),
+            state,
+            expected_next_id: editor.project().snapshot().next_id,
+            reserved_ids: 0,
+        },
+    )
 }
 
 #[test]
@@ -88,7 +92,9 @@ fn device_asset_binding_roundtrips_history_and_all_device_owners_without_payload
     scale.set_period(1901.955);
     let tuning =
         hex_tuning::ProjectTuning::new(true, scale, hex_tuning::Audition::default()).unwrap();
-    editor.execute(Command::SetTuning(tuning)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTuning(tuning)))
+        .unwrap();
     assert!(editor.undo());
     assert_eq!(
         editor.project().snapshot(),
@@ -107,24 +113,28 @@ fn device_asset_binding_roundtrips_history_and_all_device_owners_without_payload
     .with_asset_references(vec![reference(asset)])
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: opaque.clone(),
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("return fixture")
     };
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: opaque,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: opaque,
+            },
+        ))
         .unwrap();
     let bytes = hex_storage::encode(editor.project()).unwrap();
     assert_eq!(
@@ -146,7 +156,9 @@ fn device_asset_binding_roundtrips_history_and_all_device_owners_without_payload
     };
     assert!(hex_storage::preset::encode(&preset).is_err());
     assert!(
-        editor.execute(Command::RemoveAsset(asset)).is_err(),
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveAsset(asset)))
+            .is_err(),
         "device-only references retain catalog entries"
     );
 }
@@ -202,11 +214,11 @@ fn device_asset_manifest_rejects_incomplete_duplicate_unknown_and_unbounded_bind
     .with_asset_references(vec![reference(asset)])
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: effect,
-        })
+        }))
         .unwrap();
     let bytes = hex_storage::encode(editor.project()).unwrap();
     let source: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

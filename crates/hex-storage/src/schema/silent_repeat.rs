@@ -169,34 +169,40 @@ mod tests {
     fn project() -> Project {
         let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 16_000,
                 frames: 8_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")
         };
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: 22_000,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: 22_000,
+                    },
                 },
-            })
+            ))
             .unwrap();
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::CycleEnd {
-                    project_frame: 10_000,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::CycleEnd {
+                        project_frame: 10_000,
+                    },
                 },
-            })
+            ))
             .unwrap();
         editor
-            .execute(Command::AddArrangementLocator { frame: 17_000 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 17_000 },
+            ))
             .unwrap();
         editor.project().clone()
     }

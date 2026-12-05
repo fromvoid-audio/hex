@@ -348,19 +348,19 @@ mod tests {
         let beat = |n| BeatTime::from_quarters(n).unwrap();
         let mut editor = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(2),
                 length: beat(5),
-            })
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         snapshot
@@ -369,12 +369,14 @@ mod tests {
         let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 4).unwrap();
         for (start, end, latest) in [(0, 2, 7), (8, 12, 12)] {
             editor
-                .execute(Command::AddArrangementSection {
-                    name: "section".into(),
-                    color: hex_project::ElementColor::Blue,
-                    start: beat(start),
-                    end: beat(end),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "section".into(),
+                        color: hex_project::ElementColor::Blue,
+                        start: beat(start),
+                        end: beat(end),
+                    },
+                ))
                 .unwrap();
             let project = editor.project();
             assert_eq!(
@@ -388,21 +390,25 @@ mod tests {
     fn latest_timeline_content_end_includes_frozen_track_tail() {
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddTrack {
-                name: "frozen".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "frozen".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track fixture");
         };
         editor
-            .execute(hex_project::Command::FreezeTrack {
-                track,
-                path: PathBuf::from("frozen.wav"),
-                start: 1_000,
-                duration: 4_500,
-                frames: 4_500,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::FreezeTrack {
+                    track,
+                    path: PathBuf::from("frozen.wav"),
+                    start: 1_000,
+                    duration: 4_500,
+                    frames: 4_500,
+                },
+            ))
             .unwrap();
         assert_eq!(latest_timeline_content_end(editor.project()), 5_500);
     }

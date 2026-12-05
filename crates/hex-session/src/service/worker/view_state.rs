@@ -144,17 +144,19 @@ mod tests {
         let mut session = Session::new(48_000, 4, 1024).unwrap();
         let Created::Track(track) = session
             .editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "instrument".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_lattice_contract::NativeDeviceState::new(
-                    hex_lattice_contract::VST3_DEVICE_TYPE_ID,
-                    1,
-                    vec![0],
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "instrument".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_lattice_contract::NativeDeviceState::new(
+                        hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                        1,
+                        vec![0],
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("expected track")
@@ -168,10 +170,12 @@ mod tests {
         for receiver in [None, Some(track)] {
             session
                 .editor
-                .execute(Command::SetNativeSourceReceiver {
-                    source,
-                    track: receiver,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::SetNativeSourceReceiver {
+                        source,
+                        track: receiver,
+                    },
+                ))
                 .unwrap();
             assert_eq!(
                 session.project().track(track).unwrap().source_id(),
@@ -185,31 +189,33 @@ mod tests {
     fn preview_view_state_arc_shares_waveforms_and_reuses_unchanged_gain_preview() {
         let mut session = Session::new(48_000, 16, 1024).expect("session");
         let Created::Track(track) = session
-            .command(Command::AddTrack {
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "lead".into(),
-            })
+            }))
             .expect("track")
         else {
             panic!("expected track");
         };
         session
-            .command(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![
-                    GainPoint {
-                        incoming_gain: None,
-                        beat: BeatTime::ZERO,
-                        gain: 0.5,
-                        outgoing: GainInterpolation::Linear,
-                    },
-                    GainPoint {
-                        incoming_gain: None,
-                        beat: BeatTime::ONE,
-                        gain: 1.0,
-                        outgoing: GainInterpolation::Linear,
-                    },
-                ],
-            })
+            .command(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![
+                        GainPoint {
+                            incoming_gain: None,
+                            beat: BeatTime::ZERO,
+                            gain: 0.5,
+                            outgoing: GainInterpolation::Linear,
+                        },
+                        GainPoint {
+                            incoming_gain: None,
+                            beat: BeatTime::ONE,
+                            gain: 1.0,
+                            outgoing: GainInterpolation::Linear,
+                        },
+                    ],
+                },
+            ))
             .expect("gain envelope");
         let prepared = Arc::new(
             PreparedRevision::prepare(
@@ -232,11 +238,11 @@ mod tests {
         // Preview with unchanged gain lanes (e.g. loop region edit) shares all Arcs.
         let mut editor = hex_project::Editor::new((*canonical.project).clone(), 4).expect("editor");
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 48_000,
                 enabled: true,
-            })
+            }))
             .expect("set loop");
         let same_gain = preview_view_state(
             &canonical,
@@ -269,15 +275,17 @@ mod tests {
         // Preview with modified gain lane recomputes gain_preview while still sharing waveform Arcs.
         let mut editor = hex_project::Editor::new((*canonical.project).clone(), 4).expect("editor");
         editor
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![GainPoint {
-                    incoming_gain: None,
-                    beat: BeatTime::ZERO,
-                    gain: 0.25,
-                    outgoing: GainInterpolation::Linear,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![GainPoint {
+                        incoming_gain: None,
+                        beat: BeatTime::ZERO,
+                        gain: 0.25,
+                        outgoing: GainInterpolation::Linear,
+                    }],
+                },
+            ))
             .expect("edit gain");
         let changed_gain = preview_view_state(
             &canonical,

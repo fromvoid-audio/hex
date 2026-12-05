@@ -194,17 +194,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut returns = Vec::new();
         for name in ["first", "second"] {
             let Created::ReturnTrack(id) =
-                editor.execute(Command::AddReturnTrack { name: name.into() })?
+                editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: name.into(),
+                }))?
             else {
                 return Err("expected fixture return".into());
             };
             returns.push(id);
         }
-        editor.execute(Command::SetReturnFeed {
+        editor.execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: returns[0],
             destination: returns[1],
             gain: 0.5,
-        })?;
+        }))?;
     }
     let media_id = editor
         .project()
@@ -235,8 +237,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             0.5
         };
         let start = if iteration.is_multiple_of(2) { 1 } else { 0 };
-        editor.execute(Command::Gain { track, gain })?;
-        editor.execute(Command::MoveClip { clip, track, start })?;
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain,
+        }))?;
+        editor.execute(Command::from(hex_project::ClipCommand::MoveClip {
+            clip,
+            track,
+            start,
+        }))?;
         Ok(())
     };
     for iteration in 0..WARMUP {

@@ -6,11 +6,15 @@ use hex_project::{Command, Created, Editor, Project};
 fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID)
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_devices::utility::UTILITY_TYPE_ID,
+                )
                 .unwrap(),
-        })
+            },
+        ))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -18,7 +22,9 @@ fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
     for _ in 0..2 {
         let modulation = apply(editor.project(), device, Edit::Add(SourceKind::Macro)).unwrap();
         editor
-            .execute(Command::ReplaceDeviceModulation { device, modulation })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
             .unwrap();
     }
     let bank = editor.project().device(device).unwrap().modulation();
@@ -44,10 +50,12 @@ fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
     });
     let modulation = DeviceModulation::new(mapped.sources().to_vec(), routes).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: modulation.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: modulation.clone(),
+            },
+        ))
         .unwrap();
 
     assert_eq!(
@@ -65,11 +73,15 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     use hex_devices::utility::parameter::GAIN;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID)
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_devices::utility::UTILITY_TYPE_ID,
+                )
                 .unwrap(),
-        })
+            },
+        ))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -78,7 +90,9 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     for kind in [SourceKind::Macro, SourceKind::Lfo, SourceKind::Button] {
         let modulation = apply(editor.project(), device, Edit::Add(kind)).unwrap();
         editor
-            .execute(Command::ReplaceDeviceModulation { device, modulation })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
             .unwrap();
     }
     let sources = editor
@@ -101,7 +115,9 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceDeviceModulation { device, modulation })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
             .unwrap();
     }
     let mapped = apply(
@@ -115,10 +131,12 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: mapped,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: mapped,
+            },
+        ))
         .unwrap();
     let bank = editor.project().device(device).unwrap().modulation();
     let eff = effective_parameter_modulation(bank, GAIN).expect("macro effective feedback");
@@ -146,10 +164,12 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: mapped_lfo,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: mapped_lfo,
+            },
+        ))
         .unwrap();
     let bank = editor.project().device(device).unwrap().modulation();
     let eff = effective_parameter_modulation(bank, GAIN).expect("combined effective feedback");
@@ -161,7 +181,9 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     for source_id in [sources[0].id, sources[1].id] {
         let modulation = apply(editor.project(), device, Edit::ToggleSource(source_id)).unwrap();
         editor
-            .execute(Command::ReplaceDeviceModulation { device, modulation })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
             .unwrap();
     }
     let bank = editor.project().device(device).unwrap().modulation();

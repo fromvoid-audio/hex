@@ -45,12 +45,12 @@ fn resident_live_mute_unmute_and_solo_fade_smoothly_with_zero_allocations() {
         asset: asset_a,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "a".into(),
             path: "a.wav".into(),
             sample_rate: RATE,
             frames: LEN as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("track a");
@@ -60,12 +60,12 @@ fn resident_live_mute_unmute_and_solo_fade_smoothly_with_zero_allocations() {
         asset: asset_b,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "b".into(),
             path: "b.wav".into(),
             sample_rate: RATE,
             frames: LEN as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("track b");
@@ -90,23 +90,23 @@ fn resident_live_mute_unmute_and_solo_fade_smoothly_with_zero_allocations() {
     };
     let both = editor.project().clone();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: track_b,
             muted: true,
-        })
+        }))
         .unwrap();
     let b_muted = editor.project().clone();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: track_b,
             muted: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: track_a,
             exclusive: true,
-        })
+        }))
         .unwrap();
     let a_solo = editor.project().clone();
 
@@ -190,7 +190,10 @@ fn streamed_live_mute_and_unmute_fade_smoothly_with_zero_allocations() {
     let asset = project.assets().next().unwrap().id();
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(Command::Mute { track, muted: true })
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     let muted_project = editor.project().clone();
 

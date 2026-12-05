@@ -6,12 +6,14 @@ use hex_project::{Command, Created, Editor};
 fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver");
@@ -20,33 +22,37 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     let source = track.source_id().unwrap();
     let instrument = track.instrument().unwrap().id();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: receiver,
             source: None,
-        })
+        }))
         .unwrap();
     let effect_state =
         || NativeDeviceState::new(DeviceTypeId::from_static("test.effect"), 1, vec![8]).unwrap();
     let Created::Device(source_effect) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: effect_state(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: effect_state(),
+            },
+        ))
         .unwrap()
     else {
         panic!("source effect");
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: receiver,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Device(main) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: effect_state(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: effect_state(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main effect");
@@ -62,11 +68,15 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
             })
             .collect(),
     };
-    let splice = |device, count| Command::SpliceDeviceAutomationTouch {
-        device,
-        target,
-        vst3_class: None,
-        spans: vec![span(count)],
+    let splice = |device, count| {
+        Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class: None,
+                spans: vec![span(count)],
+            },
+        )
     };
     editor.execute(splice(main, 2)).unwrap();
     let earlier = editor.project().clone();
@@ -90,10 +100,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     assert!(crate::decode(&serde_json::to_vec(&wrong_owner).unwrap()).is_err());
 
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     assert_eq!(
         crate::schema_version_for(editor.project()),
@@ -118,10 +130,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         .unwrap(),
     };
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument,
-            modulation: DeviceModulation::new(vec![counter], Vec::new()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument,
+                modulation: DeviceModulation::new(vec![counter], Vec::new()).unwrap(),
+            },
+        ))
         .unwrap();
     let with_counter = crate::encode(editor.project()).unwrap();
     let document: Value = serde_json::from_slice(&with_counter).unwrap();
@@ -150,10 +164,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
             .unwrap(),
     });
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument,
-            modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument,
+                modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
+            },
+        ))
         .unwrap();
     let combined = editor.project();
     assert_eq!(
@@ -198,10 +214,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         .unwrap(),
     });
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument,
-            modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument,
+                modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
+            },
+        ))
         .unwrap();
     let with_ahd = editor.project();
     assert_eq!(
@@ -237,10 +255,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
             .unwrap(),
     });
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument,
-            modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument,
+                modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
+            },
+        ))
         .unwrap();
     let with_adsr = editor.project();
     assert_eq!(
@@ -275,10 +295,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         .unwrap(),
     });
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument,
-            modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument,
+                modulation: DeviceModulation::new(slots, Vec::new()).unwrap(),
+            },
+        ))
         .unwrap();
     let with_steps = editor.project();
     assert_eq!(
@@ -308,10 +330,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     };
     let historical = with_steps.clone();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: source_effect,
-            modulation: DeviceModulation::new(vec![transport], Vec::new()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: source_effect,
+                modulation: DeviceModulation::new(vec![transport], Vec::new()).unwrap(),
+            },
+        ))
         .unwrap();
     let with_transport = editor.project();
     assert_eq!(
@@ -335,17 +359,19 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
 
     let historical = with_transport.clone();
     let Created::Track(vector) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: NativeDeviceState::new(
-                DeviceTypeId::from_static("hex.instrument.operator"),
-                1,
-                vec![7],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.instrument.operator"),
+                    1,
+                    vec![7],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("vector");
@@ -369,10 +395,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         .unwrap(),
     };
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: vector,
-            modulation: DeviceModulation::new(vec![slot], Vec::new()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: vector,
+                modulation: DeviceModulation::new(vec![slot], Vec::new()).unwrap(),
+            },
+        ))
         .unwrap();
     let with_vector = editor.project();
     assert_eq!(

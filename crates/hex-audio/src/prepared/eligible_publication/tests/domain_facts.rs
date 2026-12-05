@@ -69,17 +69,17 @@ fn closed_constructor_conflicting_pcm_key_facts_refuse_and_preserve_owner_and_do
     let asset_a = editor.project().assets().next().unwrap().id();
     let track = editor.project().tracks()[0].id();
     let Created::Asset(asset_b) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "required-b.wav".into(),
             sample_rate: 48000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("second source asset")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset: asset_b,
             start: 8192,
@@ -87,7 +87,7 @@ fn closed_constructor_conflicting_pcm_key_facts_refuse_and_preserve_owner_and_do
             source_offset: 0,
             source_length: 8192,
             looping: false,
-        })
+        }))
         .unwrap();
     let old_a = stream_fixture::Wav::with_frames(8192);
     let new_a = stream_fixture::Wav::with_samples(8192, |_| 16384);

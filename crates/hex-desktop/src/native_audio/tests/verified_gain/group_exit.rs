@@ -223,10 +223,12 @@ fn verify_explicit_exit(case: ExitCase) {
 }
 
 fn group_imports(h: &mut Harness, children: &[hex_project::TrackId]) -> Event {
-    let grouped = h.run(Request::Edit(Command::GroupTracks {
-        tracks: TrackSelectionIds::new(children).unwrap(),
-        name: "group".into(),
-    }));
+    let grouped = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(children).unwrap(),
+            name: "group".into(),
+        },
+    )));
     let Some(Created::Track(group)) = grouped.created else {
         panic!("group");
     };
@@ -241,9 +243,9 @@ fn group_imports(h: &mut Harness, children: &[hex_project::TrackId]) -> Event {
         ParameterValue::Bool(true),
     )
     .unwrap();
-    h.run_verified_device_insert(Command::InsertDevice {
+    h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: group,
         before: None,
         state: inversion,
-    })
+    }))
 }

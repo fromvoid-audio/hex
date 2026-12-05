@@ -39,11 +39,13 @@ fn loop_edit_after_pausing_a_track_limiter_publishes_current_audio() {
         .command(PlaybackCommand::Pause)
         .unwrap();
     h.render();
-    let edit = h.run(Request::Edit(hex_project::Command::SetLoopRegion {
-        start: 256,
-        end: 4096,
-        enabled: true,
-    }));
+    let edit = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 256,
+            end: 4096,
+            enabled: true,
+        },
+    )));
     assert!(edit.error.is_none(), "{:?}", edit.error);
     (applied, _) = h.applied(applied);
     h.audio
@@ -511,16 +513,18 @@ fn paused_latency_change_then_new_instrument_track_applies_and_binds_live_input(
 
     h.run(limiter());
     (applied, _) = h.applied(applied);
-    let added = h.run(Request::Edit(hex_project::Command::InsertTrackWithDevice {
-        name: "keys".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_engine::default_native_device_state_for_class(
-            hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
-        )
-        .unwrap(),
-    }));
+    let added = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Instrument,
+                hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
+            )
+            .unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     let (keys, instrument) = added
         .state

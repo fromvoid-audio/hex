@@ -42,48 +42,54 @@ fn fixture_with_feeds(feeds: bool) -> Fixture {
 fn fixture_with_options(feeds: bool, automation: bool) -> Fixture {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "stream".into(),
-            path: "stream.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: 1024,
-            playback_frames: 1024,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "stream".into(),
+                path: "stream.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 1024,
+                playback_frames: 1024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Imported { asset: other, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "resident".into(),
-            path: "resident.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: 1024,
-            playback_frames: 1024,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "resident".into(),
+                path: "resident.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 1024,
+                playback_frames: 1024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "session".into(),
-            asset,
-            source_start: 64,
-            source_end: 1024,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "session".into(),
+                asset,
+                source_start: 64,
+                source_end: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")
@@ -92,9 +98,9 @@ fn fixture_with_options(feeds: bool, automation: bool) -> Fixture {
         let mut returns = Vec::new();
         for _ in 0..2 {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "feed".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
@@ -108,48 +114,57 @@ fn fixture_with_options(feeds: bool, automation: bool) -> Fixture {
             )
             .unwrap();
             editor
-                .execute(Command::InsertReturnDevice {
-                    return_track: id,
-                    before: None,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track: id,
+                        before: None,
+                        state,
+                    },
+                ))
                 .unwrap();
         }
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: returns[1],
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                 source: returns[1],
                 destination: returns[0],
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     if automation {
-        editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
         editor
-            .execute(Command::ReplaceTrackGainEnvelope {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track,
-                points: vec![
-                    hex_project::GainPoint {
-                        incoming_gain: None,
-                        beat: hex_project::BeatTime::ZERO,
-                        gain: 0.25,
-                        outgoing: hex_project::GainInterpolation::Linear,
-                    },
-                    hex_project::GainPoint {
-                        incoming_gain: None,
-                        beat: hex_project::BeatTime::ONE,
-                        gain: 1.5,
-                        outgoing: hex_project::GainInterpolation::Step,
-                    },
-                ],
-            })
+                gain: 0.0,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![
+                        hex_project::GainPoint {
+                            incoming_gain: None,
+                            beat: hex_project::BeatTime::ZERO,
+                            gain: 0.25,
+                            outgoing: hex_project::GainInterpolation::Linear,
+                        },
+                        hex_project::GainPoint {
+                            incoming_gain: None,
+                            beat: hex_project::BeatTime::ONE,
+                            gain: 1.5,
+                            outgoing: hex_project::GainInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
     }
     let mut snapshot = editor.project().snapshot();

@@ -125,9 +125,9 @@ mod tests {
 
         let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap();
         let (window, editor) = editor_window(cx, model.project().clone(), Arc::default());
         let mut visual = VisualTestContext::from_window(window, cx);

@@ -321,21 +321,21 @@ mod tests {
         open_with_section_support(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "arrangement".into(),
-                },
-                Command::AddArrangementSection {
+                }),
+                Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "section".into(),
                     color: ElementColor::Blue,
                     start,
                     end,
-                },
-                Command::AddArrangementSection {
+                }),
+                Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "next section".into(),
                     color: ElementColor::Blue,
                     start: end,
                     end: BeatTime::from_quarters(4).unwrap(),
-                },
+                }),
             ],
             false,
             true,
@@ -348,20 +348,20 @@ mod tests {
         let mut fixture = open_with_section_support(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "arrangement".into(),
-                },
-                Command::SetLoopRegion {
+                }),
+                Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 48_000,
                     end: 72_000,
                     enabled: true,
-                },
-                Command::AddArrangementSection {
+                }),
+                Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "loop".into(),
                     color: ElementColor::Blue,
                     start: BeatTime::from_quarters(2).unwrap(),
                     end: BeatTime::from_quarters(3).unwrap(),
-                },
+                }),
             ],
             false,
             true,
@@ -424,19 +424,19 @@ mod tests {
         let mut fixture = open_with_section_support(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "arrangement".into(),
-                },
-                Command::InsertMainDevice {
+                }),
+                Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state: hex_engine::default_native_device_state(limiter.type_id).unwrap(),
-                },
-                Command::AddArrangementSection {
+                }),
+                Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "chorus".into(),
                     color: ElementColor::Blue,
                     start: BeatTime::from_quarters(2).unwrap(),
                     end: BeatTime::from_quarters(3).unwrap(),
-                },
+                }),
             ],
             false,
             true,
@@ -897,14 +897,14 @@ mod tests {
         let mut fixture = open_with_section_support(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "track".into(),
-                },
-                Command::SetLoopRegion {
+                }),
+                Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 48_000,
                     enabled: false,
-                },
+                }),
             ],
             false,
             true,
@@ -947,7 +947,9 @@ mod tests {
             .consume_next_inherited_candidate
             .store(true, Release);
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::ToggleLoopRegion)));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleLoopRegion
+            ))));
         });
         let edited_revision = loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
@@ -1056,14 +1058,14 @@ mod tests {
         let mut fixture = open_with_section_support(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "track".into(),
-                },
-                Command::SetLoopRegion {
+                }),
+                Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 48_000,
                     enabled: false,
-                },
+                }),
             ],
             false,
             true,
@@ -1102,7 +1104,9 @@ mod tests {
             .consume_next_inherited_candidate
             .store(true, Release);
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::ToggleLoopRegion)));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleLoopRegion
+            ))));
         });
         let edited_revision = loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
@@ -1179,14 +1183,14 @@ mod tests {
         let mut fixture = open_with_section_support(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "track".into(),
-                },
-                Command::SetLoopRegion {
+                }),
+                Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 48_000,
                     enabled: false,
-                },
+                }),
             ],
             false,
             true,
@@ -1226,7 +1230,9 @@ mod tests {
             .consume_next_inherited_candidate
             .store(true, Release);
         editor.update(cx, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::ToggleLoopRegion)));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleLoopRegion
+            ))));
         });
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();

@@ -8,46 +8,51 @@ use serde_json::{Value, json};
 fn fixture(transformed: bool) -> Project {
     let mut e = Editor::new(Project::new(16_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "original.wav".into(),
             sample_rate: 16_000,
             frames: 8_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(session) = e
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")
     };
-    e.execute(Command::SetAudioClipGain {
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
         clip: session,
         millidb: 3_000,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetAudioClipGain {
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
         clip,
         millidb: -6_000,
-    })
+    }))
     .unwrap();
     if transformed {
-        e.execute(Command::SetAudioClipPitch { clip, cents: 137 })
-            .unwrap();
+        e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
+        .unwrap();
         let warp = default_audio_warp(
             e.project().clip(clip).unwrap(),
             e.project().tempo_map(),
@@ -57,24 +62,26 @@ fn fixture(transformed: bool) -> Project {
             },
         )
         .unwrap();
-        e.execute(Command::SetAudioClipWarp {
+        e.execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
-        e.execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 0,
-                },
-                SourceGainPoint {
-                    frame: 8_000,
-                    gain_q16: 65_536,
-                },
-            ],
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 0,
+                    },
+                    SourceGainPoint {
+                        frame: 8_000,
+                        gain_q16: 65_536,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     }
     e.project().clone()
@@ -83,72 +90,80 @@ fn fixture(transformed: bool) -> Project {
 fn schema25_combines_roots_session_gain_routes_lanes_provenance_and_host_trims() {
     let mut e = Editor::new(fixture(true), 32).unwrap();
     let source = e.project().tracks()[0].id();
-    e.execute(Command::InsertInstrument {
-        track: source,
-        state: hex_project::default_instrument_state().unwrap(),
-    })
+    e.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track: source,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    ))
     .unwrap();
     let Created::Track(target) = e
-        .execute(Command::InsertTrackWithDevice {
-            name: "target".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "target".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
-    e.execute(Command::SetAudioFeed {
+    e.execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
         source: RoutingOwner::Track(source),
         destination: target,
         gain: 0.5,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetMidiSource {
+    e.execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
         destination: target,
         source: Some(source),
-    })
+    }))
     .unwrap();
     let mut returns = Vec::new();
     for _ in 0..2 {
         let Created::ReturnTrack(bus) = e
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         returns.push(bus);
     }
-    e.execute(Command::SetReturnSend {
+    e.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track: source,
         return_track: returns[0],
         gain: 0.25,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetReturnFeed {
+    e.execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
         source: returns[0],
         destination: returns[1],
         gain: 0.5,
-    })
+    }))
     .unwrap();
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track: source,
-        points: vec![
-            GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::ZERO,
-                gain: 0.25,
-                outgoing: GainInterpolation::Linear,
-            },
-            GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::ONE,
-                gain: 0.75,
-                outgoing: GainInterpolation::Step,
-            },
-        ],
-    })
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+            track: source,
+            points: vec![
+                GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::ZERO,
+                    gain: 0.25,
+                    outgoing: GainInterpolation::Linear,
+                },
+                GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::ONE,
+                    gain: 0.75,
+                    outgoing: GainInterpolation::Step,
+                },
+            ],
+        },
+    ))
     .unwrap();
     let mut snapshot = e.project().snapshot();
     snapshot.import_provenance =

@@ -29,15 +29,16 @@ fn verified_plain_pitch_reaches_the_worker_and_callback() {
     h.applied(h.context.unwrap());
     let imported = h.run(Request::Import(files.wav(48_000, 16_384)));
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    h.run(Request::Edit(hex_project::Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
-    let pitched = h.run(Request::Edit(hex_project::Command::SetAudioClipPitch {
-        clip,
-        cents: 700,
-    }));
+    h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
+    let pitched = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 },
+    )));
     assert_eq!(
         pitched
             .state
@@ -233,7 +234,9 @@ fn repeated_device_errors_refuse_publication_until_desktop_restart() {
                 .device_fault
                 .load(Acquire)
         );
-        let changed = h.run(Request::Edit(hex_project::Command::Gain { track, gain }));
+        let changed = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::Gain { track, gain },
+        )));
         let context = h.context.unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -352,10 +355,9 @@ fn gain_diagnostics_correlate_session_outcome_submission_and_callback_applicatio
     while audio.control.take_audio_diagnostic().is_some() {}
 
     let scope = observer.enter_ui_action(42);
-    let changed = h.run(Request::Edit(hex_project::Command::Gain {
-        track,
-        gain: 0.5,
-    }));
+    let changed = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::Gain { track, gain: 0.5 },
+    )));
     drop(scope);
     let context = changed
         .state
@@ -457,17 +459,19 @@ fn verified_gain_case(session: bool) {
     let track = imported.state.project.tracks()[0].id();
     let session_clip = if session {
         let scene = h
-            .run(Request::Edit(hex_project::Command::AddScene {
-                name: "gain".into(),
-            }))
+            .run(Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "gain".into(),
+                },
+            )))
             .state
             .project
             .scenes()[0]
             .id();
         let source = imported.state.project.track(track).unwrap().clips()[0].id();
-        let copied = h.run(Request::Edit(
-            hex_project::Command::CopyArrangementAudioClipToSession { source, scene },
-        ));
+        let copied = h.run(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession { source, scene },
+        )));
         let hex_project::SessionCellContent::Audio(clip) =
             copied.state.project.session_cells()[0].content()
         else {
@@ -477,10 +481,9 @@ fn verified_gain_case(session: bool) {
     } else {
         None
     };
-    let mut canonical = h.run(Request::Edit(hex_project::Command::Gain {
-        track,
-        gain: 0.0,
-    }));
+    let mut canonical = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::Gain { track, gain: 0.0 },
+    )));
     let applied = h.applied(h.context.unwrap());
     if let Some(clip) = session_clip {
         h.audio
@@ -657,10 +660,12 @@ fn verified_gain_case(session: bool) {
     let final_gain = 35.0 / 64.0;
     applied = wait(&h, applied.audio_revision, final_gain);
     report_timing(session, "32-change-idle-callback-backlog", backlog_at);
-    canonical = h.run(Request::Edit(hex_project::Command::RenameTrack {
-        track,
-        name: "rebased source".into(),
-    }));
+    canonical = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::RenameTrack {
+            track,
+            name: "rebased source".into(),
+        },
+    )));
     assert_eq!(canonical.state.project.track(track).unwrap().gain(), 0.0);
     assert_eq!(
         canonical
@@ -772,7 +777,9 @@ fn verified_gain_case(session: bool) {
         value: ParameterValue::Float(0.75),
     }));
     wait(&h, applied.audio_revision, 0.75);
-    let pending = h.run(Request::Edit(hex_project::Command::RemoveTrack(track)));
+    let pending = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::TrackCommand::RemoveTrack(track),
+    )));
     assert!(!pending.request_complete);
     assert!(pending.state.project.track(track).is_some());
     assert_eq!(pending.active_device_gesture.unwrap().key, fourth);

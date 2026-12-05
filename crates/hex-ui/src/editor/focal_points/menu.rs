@@ -176,7 +176,9 @@ impl EditorView {
             FocalMarkTarget::Starter(starter_index) => {
                 self.focal_delete.pending_starter_action =
                     Some(PendingStarterAction::Edit(starter_index));
-                self.enqueue(Request::Edit(Command::SeedDefaultMarkTypes));
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SeedDefaultMarkTypes,
+                )));
                 cx.notify();
             }
         }
@@ -222,12 +224,16 @@ impl EditorView {
                 if self.focal_delete.active_mark_type == Some(mark_type) {
                     self.focal_delete.active_mark_type = None;
                 }
-                self.enqueue(Request::Edit(Command::RemoveMarkType(mark_type)));
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::RemoveMarkType(mark_type),
+                )));
             }
             FocalMarkTarget::Starter(starter_index) => {
                 self.focal_delete.pending_starter_action =
                     Some(PendingStarterAction::Delete(starter_index));
-                self.enqueue(Request::Edit(Command::SeedDefaultMarkTypes));
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SeedDefaultMarkTypes,
+                )));
             }
         }
         cx.notify();
@@ -281,9 +287,13 @@ impl EditorView {
                     // Preserve starter types when adding the first custom mark type.
                     self.focal_delete.pending_starter_action =
                         Some(PendingStarterAction::Add { name: raw, color });
-                    self.enqueue(Request::Edit(Command::SeedDefaultMarkTypes));
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::SeedDefaultMarkTypes,
+                    )));
                 } else {
-                    self.enqueue(Request::Edit(Command::AddMarkType { name: raw, color }));
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::AddMarkType { name: raw, color },
+                    )));
                 }
             }
             MarkTypeInlineEdit::Rename {
@@ -302,11 +312,13 @@ impl EditorView {
                     cx.notify();
                     return;
                 }
-                self.enqueue(Request::Edit(Command::UpdateMarkType {
-                    mark_type,
-                    name: raw,
-                    color,
-                }));
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::UpdateMarkType {
+                        mark_type,
+                        name: raw,
+                        color,
+                    },
+                )));
             }
         }
         self.focus.focus(window);
@@ -359,11 +371,15 @@ impl EditorView {
                 PendingStarterAction::Delete(index) => {
                     if let Some(mt) = types.get(index) {
                         let id = mt.id();
-                        self.enqueue(Request::Edit(Command::RemoveMarkType(id)));
+                        self.enqueue(Request::Edit(Command::from(
+                            hex_project::TrackCommand::RemoveMarkType(id),
+                        )));
                     }
                 }
                 PendingStarterAction::Add { name, color } => {
-                    self.enqueue(Request::Edit(Command::AddMarkType { name, color }));
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::AddMarkType { name, color },
+                    )));
                 }
             }
         }

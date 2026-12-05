@@ -116,51 +116,57 @@ pub(super) fn project_with_return_feed(
     let mut editor = Editor::new(project, 16).unwrap();
     let source = editor.project().tracks()[0].id();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver")
     };
     editor
-        .execute(Command::RemoveInstrument { track: receiver })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: receiver },
+        ))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: source,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-                "hex.limiter",
-            ))
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.limiter"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     if include_feed {
         editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                 source: RoutingOwner::Return(bus),
                 destination: receiver,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     editor.project().clone()

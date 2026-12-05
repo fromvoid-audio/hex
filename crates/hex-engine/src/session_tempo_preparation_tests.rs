@@ -231,17 +231,17 @@ fn actual_prepared_and_periodic_metadata_match_legacy_for_enabled_disabled_and_i
         let capacity = bank.sources.capacity();
         let mut editor = Editor::new(project, 32).unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_quarters(3).unwrap(),
                 tempo: Tempo::new(87_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start,
                 end,
                 enabled,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let legacy =

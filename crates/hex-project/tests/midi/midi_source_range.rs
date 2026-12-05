@@ -18,24 +18,24 @@ fn note(start: u64, duration: u64, pitch: u8, velocity: u8) -> MidiNoteInsert {
 fn fixture() -> (Editor, ClipId) {
     let mut p = Editor::new(Project::new(48_000).unwrap(), 12).unwrap();
     let Created::Track(track) = p
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "range".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = p
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(3),
             length: beat(20),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
-    p.execute(Command::SetMidiClipSource {
+    p.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: beat(6),
         source_start: beat(1),
@@ -43,16 +43,16 @@ fn fixture() -> (Editor, ClipId) {
         loop_end: beat(4),
         looping: true,
         length: beat(20),
-    })
+    }))
     .unwrap();
     (p, clip)
 }
 fn command(clip: ClipId, start: u64, end: u64) -> Command {
-    Command::DuplicateMidiSourceRange {
+    Command::from(hex_project::MidiCommand::DuplicateMidiSourceRange {
         clip,
         start: beat(start),
         end: beat(end),
-    }
+    })
 }
 fn history_cycle(editor: &mut Editor, before: &Project) {
     let after = editor.project().clone();
@@ -85,18 +85,20 @@ fn history_cycle(editor: &mut Editor, before: &Project) {
 fn duplicating_a_source_range_preserves_inactive_notes_and_history() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(0, 1, 60, 100)],
-        })
+        }))
         .unwrap();
     let id = editor.project().midi_source(clip).unwrap().notes()[0].id();
     editor
-        .execute(Command::SetMidiNotesActive {
-            clip,
-            notes: vec![id],
-            active: false,
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNotesActive {
+                clip,
+                notes: vec![id],
+                active: false,
+            },
+        ))
         .unwrap();
     let before = editor.project().clone();
     editor.execute(command(clip, 0, 2)).unwrap();
@@ -109,10 +111,10 @@ fn duplicating_a_source_range_preserves_inactive_notes_and_history() {
 fn partial_boundaries_fresh_stored_order_and_repeated_range_preserve_source_fields() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(3, 2, 64, 93), note(0, 2, 60, 37)],
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     let originals = before.midi_source(clip).unwrap().notes().to_vec();
@@ -194,10 +196,10 @@ fn partial_boundaries_fresh_stored_order_and_repeated_range_preserve_source_fiel
 fn copied_intersection_uses_canonical_destructive_collision_and_closed_history() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(0, 6, 60, 93)],
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     let old = before.midi_source(clip).unwrap().notes()[0].id();
@@ -221,10 +223,10 @@ fn copied_intersection_uses_canonical_destructive_collision_and_closed_history()
 fn silence_retains_trailing_extent_and_empty_noop_preserves_redo_and_identity() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(3, 1, 60, 37)],
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     editor
@@ -254,7 +256,11 @@ fn silence_retains_trailing_extent_and_empty_noop_preserves_redo_and_identity() 
     );
     assert_eq!(editor.project().next_identity(), id);
     history_cycle(&mut editor, &before_growth);
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before_noop = editor.project().clone();
     let prior_effect = editor.next_midi_history_effect(false).unwrap();
@@ -280,22 +286,26 @@ fn silence_retains_trailing_extent_and_empty_noop_preserves_redo_and_identity() 
 fn console_range_owns_only_its_source_and_current_format_roundtrips() {
     let (mut editor, arrangement) = fixture();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip: arrangement,
             notes: vec![note(0, 2, 60, 37)],
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "one".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "one".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CopyArrangementMidiToSession {
-            source: arrangement,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: arrangement,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("cell")
@@ -326,22 +336,26 @@ fn console_range_owns_only_its_source_and_current_format_roundtrips() {
 fn malformed_overflow_failed_prepare_and_note_capacity_are_atomic() {
     let (mut editor, clip) = fixture();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(0, 2, 60, 37)],
-        })
+        }))
         .unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     for cmd in [
         command(clip, 2, 2),
         command(clip, 3, 2),
-        Command::DuplicateMidiSourceRange {
+        Command::from(hex_project::MidiCommand::DuplicateMidiSourceRange {
             clip,
             start: BeatTime::ZERO,
             end: BeatTime::from_raw(u64::MAX),
-        },
+        }),
     ] {
         assert!(
             editor
@@ -393,16 +407,22 @@ fn malformed_overflow_failed_prepare_and_note_capacity_are_atomic() {
     let mut full = Editor::new(Project::from_snapshot(snapshot).unwrap(), 4).unwrap();
     let unchanged = full.project().clone();
     assert!(
-        full.execute(Command::DuplicateMidiSourceRange {
-            clip,
-            start: BeatTime::ZERO,
-            end: BeatTime::from_ratio(1, 2).unwrap()
-        })
+        full.execute(Command::from(
+            hex_project::MidiCommand::DuplicateMidiSourceRange {
+                clip,
+                start: BeatTime::ZERO,
+                end: BeatTime::from_ratio(1, 2).unwrap()
+            }
+        ))
         .is_err()
     );
     assert_eq!(full.project(), &unchanged);
     let mut removed = Editor::new(before, 4).unwrap();
-    removed.execute(Command::RemoveMidiClip(clip)).unwrap();
+    removed
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            clip,
+        )))
+        .unwrap();
     let unchanged = removed.project().clone();
     assert!(removed.execute(command(clip, 1, 4)).is_err());
     assert_eq!(removed.project(), &unchanged);

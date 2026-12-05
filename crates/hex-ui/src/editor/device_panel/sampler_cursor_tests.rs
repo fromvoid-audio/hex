@@ -12,19 +12,21 @@ pub(super) fn fixture(
 ) -> (gpui::AnyWindowHandle, Entity<EditorView>, TrackId, DeviceId) {
     let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(asset) = model
-        .execute(Command::ImportDeviceAsset {
-            path: "original.wav".into(),
-            sample_rate: 44_100,
-            frames,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 44_100,
+                frames,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
@@ -36,10 +38,12 @@ pub(super) fn fixture(
         )
         .unwrap();
     let Created::Device(device) = model
-        .execute(Command::InsertInstrument {
-            track,
-            state: device_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: device_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
@@ -206,7 +210,11 @@ fn sampler_cursor_is_retired_on_source_owner_and_generation_changes(cx: &mut Tes
                 0 => view.project_generation += 1,
                 1 => view.selected_track = None,
                 2 => {
-                    model.execute(Command::RemoveInstrument { track }).unwrap();
+                    model
+                        .execute(Command::from(
+                            hex_project::DeviceCommand::RemoveInstrument { track },
+                        ))
+                        .unwrap();
                 }
                 3 => {
                     state.source_overviews =
@@ -277,24 +285,29 @@ fn sampler_cursor_source_replacement_undo_and_stale_click(cx: &mut TestAppContex
     let original = editor.read_with(visual, |view, _| Arc::clone(view.state.as_ref().unwrap()));
     let mut model = Editor::new((*original.project).clone(), 16).unwrap();
     let Created::Asset(replacement) = model
-        .execute(Command::ImportDeviceAsset {
-            path: "replacement.wav".into(),
-            sample_rate: 44_100,
-            frames: 441,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "replacement.wav".into(),
+                sample_rate: 44_100,
+                frames: 441,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     model
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(
-                441,
-                replacement,
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state:
+                    hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(
+                        441,
+                        replacement,
+                    )
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     editor.update(visual, |view, _| {
         let mut state = copy_fixture_state(&original);

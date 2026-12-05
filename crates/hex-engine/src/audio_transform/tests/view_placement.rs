@@ -12,17 +12,23 @@ fn placed(
 ) {
     let (mut editor, clip, media) = fixture(false);
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 1 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 1,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 0,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -58,39 +64,41 @@ fn musical_placement(
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 65_536,
-                },
-                SourceGainPoint {
-                    frame: 4_000,
-                    gain_q16: 16_384,
-                },
-                SourceGainPoint {
-                    frame: 8_000,
-                    gain_q16: 65_536,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 65_536,
+                    },
+                    SourceGainPoint {
+                        frame: 4_000,
+                        gain_q16: 16_384,
+                    },
+                    SourceGainPoint {
+                        frame: 8_000,
+                        gain_q16: 65_536,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     for (raw, bpm) in [
         (BeatTime::ONE.raw() / 2, 90_000_000),
         (BeatTime::ONE.raw(), 180_000_000),
     ] {
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_raw(raw),
                 tempo: Tempo::new(bpm).unwrap(),
-            })
+            }))
             .unwrap();
     }
     let mut snapshot = editor.project().snapshot();
@@ -211,10 +219,10 @@ fn split_and_copied_frame_repeat_pieces_share_one_root_without_outer_pcm() {
     assert_eq!(retained, std::mem::size_of_val(root.frames()));
     let split_at = 3_137;
     let Created::Clip(tail) = editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: start + split_at,
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -225,12 +233,12 @@ fn split_and_copied_frame_repeat_pieces_share_one_root_without_outer_pcm() {
     for copy in 0..copies {
         let clipboard = Arc::new(editor.project().capture_clips(&[tail]).unwrap());
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(hex_project::ClipCommand::PasteClips {
                 clipboard,
                 track,
                 frame: start + length + copy * tail_length,
                 insert: false,
-            })
+            }))
             .unwrap();
     }
     let copied = prepare(&editor, &media, &context);
@@ -438,11 +446,11 @@ fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() 
     // 2. Constant-tempo exact-period warped musical loop past MAX_AUDIO_DOMAIN_FRAMES.
     let (mut exact_editor, exact_clip, exact_media) = fixture_at(48_000, 96_000, 499, 801, false);
     exact_editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: exact_clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         exact_editor.project().clip(exact_clip).unwrap(),
@@ -451,10 +459,10 @@ fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() 
     )
     .unwrap();
     exact_editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: exact_clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     {
         let mut snapshot = exact_editor.project().snapshot();
@@ -494,16 +502,16 @@ fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() 
     //    1 bar = 82,285.714... frames) past MAX_AUDIO_DOMAIN_FRAMES.
     let (mut frac_editor, frac_clip, frac_media) = fixture_at(48_000, 96_000, 499, 801, false);
     frac_editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(140_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     frac_editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: frac_clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         frac_editor.project().clip(frac_clip).unwrap(),
@@ -512,10 +520,10 @@ fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() 
     )
     .unwrap();
     frac_editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: frac_clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     {
         let mut snapshot = frac_editor.project().snapshot();
@@ -565,19 +573,19 @@ fn unbounded_frame_and_constant_tempo_musical_loops_prepare_without_outer_pcm() 
 fn frozen_audio_placement_preserves_pcm_through_tempo_move_and_trim() {
     let (mut editor, clip, media) = musical_placement(WarpMode::RePitch);
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     let start = row_start(&editor, clip);
     let length = editor.project().clip(clip).unwrap().duration() as usize;
     let context = AudioTransformPreparation::default();
     let expected = render(&prepare(&editor, &media, &context), start, length, 127);
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert!(matches!(
         editor
@@ -591,22 +599,22 @@ fn frozen_audio_placement_preserves_pcm_through_tempo_move_and_trim() {
     ));
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 32_000,
-        })
+        }))
         .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 32_000, length, 257),
         expected
     );
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 32_731,
-        })
+        }))
         .unwrap();
     assert_eq!(
         render(
@@ -839,21 +847,24 @@ fn section_outer_seed(variant: usize, mode: AudioViewMode) -> &'static SectionOu
                 (16, 177_777_779),
                 (20, 83_123_457),
             ] {
-                seed.execute(Command::SetTempoPoint {
+                seed.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: BeatTime::from_ratio(beat, 16).unwrap(),
                     tempo: Tempo::new(bpm).unwrap(),
-                })
+                }))
                 .unwrap();
             }
         }
         if variant == 3 || variant == 5 {
-            seed.execute(Command::ReverseClips(vec![clip])).unwrap();
+            seed.execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         }
         if variant == 4 {
-            seed.execute(Command::SetAudioClipWarp {
+            seed.execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: None,
-            })
+            }))
             .unwrap();
             let mut snapshot = seed.project().snapshot();
             let edit = snapshot.tracks[0].audio_clips_mut().unwrap()[0]
@@ -872,21 +883,23 @@ fn section_outer_seed(variant: usize, mode: AudioViewMode) -> &'static SectionOu
                 .tempo_map()
                 .beat_to_frame(BeatTime::from_ratio(21, 16).unwrap())
                 .unwrap();
-            seed.execute(Command::TrimClipEdge {
+            seed.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Right,
                 frame,
-            })
+            }))
             .unwrap();
         }
         let mut add = |start, end| {
             let Created::ArrangementSection(id) = seed
-                .execute(Command::AddArrangementSection {
-                    name: "part".into(),
-                    color: hex_project::ElementColor::Cyan,
-                    start: BeatTime::from_ratio(start, 16).unwrap(),
-                    end: BeatTime::from_ratio(end, 16).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "part".into(),
+                        color: hex_project::ElementColor::Cyan,
+                        start: BeatTime::from_ratio(start, 16).unwrap(),
+                        end: BeatTime::from_ratio(end, 16).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("section")
@@ -943,38 +956,42 @@ fn section_outer_placement_case(
         let command = match operation {
             0 => {
                 expected.splice(e..e, source[s..e].iter().copied());
-                Command::DuplicateArrangementSection(section)
+                Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                    section,
+                ))
             }
             1 => {
                 expected.drain(s..e);
-                Command::DeleteArrangementSection(section)
+                Command::from(hex_project::SectionCommand::DeleteArrangementSection(
+                    section,
+                ))
             }
             2 => {
                 expected.splice(e..e, vec![[0.0; 2]; e - s]);
-                Command::ResizeArrangementSection {
+                Command::from(hex_project::SectionCommand::ResizeArrangementSection {
                     section,
                     edge: hex_project::TrimEdge::Right,
                     length: BeatTime::from_ratio(20, 16).unwrap(),
-                }
+                })
             }
             3 => {
                 let removed = old
                     .beat_to_frame(BeatTime::from_ratio(10, 16).unwrap())
                     .unwrap() as usize;
                 expected.drain(removed..e);
-                Command::ResizeArrangementSection {
+                Command::from(hex_project::SectionCommand::ResizeArrangementSection {
                     section,
                     edge: hex_project::TrimEdge::Right,
                     length: BeatTime::from_ratio(5, 16).unwrap(),
-                }
+                })
             }
             4 => {
                 expected.drain(s..e);
                 expected.splice(t - (e - s)..t - (e - s), source[s..e].iter().copied());
-                Command::ReorderSectionAfter {
+                Command::from(hex_project::SectionCommand::ReorderSectionAfter {
                     section,
                     after: target,
-                }
+                })
             }
             5 => {
                 let begin = old
@@ -982,30 +999,30 @@ fn section_outer_placement_case(
                     .unwrap() as usize;
                 expected.drain(begin..t);
                 expected.splice(s..s, source[begin..t].iter().copied());
-                Command::ReorderSectionBefore {
+                Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                     section: target,
                     before: section,
-                }
+                })
             }
             6 => {
                 let boundary = BeatTime::from_ratio(10, 16).unwrap();
                 let frame = old.beat_to_frame(boundary).unwrap() as usize;
                 expected[frame..e].fill([0.0; 2]);
-                Command::ResizeArrangementSectionEdge {
+                Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
                     section,
                     edge: hex_project::TrimEdge::Right,
                     boundary,
-                }
+                })
             }
             _ => {
                 let boundary = BeatTime::from_ratio(8, 16).unwrap();
                 let frame = old.beat_to_frame(boundary).unwrap() as usize;
                 expected[s..frame].fill([0.0; 2]);
-                Command::ResizeArrangementSectionEdge {
+                Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
                     section,
                     edge: hex_project::TrimEdge::Left,
                     boundary,
-                }
+                })
             }
         };
         let created = editor.execute(command).unwrap_or_else(|error| {
@@ -1074,7 +1091,9 @@ fn section_outer_placement_case(
             let mut twice = expected.clone();
             twice.splice(b..b, expected[a..b].iter().copied());
             editor
-                .execute(Command::DuplicateArrangementSection(target))
+                .execute(Command::from(
+                    hex_project::SectionCommand::DuplicateArrangementSection(target),
+                ))
                 .unwrap();
             let actual = render(&prepare(&editor, media, &context), 0, twice.len(), 127);
             assert!(
@@ -1086,9 +1105,9 @@ fn section_outer_placement_case(
         }
         if musical && matches!(operation, 0 | 4) {
             editor
-                .execute(Command::SetProjectTempo {
+                .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: Tempo::new(101_111_113).unwrap(),
-                })
+                }))
                 .unwrap();
             prepare(&editor, media, &context);
         }
@@ -1142,12 +1161,14 @@ fn section_repeat_seam_keeps_global_tempo_editable_and_undo_restores_exact_pcm()
     let (mut editor, _, media) = musical_placement(WarpMode::RePitch);
     let mut add = |start, end| {
         let Created::ArrangementSection(id) = editor
-            .execute(Command::AddArrangementSection {
-                name: "part".into(),
-                color: hex_project::ElementColor::Cyan,
-                start: BeatTime::from_ratio(start, 16).unwrap(),
-                end: BeatTime::from_ratio(end, 16).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "part".into(),
+                    color: hex_project::ElementColor::Cyan,
+                    start: BeatTime::from_ratio(start, 16).unwrap(),
+                    end: BeatTime::from_ratio(end, 16).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")
@@ -1174,10 +1195,12 @@ fn section_repeat_seam_keeps_global_tempo_editable_and_undo_restores_exact_pcm()
     expected.drain(s..e);
     expected.splice(t - (e - s)..t - (e - s), original[s..e].iter().copied());
     editor
-        .execute(Command::ReorderSectionAfter {
-            section,
-            after: target,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::ReorderSectionAfter {
+                section,
+                after: target,
+            },
+        ))
         .unwrap();
     assert!(
         editor.project().tracks()[0].clips().iter().any(|clip| {
@@ -1189,9 +1212,9 @@ fn section_repeat_seam_keeps_global_tempo_editable_and_undo_restores_exact_pcm()
     );
     assert!(render(&prepare(&editor, &media, &context), 0, expected.len(), 127) == expected);
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::DEFAULT,
-        })
+        }))
         .unwrap();
     let changed = render(&prepare(&editor, &media, &context), 0, expected.len(), 257);
     assert!(changed.iter().any(|frame| *frame != [0.0; 2]));
@@ -1209,7 +1232,11 @@ fn pasted_frame_placements_and_reverse_views_reuse_pcm_across_onsets_and_tempo()
     for reversed in [false, true] {
         let (mut editor, clip, media) = placed(AudioViewMode::Repeat, 500);
         if reversed {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    clip,
+                ])))
+                .unwrap();
         }
         let context = isolated(1024 * 1024, 512 * 1024, 16);
         let original = prepare(&editor, &media, &context);
@@ -1220,18 +1247,18 @@ fn pasted_frame_placements_and_reverse_views_reuse_pcm_across_onsets_and_tempo()
         let track = editor.project().tracks()[0].id();
         let clipboard = Arc::new(editor.project().capture_clips(&[clip]).unwrap());
         editor
-            .execute(Command::PasteClips {
+            .execute(Command::from(hex_project::ClipCommand::PasteClips {
                 clipboard,
                 track,
                 frame: length * 2,
                 insert: false,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(90_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let copied = prepare(&editor, &media, &context);
         assert_eq!(
@@ -1260,17 +1287,21 @@ fn musical_outer_fade_compiles_one_destination_envelope_across_tempo_seams() {
 fn musical_outer_fade_follows_frozen_reflected_source_processing() {
     let (mut editor, clip, media) = musical_placement(WarpMode::RePitch);
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let edit = editor.project().clip(clip).unwrap().audio_edit().unwrap();
     assert!(edit.content_view.is_some());
     assert!(matches!(edit.timing, AudioClipTiming::Frozen { .. }));
@@ -1287,10 +1318,10 @@ fn musical_outer_fade_follows_forward_source_processing() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let edit = editor.project().clip(clip).unwrap().audio_edit().unwrap();
     assert!(edit.content_view.is_none() && edit.placement.is_none());
@@ -1303,11 +1334,11 @@ fn assert_musical_outer_pcm(
     media: &BTreeMap<hex_project::AssetId, Audio>,
 ) {
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: id,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let clip = editor.project().clip(id).unwrap();
     let tempo = editor.project().tempo_map();

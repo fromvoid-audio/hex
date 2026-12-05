@@ -44,32 +44,32 @@ fn runtime(view: DeviceResourceView<'_>) -> MutableInstrumentTrackRuntime {
 fn onsets() -> (TrackId, MutableOnsetBuffer) {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "gain".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let note = editor.project().midi_clip(clip).unwrap().notes()[0].id();
     let mut onsets = MutableOnsetBuffer::default();
@@ -437,14 +437,14 @@ fn admitted_new_contributor_fades_in_without_changing_peer() {
     let (track, mut onsets) = onsets();
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor")

@@ -1,23 +1,57 @@
 //! Top-level clip, time-range, alias, and placement edit command dispatch.
 use super::geometry::interval_valid;
 use super::split::preserve_crossfade_overlaps_on_split;
-use crate::edit::{Command, Created, insert_track_before_with_gain};
+use crate::edit::{ClipCommand, Command, Created, insert_track_before_with_gain};
 use crate::{Clip, ClipFade, ClipId, Invalid, MAX_CLIPS, Project};
 
 impl Project {
     pub(in crate::edit) fn apply_clip_command(
         &mut self,
-        command: Command,
+        command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
-            Command::DuplicateAliasClips(clips) => crate::clip_duplicate::apply_alias(self, clips),
-            Command::DuplicateAliasClipsAt {
+            session_cmd @ (ClipCommand::AddScene { .. }
+            | ClipCommand::InsertScene { .. }
+            | ClipCommand::DuplicateScene(_)
+            | ClipCommand::MoveScene { .. }
+            | ClipCommand::RenameScene { .. }
+            | ClipCommand::SetSceneFollowAction { .. }
+            | ClipCommand::RemoveScene(_)
+            | ClipCommand::CreateSessionMidiClip { .. }
+            | ClipCommand::CreateSessionAudioClip { .. }
+            | ClipCommand::CopyArrangementAudioClipToSession { .. }
+            | ClipCommand::CopyArrangementMidiToSession { .. }
+            | ClipCommand::CopyArrangementAudioClipToNewSessionTrack { .. }
+            | ClipCommand::CopyArrangementMidiToNewSessionTrack { .. }
+            | ClipCommand::MoveSessionCell { .. }
+            | ClipCommand::DuplicateSessionMidiCell { .. }
+            | ClipCommand::DuplicateSessionAudioCell { .. }
+            | ClipCommand::SetSessionAudioClipLoop { .. }
+            | ClipCommand::SetSessionAudioClipSource { .. }
+            | ClipCommand::ClearSessionCell { .. }
+            | ClipCommand::SetSessionStopCell { .. }
+            | ClipCommand::SetSessionMidiClipSource { .. }
+            | ClipCommand::RenameSessionMidiClip { .. }) => {
+                crate::session::apply(self, session_cmd)
+            }
+            audio_cmd @ (ClipCommand::SetAudioClipPitch { .. }
+            | ClipCommand::SetAudioClipMusical { .. }
+            | ClipCommand::SetAudioClipWarp { .. }
+            | ClipCommand::SetAudioClipSampleBpm { .. }
+            | ClipCommand::StretchAudioClipEdge { .. }
+            | ClipCommand::SetAudioClipSourceGain { .. }) => {
+                crate::audio_edit::apply(self, audio_cmd)
+            }
+            ClipCommand::DuplicateAliasClips(clips) => {
+                crate::clip_duplicate::apply_alias(self, clips)
+            }
+            ClipCommand::DuplicateAliasClipsAt {
                 clips,
                 anchor,
                 track,
                 position,
             } => crate::clip_duplicate::apply_alias_at(self, clips, anchor, track, position),
-            Command::DuplicateAliasClipToNewTrack {
+            ClipCommand::DuplicateAliasClipToNewTrack {
                 clip,
                 name,
                 before_track,
@@ -27,98 +61,85 @@ impl Project {
                 let track = insert_track_before_with_gain(self, name, before_track, initial_gain)?;
                 crate::clip_duplicate::apply_alias_at(self, vec![clip], clip, track, position)
             }
-            Command::MakeClipsUnique(clips) => crate::clip_alias_commands::unique(self, clips),
-            Command::ApplyClipSettingsToAliases(clip) => {
+            ClipCommand::MakeClipsUnique(clips) => crate::clip_alias_commands::unique(self, clips),
+            ClipCommand::ApplyClipSettingsToAliases(clip) => {
                 crate::clip_alias_commands::apply_settings(self, clip)
             }
-            Command::DuplicateSessionCell {
+            ClipCommand::DuplicateSessionCell {
                 track,
                 scene,
                 alias,
             } => crate::clip_alias_commands::duplicate_console(self, track, scene, alias),
-            Command::CommitArrangementBounce {
+            ClipCommand::CommitArrangementBounce {
                 target,
                 in_place,
                 adoption,
                 files,
             } => crate::bounce::commit(self, target, in_place, adoption, files),
-            Command::EditAudioEvents { clip, operation } => {
+            ClipCommand::EditAudioEvents { clip, operation } => {
                 crate::audio_events::apply(self, clip, operation)?;
                 Ok(Created::None)
             }
-            Command::ConvertAudioClipToMidi(_) => Err(Invalid(crate::AUDIO_TO_MIDI_UNSUPPORTED)),
-            Command::ConvertMidiClipToAudio { clip, path, frames } => {
+            ClipCommand::ConvertAudioClipToMidi(_) => {
+                Err(Invalid(crate::AUDIO_TO_MIDI_UNSUPPORTED))
+            }
+            ClipCommand::ConvertMidiClipToAudio { clip, path, frames } => {
                 crate::clip_conversion::midi_to_audio(self, clip, path, frames)
             }
-            Command::SetClipActive { clip, active } => {
+            ClipCommand::SetClipActive { clip, active } => {
                 crate::clip_activation::set(self, clip, active)
             }
-            Command::SetTimeRangeActive { range, active } => {
+            ClipCommand::SetTimeRangeActive { range, active } => {
                 crate::clip_activation::set_range(self, &range, active)
             }
-            Command::SetClipFlavor { clip, flavor } => self.set_clip_flavor(clip, flavor),
-            Command::ReplaceMidiClipVolume { clip, volume } => {
-                self.replace_midi_clip_volume(clip, volume)
-            }
-            Command::SetMidiClipGain { clip, gain } => self.set_midi_clip_gain(clip, gain),
-            Command::DeleteTimeRange { range } => crate::time_range::clear(self, &range),
-            Command::PasteTimeRange {
+            ClipCommand::SetClipFlavor { clip, flavor } => self.set_clip_flavor(clip, flavor),
+            ClipCommand::DeleteTimeRange { range } => crate::time_range::clear(self, &range),
+            ClipCommand::PasteTimeRange {
                 clipboard,
                 track,
                 frame,
             } => crate::time_range::paste(self, &clipboard, track, frame),
-            Command::PasteTimeRangeOnSourceTracks {
+            ClipCommand::PasteTimeRangeOnSourceTracks {
                 clipboard,
                 track,
                 frame,
             } => crate::time_range::paste_on_source_tracks(self, &clipboard, track, frame),
-            Command::PasteTimeRangeInto { clipboard, target } => {
+            ClipCommand::PasteTimeRangeInto { clipboard, target } => {
                 crate::time_range::paste_into(self, &clipboard, &target)
             }
-            Command::InsertTimeRange {
+            ClipCommand::InsertTimeRange {
                 clipboard,
                 track,
                 frame,
             } => crate::time_range::insert(self, &clipboard, track, frame),
-            Command::InsertTimeRangeOnSourceTracks {
+            ClipCommand::InsertTimeRangeOnSourceTracks {
                 clipboard,
                 track,
                 frame,
             } => crate::time_range::insert_on_source_tracks(self, &clipboard, track, frame),
-            Command::MoveTimeRange {
+            ClipCommand::MoveTimeRange {
                 range,
                 track,
                 frame,
             } => crate::time_range::move_range(self, &range, track, frame),
-            Command::CopyTimeRangeTo {
+            ClipCommand::CopyTimeRangeTo {
                 range,
                 track,
                 frame,
             } => crate::time_range::copy_range(self, &range, track, frame),
-            Command::CopyMidiClipToNewTrack {
-                clip,
-                name,
-                before_track,
-                start,
-                initial_gain,
-            } => {
-                let track = insert_track_before_with_gain(self, name, before_track, initial_gain)?;
-                crate::clip_copy::midi_to(self, clip, track, start)?;
-                Ok(Created::Track(track))
-            }
-            Command::DuplicateClips(clips) => crate::clip_duplicate::apply(self, clips),
-            Command::GroupClips(clips) => crate::clip_consolidate::apply(self, clips),
-            Command::GroupTimeRange(range) => {
+            ClipCommand::DuplicateClips(clips) => crate::clip_duplicate::apply(self, clips),
+            ClipCommand::GroupClips(clips) => crate::clip_consolidate::apply(self, clips),
+            ClipCommand::GroupTimeRange(range) => {
                 crate::clip_consolidate::time_range(self, &range, false)
             }
-            Command::GroupTimeRangeOrCreate(range) => {
+            ClipCommand::GroupTimeRangeOrCreate(range) => {
                 crate::clip_consolidate::time_range(self, &range, true)
             }
-            Command::GroupAudioEventRange { clip, start, end } => {
+            ClipCommand::GroupAudioEventRange { clip, start, end } => {
                 crate::clip_consolidate::event_range(self, clip, start, end)
             }
-            Command::ReverseClips(clips) => crate::clip_reverse::apply(self, clips),
-            Command::DuplicateClip(clip) => {
+            ClipCommand::ReverseClips(clips) => crate::clip_reverse::apply(self, clips),
+            ClipCommand::DuplicateClip(clip) => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 let start = original
                     .start
@@ -132,7 +153,7 @@ impl Project {
                     .ok_or(Invalid("clip track missing"))?;
                 crate::clip_copy::audio_to(self, clip, track, start)
             }
-            Command::SplitClip { clip, frame } => {
+            ClipCommand::SplitClip { clip, frame } => {
                 let (track_index, clip_index) = self
                     .tracks
                     .iter()
@@ -174,11 +195,11 @@ impl Project {
                     .insert(clip_index + 1, right);
                 Ok(Created::Clip(right_id))
             }
-            Command::SplitTracksAtFrame { tracks, frame } => {
+            ClipCommand::SplitTracksAtFrame { tracks, frame } => {
                 crate::split_tracks::apply(self, &tracks, frame)
             }
-            Command::SplitTimeRange { range } => crate::split_tracks::apply_range(self, &range),
-            Command::NudgeClip { clip, frames } => {
+            ClipCommand::SplitTimeRange { range } => crate::split_tracks::apply_range(self, &range),
+            ClipCommand::NudgeClip { clip, frames } => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 let start = if frames < 0 {
                     original.start.saturating_sub(frames.unsigned_abs())
@@ -194,40 +215,35 @@ impl Project {
                     .find(|track| track.clips().iter().any(|item| item.id == clip))
                     .ok_or(Invalid("clip track missing"))?
                     .id;
-                self.apply(Command::MoveClip { clip, track, start })
+                self.apply(Command::from(ClipCommand::MoveClip { clip, track, start }))
             }
-            cmd @ (Command::ImportAudioTrack { .. }
-            | Command::ImportPreparedAudioTrack { .. }
-            | Command::ImportPreparedAudioTrackAt { .. }
-            | Command::ImportPreparedAudioClip { .. }
-            | Command::ImportPreparedAudioClipWithOverwrite { .. }
-            | Command::ImportPreparedSessionAudioClip { .. }
-            | Command::ImportExistingAudio { .. }
-            | Command::AddAsset { .. }
-            | Command::RelinkAssets(_)
-            | Command::RemoveAsset(_)) => self.apply_import_or_asset_command(cmd),
-            cmd @ (Command::TrimClipEndBy { .. }
-            | Command::TrimClip { .. }
-            | Command::TrimClipEdge { .. }
-            | Command::TrimClipFadeEdge { .. }
-            | Command::ResizeAudioClipView { .. }
-            | Command::SetAudioClipGain { .. }
-            | Command::CreateArrangementFades { .. }
-            | Command::CreateAudioEventFades { .. }
-            | Command::SetClipFadeEnvelope { .. }
-            | Command::SetClipFades { .. }
-            | Command::SetClipLooping { .. }
-            | Command::SetClipSourcePhase { .. }) => self.apply_trim_and_policy_command(cmd),
-            Command::EditClips { clips, edit } => {
+            cmd @ (ClipCommand::ImportAudioTrack { .. }
+            | ClipCommand::ImportPreparedAudioTrack { .. }
+            | ClipCommand::ImportPreparedAudioTrackAt { .. }
+            | ClipCommand::ImportPreparedAudioClip { .. }
+            | ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
+            | ClipCommand::ImportPreparedSessionAudioClip { .. }
+            | ClipCommand::ImportExistingAudio { .. }
+            | ClipCommand::AddAsset { .. }
+            | ClipCommand::RelinkAssets(_)
+            | ClipCommand::RemoveAsset(_)) => self.apply_import_or_asset_command(cmd),
+            cmd @ (ClipCommand::TrimClipEndBy { .. }
+            | ClipCommand::TrimClip { .. }
+            | ClipCommand::TrimClipEdge { .. }
+            | ClipCommand::TrimClipFadeEdge { .. }
+            | ClipCommand::ResizeAudioClipView { .. }
+            | ClipCommand::SetAudioClipGain { .. }
+            | ClipCommand::CreateArrangementFades { .. }
+            | ClipCommand::CreateAudioEventFades { .. }
+            | ClipCommand::SetClipFadeEnvelope { .. }
+            | ClipCommand::SetClipFades { .. }
+            | ClipCommand::SetClipLooping { .. }
+            | ClipCommand::SetClipSourcePhase { .. }) => self.apply_trim_and_policy_command(cmd),
+            ClipCommand::EditClips { clips, edit } => {
                 crate::clip_selection_edit::apply(self, clips, edit)
             }
-            Command::UpdateMidiNotesWithSourcePrefix {
-                clip,
-                prefix,
-                notes,
-            } => crate::midi_source_prefix::apply(self, clip, prefix, notes),
-            Command::RenameClip { clip, name } => crate::clip_name::rename(self, clip, name),
-            Command::PlaceClip {
+            ClipCommand::RenameClip { clip, name } => crate::clip_name::rename(self, clip, name),
+            ClipCommand::PlaceClip {
                 track,
                 asset,
                 start,
@@ -268,7 +284,7 @@ impl Project {
                     true,
                 )
             }
-            Command::MoveClip { clip, track, start } => {
+            ClipCommand::MoveClip { clip, track, start } => {
                 let (source_track_id, original) = self
                     .tracks
                     .iter()
@@ -287,17 +303,17 @@ impl Project {
                     false,
                 )
             }
-            Command::MoveClipsWithOverwrite {
+            ClipCommand::MoveClipsWithOverwrite {
                 clips,
                 anchor,
                 track,
                 position,
                 copy,
             } => crate::clip_group::apply(self, clips, anchor, track, position, copy),
-            Command::MoveClipWithOverwrite { clip, track, start } => {
-                self.apply(Command::MoveClip { clip, track, start })
+            ClipCommand::MoveClipWithOverwrite { clip, track, start } => {
+                self.apply(Command::from(ClipCommand::MoveClip { clip, track, start }))
             }
-            Command::MoveClipToNewTrack {
+            ClipCommand::MoveClipToNewTrack {
                 clip,
                 name,
                 before_track,
@@ -309,22 +325,22 @@ impl Project {
                     .checked_add(original.duration)
                     .ok_or(Invalid("timeline end overflow"))?;
                 let track = insert_track_before_with_gain(self, name, before_track, initial_gain)?;
-                self.apply(Command::MoveClip { clip, track, start })?;
+                self.apply(Command::from(ClipCommand::MoveClip { clip, track, start }))?;
                 Ok(Created::Track(track))
             }
-            Command::PasteClips {
+            ClipCommand::PasteClips {
                 clipboard,
                 track,
                 frame,
                 insert,
             } => crate::clip_clipboard::paste(self, &clipboard, track, frame, insert),
-            Command::PasteClipsInto { clipboard, target } => {
+            ClipCommand::PasteClipsInto { clipboard, target } => {
                 crate::clip_clipboard::paste_into(self, &clipboard, &target)
             }
-            Command::CopyClipTo { clip, track, start } => {
+            ClipCommand::CopyClipTo { clip, track, start } => {
                 crate::clip_copy::audio_to(self, clip, track, start)
             }
-            Command::CopyClipToNewTrack {
+            ClipCommand::CopyClipToNewTrack {
                 clip,
                 name,
                 before_track,
@@ -335,7 +351,7 @@ impl Project {
                 crate::clip_copy::audio_to(self, clip, track, start)?;
                 Ok(Created::Track(track))
             }
-            Command::RemoveClip(id) => {
+            ClipCommand::RemoveClip(id) => {
                 for track in &mut self.tracks {
                     if let Some(index) = track.clips().iter().position(|c| c.id == id) {
                         track.content.audio_clips.remove(index);
@@ -344,7 +360,6 @@ impl Project {
                 }
                 Err(Invalid("clip no longer exists"))
             }
-            _ => Err(Invalid("not a clip edit command")),
         }
     }
 }
