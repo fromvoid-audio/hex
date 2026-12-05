@@ -177,7 +177,7 @@ impl Callback {
 
     /// A page miss after start cannot leave the predecessor with a faded
     /// stage while waiting on an unbounded candidate. Return it for restoration.
-    pub(super) fn defer_for_stream_pages(&mut self, mut next: Publication) {
+    pub(super) fn defer_for_stream_pages(&mut self, mut next: Box<Publication>) {
         if !next.playback.native_removal_started() {
             self.set_deferred_ordinary(next);
             return;

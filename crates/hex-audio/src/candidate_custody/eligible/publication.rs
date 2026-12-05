@@ -26,7 +26,7 @@ pub(super) use resources::remaining_handle_reservation;
 pub(in crate::candidate_custody) use streaming::OrdinaryReservation;
 pub(crate) use streaming::{ActiveView, OrdinaryStreams, QuantumFailure, QuantumPins};
 pub(crate) use streaming::{
-    StageAction, StreamInstall, StreamOutcome, StreamProgress, TempoStreamWindow,
+    StageAction, StreamInstall, StreamOutcome, StreamProgress, StreamRenderLanes, TempoStreamWindow,
 };
 mod preparation;
 use preparation::PreparationExecution;
@@ -189,6 +189,16 @@ pub(in crate::candidate_custody) struct Header {
     pub(in crate::candidate_custody) revision: u64,
     pub(in crate::candidate_custody) context_generation: u64,
     pub(in crate::candidate_custody) policy: crate::prepared::PublicationPolicy,
+}
+struct StagePreflight<'a> {
+    root: &'a CandidateRoot,
+    owner: &'a AudioCandidateOwner,
+    domains: &'a Vec<AudioCandidateDomainToken>,
+    header: Header,
+    summary: AudioCandidateConstructorSummary,
+    preparation: Option<AudioCandidatePreparationToken>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    source_work: &'a native_sources::Work,
 }
 struct StageCommit {
     runtime: ClaimedAudioCandidateRuntime,
@@ -586,16 +596,16 @@ impl super::Custody {
                 });
             }
         };
-        let plan = match self.preflight_stage(
+        let plan = match self.preflight_stage(StagePreflight {
             root,
-            &owner,
-            &domains,
+            owner: &owner,
+            domains: &domains,
             header,
             summary,
-            None,
+            preparation: None,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            &work.sources,
-        ) {
+            source_work: &work.sources,
+        }) {
             Ok(plan) => plan,
             Err(reason) => {
                 return Err(AudioCandidateEligibleStageRefusal {
@@ -629,18 +639,17 @@ impl super::Custody {
             },
         ))
     }
-    #[allow(clippy::too_many_arguments)] // Borrows the already-held original source Work; prepared callers must not relock it.
-    fn preflight_stage(
-        &self,
-        root: &CandidateRoot,
-        owner: &AudioCandidateOwner,
-        domains: &Vec<AudioCandidateDomainToken>,
-        header: Header,
-        summary: AudioCandidateConstructorSummary,
-        preparation: Option<AudioCandidatePreparationToken>,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        source_work: &native_sources::Work,
-    ) -> Result<StagePlan, &'static str> {
+    fn preflight_stage(&self, request: StagePreflight<'_>) -> Result<StagePlan, &'static str> {
+        let StagePreflight {
+            root,
+            owner,
+            domains,
+            header,
+            summary,
+            preparation,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            source_work,
+        } = request;
         let Header {
             revision: _,
             context_generation,

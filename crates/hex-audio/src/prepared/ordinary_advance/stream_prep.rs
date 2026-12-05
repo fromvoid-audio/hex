@@ -135,19 +135,22 @@ impl Callback {
                     streams.prepare_install(
                         &mut next.playback,
                         previous,
-                        domain_pages,
-                        pending_play,
-                        stream_prefix,
-                        stream_frames,
-                        fenced_restart,
-                        foreign_continuation,
-                        None,
-                        next.fresh_runtime_cancellation
-                            .as_ref()
-                            .and_then(|receipt| receipt.0.tempo_cut())
-                            .map(|cut| {
-                                crate::candidate_custody::TempoStreamWindow::Exact(&cut.anchor)
-                            }),
+                        &mut crate::candidate_custody::StreamInstall {
+                            domains: domain_pages,
+                            pending_play,
+                            command_prefix: stream_prefix,
+                            frames: stream_frames,
+                            fenced_restart,
+                            foreign_continuation,
+                            confirmed_fade: None,
+                            tempo_cut: next
+                                .fresh_runtime_cancellation
+                                .as_ref()
+                                .and_then(|receipt| receipt.0.tempo_cut())
+                                .map(|cut| {
+                                    crate::candidate_custody::TempoStreamWindow::Exact(&cut.anchor)
+                                }),
+                        },
                     )
                 });
                 (prepared, false)

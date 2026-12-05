@@ -687,16 +687,16 @@ impl Custody {
             .as_mut()
             .and_then(|c| c.owner_on_control())
             .ok_or("candidate preparation is not ready")?;
-        let plan = self.preflight_stage(
+        let plan = self.preflight_stage(StagePreflight {
             root,
             owner,
-            &execution.domains,
+            domains: &execution.domains,
             header,
             summary,
-            Some(token),
+            preparation: Some(token),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            &work.sources,
-        )?;
+            source_work: &work.sources,
+        })?;
         let state = Self::publication_state(plan.stamp, &execution.domains, header);
         execution.pending = true;
         // Split itself preflights while borrowed; only fixed moves follow its

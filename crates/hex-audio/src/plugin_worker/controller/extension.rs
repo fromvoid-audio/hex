@@ -11,10 +11,12 @@ pub(super) enum Kind {
 }
 
 #[derive(Clone, Copy)]
-#[allow(clippy::large_enum_variant)] // One fixed native controller slot includes the bounded input batch.
-pub(super) enum Operation {
+enum OperationTarget {
     Observe(ControllerRequest),
-    Guarded(GuardedWrite),
+    Guarded {
+        expected_editor_admission: u64,
+        previous: Option<NonZeroU64>,
+    },
     Extend {
         class: hex_plugin_state::ClassId,
         id: u32,
@@ -22,26 +24,83 @@ pub(super) enum Operation {
         query: ParameterPageQuery,
     },
 }
+
+#[derive(Clone, Copy)]
+pub(super) struct Operation {
+    target: OperationTarget,
+    guarded_parameters: Parameters,
+}
+
 impl Default for Operation {
     fn default() -> Self {
-        Self::Observe(ControllerRequest::default())
+        Self::observe(ControllerRequest::default())
     }
 }
+
 impl Operation {
-    pub(super) fn kind(&self) -> Kind {
-        match self {
-            Self::Observe(_) => Kind::Observe,
-            Self::Extend { .. } => Kind::Extension,
-            Self::Guarded(_) => Kind::GuardedWrite,
+    pub(super) fn observe(request: ControllerRequest) -> Self {
+        Self {
+            target: OperationTarget::Observe(request),
+            guarded_parameters: Parameters::default(),
         }
     }
+
+    pub(super) fn guarded(write: GuardedWrite) -> Self {
+        Self {
+            target: OperationTarget::Guarded {
+                expected_editor_admission: write.expected_editor_admission,
+                previous: write.previous,
+            },
+            guarded_parameters: write.parameters,
+        }
+    }
+
+    pub(super) fn extend(
+        class: hex_plugin_state::ClassId,
+        id: u32,
+        steps: u32,
+        query: ParameterPageQuery,
+    ) -> Self {
+        Self {
+            target: OperationTarget::Extend {
+                class,
+                id,
+                steps,
+                query,
+            },
+            guarded_parameters: Parameters::default(),
+        }
+    }
+
+    pub(super) fn observed_request(self) -> Option<ControllerRequest> {
+        match self.target {
+            OperationTarget::Observe(request) => Some(request),
+            OperationTarget::Guarded { .. } | OperationTarget::Extend { .. } => None,
+        }
+    }
+
+    pub(super) fn guarded_previous(self) -> Option<Option<NonZeroU64>> {
+        match self.target {
+            OperationTarget::Guarded { previous, .. } => Some(previous),
+            OperationTarget::Observe(_) | OperationTarget::Extend { .. } => None,
+        }
+    }
+
+    pub(super) fn kind(&self) -> Kind {
+        match self.target {
+            OperationTarget::Observe(_) => Kind::Observe,
+            OperationTarget::Extend { .. } => Kind::Extension,
+            OperationTarget::Guarded { .. } => Kind::GuardedWrite,
+        }
+    }
+
     pub(super) fn validate(self) -> Result<(), &'static str> {
-        match self {
-            Self::Guarded(_) => Ok(()),
-            Self::Observe(query) => query
+        match self.target {
+            OperationTarget::Guarded { .. } => Ok(()),
+            OperationTarget::Observe(query) => query
                 .validate()
                 .map_err(|_| "invalid native controller query"),
-            Self::Extend { id, query, .. } => {
+            OperationTarget::Extend { id, query, .. } => {
                 query
                     .validate()
                     .map_err(|_| "invalid native extension query")?;
@@ -57,13 +116,22 @@ impl Operation {
         self,
         instance: &mut hex_plugin_host::native::Prepared,
     ) -> Result<Option<Reply>, Error> {
-        match self {
-            Self::Guarded(input) => input.apply(instance).map(Reply::guarded),
-            Self::Observe(query) => {
+        match self.target {
+            OperationTarget::Guarded {
+                expected_editor_admission,
+                previous,
+            } => GuardedWrite {
+                expected_editor_admission,
+                parameters: self.guarded_parameters,
+                previous,
+            }
+            .apply(instance)
+            .map(Reply::guarded),
+            OperationTarget::Observe(query) => {
                 instance.begin_controller_request_on_worker(query)?;
                 Ok(None)
             }
-            Self::Extend {
+            OperationTarget::Extend {
                 class,
                 id,
                 steps,
@@ -137,12 +205,7 @@ impl NativeWorker {
         steps: u32,
         query: ParameterPageQuery,
     ) -> Result<NativeWorkerControllerQuery, &'static str> {
-        self.begin_query(Operation::Extend {
-            class,
-            id,
-            steps,
-            query,
-        })
+        self.begin_query(Operation::extend(class, id, steps, query))
     }
 
     /// Only the exact source/ordinal/kind consumes its terminal. Revoked live

@@ -141,10 +141,11 @@ pub(super) struct RenderOutcome {
     pub(super) start: Option<(u64, u64, bool)>,
 }
 // Exactly one active musical runtime, including the verified constructor path.
-#[allow(clippy::large_enum_variant)] // Stored inline on Callback so active swaps stay zero-allocation.
+// Ordinary publications are boxed on control before entering the SPSC ring so
+// active/deferred/retired moves on callback perform zero heap allocations or drops.
 pub(super) enum ActivePublication {
     Eligible(crate::candidate_custody::ActiveEligibleCandidate),
-    Ordinary(Publication),
+    Ordinary(Box<Publication>),
 }
 impl ActivePublication {
     pub(super) fn ordinary(&self) -> Option<&Publication> {
@@ -164,10 +165,9 @@ impl ActivePublication {
 /// Single deferred publication awaiting stream readiness, cut boundary, or
 /// fade completion before entering `active`. Replaces dual `deferred` /
 /// `deferred_eligible` slots so at most one successor can ever be pending.
-#[allow(clippy::large_enum_variant)] // Stored inline on Callback so deferred swaps stay zero-allocation.
 pub(super) enum DeferredPublication {
     Eligible(crate::candidate_custody::QueuedEligibleCandidate),
-    Ordinary(Publication),
+    Ordinary(Box<Publication>),
 }
 
 impl DeferredPublication {
@@ -194,7 +194,7 @@ impl DeferredPublication {
         }
     }
 
-    pub(super) fn take_ordinary(slot: &mut Option<Self>) -> Option<Publication> {
+    pub(super) fn take_ordinary(slot: &mut Option<Self>) -> Option<Box<Publication>> {
         if matches!(slot, Some(Self::Ordinary(_)))
             && let Some(Self::Ordinary(value)) = slot.take()
         {
@@ -225,20 +225,19 @@ pub(super) enum QueuedPublication {
     },
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::QueuedEligibleCandidate),
-    Ordinary(Publication),
+    Ordinary(Box<Publication>),
 }
 pub(crate) enum ReturnedPublication {
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::ReturnedEligibleCandidate),
-    Ordinary(Publication),
+    Ordinary(Box<Publication>),
 }
-// A refused queue returns the same fixed 128-byte carrier unchanged. Boxing
-// the error would add a separate failure allocation and ownership container.
-#[allow(clippy::result_large_err)]
+// A refused queue returns the same already-boxed control carrier unchanged,
+// performing zero additional failure allocations.
 pub(super) fn enqueue_legacy(
     queue: &mut Producer<QueuedPublication>,
-    value: Publication,
-) -> Result<(), Publication> {
+    value: Box<Publication>,
+) -> Result<(), Box<Publication>> {
     let Ok(chunk) = queue.write_chunk_uninit(1) else {
         return Err(value);
     };

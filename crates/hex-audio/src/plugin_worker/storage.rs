@@ -45,21 +45,6 @@ pub struct NativeWorkerStorage {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 impl NativeWorker {
-    /// Known steady DATA requested by the exact native worker/queue factories,
-    /// before allocating or spawning them. The original Prepared heap payloads
-    /// are already present; their enclosing Box is additional here. Failure
-    /// diagnostics, opaque std thread/allocator resources and transient exchange
-    /// costs remain separate, so this is not complete Root eligibility.
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn preconstruction_data_bytes_on_control(
-        instance: &hex_plugin_host::native::Prepared,
-    ) -> Option<usize> {
-        Self::preconstruction_data_bytes_for_source_on_control(
-            instance.retained_storage_on_control()?,
-        )
-    }
-
     pub(crate) fn preconstruction_data_bytes_for_source_on_control(
         source: hex_plugin_host::native::PreparedStorage,
     ) -> Option<usize> {
@@ -185,5 +170,23 @@ impl NativeWorker {
                 .checked_add(2)?,
             joining_thread_lifetime_bound: 1,
         })
+    }
+}
+
+crate::include_vst3_sdk_tests! {
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    impl NativeWorker {
+        /// Known steady DATA requested by the exact native worker/queue factories,
+        /// before allocating or spawning them. The original Prepared heap payloads
+        /// are already present; their enclosing Box is additional here. Failure
+        /// diagnostics, opaque std thread/allocator resources and transient exchange
+        /// costs remain separate, so this is not complete Root eligibility.
+        pub(crate) fn preconstruction_data_bytes_on_control(
+            instance: &hex_plugin_host::native::Prepared,
+        ) -> Option<usize> {
+            Self::preconstruction_data_bytes_for_source_on_control(
+                instance.retained_storage_on_control()?,
+            )
+        }
     }
 }

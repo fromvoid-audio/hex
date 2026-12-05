@@ -59,23 +59,6 @@ impl Callback {
         };
         bank.install(self.custody.candidate_root().root_id(), endpoint)
     }
-    /// Borrow the installed original endpoint's input observation without
-    /// waiting, allocation, or ownership transfer. This is not graph, source,
-    /// transport, state, or publication authority; callers must validate each.
-    #[cfg(all(test, feature = "allocation-probe"))]
-    #[allow(dead_code)]
-    pub(in super::super) fn reserve_native_parameter_input_observation(
-        &self,
-        binding: Binding,
-        source: &hex_plugin_host::transport::ParameterInputSource,
-    ) -> Option<NativeParameterInputFence<'_>> {
-        reserve_parameter_observation(
-            self.plugins.native_sources(),
-            self.transport.status(),
-            binding,
-            source,
-        )
-    }
 
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn native_root_for_control_fixture(
@@ -323,5 +306,26 @@ impl Callback {
                 .plugins
                 .paused_native_sources_mut()
                 .extract(root, destination)
+    }
+}
+
+crate::include_vst3_sdk_tests! {
+    impl Callback {
+        /// Borrow the installed original endpoint's input observation without
+        /// waiting, allocation, or ownership transfer. This is not graph, source,
+        /// transport, state, or publication authority; callers must validate each.
+        #[cfg(all(test, feature = "allocation-probe"))]
+        pub(in super::super) fn reserve_native_parameter_input_observation(
+            &self,
+            binding: Binding,
+            source: &hex_plugin_host::transport::ParameterInputSource,
+        ) -> Option<NativeParameterInputFence<'_>> {
+            reserve_parameter_observation(
+                self.plugins.native_sources(),
+                self.transport.status(),
+                binding,
+                source,
+            )
+        }
     }
 }

@@ -114,14 +114,6 @@ impl NativeWorker {
             })?;
         Ok((slot.edits_pending || slot.edits_result.is_some()).then_some(slot.recovery_edits))
     }
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn pending_edit_result_nonempty_for_test(&self) -> Option<bool> {
-        let slot = self.reaper.completed.capture.try_lock().ok()?;
-        slot.edits_result
-            .as_ref()
-            .map(|batch| !batch.edits.as_slice().is_empty())
-    }
     /// Read one additional bounded batch only after this stopped original
     /// worker has observed its producer's seal. Earlier admitted reads must
     /// be consumed first; a failure remains attached to the worker.
@@ -420,5 +412,17 @@ impl NativeWorker {
             self.reaper.wake_worker();
         }
         Ok(None)
+    }
+}
+
+crate::include_vst3_sdk_tests! {
+    #[cfg(test)]
+    impl NativeWorker {
+        pub(crate) fn pending_edit_result_nonempty_for_test(&self) -> Option<bool> {
+            let slot = self.reaper.completed.capture.try_lock().ok()?;
+            slot.edits_result
+                .as_ref()
+                .map(|batch| !batch.edits.as_slice().is_empty())
+        }
     }
 }

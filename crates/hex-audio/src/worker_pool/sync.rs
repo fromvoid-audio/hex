@@ -1,18 +1,52 @@
 //! Per-worker SPSC wave-framing channels, lock-free wakeups, cache-line-aligned
 //! queues, and Mach RT deadline guards.
 use super::*;
+#[cfg(any(test, not(target_os = "macos")))]
 use std::sync::OnceLock;
 
 /// Clock specification passed from callback to worker in `WorkerRequest`.
 ///
-/// `Uniform` carries `WaveUniformClock` inline rather than boxing it so
-/// audio-callback wave dispatch performs zero heap allocations.
-#[allow(clippy::large_enum_variant)]
-pub(super) enum WaveClockSpec {
+/// Stores `WaveUniformClock` inline rather than boxing it so audio-callback
+/// wave dispatch performs zero heap allocations and zero `Arc` traffic on
+/// constant-tempo waves.
+pub(super) struct WaveClockSpec {
     /// Constant-tempo contiguous frame window — zero `Arc::clone`/`Arc::drop` traffic.
-    Uniform(WaveUniformClock),
+    uniform: Option<WaveUniformClock>,
     /// General per-frame clock snapshot (tempo ramps or discontinuities).
-    General(Arc<WaveClockWindow>),
+    general: Option<Arc<WaveClockWindow>>,
+}
+
+impl WaveClockSpec {
+    #[inline]
+    pub(super) fn uniform(clock: WaveUniformClock) -> Self {
+        Self {
+            uniform: Some(clock),
+            general: None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn general(window: Arc<WaveClockWindow>) -> Self {
+        Self {
+            uniform: None,
+            general: Some(window),
+        }
+    }
+
+    #[inline]
+    pub(super) fn as_uniform(&self) -> Option<&WaveUniformClock> {
+        self.uniform.as_ref()
+    }
+
+    #[inline]
+    pub(super) fn as_general(&self) -> Option<&Arc<WaveClockWindow>> {
+        self.general.as_ref()
+    }
+
+    #[inline]
+    pub(super) fn into_general(self) -> Option<Arc<WaveClockWindow>> {
+        self.general
+    }
 }
 
 pub(super) enum WorkerRequest {
@@ -36,13 +70,13 @@ pub(super) enum WorkerReply {
 ///
 /// Acquires zero `Mutex` locks and performs zero heap allocations on `signal()`.
 /// Compiled on all platforms so unit tests exercise it even on macOS.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(any(test, not(target_os = "macos")))]
 pub(super) struct PortableWakeup {
     tokens: AtomicU64,
     waiter: OnceLock<thread::Thread>,
 }
 
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(any(test, not(target_os = "macos")))]
 impl PortableWakeup {
     pub(super) fn new() -> Self {
         Self {

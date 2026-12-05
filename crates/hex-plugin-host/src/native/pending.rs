@@ -49,7 +49,7 @@ fn record_child_custody_probe_cached(key: ChildCustodyProbeKey) {
 /// on control; dropping it cancels and joins this exact child through its lease.
 /// Derive the graph plan from `facts`, then consume it once through completion.
 pub struct Pending {
-    pub(super) lease: Lease,
+    pub(super) lease: Box<Lease>,
     pub(super) control_channel: Channel,
     pub(super) control_packet: Packet,
     pub(super) config: Configuration,
@@ -343,7 +343,7 @@ impl Pending {
         drop(command);
         // The process exists before Ready. The local lease below owns every
         // early error path, including malformed data/source changes/timeouts.
-        let mut pending = Lease {
+        let mut pending = Box::new(Lease {
             child: ChildCustody::Owned(child, deadline),
             channel,
             cancellation,
@@ -351,7 +351,7 @@ impl Pending {
             retirement_ms: duration_to_ms_u32(options.limits.retirement),
             #[cfg(test)]
             reap_probe: None,
-        };
+        });
         let token = pending.cancellation.clone();
         let prepared = (|| {
             let until = end_after(options.limits.startup)?;

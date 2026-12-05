@@ -85,19 +85,26 @@ pub(crate) fn input_for(
 pub(crate) fn identity() -> ProcessorInstanceIdentity {
     ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 2).unwrap()
 }
-pub(super) fn start(root: &Custody) -> Binding {
-    let (build, source, preparation) = input();
-    root.begin_native_source(
-        identity(),
-        12,
-        &build,
+fn request<'a>(
+    build: &'a InstanceBuild,
+    source: native::Source,
+    preparation: native::Preparation,
+) -> NativeSourcePreparationRequest<'a> {
+    NativeSourcePreparationRequest {
+        identity: identity(),
+        graph: 12,
+        build,
         source,
         preparation,
-        None,
-        native::TrustUserCode::Acknowledged,
-        None,
-    )
-    .unwrap()
+        restore: None,
+        trust: native::TrustUserCode::Acknowledged,
+        timings: None,
+    }
+}
+pub(super) fn start(root: &Custody) -> Binding {
+    let (build, source, preparation) = input();
+    root.begin_native_source(request(&build, source, preparation))
+        .unwrap()
 }
 pub(super) fn dispose(root: &Custody, binding: Binding) {
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -123,14 +130,7 @@ fn actual_input_over_native_allowance_refuses_before_cancellation_or_child_const
     let before = root.usage();
     let (build, source, preparation) = input();
     let result = root.begin_native_source_between(
-        identity(),
-        12,
-        &build,
-        source,
-        preparation,
-        None,
-        native::TrustUserCode::Acknowledged,
-        None,
+        request(&build, source, preparation),
         || panic!("over-budget input must not construct a cancellation pair"),
         || panic!("over-budget input must not reserve a source"),
     );
@@ -170,14 +170,7 @@ fn actual_preparation_retained_bound_is_checked_before_reservation_or_child() {
     .unwrap();
     let before = root.usage();
     let result = root.begin_native_source_between(
-        identity(),
-        12,
-        &build,
-        source,
-        preparation,
-        None,
-        native::TrustUserCode::Acknowledged,
-        None,
+        request(&build, source, preparation),
         || panic!("preparation over budget must not construct cancellation or child"),
         || panic!("preparation over budget must not reserve a slot"),
     );
@@ -209,14 +202,7 @@ fn actual_protocol_peak_is_reserved_before_cancellation_or_child() {
     .unwrap();
     let before = root.usage();
     let result = root.begin_native_source_between(
-        identity(),
-        12,
-        &build,
-        source,
-        preparation,
-        None,
-        native::TrustUserCode::Acknowledged,
-        None,
+        request(&build, source, preparation),
         || panic!("protocol peak over budget must not construct cancellation or child"),
         || panic!("protocol peak over budget must not reserve a slot"),
     );
@@ -255,14 +241,7 @@ fn actual_revalidation_workspace_is_charged_before_cancellation_or_child() {
     .unwrap();
     let before = root.usage();
     let result = root.begin_native_source_between(
-        identity(),
-        12,
-        &build,
-        source,
-        preparation,
-        None,
-        native::TrustUserCode::Acknowledged,
-        None,
+        request(&build, source, preparation),
         || panic!("revalidation workspace over budget must not construct cancellation or child"),
         || panic!("revalidation workspace over budget must not reserve a slot"),
     );
@@ -318,14 +297,7 @@ fn actual_root_retains_pending_native_source_until_disposal_and_exact_report_rec
     let (build, source, preparation) = input();
     assert!(
         root.begin_native_source_between(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
+            request(&build, source, preparation),
             || panic!("unreserved cancellation pair must not be constructed"),
             || {},
         )
@@ -412,14 +384,7 @@ fn actual_root_close_during_reserved_construction_keeps_custody_without_starting
         let (build, source, preparation) = input();
         let binding = root
             .begin_native_source_between(
-                identity(),
-                12,
-                &build,
-                source,
-                preparation,
-                None,
-                native::TrustUserCode::Acknowledged,
-                None,
+                request(&build, source, preparation),
                 || {
                     if close_before_pair {
                         root.close();
@@ -465,16 +430,7 @@ fn actual_root_refused_native_request_retains_original_failure_through_cleanup()
     let (build, source, mut preparation) = input();
     preparation.quantum = 0;
     let binding = root
-        .begin_native_source(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+        .begin_native_source(request(&build, source, preparation))
         .unwrap();
     assert_eq!(
         root.native_source_progress(binding),
@@ -546,16 +502,10 @@ fn actual_root_preserves_host_asset_state_refusal_after_input_accounting() {
     }])
     .unwrap();
     let binding = root
-        .begin_native_source(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            Some(state),
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+        .begin_native_source(NativeSourcePreparationRequest {
+            restore: Some(state),
+            ..request(&build, source, preparation)
+        })
         .unwrap();
     assert_eq!(
         root.native_source_progress(binding),
@@ -597,16 +547,7 @@ fn actual_native_preparation_stays_in_the_original_outer_root_across_handle_retu
         .unwrap();
     let (build, source, preparation) = input();
     let binding = original
-        .begin_native_source_preparation(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+        .begin_native_source_preparation(request(&build, source, preparation))
         .unwrap();
     assert_eq!(binding.root, original.root_id());
     let retained = original.clone();
@@ -636,16 +577,7 @@ fn actual_native_preparation_stays_in_the_original_outer_root_across_handle_retu
     let (build, source, mut preparation) = input();
     preparation.quantum = 0;
     let refused = retained
-        .begin_native_source_preparation(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+        .begin_native_source_preparation(request(&build, source, preparation))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while retained.native_source_preparation_progress(refused)
@@ -663,16 +595,7 @@ fn actual_native_preparation_stays_in_the_original_outer_root_across_handle_retu
 
     let (build, source, preparation) = input();
     let abandoned = retained
-        .begin_native_source_preparation(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+        .begin_native_source_preparation(request(&build, source, preparation))
         .unwrap();
     retained
         .complete_native_source_preparation(abandoned, None)
@@ -694,16 +617,7 @@ fn actual_native_preparation_stays_in_the_original_outer_root_across_handle_retu
     assert!(matches!(returned.disposal, PreparationDisposal::Reaped(_)));
     let (build, source, preparation) = input();
     let abandoned = retained
-        .begin_native_source_preparation(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+        .begin_native_source_preparation(request(&build, source, preparation))
         .unwrap();
     retained.abandon_control(None, None);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -729,16 +643,7 @@ fn root_cancellation_descriptor_does_not_outlive_exact_disposal() {
         .unwrap();
     let (build, source, preparation) = input();
     let binding = root
-        .begin_native_source(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+        .begin_native_source(request(&build, source, preparation))
         .unwrap();
     let descriptor = lock(&root.bank).sources.slots[0]
         .cancellation
@@ -796,14 +701,7 @@ fn root_cancellation_creation_refusal_is_original_pre_spawn_failure() {
         .as_ptr();
     let binding = root
         .begin_native_source_between(
-            identity(),
-            12,
-            &build,
-            source,
-            preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
+            request(&build, source, preparation),
             || Err(hex_plugin_host::Error::Io(original)),
             || panic!("native preparation must not start after cancellation creation refusal"),
         )

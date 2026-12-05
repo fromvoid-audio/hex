@@ -185,8 +185,8 @@ impl NativeWorker {
             })?;
         Ok(slot.controller.requested
             && matches!(
-                slot.controller.query,
-                Operation::Observe(ControllerRequest::SealEditorEdits)
+                slot.controller.query.observed_request(),
+                Some(ControllerRequest::SealEditorEdits)
             ))
     }
 
@@ -197,7 +197,7 @@ impl NativeWorker {
         &mut self,
         query: impl Into<ControllerRequest>,
     ) -> Result<NativeWorkerControllerQuery, &'static str> {
-        self.begin_query(Operation::Observe(query.into()))
+        self.begin_query(Operation::observe(query.into()))
     }
 
     fn begin_query(
@@ -210,8 +210,8 @@ impl NativeWorker {
         }
         let stopped = !self.transport_is_live_on_control();
         if matches!(
-            query,
-            Operation::Observe(ControllerRequest::SealEditorEdits)
+            query.observed_request(),
+            Some(ControllerRequest::SealEditorEdits)
         ) && !stopped
         {
             return Err("native editor seal requires a stopped source");
@@ -252,8 +252,8 @@ impl NativeWorker {
             .ordinal
             .checked_add(1)
             .ok_or("native controller ordinal exhausted")?;
-        let guarded = if let Operation::Guarded(write) = query {
-            if let Some(previous) = write.previous
+        let guarded = if let Some(previous_opt) = query.guarded_previous() {
+            if let Some(previous) = previous_opt
                 && mailbox
                     .parameter_change
                     .guarded_write_readback(previous)
@@ -280,7 +280,7 @@ impl NativeWorker {
             None
         };
         let direct_control = if !stopped
-            && let Operation::Observe(request) = query
+            && let Some(request) = query.observed_request()
             && self.control_client.is_some()
         {
             Some(request)
@@ -513,8 +513,8 @@ impl NativeWorker {
 impl Slot {
     fn changes_editor_admission(&self) -> bool {
         matches!(
-            self.query,
-            Operation::Observe(
+            self.query.observed_request(),
+            Some(
                 ControllerRequest::HoldEditorAdmission(_)
                     | ControllerRequest::ReleaseEditorAdmission(_)
             )
@@ -534,8 +534,8 @@ impl Slot {
 }
 fn routine_controller_read(query: Operation) -> bool {
     matches!(
-        query,
-        Operation::Observe(
+        query.observed_request(),
+        Some(
             ControllerRequest::Parameters(_)
                 | ControllerRequest::SelectedParameters { .. }
                 | ControllerRequest::EditorVisibility
@@ -789,7 +789,7 @@ mod scheduling_tests {
 
     fn request_controller(signal: &Signal, query: ControllerRequest) {
         let mut slot = signal.capture.lock().unwrap();
-        slot.controller.query = Operation::Observe(query);
+        slot.controller.query = Operation::observe(query);
         slot.controller.requested = true;
         signal.controller_requested.store(true, Release);
     }

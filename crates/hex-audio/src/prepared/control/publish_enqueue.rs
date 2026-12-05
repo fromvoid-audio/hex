@@ -97,31 +97,39 @@ impl PublicationControl {
     ) -> Result<u64, PublishError> {
         self.publish_unaccounted_with_native_continuation(
             playback,
-            policy,
-            control_context_generation,
-            explicit_control_context,
-            forwarded_pcm,
-            source_context,
-            None,
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            None,
+            UnaccountedPublishOptions {
+                admitted: AdmittedPublishOptions {
+                    policy,
+                    control_context_generation,
+                    source_context,
+                    admission: None,
+                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                    native_continuation: None,
+                },
+                explicit_control_context,
+                forwarded_pcm,
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Existing ownership plus exact move-only source observation; refusals return the graph inline.
     pub(in crate::prepared) fn publish_unaccounted_with_native_continuation(
         &mut self,
         mut playback: Playback,
-        policy: PublicationPolicy,
-        control_context_generation: u64,
-        explicit_control_context: bool,
-        forwarded_pcm: bool,
-        source_context: Option<hex_engine::AudioSourceContext>,
-        admission: Option<FencedAdmission<'_>>,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))] native_continuation: Option<
-            hex_plugin_host::transport::ParameterInputSource,
-        >,
+        options: UnaccountedPublishOptions<'_>,
     ) -> Result<u64, PublishError> {
+        let UnaccountedPublishOptions {
+            admitted:
+                AdmittedPublishOptions {
+                    policy,
+                    control_context_generation,
+                    source_context,
+                    admission,
+                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                    native_continuation,
+                },
+            explicit_control_context,
+            forwarded_pcm,
+        } = options;
         let (insert, tempo_cut) = match admission {
             Some(FencedAdmission::DeviceInsert(insert)) => (Some(insert), None),
             Some(FencedAdmission::TempoCut(cut)) => (None, Some(cut)),
@@ -375,7 +383,7 @@ impl PublicationControl {
                 fence.route_state_generation,
             )
         });
-        let mut publication = Publication {
+        let mut publication = Box::new(Publication {
             pcm_frames,
             forwarded_pcm,
             revision,
@@ -391,7 +399,7 @@ impl PublicationControl {
             native_continuation,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             native_references,
-        };
+        });
         if preparation_expired() {
             publication.release_streams_on_control(&self.candidate_root);
             self.status.publication_pending.store(false, Release);

@@ -51,16 +51,16 @@ fn actual_root_reactivation_refreshes_only_the_returned_source() {
     })
     .unwrap();
     let old = root
-        .begin_native_source(
-            identity(),
-            12,
-            &build,
+        .begin_native_source(NativeSourcePreparationRequest {
+            identity: identity(),
+            graph: 12,
+            build: &build,
             source,
             preparation,
-            Some(saved.clone()),
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+            restore: Some(saved.clone()),
+            trust: native::TrustUserCode::Acknowledged,
+            timings: None,
+        })
         .unwrap();
     root.complete_native_source(old, presentation()).unwrap();
     let historical = root.native_source_prepared_state(old).unwrap();
@@ -146,16 +146,16 @@ fn actual_root_epoch_requires_original_endpoint_return_and_matching_resume_ack()
         .unwrap();
     let (build, source, preparation) = input();
     let other = root
-        .begin_native_source(
-            ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 3).unwrap(),
-            12,
-            &build,
+        .begin_native_source(NativeSourcePreparationRequest {
+            identity: ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, 3).unwrap(),
+            graph: 12,
+            build: &build,
             source,
             preparation,
-            None,
-            native::TrustUserCode::Acknowledged,
-            None,
-        )
+            restore: None,
+            trust: native::TrustUserCode::Acknowledged,
+            timings: None,
+        })
         .unwrap();
     root.complete_native_source(other, presentation()).unwrap();
     root.start_native_effect(other).unwrap();

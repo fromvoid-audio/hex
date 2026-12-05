@@ -44,38 +44,23 @@ impl PublicationControl {
     /// Success parks the actual owner in Root even after refusal/close. The
     /// initial binding and cancellation pair are created by Root before spawn.
     /// Callers cancel by exact binding; no descriptor-owning token escapes.
-    #[allow(clippy::too_many_arguments)] // Complete typed native request; no separate caller cancellation owner.
     pub fn begin_native_source_preparation(
         &mut self,
-        identity: ProcessorInstanceIdentity,
-        graph: u64,
-        build: &InstanceBuild,
-        source: native::Source,
-        preparation: native::Preparation,
-        restore: Option<NativeDeviceState>,
-        trust: native::TrustUserCode,
-        timings: Option<&mut native::StartupTimings>,
+        request: crate::candidate_custody::NativeSourcePreparationRequest<'_>,
     ) -> Result<Binding, &'static str> {
         if !self.native_custody
             || self.status.closing.load(Acquire)
-            || preparation.sample_rate != f64::from(self.rate)
-            || self.plugin_callback_quantum != Some(preparation.quantum)
+            || request.preparation.sample_rate != f64::from(self.rate)
+            || self.plugin_callback_quantum != Some(request.preparation.quantum)
         {
             return Err("native preparation output profile differs or is closing");
         }
-        let source = source.with_live_audio_deadline(
+        let source = request.source.with_live_audio_deadline(
             self.plugin_output_fence_on_control().is_some()
                 && std::env::var_os("HEX_VST3_DISABLE_WORKER_DEADLINE").is_none(),
         );
         self.candidate_root.begin_native_source_preparation(
-            identity,
-            graph,
-            build,
-            source,
-            preparation,
-            restore,
-            trust,
-            timings,
+            crate::candidate_custody::NativeSourcePreparationRequest { source, ..request },
         )
     }
     /// Supply the presentation plan. The exact Pending becomes a Root-held Prepared or retained

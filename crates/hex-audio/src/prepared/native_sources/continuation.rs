@@ -343,15 +343,17 @@ impl PublicationControl {
         }
         self.publish_admitted_with_source(
             playback,
-            PublicationPolicy::InheritUnderNativeParameter {
-                source: request.source,
-                transport_epoch: request.transport_epoch,
-                playing: request.playing,
+            AdmittedPublishOptions {
+                policy: PublicationPolicy::InheritUnderNativeParameter {
+                    source: request.source,
+                    transport_epoch: request.transport_epoch,
+                    playing: request.playing,
+                },
+                control_context_generation: request.successor.project_generation,
+                source_context: Some(request.successor),
+                admission: None,
+                native_continuation: Some(observation),
             },
-            request.successor.project_generation,
-            Some(request.successor),
-            None,
-            Some(observation),
             admit,
         )
     }

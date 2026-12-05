@@ -9,8 +9,6 @@ use crate::{
 };
 use hex_lattice::ProcessorInstanceIdentity;
 use hex_lattice_contract::{ForeignProcessorBinding as Binding, NativeDeviceState};
-use hex_plugin_host::native;
-use hex_plugin_worker::macos::build_identity::InstanceBuild;
 
 mod callback;
 mod capture_and_fences;

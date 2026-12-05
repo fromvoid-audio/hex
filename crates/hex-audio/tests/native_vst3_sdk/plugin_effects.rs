@@ -125,14 +125,14 @@ fn actual_effect_storage_counts_spare_dry_capacity_and_retains_the_original_stat
         .unwrap_or_else(|_| panic!("original reunion"));
     assert!(NativeEffectReference::Unsplit(&effect).approves_captured_state_on_control(&approved));
     assert_eq!(effect.constructor_storage_on_control(), Some(before));
-    let capacity = effect.callback.dry.capacity();
-    effect.callback.dry.reserve_exact(17);
+    let capacity = effect.callback.inner.dry.capacity();
+    effect.callback.inner.dry.reserve_exact(17);
     let after = effect.constructor_storage_on_control().unwrap();
     assert_eq!(after.worker, before.worker);
     assert_eq!(after.state_alias_handles, 1);
     assert_eq!(
         after.data_bytes().unwrap() - before.data_bytes().unwrap(),
-        (effect.callback.dry.capacity() - capacity) * std::mem::size_of::<[f32; 2]>()
+        (effect.callback.inner.dry.capacity() - capacity) * std::mem::size_of::<[f32; 2]>()
     );
     #[cfg(feature = "allocation-probe")]
     {
@@ -180,6 +180,7 @@ fn instance_state_provenance_distinguishes_equal_payloads_and_preserves_host_met
     assert!(effects.iter().all(|effect| {
         !effect
             .callback
+            .inner
             .configuration
             .state_verifier
             .unwrap()
@@ -196,13 +197,18 @@ fn instance_state_provenance_distinguishes_equal_payloads_and_preserves_host_met
     };
     for (index, effect) in effects.iter().enumerate() {
         let state = registry
-            .prepare_instance_state(effect.callback.configuration.identity, &canonical, &context)
+            .prepare_instance_state(
+                effect.callback.inner.configuration.identity,
+                &canonical,
+                &context,
+            )
             .unwrap();
         assert_eq!(state, canonical);
         assert!(state.shares_payload_storage_with(effect.configuration()));
         assert!(
             effect
                 .callback
+                .inner
                 .configuration
                 .state_verifier
                 .unwrap()
@@ -211,6 +217,7 @@ fn instance_state_provenance_distinguishes_equal_payloads_and_preserves_host_met
         assert!(
             !effects[1 - index]
                 .callback
+                .inner
                 .configuration
                 .state_verifier
                 .unwrap()
@@ -230,9 +237,9 @@ fn instance_state_provenance_distinguishes_equal_payloads_and_preserves_host_met
     assert!(
         registry
             .prepare_instance_state(
-                effects[0].callback.configuration.identity,
+                effects[0].callback.inner.configuration.identity,
                 &canonical,
-                &wrong_rate
+                &wrong_rate,
             )
             .is_err()
     );
@@ -269,6 +276,7 @@ fn changed_state_matching_requires_the_original_private_processing_approval() {
     // This unit fixture exercises admission classification. Actual isolated
     // restoration and metadata qualification have their signed query regression.
     let qualified = effect
+        .inner
         .state_authority
         .approve_processing_on_control(changed.clone())
         .unwrap();
@@ -1521,7 +1529,7 @@ fn actual_tail_drain_waits_for_final_acceptance_and_preserves_last_bridge_sample
             instance,
         )
         .unwrap();
-        let config = effect.callback.configuration.clone();
+        let config = effect.callback.inner.configuration.clone();
         let node = ForeignProcessorNode {
             owner: config.identity.owner(),
             device_id: config.identity.device_id(),
@@ -2362,11 +2370,18 @@ fn saved_dense_vst3_route_renders_through_ordinary_and_closed_graphs() {
     }
     for closed in [false, true] {
         let mut fixture = fixture_with_parameter_transport(0, false, Some(0), true);
-        let capability = fixture.effect.callback.configuration.authored.parameters()[0];
+        let capability = fixture
+            .effect
+            .callback
+            .inner
+            .configuration
+            .authored
+            .parameters()[0];
         let base = f64::from_bits(capability.normalized_base_bits);
         let class = fixture
             .effect
             .callback
+            .inner
             .configuration
             .authored
             .class()

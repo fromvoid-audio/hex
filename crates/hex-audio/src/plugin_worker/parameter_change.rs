@@ -80,11 +80,12 @@ impl NativeWorkerParameterChange {
             .then_some((self.binding, self.ordinal, self.parameter))
     }
 }
-#[cfg(test)]
-#[allow(dead_code)]
-impl NativeWorkerParameterChange {
-    pub(crate) fn original_worker_released_on_control(&self) -> bool {
-        self.source.upgrade().is_none()
+crate::include_vst3_sdk_tests! {
+    #[cfg(test)]
+    impl NativeWorkerParameterChange {
+        pub(crate) fn original_worker_released_on_control(&self) -> bool {
+            self.source.upgrade().is_none()
+        }
     }
 }
 

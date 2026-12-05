@@ -120,20 +120,20 @@ impl Custody {
         let owner = cell
             .owner_on_control()
             .ok_or("candidate preparation is not ready")?;
-        self.preflight_stage(
+        self.preflight_stage(StagePreflight {
             root,
             owner,
-            &execution.domains,
-            Header {
+            domains: &execution.domains,
+            header: Header {
                 revision: 1,
                 context_generation: context.project_generation,
                 policy: crate::prepared::PublicationPolicy::InheritRuntime,
             },
             summary,
-            Some(token),
+            preparation: Some(token),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            &work.sources,
-        )?;
+            source_work: &work.sources,
+        })?;
         // All refusal paths precede this fixed Option move. No engine identity,
         // bank/scope binding or runtime address is relabeled to the new Root.
         execution.cell = source.take();

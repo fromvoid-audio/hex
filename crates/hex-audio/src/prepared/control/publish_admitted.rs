@@ -18,12 +18,14 @@ impl PublicationControl {
     ) -> Result<u64, AdmittedPublishError<E>> {
         self.publish_admitted_with_source(
             playback,
-            policy,
-            control_context_generation,
-            None,
-            None,
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            None,
+            AdmittedPublishOptions {
+                policy,
+                control_context_generation,
+                source_context: None,
+                admission: None,
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_continuation: None,
+            },
             admit,
         )
     }
@@ -41,12 +43,14 @@ impl PublicationControl {
     ) -> Result<u64, AdmittedPublishError<E>> {
         self.publish_admitted_with_source(
             playback,
-            policy,
-            source_context.project_generation,
-            Some(source_context),
-            None,
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            None,
+            AdmittedPublishOptions {
+                policy,
+                control_context_generation: source_context.project_generation,
+                source_context: Some(source_context),
+                admission: None,
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_continuation: None,
+            },
             admit,
         )
     }
@@ -112,14 +116,16 @@ impl PublicationControl {
         }
         self.publish_admitted_with_source(
             playback,
-            PublicationPolicy::HandoffFromVerified {
-                predecessor: expected_predecessor,
+            AdmittedPublishOptions {
+                policy: PublicationPolicy::HandoffFromVerified {
+                    predecessor: expected_predecessor,
+                },
+                control_context_generation: source_context.project_generation,
+                source_context: Some(source_context),
+                admission: None,
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_continuation: None,
             },
-            source_context.project_generation,
-            Some(source_context),
-            None,
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            None,
             admit,
         )
     }
@@ -147,31 +153,26 @@ impl PublicationControl {
         }
         self.publish_admitted_with_source(
             playback,
-            policy,
-            source_context.project_generation,
-            Some(source_context),
-            Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
-                bind: &mut bind_receipt,
-                approved: None,
-                preparation_deadline,
-            })),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            None,
+            AdmittedPublishOptions {
+                policy,
+                control_context_generation: source_context.project_generation,
+                source_context: Some(source_context),
+                admission: Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
+                    bind: &mut bind_receipt,
+                    approved: None,
+                    preparation_deadline,
+                })),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_continuation: None,
+            },
             admit,
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // One accounted publication with optional native/receipt inputs; refusals return the graph inline.
     pub(in crate::prepared) fn publish_admitted_with_source<E>(
         &mut self,
         playback: Playback,
-        policy: PublicationPolicy,
-        control_context_generation: u64,
-        source_context: Option<hex_engine::AudioSourceContext>,
-        admission: Option<FencedAdmission<'_>>,
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))] native_continuation: Option<
-            hex_plugin_host::transport::ParameterInputSource,
-        >,
+        options: AdmittedPublishOptions<'_>,
         admit: impl FnOnce(
             hex_engine::native_device_resources::DeviceResourceAdmission<'_>,
         ) -> Result<(), E>,
@@ -193,14 +194,11 @@ impl PublicationControl {
                 }
                 self.publish_unaccounted_with_native_continuation(
                     playback,
-                    policy,
-                    control_context_generation,
-                    true,
-                    false,
-                    source_context,
-                    admission,
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    native_continuation,
+                    UnaccountedPublishOptions {
+                        admitted: options,
+                        explicit_control_context: true,
+                        forwarded_pcm: false,
+                    },
                 )
                 .map_err(AdmittedPublishError::Publication)
             }).map_err(|error| match error {

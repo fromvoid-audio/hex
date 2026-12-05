@@ -653,10 +653,12 @@ impl Callback {
             context.pending_play,
             context.stream_prefix,
             output,
-            taps.node,
-            taps.project,
-            taps.foreign,
-            wave,
+            crate::candidate_custody::StreamRenderLanes {
+                observer: taps.node,
+                project: taps.project,
+                foreign: taps.foreign,
+                wave,
+            },
         );
         let action_pending = active.has_stream_action();
         let capacity_conflict = active.capacity_conflict();

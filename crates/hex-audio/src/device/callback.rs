@@ -222,20 +222,15 @@ where
     };
     #[cfg(target_os = "macos")]
     if let Some((device_rate, limit)) = bounded_bridge {
-        match device.as_inner() {
-            cpal::platform::DeviceInner::CoreAudio(device) => {
-                let stream = device.build_bounded_output_stream(
-                    config,
-                    device_rate,
-                    limit,
-                    data_callback,
-                    error_callback,
-                )?;
-                return Ok(cpal::platform::StreamInner::CoreAudio(stream).into());
-            }
-            #[allow(unreachable_patterns)]
-            _ => return Err(cpal::BuildStreamError::StreamConfigNotSupported),
-        }
+        let cpal::platform::DeviceInner::CoreAudio(device) = device.as_inner();
+        let stream = device.build_bounded_output_stream(
+            config,
+            device_rate,
+            limit,
+            data_callback,
+            error_callback,
+        )?;
+        return Ok(cpal::platform::StreamInner::CoreAudio(stream).into());
     }
     device.build_output_stream(config, data_callback, error_callback, None)
 }

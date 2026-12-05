@@ -353,7 +353,7 @@ fn retired_session_audio_pcm_stays_owned_until_control_reclaims_publication() {
     let (playback, weak_revision, _, _) = session_audio_graph();
     callback
         .custody
-        .set_held_retirement(Some(ReturnedPublication::Ordinary(Publication {
+        .set_held_retirement(Some(ReturnedPublication::Ordinary(Box::new(Publication {
             pcm_frames: 0,
             forwarded_pcm: false,
             revision: 1,
@@ -369,7 +369,7 @@ fn retired_session_audio_pcm_stays_owned_until_control_reclaims_publication() {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             native_continuation: None,
             playback: Box::new(playback),
-        })));
+        }))));
     assert!(weak_revision.upgrade().is_some());
     callback.begin_block();
     assert!(weak_revision.upgrade().is_some());
@@ -477,7 +477,7 @@ fn fresh_runtime_waits_for_retirement_space_without_delaying_stop() {
             callback
                 .custody
                 .retired_mut()
-                .push(ReturnedPublication::Ordinary(Publication {
+                .push(ReturnedPublication::Ordinary(Box::new(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,
                     revision,
@@ -493,7 +493,7 @@ fn fresh_runtime_waits_for_retirement_space_without_delaying_stop() {
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     native_continuation: None,
                     playback: Box::new(playback),
-                }))
+                })))
                 .is_ok()
         );
         retired_weak.push(weak);
@@ -561,7 +561,7 @@ fn held_retirement_does_not_block_stop_or_drop_ownership() {
             callback
                 .custody
                 .retired_mut()
-                .push(ReturnedPublication::Ordinary(Publication {
+                .push(ReturnedPublication::Ordinary(Box::new(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,
                     revision,
@@ -577,7 +577,7 @@ fn held_retirement_does_not_block_stop_or_drop_ownership() {
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     native_continuation: None,
                     playback: Box::new(playback),
-                }))
+                })))
                 .is_ok()
         );
         retired_weak.push(weak);
@@ -585,7 +585,7 @@ fn held_retirement_does_not_block_stop_or_drop_ownership() {
     let (held, held_weak) = graph();
     callback
         .custody
-        .set_held_retirement(Some(ReturnedPublication::Ordinary(Publication {
+        .set_held_retirement(Some(ReturnedPublication::Ordinary(Box::new(Publication {
             pcm_frames: 0,
             forwarded_pcm: false,
             revision: 4,
@@ -601,7 +601,7 @@ fn held_retirement_does_not_block_stop_or_drop_ownership() {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             native_continuation: None,
             playback: Box::new(held),
-        })));
+        }))));
     let mut last_ticket = 0;
     for _ in 0..COMMANDS {
         last_ticket = control.command_with_ticket(PlaybackCommand::Play).unwrap();
@@ -754,7 +754,7 @@ fn shutdown_returns_active_deferred_and_queued_graphs_for_control_drops() {
     assert!(
         control
             .publications
-            .push(QueuedPublication::Ordinary(Publication {
+            .push(QueuedPublication::Ordinary(Box::new(Publication {
                 pcm_frames: 0,
                 forwarded_pcm: false,
                 revision: 3,
@@ -770,7 +770,7 @@ fn shutdown_returns_active_deferred_and_queued_graphs_for_control_drops() {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 native_continuation: None,
                 playback: Box::new(queued),
-            }))
+            })))
             .is_ok()
     );
     control.request_shutdown();

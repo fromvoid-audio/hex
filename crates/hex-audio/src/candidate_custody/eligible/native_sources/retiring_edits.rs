@@ -43,10 +43,9 @@ pub struct Receipt {
     ordinal: u64,
 }
 
-#[allow(clippy::large_enum_variant)] // One bounded control-side batch remains in its source cell.
 pub enum Progress {
     Pending,
-    Batch(Receipt, RecoveryEdits),
+    Batch(Receipt, Box<RecoveryEdits>),
     Disposition(Receipt),
     Complete,
 }
@@ -398,7 +397,10 @@ impl Custody {
                     .as_ref()
                     .and_then(|drain| drain.delivery)
             {
-                return Ok(Progress::Batch(Receipt { binding, ordinal }, batch));
+                return Ok(Progress::Batch(
+                    Receipt { binding, ordinal },
+                    Box::new(batch),
+                ));
             }
             if slot.starting || cell.pending {
                 return Err("native preparation is busy");
@@ -505,7 +507,10 @@ impl Custody {
                         .ok_or("native retiring edit receipt sequence exhausted")?;
                     drain.ordinal = ordinal;
                     drain.delivery = Some((ordinal, batch));
-                    Ok(Progress::Batch(Receipt { binding, ordinal }, batch))
+                    Ok(Progress::Batch(
+                        Receipt { binding, ordinal },
+                        Box::new(batch),
+                    ))
                 }
                 Err("native edit source is not live") => Ok(Progress::Pending),
                 Err(reason) => Err(reason),
@@ -613,7 +618,10 @@ impl Custody {
                 .ok_or("native retiring edit receipt sequence exhausted")?;
             drain.ordinal = ordinal;
             drain.delivery = Some((ordinal, batch));
-            return Ok(Progress::Batch(Receipt { binding, ordinal }, batch));
+            return Ok(Progress::Batch(
+                Receipt { binding, ordinal },
+                Box::new(batch),
+            ));
         }
         Ok(Progress::Pending)
     }

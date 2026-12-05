@@ -67,6 +67,18 @@ pub enum PluginProfile {
     Instrument,
 }
 
+/// Borrowed selection, placement, and authored program for private offline
+/// native processor preparation.
+pub struct OfflineProcessorRequest<'a> {
+    pub selection: EffectSelection<'a>,
+    pub owner: ProcessorChainOwner,
+    pub device_id: u64,
+    pub sample_rate: u32,
+    pub profile: PluginProfile,
+    pub state: &'a NativeDeviceState,
+    pub authored: Option<&'a AuthoredSelection>,
+}
+
 /// Checked helper artifact held by the canonical worker. Actual native source,
 /// worker, endpoint, cancellation and retirement owners remain in its output Root.
 #[derive(Clone)]
@@ -79,17 +91,19 @@ pub struct Hosting {
 impl Hosting {
     /// Prepare a private offline source. Its reserved root is never admitted
     /// by the live output. The owner must join the instance before publishing.
-    #[allow(clippy::too_many_arguments)] // Exact offline source, destination, and authored program.
     pub fn prepare_offline_processor_on_control(
         &self,
-        selection: EffectSelection<'_>,
-        owner: ProcessorChainOwner,
-        device_id: u64,
-        sample_rate: u32,
-        profile: PluginProfile,
-        state: &NativeDeviceState,
-        authored: Option<&AuthoredSelection>,
+        request: OfflineProcessorRequest<'_>,
     ) -> Result<NativeEffect, String> {
+        let OfflineProcessorRequest {
+            selection,
+            owner,
+            device_id,
+            sample_rate,
+            profile,
+            state,
+            authored,
+        } = request;
         let identity =
             ProcessorInstanceIdentity::new(owner, device_id).map_err(|e| e.to_string())?;
         let pending = native::Pending::prepare_offline_restored_on_control(
@@ -146,7 +160,7 @@ impl Hosting {
         authored: Option<&AuthoredSelection>,
         bypassed: bool,
     ) -> Result<OfflineEffectPreparation, String> {
-        let effect = self.prepare_offline_processor_on_control(
+        let effect = self.prepare_offline_processor_on_control(OfflineProcessorRequest {
             selection,
             owner,
             device_id,
@@ -154,7 +168,7 @@ impl Hosting {
             profile,
             state,
             authored,
-        )?;
+        })?;
         OfflineEffectPreparation::from_effect_on_control(
             effect,
             Self::source_data_reservation()?.max_retained_data_bytes,
@@ -264,16 +278,6 @@ impl Hosting {
             },
         }
     }
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn from_test_build(build: InstanceBuild, limits: native::Limits) -> Self {
-        Self {
-            build,
-            limits,
-            grouped_editor_callbacks: false,
-            transport_space: false,
-        }
-    }
     /// Opt in before a live SDK controller is constructed. This grants no
     /// recorder scope and does not affect the isolated offline constructor.
     pub fn with_grouped_editor_callbacks(mut self) -> Self {
@@ -329,30 +333,32 @@ impl Hosting {
         };
         output
             .begin_native_source_preparation(
-                identity,
-                graph,
-                &self.build,
-                source,
-                native::Preparation {
-                    // Initial request only; Root replaces this entire binding.
-                    binding: Binding {
-                        root,
-                        instance: device_id,
-                        graph,
-                        epoch: 1,
+                crate::candidate_custody::NativeSourcePreparationRequest {
+                    identity,
+                    graph,
+                    build: &self.build,
+                    source,
+                    preparation: native::Preparation {
+                        // Initial request only; Root replaces this entire binding.
+                        binding: Binding {
+                            root,
+                            instance: device_id,
+                            graph,
+                            epoch: 1,
+                        },
+                        sample_rate: f64::from(sample_rate),
+                        quantum,
+                        input_channels: match profile {
+                            PluginProfile::Effect => 2,
+                            PluginProfile::Instrument => 0,
+                        },
+                        output_channels: 2,
+                        limits: self.limits,
                     },
-                    sample_rate: f64::from(sample_rate),
-                    quantum,
-                    input_channels: match profile {
-                        PluginProfile::Effect => 2,
-                        PluginProfile::Instrument => 0,
-                    },
-                    output_channels: 2,
-                    limits: self.limits,
+                    restore,
+                    trust: native::TrustUserCode::Acknowledged,
+                    timings,
                 },
-                restore,
-                native::TrustUserCode::Acknowledged,
-                timings,
             )
             .map_err(str::to_owned)
     }
@@ -513,5 +519,19 @@ mod tests {
             "vst3 class identity is invalid"
         );
         assert_eq!(digest(&"ab".repeat(32)).unwrap(), [0xab; 32]);
+    }
+}
+
+crate::include_vst3_sdk_tests! {
+    #[cfg(test)]
+    impl Hosting {
+        pub(crate) fn from_test_build(build: InstanceBuild, limits: native::Limits) -> Self {
+            Self {
+                build,
+                limits,
+                grouped_editor_callbacks: false,
+                transport_space: false,
+            }
+        }
     }
 }

@@ -12,16 +12,16 @@ fn absent_input() -> (InstanceBuild, native::Source, native::Preparation) {
 }
 fn start_absent(root: &Custody, restore: Option<NativeDeviceState>) -> Binding {
     let (build, source, preparation) = absent_input();
-    root.begin_native_source(
-        identity(),
-        12,
-        &build,
+    root.begin_native_source(NativeSourcePreparationRequest {
+        identity: identity(),
+        graph: 12,
+        build: &build,
         source,
         preparation,
         restore,
-        native::TrustUserCode::Acknowledged,
-        None,
-    )
+        trust: native::TrustUserCode::Acknowledged,
+        timings: None,
+    })
     .unwrap()
 }
 

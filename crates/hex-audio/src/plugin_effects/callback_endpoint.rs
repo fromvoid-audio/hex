@@ -4,11 +4,11 @@ use super::*;
 
 impl NativeEffectCallback {
     pub fn binding(&self) -> Binding {
-        self.configuration.binding
+        self.inner.configuration.binding
     }
 
     pub fn identity(&self) -> ProcessorInstanceIdentity {
-        self.configuration.identity
+        self.inner.configuration.identity
     }
 
     /// The enclosing endpoint bank has verified this callback is quiescent and
@@ -17,14 +17,15 @@ impl NativeEffectCallback {
         &self,
         frames: u32,
     ) -> Result<Option<hex_lattice::MainPassDelay>, DeviceContractError> {
-        if self.identity().owner() != ProcessorChainOwner::Main || self.dry.len() != frames as usize
+        if self.identity().owner() != ProcessorChainOwner::Main
+            || self.inner.dry.len() != frames as usize
         {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
-        if !self.bypass.settled_at_dry() {
+        if !self.inner.bypass.settled_at_dry() {
             return Ok(None);
         }
-        hex_lattice::MainPassDelay::copy_committed_ring(&self.dry, self.dry_cursor)
+        hex_lattice::MainPassDelay::copy_committed_ring(&self.inner.dry, self.inner.dry_cursor)
             .map(Some)
             .ok_or(DeviceContractError::ForeignProcessingUnavailable)
     }
@@ -40,15 +41,19 @@ impl NativeEffectCallback {
                 identity.owner(),
                 ProcessorChainOwner::Return(_) | ProcessorChainOwner::Track(_)
             )
-            || self.dry.len() != frames as usize
+            || self.inner.dry.len() != frames as usize
         {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
-        if !self.bypass.settled_at_dry() {
+        if !self.inner.bypass.settled_at_dry() {
             return Ok(false);
         }
-        if self.return_bypass_frame.map(std::num::NonZeroU64::get) == Some(frame)
-            && !self.concealed_output
+        if self
+            .inner
+            .return_bypass_frame
+            .map(std::num::NonZeroU64::get)
+            == Some(frame)
+            && !self.inner.concealed_output
         {
             Ok(true)
         } else {
@@ -57,7 +62,7 @@ impl NativeEffectCallback {
     }
 
     pub fn matches_worker(&self, worker: &NativeWorker) -> bool {
-        self.transport.matches_worker(worker)
+        self.inner.transport.matches_worker(worker)
     }
 
     /// Reserve an observation only on its constructor-paired endpoint. This
@@ -66,26 +71,31 @@ impl NativeEffectCallback {
         &self,
         source: &hex_plugin_host::transport::ParameterInputSource,
     ) -> Option<hex_plugin_host::transport::ParameterInputFence<'_>> {
-        self.transport.reserve_observed_parameter_input(source)
+        self.inner
+            .transport
+            .reserve_observed_parameter_input(source)
     }
 
     /// Bound one actual complete host callback before the engine stages any
     /// segments. A chunk/subsegment length is not the physical callback extent.
     pub fn begin_host_callback(&mut self, frames: usize) -> Result<(), Fault> {
-        self.transport.begin_physical_callback(frames)?;
-        self.concealed_output = false;
-        self.output_events.begin_callback();
-        self.tail.begin();
+        self.inner.transport.begin_physical_callback(frames)?;
+        self.inner.concealed_output = false;
+        self.inner.output_events.begin_callback();
+        self.inner.tail.begin();
         Ok(())
     }
 
     /// Only after complete final host-format acceptance. Engine success alone
     /// must not dispatch copied input; refusal revokes instead of retry/replay.
     pub fn finish_host_callback(&mut self, accepted: bool) -> Result<(), Fault> {
-        let published_at_ns = accepted.then(|| self.callback_clock.try_now_ns()).flatten();
-        self.transport
+        let published_at_ns = accepted
+            .then(|| self.inner.callback_clock.try_now_ns())
+            .flatten();
+        self.inner
+            .transport
             .finish_with_publish_timestamp(accepted, published_at_ns)?;
-        self.tail.commit();
+        self.inner.tail.commit();
         Ok(())
     }
 
@@ -94,15 +104,15 @@ impl NativeEffectCallback {
     pub(crate) fn take_accepted_editor_quantum(
         &mut self,
     ) -> Option<hex_plugin_host::transport::AcceptedEditorQuantum> {
-        self.transport.take_accepted_editor_quantum()
+        self.inner.transport.take_accepted_editor_quantum()
     }
 
     pub fn take_accepted_manual_parameter(&mut self) -> Option<AcceptedManualParameter> {
-        self.transport.take_accepted_manual_parameter()
+        self.inner.transport.take_accepted_manual_parameter()
     }
 
     pub(crate) fn end_staging_at_rendered_prefix(&mut self, frame: usize) {
-        self.transport.end_staging_at_rendered_prefix(frame);
+        self.inner.transport.end_staging_at_rendered_prefix(frame);
     }
 
     /// This original live epoch has accepted enough consecutive zero input to
@@ -113,19 +123,19 @@ impl NativeEffectCallback {
     pub fn reported_tail_is_drained(&self) -> bool {
         // Silence at an instrument's audio input says nothing about held MIDI
         // notes. Only the graph's future note owner can prove its release.
-        !self.configuration.prepared.is_instrument_profile()
-            && !self.transport.is_revoked()
-            && self.tail.drained()
+        !self.inner.configuration.prepared.is_instrument_profile()
+            && !self.inner.transport.is_revoked()
+            && self.inner.tail.drained()
     }
 
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn transport_fault_for_test(&self) -> Option<Fault> {
-        self.transport.fault()
+        self.inner.transport.fault()
     }
 
     crate::include_vst3_sdk_tests! {
         pub(crate) fn pending_requests_for_test(&self) -> usize {
-            self.transport.pending_requests_for_test()
+            self.inner.transport.pending_requests_for_test()
         }
     }
 
@@ -143,11 +153,11 @@ impl NativeEffectCallback {
             frames.fill([0.0; 2]);
             return;
         }
-        if self.configuration.prepared.is_instrument_profile() {
+        if self.inner.configuration.prepared.is_instrument_profile() {
             frames.fill([0.0; 2]);
         }
         self.advance_dry(frames);
-        frames.copy_from_slice(&self.dry_output[..frames.len()]);
+        frames.copy_from_slice(&self.inner.dry_output[..frames.len()]);
         if !node.bypassed {
             for frame in frames {
                 frame[0] *= node.output_gain;
@@ -158,12 +168,13 @@ impl NativeEffectCallback {
 
     /// Push `frames` into the dry history and record the aligned dry output.
     pub(super) fn advance_dry(&mut self, frames: &[[f32; 2]]) {
+        let inner = self.inner.as_mut();
         for (index, frame) in frames.iter().enumerate() {
-            self.dry_output[index] = self.dry[self.dry_cursor];
-            self.dry[self.dry_cursor] = *frame;
-            self.dry_cursor += 1;
-            if self.dry_cursor == self.dry.len() {
-                self.dry_cursor = 0;
+            inner.dry_output[index] = inner.dry[inner.dry_cursor];
+            inner.dry[inner.dry_cursor] = *frame;
+            inner.dry_cursor += 1;
+            if inner.dry_cursor == inner.dry.len() {
+                inner.dry_cursor = 0;
             }
         }
     }
@@ -183,40 +194,43 @@ impl NativeEffectCallback {
             .expect("test latency fits");
         let latency = prepared.total_latency_frames();
         Self {
-            configuration: Configuration {
-                identity,
-                binding,
-                sample_rate: 48_000,
-                state,
-                prepared,
-                authored: automation::SourceCapabilities::default(),
-                dense_raw_id: None,
-                manual_persistence: state_approval::ManualPersistenceTracker::default(),
-                program_revision: std::num::NonZeroU64::new(binding.epoch).unwrap(),
-                state_verifier: None,
-            },
-            transport: EffectTransport::Ordinary(transport),
-            callback_clock: crate::callback_clock::CallbackClock::prewarm_monotonic(),
-            input: [[0.0; 2]; MAX_FRAMES],
-            dry_output: [[0.0; 2]; MAX_FRAMES],
-            dry: vec![[0.0; 2]; latency as usize],
-            dry_cursor: 0,
-            concealed_output: false,
-            tail: tail::TailDrain::new(0, latency),
-            bypass: bypass::BypassMix::default(),
-            return_bypass_frame: None,
-            output_events: super::segment::OutputMidiQueue::new(),
+            inner: Box::new(NativeEffectCallbackInner {
+                configuration: Configuration {
+                    identity,
+                    binding,
+                    sample_rate: 48_000,
+                    state,
+                    prepared,
+                    authored: automation::SourceCapabilities::default(),
+                    dense_raw_id: None,
+                    manual_persistence: state_approval::ManualPersistenceTracker::default(),
+                    program_revision: std::num::NonZeroU64::new(binding.epoch).unwrap(),
+                    state_verifier: None,
+                },
+                transport: EffectTransport::Ordinary(transport),
+                callback_clock: crate::callback_clock::CallbackClock::prewarm_monotonic(),
+                input: [[0.0; 2]; MAX_FRAMES],
+                dry_output: [[0.0; 2]; MAX_FRAMES],
+                dry: vec![[0.0; 2]; latency as usize],
+                dry_cursor: 0,
+                concealed_output: false,
+                tail: tail::TailDrain::new(0, latency),
+                bypass: bypass::BypassMix::default(),
+                return_bypass_frame: None,
+                output_events: super::segment::OutputMidiQueue::new(),
+            }),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_instrument_profile_for_test(mut self) -> Self {
-        self.configuration.prepared = self.configuration.prepared.with_instrument_profile();
+        self.inner.configuration.prepared =
+            self.inner.configuration.prepared.with_instrument_profile();
         self
     }
 
     pub(super) fn matches(&self, node: ForeignProcessorNode<'_>) -> bool {
-        let config = &self.configuration;
+        let config = &self.inner.configuration;
         node.owner == config.identity.owner()
             && node.device_id == config.identity.device_id()
             && node.device_type == config.state.type_id()
@@ -226,7 +240,7 @@ impl NativeEffectCallback {
     }
 
     pub(super) fn revoke_for_stop(&mut self) {
-        self.output_events.clear();
-        self.transport.revoke_for_stop();
+        self.inner.output_events.clear();
+        self.inner.transport.revoke_for_stop();
     }
 }

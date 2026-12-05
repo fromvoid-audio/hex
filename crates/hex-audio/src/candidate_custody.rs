@@ -35,7 +35,7 @@ pub(crate) use eligible::native_sources::OrdinaryNativeReferences;
 pub(crate) use eligible::publication::{
     Active as ActiveEligibleCandidate, FinalReturn as EligibleFinalReturn, InstallDecision,
     Queued as QueuedEligibleCandidate, Returned as ReturnedEligibleCandidate, StageAction,
-    StreamInstall, StreamOutcome, StreamProgress, TempoStreamWindow,
+    StreamInstall, StreamOutcome, StreamProgress, StreamRenderLanes, TempoStreamWindow,
 };
 pub(crate) use eligible::{
     ActiveView as StreamActiveView, OrdinaryStreams, QuantumFailure, QuantumPins,
@@ -56,8 +56,8 @@ pub(crate) use eligible::{
 };
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use eligible::{
-    NativeSourceDataReservation, NativeSourcePreparationProgress, NativeSourcePreparationReturn,
-    RetiringEditLease, RetiringEditProgress, RetiringEditReceipt,
+    NativeSourceDataReservation, NativeSourcePreparationProgress, NativeSourcePreparationRequest,
+    NativeSourcePreparationReturn, RetiringEditLease, RetiringEditProgress, RetiringEditReceipt,
 };
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);

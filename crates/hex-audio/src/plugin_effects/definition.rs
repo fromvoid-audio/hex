@@ -230,8 +230,8 @@ impl<'a> NativeEffectDefinition<'a> {
     ) -> Result<Self, DeviceContractError> {
         Self::from_selected(effects.into_iter().map(|effect| {
             (
-                &effect.callback.configuration,
-                effect.callback.matches_worker(&effect.worker),
+                &effect.callback.inner.configuration,
+                effect.callback.matches_worker(&effect.inner.worker),
             )
         }))
     }

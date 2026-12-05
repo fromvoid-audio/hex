@@ -34,14 +34,14 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
                 failure.cause(),
                 Error::IoAt("native transport worker", _)
             ));
-            let Custody::Pair {
+            let Custody::Pair(pair) = &mut failure.custody else {
+                panic!("actual failed pair");
+            };
+            let PairCustody {
                 reaper,
                 _callback: callback,
                 native,
-            } = &mut failure.custody
-            else {
-                panic!("actual failed pair");
-            };
+            } = pair.as_mut();
             assert!(native.is_none());
             assert!(callback.matches_control(&reaper.control));
             let RetainedCallback::Ordinary(callback) = callback else {
@@ -75,12 +75,12 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
             std::thread::yield_now();
         };
         assert!(matches!(disposal, PreparationDisposal::Reaped(_)));
-        if let Custody::Pair {
-            reaper,
-            _callback: callback,
-            native,
-        } = &failure.custody
-        {
+        if let Custody::Pair(pair) = &failure.custody {
+            let PairCustody {
+                reaper,
+                _callback: callback,
+                native,
+            } = pair.as_ref();
             assert!(callback.matches_control(&reaper.control));
             assert!(native.is_some());
             assert!(reaper.worker.as_ref().unwrap().processor.is_none());
@@ -95,12 +95,12 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
             assert!(matches!(original, Error::Cancelled));
         }
         // Taking the cause did not extract or destroy either endpoint.
-        if let Custody::Pair {
-            reaper,
-            _callback: callback,
-            ..
-        } = &failure.custody
-        {
+        if let Custody::Pair(pair) = &failure.custody {
+            let PairCustody {
+                reaper,
+                _callback: callback,
+                ..
+            } = pair.as_ref();
             assert!(callback.matches_control(&reaper.control));
         }
         // Receipt did not destroy queues; final enclosing control disposal does.
@@ -159,11 +159,15 @@ fn dense_start_refusal_retains_the_exact_reserved_effect_or_instrument_source() 
         Custody::Source(_) if inputs == 0 => {
             assert!(matches!(failure.cause(), Error::Protocol(_)));
         }
-        Custody::Pair {
-            reaper,
-            _callback: RetainedCallback::Dense(callback),
-            native,
-        } if inputs == 2 => {
+        Custody::Pair(pair) if inputs == 2 => {
+            let PairCustody {
+                reaper,
+                _callback: RetainedCallback::Dense(callback),
+                native,
+            } = pair.as_mut()
+            else {
+                panic!("wrong native refusal custody");
+            };
             assert!(native.is_none());
             assert!(callback.matches_control(&reaper.control));
             assert_eq!(

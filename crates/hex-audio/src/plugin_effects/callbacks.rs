@@ -10,10 +10,10 @@ pub(crate) struct NativeEffectEntry {
 }
 impl NativeEffectEntry {
     pub(crate) fn has_live_epoch(&self) -> bool {
-        !self.staged && !self.callback.transport.is_revoked()
+        !self.staged && !self.callback.inner.transport.is_revoked()
     }
     pub(crate) fn transport_is_live(&self) -> bool {
-        !self.callback.transport.is_revoked()
+        !self.callback.inner.transport.is_revoked()
     }
 
     /// The next physical callback may be open before this endpoint stages any
@@ -51,7 +51,7 @@ impl NativeEffectEntry {
     }
     #[cfg(feature = "allocation-probe")]
     pub(crate) fn committed_frames_for_test(&self) -> u64 {
-        self.callback.transport.committed_position_for_test()
+        self.callback.inner.transport.committed_position_for_test()
     }
     pub(crate) fn callback(&self) -> &NativeEffectCallback {
         &self.callback
@@ -66,7 +66,7 @@ impl NativeEffectEntry {
         self.callback.binding()
     }
     pub(crate) fn quantum_frames(&self) -> usize {
-        usize::from(self.callback.configuration.prepared.quantum_frames())
+        usize::from(self.callback.inner.configuration.prepared.quantum_frames())
     }
     /// Render one visited segment. A fault of this endpoint's own transport
     /// (missed reply, invalid reply, worker/control revocation) is contained
@@ -75,29 +75,19 @@ impl NativeEffectEntry {
     /// endpoint keeps processing. A graph/configuration mismatch still fails
     /// the whole callback. Control observes the degraded entry through its
     /// worker's transport liveness; nothing is reported from the callback.
-    #[allow(clippy::too_many_arguments)] // Borrow the existing graph segment and its clock.
     pub(crate) fn process(
         &mut self,
         extent: usize,
-        node: ForeignProcessorNode<'_>,
-        offset: usize,
-        frames: &mut [[f32; 2]],
-        sidechain: Option<&[[f32; 2]]>,
-        parameters: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[ForeignNote],
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        lane: Option<ForeignModulationSamples<'_>>,
+        input: super::segment::SegmentInput<'_>,
     ) -> Result<(), DeviceContractError> {
         if !self.staged {
             if self.callback.begin_host_callback(extent).is_err() {
-                self.callback.pass_through_revoked(node, frames);
+                self.callback.pass_through_revoked(input.node, input.frames);
                 return Ok(());
             }
             self.staged = true;
         }
-        match self.callback.stage_segment(
-            node, offset, frames, sidechain, parameters, notes, clock, lane,
-        ) {
+        match self.callback.stage_segment(input) {
             // Staging refusal already revoked this epoch and left aligned dry.
             Err(DeviceContractError::ForeignProcessingFailed) => {
                 self.staged = false;
@@ -202,15 +192,15 @@ impl NativeEffectCallbacks {
             return Err(Error::Protocol("native effect endpoint capacity exceeded"));
         }
         let root = first.binding().root;
-        let rate = first.callback.configuration.sample_rate;
+        let rate = first.callback.inner.configuration.sample_rate;
         let quantum = first.prepared().quantum_frames();
         effects.sort_unstable_by_key(NativeEffect::binding);
         if effects.windows(2).any(|w| w[0].binding() == w[1].binding())
             || effects.iter().any(|effect| {
                 effect.binding().root != root
-                    || effect.callback.configuration.sample_rate != rate
+                    || effect.callback.inner.configuration.sample_rate != rate
                     || effect.prepared().quantum_frames() != quantum
-                    || !effect.callback.matches_worker(&effect.worker)
+                    || !effect.callback.matches_worker(&effect.inner.worker)
             })
         {
             return Err(Error::Protocol("native effect endpoint set differs"));
@@ -261,10 +251,14 @@ impl NativeEffectCallbacks {
                 if !entry.callback.matches_worker(worker) || !entry.transport_is_live() {
                     return Err(Error::Protocol("offline vst3 worker failed"));
                 }
-                if entry.callback.concealed_output {
+                if entry.callback.inner.concealed_output {
                     return Err(Error::Protocol("offline vst3 output is incomplete"));
                 }
-                let target = entry.callback.transport.dispatched_blocks_on_control();
+                let target = entry
+                    .callback
+                    .inner
+                    .transport
+                    .dispatched_blocks_on_control();
                 if worker.published_blocks_on_control() < target {
                     worker.wake_offline_on_control();
                     waiting.get_or_insert((worker, target));
@@ -311,18 +305,20 @@ impl NativeEffectCallbacks {
     }
 }
 impl NativeEffectCallbacks {
-    #[allow(clippy::too_many_arguments)] // Borrowed views share one physical acceptance.
     fn stage_segment(
         &mut self,
-        node: ForeignProcessorNode<'_>,
-        offset: usize,
-        frames: &mut [[f32; 2]],
-        sidechain: Option<&[[f32; 2]]>,
-        parameters: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[ForeignNote],
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        lane: Option<ForeignModulationSamples<'_>>,
+        input: super::segment::SegmentInput<'_>,
     ) -> Result<(), DeviceContractError> {
+        let super::segment::SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain,
+            parameters,
+            notes,
+            clock,
+            lane,
+        } = input;
         let selected = node.prepared.binding().and_then(|binding| {
             self.entries
                 .binary_search_by_key(&binding, NativeEffectEntry::binding)
@@ -330,7 +326,17 @@ impl NativeEffectCallbacks {
         });
         let result = match (self.cycle.extent(), selected) {
             (Some(extent), Some(index)) => self.entries[index].process(
-                extent, node, offset, frames, sidechain, parameters, notes, clock, lane,
+                extent,
+                super::segment::SegmentInput {
+                    node,
+                    offset,
+                    frames,
+                    sidechain,
+                    parameters,
+                    notes,
+                    clock,
+                    lane,
+                },
             ),
             _ => Err(DeviceContractError::ForeignProcessingUnavailable),
         };
@@ -373,7 +379,16 @@ impl ForeignProcessors for NativeEffectCallbacks {
         notes: &[ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(node, offset, frames, None, parameters, notes, clock, None)
+        self.stage_segment(super::segment::SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain: None,
+            parameters,
+            notes,
+            clock,
+            lane: None,
+        })
     }
     fn process_segment_with_sidechain(
         &mut self,
@@ -384,16 +399,16 @@ impl ForeignProcessors for NativeEffectCallbacks {
         parameters: &[hex_lattice_contract::ForeignParameterPoint],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(
+        self.stage_segment(super::segment::SegmentInput {
             node,
             offset,
             frames,
-            Some(sidechain),
+            sidechain: Some(sidechain),
             parameters,
-            &[],
+            notes: &[],
             clock,
-            None,
-        )
+            lane: None,
+        })
     }
     fn process_segment_with_modulation(
         &mut self,
@@ -403,7 +418,16 @@ impl ForeignProcessors for NativeEffectCallbacks {
         lane: ForeignModulationSamples<'_>,
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
-        self.stage_segment(node, offset, frames, None, &[], &[], clock, Some(lane))
+        self.stage_segment(super::segment::SegmentInput {
+            node,
+            offset,
+            frames,
+            sidechain: None,
+            parameters: &[],
+            notes: &[],
+            clock,
+            lane: Some(lane),
+        })
     }
     fn drain_output_notes(
         &mut self,

@@ -198,7 +198,7 @@ pub(crate) fn anchored() -> (
     control.enable_native_custody().unwrap();
     (control, data, errors, retirement)
 }
-#[allow(dead_code)]
+#[cfg(feature = "allocation-probe")]
 pub(crate) fn pair() -> crate::CandidateDomain {
     let mut runtime =
         hex_stream::StreamRuntime::new(hex_stream::StreamConfig::with_pool_pages(4), vec![])

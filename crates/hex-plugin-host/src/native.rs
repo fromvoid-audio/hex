@@ -68,7 +68,7 @@ struct ExchangeExtras<'a> {
 /// Unique actual child. Move this into the existing joining worker, never into
 /// the callback. Drop may wait for actual process retirement on that lane.
 pub struct Prepared {
-    lease: Lease,
+    lease: Box<Lease>,
     config: Configuration,
     ready: Ready,
     output_buses: Option<Box<[hex_plugin_state::buses::BusDescriptor]>>,
@@ -129,7 +129,12 @@ impl Prepared {
     /// retain its actual lease for independent, nonblocking disposal observation.
     /// This neither returns any callback endpoint nor grants graph admission.
     pub fn cancel_retained_on_control(self) -> PreparationFailure {
-        PreparationFailure::native(Error::Cancelled, self.lease, self.limits.retirement)
+        self.cancel_retained_with_cause_on_control(Error::Cancelled)
+    }
+    /// Same retained-lease cancellation as `cancel_retained_on_control`, storing
+    /// the caller's exact refusal cause without duplicating `Error` storage.
+    pub fn cancel_retained_with_cause_on_control(self, cause: Error) -> PreparationFailure {
+        PreparationFailure::native(cause, self.lease, self.limits.retirement)
     }
     /// Off-callback preparation. The caller must not independently reap these
     /// children or change their signal disposition while they are owned here.

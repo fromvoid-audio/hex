@@ -444,7 +444,7 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
         assert!(
             callback
                 .custody.retired
-                .push(ReturnedPublication::Ordinary(Publication {
+                .push(ReturnedPublication::Ordinary(Box::new(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,
                     revision: 0,
@@ -460,7 +460,7 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
                     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                     native_references: None,
                     playback: Box::new(graph),
-                }))
+                })))
                 .is_ok()
         );
     }

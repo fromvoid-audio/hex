@@ -12,6 +12,22 @@ pub(crate) use configuration::{
 };
 pub(super) use fences::capture_runtime_fence;
 
+pub(in crate::prepared) struct AdmittedPublishOptions<'a> {
+    pub(in crate::prepared) policy: PublicationPolicy,
+    pub(in crate::prepared) control_context_generation: u64,
+    pub(in crate::prepared) source_context: Option<hex_engine::AudioSourceContext>,
+    pub(in crate::prepared) admission: Option<FencedAdmission<'a>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(in crate::prepared) native_continuation:
+        Option<hex_plugin_host::transport::ParameterInputSource>,
+}
+
+pub(in crate::prepared) struct UnaccountedPublishOptions<'a> {
+    pub(in crate::prepared) admitted: AdmittedPublishOptions<'a>,
+    pub(in crate::prepared) explicit_control_context: bool,
+    pub(in crate::prepared) forwarded_pcm: bool,
+}
+
 use super::*;
 
 /// Classification of a refused ordinary graph publication.

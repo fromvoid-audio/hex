@@ -182,24 +182,45 @@ impl State {
                         observe,
                     ),
                     (Some(_), _, _, Some(_)) => return Err(Fault::InvalidParameters),
-                    (None, true, _, Some(EditorPlan::Single(plan))) => exchange
+                    (None, true, _, Some(plan)) if plan.as_single().is_some() => exchange
                         .exchange_armed_authored_with_editor_touch_on_worker(
                             block,
-                            plan,
+                            plan.as_single().unwrap_or(
+                                hex_plugin_host::protocol::EditorTouchPlan {
+                                    scope: plan.scope(),
+                                    parameter: 0,
+                                    base: 0.0,
+                                    reading: false,
+                                },
+                            ),
                             manual_parameter,
                         ),
-                    (None, false, _, Some(EditorPlan::Single(plan))) => {
-                        exchange.exchange_editor_touch_on_worker(block, plan)
-                    }
-                    (None, true, _, Some(EditorPlan::Group(plan))) => exchange
-                        .exchange_armed_authored_with_editor_group_touch_on_worker(
+                    (None, false, _, Some(plan)) if plan.as_single().is_some() => exchange
+                        .exchange_editor_touch_on_worker(
                             block,
-                            &plan,
-                            manual_parameter,
+                            plan.as_single().unwrap_or(
+                                hex_plugin_host::protocol::EditorTouchPlan {
+                                    scope: plan.scope(),
+                                    parameter: 0,
+                                    base: 0.0,
+                                    reading: false,
+                                },
+                            ),
                         ),
-                    (None, false, _, Some(EditorPlan::Group(_))) => {
+                    (None, true, _, Some(plan)) if plan.as_group().is_some() => {
+                        let Some(group) = plan.as_group() else {
+                            return Err(Fault::InvalidParameters);
+                        };
+                        exchange.exchange_armed_authored_with_editor_group_touch_on_worker(
+                            block,
+                            group,
+                            manual_parameter,
+                        )
+                    }
+                    (None, false, _, Some(plan)) if plan.as_group().is_some() => {
                         return Err(Fault::InvalidParameters);
                     }
+                    (None, _, _, Some(_)) => return Err(Fault::InvalidParameters),
                     (None, true, true, None) => exchange
                         .exchange_armed_authored_with_editor_on_worker(block, manual_parameter),
                     (None, false, true, None) => exchange.exchange_editor_on_worker(block),

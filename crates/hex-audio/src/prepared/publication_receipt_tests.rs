@@ -350,7 +350,7 @@ fn failed_enqueue_does_not_leave_a_cancellable_revision_or_block_next_publish() 
     let (mut control, mut callback) = channel(48_000).unwrap();
     control
         .publications
-        .push(QueuedPublication::Ordinary(Publication {
+        .push(QueuedPublication::Ordinary(Box::new(Publication {
             pcm_frames: 0,
             forwarded_pcm: false,
             revision: 99,
@@ -366,7 +366,7 @@ fn failed_enqueue_does_not_leave_a_cancellable_revision_or_block_next_publish() 
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             native_continuation: None,
             playback: Box::new(graph().0),
-        }))
+        })))
         .unwrap();
     let fence = control.capture_fresh_runtime_fence().unwrap();
     let rejected = control

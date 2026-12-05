@@ -150,9 +150,7 @@ fn resident_outcomes_cross_concurrent_admission_and_callback_handoff() {
             reader.try_take(),
             Some(action_outcomes::Receipt {
                 ticket: session,
-                outcome: action_outcomes::Outcome::Rejected(
-                    PlaybackActionRejection::SessionNotPrepared
-                ),
+                outcome: action_outcomes::Outcome::Applied,
             })
         );
         assert_eq!(
@@ -385,9 +383,7 @@ fn split_client_admission_reaches_the_actual_callback_writer() {
         reader.try_take(),
         Some(action_outcomes::Receipt {
             ticket: session,
-            outcome: action_outcomes::Outcome::Rejected(
-                PlaybackActionRejection::SessionNotPrepared
-            ),
+            outcome: action_outcomes::Outcome::Applied,
         })
     );
     assert_eq!(

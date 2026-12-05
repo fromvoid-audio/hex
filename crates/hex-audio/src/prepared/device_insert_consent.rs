@@ -191,19 +191,21 @@ impl PublicationControl {
     ) -> Result<u64, AdmittedPublishError<E>> {
         self.publish_admitted_with_source(
             playback,
-            PublicationPolicy::DeviceInsert {
-                predecessor: consent.predecessor,
-                fence: consent.fence,
+            AdmittedPublishOptions {
+                policy: PublicationPolicy::DeviceInsert {
+                    predecessor: consent.predecessor,
+                    fence: consent.fence,
+                },
+                control_context_generation: consent.candidate.project_generation,
+                source_context: Some(consent.candidate),
+                admission: Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
+                    bind: &mut bind_receipt,
+                    approved: Some(consent),
+                    preparation_deadline,
+                })),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                native_continuation: None,
             },
-            consent.candidate.project_generation,
-            Some(consent.candidate),
-            Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
-                bind: &mut bind_receipt,
-                approved: Some(consent),
-                preparation_deadline,
-            })),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            None,
             admit,
         )
     }
@@ -433,14 +435,16 @@ impl Callback {
         let window = streams.prepare_install(
             &mut next.playback,
             Some((&mut old.playback, context, old.revision)),
-            domain_pages,
-            false,
-            stream_prefix,
-            256,
-            false,
-            false,
-            Some(fade_remaining),
-            None,
+            &mut crate::candidate_custody::StreamInstall {
+                domains: domain_pages,
+                pending_play: false,
+                command_prefix: stream_prefix,
+                frames: 256,
+                fenced_restart: false,
+                foreign_continuation: false,
+                confirmed_fade: Some(fade_remaining),
+                tempo_cut: None,
+            },
         );
         match window {
             Ok(Some(_)) => Ok(true),
@@ -620,18 +624,22 @@ mod tests {
             control
                 .publish_unaccounted_with_native_continuation(
                     playback,
-                    PublicationPolicy::DeviceInsert { predecessor, fence },
-                    initial.project_generation,
-                    true,
-                    false,
-                    Some(candidate),
-                    Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
-                        preparation_deadline: deadline,
-                        approved: None,
-                        bind: &mut |_| {},
-                    })),
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    None,
+                    UnaccountedPublishOptions {
+                        admitted: AdmittedPublishOptions {
+                            policy: PublicationPolicy::DeviceInsert { predecessor, fence },
+                            control_context_generation: initial.project_generation,
+                            source_context: Some(candidate),
+                            admission: Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
+                                preparation_deadline: deadline,
+                                approved: None,
+                                bind: &mut |_| {},
+                            })),
+                            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                            native_continuation: None,
+                        },
+                        explicit_control_context: true,
+                        forwarded_pcm: false,
+                    },
                 )
                 .map_err(Box::new)
         };
@@ -801,20 +809,24 @@ mod tests {
             control
                 .publish_unaccounted_with_native_continuation(
                     Playback::try_from_prepared_with_session(Arc::clone(&next)).unwrap(),
-                    policy,
-                    initial.project_generation,
-                    true,
-                    false,
-                    Some(candidate),
-                    approval.map(|approved| {
-                        FencedAdmission::DeviceInsert(DeviceInsertAdmission {
-                            bind: &mut bind_receipt,
-                            approved: Some(approved),
-                            preparation_deadline: Instant::now() + Duration::from_secs(10),
-                        })
-                    }),
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    None,
+                    UnaccountedPublishOptions {
+                        admitted: AdmittedPublishOptions {
+                            policy,
+                            control_context_generation: initial.project_generation,
+                            source_context: Some(candidate),
+                            admission: approval.map(|approved| {
+                                FencedAdmission::DeviceInsert(DeviceInsertAdmission {
+                                    bind: &mut bind_receipt,
+                                    approved: Some(approved),
+                                    preparation_deadline: Instant::now() + Duration::from_secs(10),
+                                })
+                            }),
+                            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                            native_continuation: None,
+                        },
+                        explicit_control_context: true,
+                        forwarded_pcm: false,
+                    },
                 )
                 .unwrap()
         };
@@ -885,21 +897,25 @@ mod tests {
             let revision = control
                 .publish_unaccounted_with_native_continuation(
                     Playback::try_from_prepared_with_session(next).unwrap(),
-                    PublicationPolicy::DeviceInsert {
-                        predecessor,
-                        fence: consent.fence,
+                    UnaccountedPublishOptions {
+                        admitted: AdmittedPublishOptions {
+                            policy: PublicationPolicy::DeviceInsert {
+                                predecessor,
+                                fence: consent.fence,
+                            },
+                            control_context_generation: consent.candidate.project_generation,
+                            source_context: Some(consent.candidate),
+                            admission: Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
+                                approved: Some(consent),
+                                bind: &mut |_| {},
+                                preparation_deadline: Instant::now() + Duration::from_secs(10),
+                            })),
+                            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                            native_continuation: None,
+                        },
+                        explicit_control_context: true,
+                        forwarded_pcm: false,
                     },
-                    consent.candidate.project_generation,
-                    true,
-                    false,
-                    Some(consent.candidate),
-                    Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
-                        approved: Some(consent),
-                        bind: &mut |_| {},
-                        preparation_deadline: Instant::now() + Duration::from_secs(10),
-                    })),
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    None,
                 )
                 .unwrap();
             let receipt = control.fresh_runtime_receipt(revision).unwrap();
@@ -1108,21 +1124,25 @@ mod tests {
         let confirmed_revision = control
             .publish_unaccounted_with_native_continuation(
                 Playback::try_from_prepared_with_session(next).unwrap(),
-                PublicationPolicy::DeviceInsert {
-                    predecessor: offer.predecessor(),
-                    fence: offer.fence,
+                UnaccountedPublishOptions {
+                    admitted: AdmittedPublishOptions {
+                        policy: PublicationPolicy::DeviceInsert {
+                            predecessor: offer.predecessor(),
+                            fence: offer.fence,
+                        },
+                        control_context_generation: offer.candidate_context().project_generation,
+                        source_context: Some(offer.candidate_context()),
+                        admission: Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
+                            bind: &mut bind_receipt,
+                            approved: Some(offer),
+                            preparation_deadline: Instant::now() + Duration::from_secs(10),
+                        })),
+                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                        native_continuation: None,
+                    },
+                    explicit_control_context: true,
+                    forwarded_pcm: false,
                 },
-                offer.candidate_context().project_generation,
-                true,
-                false,
-                Some(offer.candidate_context()),
-                Some(FencedAdmission::DeviceInsert(DeviceInsertAdmission {
-                    bind: &mut bind_receipt,
-                    approved: Some(offer),
-                    preparation_deadline: Instant::now() + Duration::from_secs(10),
-                })),
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                None,
             )
             .unwrap();
         let confirmed_receipt = control.fresh_runtime_receipt(confirmed_revision).unwrap();

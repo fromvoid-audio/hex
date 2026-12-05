@@ -6,23 +6,22 @@ impl NativeEffect {
     /// Root calls this only after all graph references and the unique endpoint
     /// loan have returned. Old copied queues/dry history are destroyed on this
     /// control lane; failures retain the exact native/transport custody packet.
-    #[allow(clippy::result_large_err)] // Refusal retains the inline custody packet without late error-path allocation.
     pub(crate) fn into_quiescent_on_control(
         self,
     ) -> Result<(hex_plugin_host::native::Quiescent, NativeEffectRenewal), NativeWorkerStartFailure>
     {
-        let Self {
+        let Self { inner, callback } = self;
+        let NativeEffectInner {
             worker,
-            callback,
             source_metadata,
             state_authority,
-        } = self;
-        let NativeEffectCallback {
+        } = *inner;
+        let NativeEffectCallbackInner {
             transport,
             configuration,
             dry,
             ..
-        } = callback;
+        } = *callback.inner;
         let renewal = NativeEffectRenewal {
             binding: configuration.binding,
             identity: configuration.identity,
@@ -50,7 +49,6 @@ impl NativeEffect {
     /// Preserve the actual source/queue owners on every preparation refusal.
     /// Root must retain the failure until observed native disposal and final
     /// control destruction; successful construction is not graph admission.
-    #[allow(clippy::result_large_err)] // Root reserves both the larger success owner and actual failure packet before startup.
     pub fn prepare_retained_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -63,7 +61,6 @@ impl NativeEffect {
     /// original diagnostic allowance; preparation/exchange peaks and opaque
     /// resource reservations remain separate and cannot alone seal
     /// a native publication. Refusal retains the original instance for disposal.
-    #[allow(clippy::result_large_err)] // Refusal must return the inline custody packet with zero pre-limit allocation.
     pub(crate) fn prepare_retained_with_data_limit_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -102,7 +99,6 @@ impl NativeEffect {
     /// Query and arm selected raw parameters on the original source before it
     /// moves to the worker. IDs must be sorted and unique. This control-only
     /// preparation grants no graph admission, and refusal preserves custody.
-    #[allow(clippy::result_large_err)] // Refusal returns the inline custody packet without late error-path allocation.
     pub fn prepare_retained_with_authored_selection_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -119,7 +115,6 @@ impl NativeEffect {
         )
     }
 
-    #[allow(clippy::result_large_err)] // Refusal retains the actual source inline.
     pub(crate) fn prepare_with_renewal_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -149,7 +144,6 @@ impl NativeEffect {
     /// Reserve one exact continuous raw parameter on the original stereo
     /// effect. The selected raw ID must be included in the source metadata
     /// request. The host still owns graph admission and callback acceptance.
-    #[allow(clippy::result_large_err)] // Refusal retains the actual source inline.
     pub fn prepare_retained_with_dense_parameter_on_control(
         identity: ProcessorInstanceIdentity,
         instance: Prepared,
@@ -167,7 +161,6 @@ impl NativeEffect {
         )
     }
 
-    #[allow(clippy::result_large_err)] // The actual refused source stays inline in control custody without allocating.
     fn prepare_with_transport_on_control(
         identity: ProcessorInstanceIdentity,
         mut instance: Prepared,
@@ -351,22 +344,26 @@ impl NativeEffect {
             (worker, EffectTransport::Ordinary(callback))
         };
         Ok(Self {
-            worker,
-            source_metadata,
-            state_authority,
+            inner: Box::new(NativeEffectInner {
+                worker,
+                source_metadata,
+                state_authority,
+            }),
             callback: NativeEffectCallback {
-                configuration,
-                transport,
-                callback_clock,
-                input: [[0.0; 2]; MAX_FRAMES],
-                dry_output: [[0.0; 2]; MAX_FRAMES],
-                dry,
-                dry_cursor: 0,
-                concealed_output: false,
-                tail,
-                bypass: bypass::BypassMix::default(),
-                return_bypass_frame: None,
-                output_events: super::segment::OutputMidiQueue::new(),
+                inner: Box::new(NativeEffectCallbackInner {
+                    configuration,
+                    transport,
+                    callback_clock,
+                    input: [[0.0; 2]; MAX_FRAMES],
+                    dry_output: [[0.0; 2]; MAX_FRAMES],
+                    dry,
+                    dry_cursor: 0,
+                    concealed_output: false,
+                    tail,
+                    bypass: bypass::BypassMix::default(),
+                    return_bypass_frame: None,
+                    output_events: super::segment::OutputMidiQueue::new(),
+                }),
             },
         })
     }
@@ -446,6 +443,7 @@ impl NativeEffect {
         &mut self,
     ) -> Result<std::num::NonZeroU64, &'static str> {
         self.callback
+            .inner
             .configuration
             .reserve_program_revision_on_control()
     }
@@ -453,23 +451,23 @@ impl NativeEffect {
     pub(crate) fn retire_on_control(
         &mut self,
     ) -> Result<crate::plugin_worker::NativeWorkerRetirement, Error> {
-        self.worker.retire_on_control()
+        self.inner.worker.retire_on_control()
     }
 
     pub fn identity(&self) -> ProcessorInstanceIdentity {
-        self.callback.configuration.identity
+        self.callback.inner.configuration.identity
     }
 
     pub fn configuration(&self) -> &NativeDeviceState {
-        &self.callback.configuration.state
+        &self.callback.inner.configuration.state
     }
 
     pub fn binding(&self) -> Binding {
-        self.callback.configuration.binding
+        self.callback.inner.configuration.binding
     }
 
     pub fn prepared(&self) -> PreparedForeignProcessor {
-        self.callback.configuration.prepared
+        self.callback.inner.configuration.prepared
     }
 
     pub fn finite_tail_frames(&self) -> Option<u64> {
@@ -485,7 +483,10 @@ impl NativeEffect {
     pub fn transport_storage_on_control(
         &self,
     ) -> Option<hex_plugin_host::transport::ConstructorStorage> {
-        self.callback.transport.storage_on_control(&self.worker)
+        self.callback
+            .inner
+            .transport
+            .storage_on_control(&self.inner.worker)
     }
 
     /// Immutable source backing from this exact unsplit constructor pair.
@@ -494,8 +495,9 @@ impl NativeEffect {
         &self,
     ) -> Option<hex_plugin_host::native::PreparedStorage> {
         self.callback
+            .inner
             .transport
-            .source_storage_on_control(&self.worker)
+            .source_storage_on_control(&self.inner.worker)
     }
 
     /// Inspect the original worker/source/queues plus actual aligned dry Vec
@@ -507,14 +509,16 @@ impl NativeEffect {
         Some(NativeEffectStorage {
             worker: self
                 .callback
+                .inner
                 .transport
-                .worker_storage_on_control(&self.worker)?,
+                .worker_storage_on_control(&self.inner.worker)?,
             dry_data_bytes: self
                 .callback
+                .inner
                 .dry
                 .capacity()
                 .checked_mul(std::mem::size_of::<[f32; 2]>())?,
-            source_metadata_data_bytes: self.source_metadata.data_bytes()?,
+            source_metadata_data_bytes: self.inner.source_metadata.data_bytes()?,
             state_alias_handles: 1,
         })
     }
@@ -522,7 +526,7 @@ impl NativeEffect {
     /// Unique owner transfer, never a source/Root/publication ACK. The caller
     /// retains worker control custody until its actual callback carrier returns.
     pub fn into_parts(self) -> (NativeWorker, NativeEffectCallback) {
-        (self.worker, self.callback)
+        (self.inner.worker, self.callback)
     }
 }
 
