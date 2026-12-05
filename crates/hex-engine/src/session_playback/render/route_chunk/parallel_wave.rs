@@ -2,7 +2,7 @@
 //! task staging, and slot reclamation for native device chains.
 
 use super::super::*;
-use super::mix::{TrackMixOptions, advance_release_range, with_zeroed_track_buffer};
+use super::mix::{TrackMixChunk, TrackMixOptions, advance_release_range, with_zeroed_track_buffer};
 use super::source::{
     RouteSourceContext, SourceStage, render_release_raw, render_route_source_chunk,
 };
@@ -19,6 +19,17 @@ pub(super) struct ParallelWaveContext<'a, T> {
     pub(super) effect_clock: &'a crate::effect_clock::ArrangementEffectClock<'a>,
     pub(super) table: &'a hex_devices::SineTable,
     pub(super) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
+}
+
+pub(super) struct ParallelTrackFinish<'a, 'cap, 'wave> {
+    pub(super) revision: &'a PreparedRevision,
+    pub(super) arrangement_frame: u64,
+    pub(super) frame_offset: usize,
+    pub(super) output: &'a mut [Frame],
+    pub(super) capture: &'a mut Option<&'cap mut dyn CaptureSink>,
+    pub(super) wave: &'a mut Option<&'wave mut dyn crate::wave_executor::WaveExecutor>,
+    pub(super) release_cursor: &'a mut usize,
+    pub(super) wave_err: &'a mut Option<SessionPlaybackError>,
 }
 
 impl SessionPlayback {
@@ -50,8 +61,8 @@ impl SessionPlayback {
         }
 
         let active_drag_owner = native_parameter_input::active_processing_owner(
-            &self.native_parameter_state,
-            &self.live_native_input,
+            &self.native_input.native_parameter_state,
+            &self.native_input.live_native_input,
         );
         let precompute = ctx.revision.wave_precompute;
         let mut eligible = [false; crate::wave_executor::MAX_WAVE_TASKS];
@@ -86,17 +97,24 @@ impl SessionPlayback {
             }
             let chain = &self.device_chains[index];
             let audition = self
+                .aux_routers
                 .browser_audition
                 .voices
                 .for_track(&self.scratch.routes[index]);
-            let live_target = self.computer_keyboard.as_ref().is_some_and(|keyboard| {
-                !keyboard.is_source_input() && keyboard.track() == self.scratch.routes[index].id
-            }) || self.source_input_receiver() == Some(index)
+            let live_target = self
+                .live_input
+                .computer_keyboard
+                .as_ref()
+                .is_some_and(|keyboard| {
+                    !keyboard.is_source_input() && keyboard.track() == self.scratch.routes[index].id
+                })
+                || self.source_input_receiver() == Some(index)
                 || !audition.is_empty()
                 || ctx
                     .live_audio
                     .is_some_and(|input| input.track == self.scratch.routes[index].id)
                 || self
+                    .live_input
                     .current_sampler_keyboards
                     .iter()
                     .any(|k| k.track() == self.scratch.routes[index].id);
@@ -162,7 +180,7 @@ impl SessionPlayback {
             if !eligible[local] {
                 continue;
             }
-            let work_start = self.render_work.track(index);
+            let work_start = self.telemetry.render_work.track(index);
             let mut failed = false;
             with_zeroed_track_buffer(ctx.frame_count, |render_output| {
                 let prep_res = self.prepare_parallel_track_source(
@@ -173,7 +191,7 @@ impl SessionPlayback {
                     render_output,
                     pages.as_deref_mut(),
                 );
-                self.render_work.finish(work_start);
+                self.telemetry.render_work.finish(work_start);
                 if let Err(err) = prep_res {
                     prep_err = Some(err);
                     failed = true;
@@ -239,12 +257,15 @@ impl SessionPlayback {
         } = ctx.chunk_timing;
         let recording_track =
             self.revision.gain_recording_track() == Some(self.scratch.routes[index].id);
-        let recording_override = self.gain_recording_override.filter(|_| recording_track);
+        let recording_override = self
+            .capture_gain
+            .gain_recording_override
+            .filter(|_| recording_track);
         let smoothing = self.scratch.track_faders[index].active()
             && !track.has_gain_automation()
             && recording_override.is_none();
         let ordered = smoothing || track.requires_ordered_processing();
-        let metered_instrument = self.device_metering && track.instrument_id.is_some();
+        let metered_instrument = self.telemetry.device_metering && track.instrument_id.is_some();
 
         if ordered {
             let midi_route = effective_midi_route(&self.revision, &self.scratch.routes, index)?;
@@ -261,7 +282,7 @@ impl SessionPlayback {
                         .then_some(self.clocks.interactive_onset_floor)
                         .flatten(),
                     suppressions: &self.scratch.suppressions,
-                    continuations: &self.analytic_continuations,
+                    continuations: &self.analytic_state.analytic_continuations,
                     index,
                     raw: smoothing,
                     loop_fade: ctx.loop_fade,
@@ -276,7 +297,7 @@ impl SessionPlayback {
                 SourceStage::Audio,
             )?;
             track.apply_instrument_input_gain(render_output);
-            if self.device_metering {
+            if self.telemetry.device_metering {
                 track.instrument_meter.observe_input(render_output);
             }
             for release in &self.scratch.releases[release_range] {
@@ -284,8 +305,8 @@ impl SessionPlayback {
                     render_release_raw(
                         release,
                         self.revision.arrangement().shared_contexts(),
-                        &self.retained_contexts,
-                        &self.analytic_continuations,
+                        &self.analytic_state.retained_contexts,
+                        &self.analytic_state.analytic_continuations,
                         performance_frame,
                         self.clocks.playing,
                         render_output,
@@ -305,16 +326,18 @@ impl SessionPlayback {
                         .then_some(self.clocks.interactive_onset_floor)
                         .flatten(),
                     suppressions: &self.scratch.suppressions,
-                    continuations: &self.analytic_continuations,
+                    continuations: &self.analytic_state.analytic_continuations,
                     index,
                     raw: smoothing,
                     loop_fade: ctx.loop_fade,
                     timing: ctx.timing,
                     table: ctx.table,
                 },
-                &self.scratch.routes,
-                self.clocks.historical_floor,
-                &self.clocks.route_historical_floors,
+                shared_source::SharedSourceRoutes {
+                    routes: &self.scratch.routes,
+                    historical_floor: self.clocks.historical_floor,
+                    route_floors: &self.clocks.route_historical_floors,
+                },
                 &mut self.spans,
                 performance_frame,
                 arrangement_frame,
@@ -330,9 +353,9 @@ impl SessionPlayback {
                     sources: ctx.sources,
                     routes: &self.scratch.routes,
                     runtimes: &mut self.mutable_instruments,
-                    onsets: &mut self.mutable_onsets,
+                    onsets: &mut self.analytic_state.mutable_onsets,
                     suppressions: &self.scratch.suppressions,
-                    events: &mut self.mutable_events,
+                    events: &mut self.analytic_state.mutable_events,
                     spans: &mut self.spans,
                     performance_frame,
                     arrangement_frame,
@@ -343,7 +366,7 @@ impl SessionPlayback {
                         .then_some(self.clocks.interactive_onset_floor)
                         .flatten(),
                     pending_shared_chase: self.route_state.pending_shared_chase,
-                    loop_region: if self.linear_arrangement_export {
+                    loop_region: if self.handoff_policy.linear_arrangement_export {
                         None
                     } else {
                         ctx.region.filter(|region| region.enabled())
@@ -355,7 +378,7 @@ impl SessionPlayback {
                 None,
             )?;
             track.apply_instrument_output_gain(render_output);
-            if self.device_metering {
+            if self.telemetry.device_metering {
                 track.instrument_meter.observe_output(render_output);
             }
             return Ok(());
@@ -366,8 +389,8 @@ impl SessionPlayback {
                 render_release_raw(
                     release,
                     self.revision.arrangement().shared_contexts(),
-                    &self.retained_contexts,
-                    &self.analytic_continuations,
+                    &self.analytic_state.retained_contexts,
+                    &self.analytic_state.analytic_continuations,
                     performance_frame,
                     self.clocks.playing,
                     render_output,
@@ -390,7 +413,7 @@ impl SessionPlayback {
                         .then_some(self.clocks.interactive_onset_floor)
                         .flatten(),
                     suppressions: &self.scratch.suppressions,
-                    continuations: &self.analytic_continuations,
+                    continuations: &self.analytic_state.analytic_continuations,
                     index,
                     raw: false,
                     loop_fade: ctx.loop_fade,
@@ -421,7 +444,7 @@ impl SessionPlayback {
                     .then_some(self.clocks.interactive_onset_floor)
                     .flatten(),
                 suppressions: &self.scratch.suppressions,
-                continuations: &self.analytic_continuations,
+                continuations: &self.analytic_state.analytic_continuations,
                 index,
                 raw: false,
                 loop_fade: ctx.loop_fade,
@@ -445,20 +468,22 @@ impl SessionPlayback {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_parallel_track_slot(
         &mut self,
         index: usize,
         slot: usize,
-        revision: &PreparedRevision,
-        arrangement_frame: u64,
-        frame_offset: usize,
-        output: &mut [Frame],
-        capture: &mut Option<&mut dyn CaptureSink>,
-        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
-        release_cursor: &mut usize,
-        wave_err: &mut Option<SessionPlaybackError>,
+        finish: ParallelTrackFinish<'_, '_, '_>,
     ) {
+        let ParallelTrackFinish {
+            revision,
+            arrangement_frame,
+            frame_offset,
+            output,
+            capture,
+            wave,
+            release_cursor,
+            wave_err,
+        } = finish;
         with_zeroed_track_buffer(output.len(), |render_output| {
             let Some(exec) = wave.as_deref_mut() else {
                 if wave_err.is_none() {
@@ -476,7 +501,7 @@ impl SessionPlayback {
                 *wave_err = Some(SessionPlaybackError::DeviceRuntime);
                 return;
             }
-            let work_start = self.render_work.track(index);
+            let work_start = self.telemetry.render_work.track(index);
             let finish_res = (|| {
                 let track = revision
                     .arrangement()
@@ -485,30 +510,35 @@ impl SessionPlayback {
                     .ok_or(SessionPlaybackError::UnknownTrack)?;
                 let recording_track =
                     self.revision.gain_recording_track() == Some(self.scratch.routes[index].id);
-                let recording_override = self.gain_recording_override.filter(|_| recording_track);
+                let recording_override = self
+                    .capture_gain
+                    .gain_recording_override
+                    .filter(|_| recording_track);
                 let smoothing = self.scratch.track_faders[index].active()
                     && !track.has_gain_automation()
                     && recording_override.is_none();
                 self.mix_rendered_track_chunk(
-                    index,
-                    track,
-                    revision.arrangement().sample_rate(),
-                    arrangement_frame,
-                    frame_offset,
+                    TrackMixChunk {
+                        index,
+                        track,
+                        sample_rate: revision.arrangement().sample_rate(),
+                        arrangement_frame,
+                        frame_offset,
+                        options: TrackMixOptions {
+                            live_target: false,
+                            already_mixed: false,
+                            smoothing,
+                        },
+                    },
                     render_output,
                     output,
                     capture,
-                    TrackMixOptions {
-                        live_target: false,
-                        already_mixed: false,
-                        smoothing,
-                    },
                 )
             })();
             if let Err(err) = finish_res {
                 *wave_err = Some(err);
             }
-            self.render_work.finish(work_start);
+            self.telemetry.render_work.finish(work_start);
         });
     }
 }

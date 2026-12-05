@@ -18,7 +18,9 @@ mod retarget_deadline_tests;
 #[cfg(test)]
 mod steal_tests;
 mod volume;
+pub(crate) use frozen_parameters::FrozenTailContext;
 pub(crate) use live::{ImportedLiveOccurrence, LiveInputId};
+pub(crate) use render::{SegmentHostInputs, TrackSegmentSpan};
 pub(crate) use volume::{VolumeLookup, VolumeSlice};
 mod budget;
 mod render;

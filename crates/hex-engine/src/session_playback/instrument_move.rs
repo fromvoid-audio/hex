@@ -348,7 +348,7 @@ mod tests {
                 .is_none()
         );
 
-        after.require_continuous_insert = true;
+        after.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             after.advance_native_removal_from(&mut before).unwrap(),
             crate::session_playback::NativeRemovalProgress::Fading

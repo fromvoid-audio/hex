@@ -153,7 +153,7 @@ impl SessionPlayback {
                                 span.start,
                                 span.gate_end,
                                 span.end,
-                                sampler.detach(&previous.analytic_continuations),
+                                sampler.detach(&previous.analytic_state.analytic_continuations),
                                 previous.clocks.arrangement_frame,
                                 previous.clocks.performance_frame,
                             );
@@ -183,7 +183,7 @@ impl SessionPlayback {
                                                 old_track,
                                                 previous.clocks.arrangement_frame,
                                                 previous.revision.gain_recording_track(),
-                                                previous.live_gain.audible(),
+                                                previous.capture_gain.live_gain.audible(),
                                             ),
                                             continuation: None,
                                             inline_tuning_owned: false,
@@ -531,6 +531,7 @@ impl SessionPlayback {
             });
         }
         let faded_instrument_track = self
+            .device_transitions
             .native_removal
             .and_then(|pending| pending.faded_instrument_track(previous));
         let candidate_loop_end = self
@@ -544,14 +545,14 @@ impl SessionPlayback {
                 capacity: self.route_state.release_capacity,
                 arrangement_cut,
                 candidate_loop_end,
+                arrangement_instrument_changed,
+                track_map,
+                faded_instrument_track,
+                old_floor,
+                carried_suppression_count,
+                powered_off_receivers,
             },
             previous,
-            arrangement_instrument_changed,
-            track_map,
-            faded_instrument_track,
-            old_floor,
-            carried_suppression_count,
-            powered_off_receivers,
             &mut next_order,
         )?;
         if arrangement_cut != previous.clocks.arrangement_frame {
@@ -619,16 +620,18 @@ impl SessionPlayback {
                     route.owner,
                 );
             let (candidates, candidate_count, source_frame) = Self::mutable_candidates_at_cut(
-                &self.revision,
-                crate::session_inventory::EffectiveSessionMidi::new(
-                    self.revision.session(),
-                    self.midi_admission.as_ref(),
-                ),
-                new_index,
-                route.id,
-                route.owner,
+                super::super::super::continuation_plan::prefix::MutableCutQuery {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    track_index: new_index,
+                    track_id: route.id,
+                    owner: route.owner,
+                    arrangement_cut: arrangement_query_cut,
+                },
                 previous,
-                arrangement_query_cut,
                 &candidate_timing,
                 &mut self.spans,
             )?;
@@ -854,12 +857,12 @@ impl SessionPlayback {
                     releases: &mut self.scratch.releases,
                     suppressions: &mut self.scratch.suppressions,
                     capacity: self.route_state.release_capacity,
+                    midi_route_changed,
+                    track_map,
+                    powered_off_receivers,
+                    analytic_owner_matches,
                 },
                 previous,
-                midi_route_changed,
-                track_map,
-                powered_off_receivers,
-                analytic_owner_matches,
                 &old_clock,
                 &candidate_timing,
                 &mut next_order,

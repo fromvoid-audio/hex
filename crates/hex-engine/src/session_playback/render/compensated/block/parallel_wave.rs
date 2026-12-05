@@ -19,20 +19,30 @@ impl StagedWave {
     }
 }
 
+pub(super) struct ParallelWaveCall<'a, P: MediaPages + ?Sized> {
+    pub(super) owner_wave: crate::signal_graph::OwnerWave,
+    pub(super) pages: Option<&'a mut P>,
+    pub(super) inputs: RenderBlockInputs<'a>,
+    pub(super) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
+}
+
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_execute_parallel_wave<P: MediaPages + ?Sized>(
         &mut self,
-        owner_wave: crate::signal_graph::OwnerWave,
         ctx: &RouteBlockContext<'_>,
-        scratch: &mut RouteBlockScratch,
-        mut pages: Option<&mut P>,
-        observer: &Option<&mut crate::NodeSignalObserver<'_>>,
-        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
-        inputs: RenderBlockInputs<'_>,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
-        return_written_mask: &mut u64,
+        call: ParallelWaveCall<'_, P>,
+        io: &mut RouteBlockWaveIo<'_, '_, '_, '_, '_>,
     ) -> Result<StagedWave, SessionPlaybackError> {
+        let ParallelWaveCall {
+            owner_wave,
+            mut pages,
+            inputs,
+            external,
+        } = call;
+        let scratch = &mut *io.scratch;
+        let observer = &*io.observer;
+        let wave = &mut *io.wave;
+        let return_written_mask = &mut *io.return_written_mask;
         let mut staged = StagedWave::none();
         let min_tasks = wave
             .as_deref()
@@ -50,8 +60,8 @@ impl SessionPlayback {
         let mut high_delays = [0u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS];
         let mut high_delay_count = 0usize;
         let active_drag_owner = native_parameter_input::active_processing_owner(
-            &self.native_parameter_state,
-            &self.live_native_input,
+            &self.native_input.native_parameter_state,
+            &self.native_input.live_native_input,
         );
         let precompute = self.revision.wave_precompute;
         let mut wave_uses_external = false;
@@ -98,7 +108,7 @@ impl SessionPlayback {
                     true
                 };
             for (local, is_eligible) in eligible.iter_mut().enumerate().take(wave_len) {
-                let owner = if let Some(pm) = self.processor_midi_router.as_deref() {
+                let owner = if let Some(pm) = self.aux_routers.processor_midi_router.as_deref() {
                     *pm.owner_order
                         .get(owner_wave.start + local)
                         .ok_or(SessionPlaybackError::DeviceRuntime)?
@@ -111,6 +121,7 @@ impl SessionPlayback {
                             || ctx.source_input_receiver == Some(index)
                             || self.source_effects.has_chain(index)
                             || self
+                                .aux_routers
                                 .processor_midi_router
                                 .as_deref()
                                 .is_some_and(|pm| pm.participates_in_routing(index))
@@ -138,6 +149,7 @@ impl SessionPlayback {
                             continue;
                         }
                         let keyboard_track = self
+                            .live_input
                             .computer_keyboard
                             .as_ref()
                             .is_some_and(|kb| !kb.is_source_input() && kb.track() == route.id);
@@ -225,7 +237,7 @@ impl SessionPlayback {
             if !is_eligible {
                 continue;
             }
-            let Some(owner) = (if let Some(pm) = self.processor_midi_router.as_deref() {
+            let Some(owner) = (if let Some(pm) = self.aux_routers.processor_midi_router.as_deref() {
                 pm.owner_order.get(owner_wave.start + local).copied()
             } else {
                 self.compensation
@@ -305,14 +317,14 @@ impl SessionPlayback {
         inputs: RenderBlockInputs<'_>,
     ) -> Result<usize, SessionPlaybackError> {
         let count = ctx.count;
-        let work_start = self.render_work.track(index);
+        let work_start = self.telemetry.render_work.track(index);
         let route = self.scratch.routes[index];
         let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
             crate::wave_executor::MAX_WAVE_STAGES];
         let (has_instrument, has_midi_source, device_count) = {
             let track = &self.revision.arrangement().tracks()[index];
             let Some(compensation) = self.compensation.as_ref() else {
-                self.render_work.finish(work_start);
+                self.telemetry.render_work.finish(work_start);
                 return Err(SessionPlaybackError::DeviceRuntime);
             };
             let devices = &compensation.graph.tracks[index].devices;
@@ -368,7 +380,12 @@ impl SessionPlayback {
                 let prep_res: Result<(), SessionPlaybackError> = (|| {
                     let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
                         && route.audio_release.is_none()
-                        && self.browser_audition.voices.for_track(&route).is_empty()
+                        && self
+                            .aux_routers
+                            .browser_audition
+                            .voices
+                            .for_track(&route)
+                            .is_empty()
                         && !ctx
                             .loop_fade
                             .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
@@ -389,7 +406,7 @@ impl SessionPlayback {
                                     .then_some(self.clocks.interactive_onset_floor)
                                     .flatten(),
                                 suppressions: &self.scratch.suppressions,
-                                continuations: &self.analytic_continuations,
+                                continuations: &self.analytic_state.analytic_continuations,
                                 index,
                                 raw: true,
                                 loop_fade: ctx.loop_fade,
@@ -401,7 +418,9 @@ impl SessionPlayback {
                             ctx.arrangement_frame,
                             audio,
                             pages.as_deref_mut(),
-                            SourceStage::audio(self.browser_audition.voices.for_track(&route)),
+                            SourceStage::audio(
+                                self.aux_routers.browser_audition.voices.for_track(&route),
+                            ),
                         )?;
                     }
                     if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
@@ -441,16 +460,18 @@ impl SessionPlayback {
                                     .then_some(self.clocks.interactive_onset_floor)
                                     .flatten(),
                                 suppressions: &self.scratch.suppressions,
-                                continuations: &self.analytic_continuations,
+                                continuations: &self.analytic_state.analytic_continuations,
                                 index,
                                 raw: true,
                                 loop_fade: None,
                                 timing: &ctx.timing,
                                 table: self.revision.session().sine_table(),
                             },
-                            &self.scratch.routes,
-                            self.clocks.historical_floor,
-                            &self.clocks.route_historical_floors,
+                            shared_source::SharedSourceRoutes {
+                                routes: &self.scratch.routes,
+                                historical_floor: self.clocks.historical_floor,
+                                route_floors: &self.clocks.route_historical_floors,
+                            },
                             &mut self.spans,
                             ctx.performance_frame,
                             ctx.arrangement_frame,
@@ -468,9 +489,9 @@ impl SessionPlayback {
                                 sources: inputs.sources,
                                 routes: &self.scratch.routes,
                                 runtimes: &mut self.mutable_instruments,
-                                onsets: &mut self.mutable_onsets,
+                                onsets: &mut self.analytic_state.mutable_onsets,
                                 suppressions: &self.scratch.suppressions,
-                                events: &mut self.mutable_events,
+                                events: &mut self.analytic_state.mutable_events,
                                 spans: &mut self.spans,
                                 performance_frame: ctx.performance_frame,
                                 arrangement_frame: ctx.arrangement_frame,
@@ -482,7 +503,7 @@ impl SessionPlayback {
                                     .then_some(self.clocks.interactive_onset_floor)
                                     .flatten(),
                                 pending_shared_chase: self.route_state.pending_shared_chase,
-                                loop_region: if self.linear_arrangement_export {
+                                loop_region: if self.handoff_policy.linear_arrangement_export {
                                     None
                                 } else {
                                     ctx.region.filter(|region| region.enabled())
@@ -500,8 +521,8 @@ impl SessionPlayback {
                         render_release_raw(
                             release,
                             self.revision.arrangement().shared_contexts(),
-                            &self.retained_contexts,
-                            &self.analytic_continuations,
+                            &self.analytic_state.retained_contexts,
+                            &self.analytic_state.analytic_continuations,
                             ctx.performance_frame,
                             true,
                             &mut generator[..frames],
@@ -522,7 +543,7 @@ impl SessionPlayback {
                         add_main_track(audio, &self.scratch.resident_sources[index][..count]);
                     }
                     track.apply_instrument_input_gain(audio);
-                    if self.device_metering {
+                    if self.telemetry.device_metering {
                         track.instrument_meter.observe_input(audio);
                     }
                     compensation
@@ -546,7 +567,7 @@ impl SessionPlayback {
                         }
                     }
                     track.apply_instrument_output_gain(audio);
-                    if self.device_metering {
+                    if self.telemetry.device_metering {
                         track.instrument_meter.observe_output(audio);
                     }
                     Ok(())
@@ -560,7 +581,7 @@ impl SessionPlayback {
                 }
             },
         );
-        self.render_work.finish(work_start);
+        self.telemetry.render_work.finish(work_start);
         match stage_res {
             Ok(slot) => Ok(slot),
             Err(returned) => {
@@ -620,18 +641,18 @@ impl SessionPlayback {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn reclaim_parallel_wave_owner(
         &mut self,
         slot: usize,
         owner: crate::signal_graph::Owner,
         ctx: &RouteBlockContext<'_>,
-        scratch: &mut RouteBlockScratch,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
+        io: &mut RouteBlockWaveIo<'_, '_, '_, '_, '_>,
         wave_err: &mut Option<SessionPlaybackError>,
-        return_written_mask: &mut u64,
     ) {
+        let scratch = &mut *io.scratch;
+        let capture = &mut *io.capture;
+        let wave = &mut *io.wave;
+        let return_written_mask = &mut *io.return_written_mask;
         let count = ctx.count;
         match owner {
             crate::signal_graph::Owner::Track(index) => {
@@ -656,7 +677,7 @@ impl SessionPlayback {
                     ));
                     return;
                 }
-                let work_start = self.render_work.track(index);
+                let work_start = self.telemetry.render_work.track(index);
                 let res = self.finish_compensated_track_block(
                     index,
                     ctx,
@@ -665,7 +686,7 @@ impl SessionPlayback {
                     capture,
                     return_written_mask,
                 );
-                self.render_work.finish(work_start);
+                self.telemetry.render_work.finish(work_start);
                 if let Err(err) = res {
                     *wave_err = Some(err);
                 }
@@ -696,7 +717,7 @@ impl SessionPlayback {
                     ));
                     return;
                 }
-                let work_start = self.render_work.return_bus(index);
+                let work_start = self.telemetry.render_work.return_bus(index);
                 let res = if has_feeds {
                     self.finish_compensated_return_from_send_buf(
                         index,
@@ -708,7 +729,7 @@ impl SessionPlayback {
                 } else {
                     self.finish_compensated_return_in_place(index, ctx, capture)
                 };
-                self.render_work.finish(work_start);
+                self.telemetry.render_work.finish(work_start);
                 if let Err(err) = res {
                     *wave_err = Some(err);
                 }

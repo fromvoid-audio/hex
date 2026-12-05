@@ -117,18 +117,22 @@ pub(in crate::session_playback::handoff) fn mutable_session_clip_matches(
         })
 }
 
+pub(in crate::session_playback::handoff) struct MutableCutQuery<'a> {
+    pub(in crate::session_playback::handoff) revision: &'a PreparedRevision,
+    pub(in crate::session_playback::handoff) midi:
+        crate::session_inventory::EffectiveSessionMidi<'a>,
+    pub(in crate::session_playback::handoff) track_index: usize,
+    pub(in crate::session_playback::handoff) track_id: TrackId,
+    pub(in crate::session_playback::handoff) owner: RouteOwner,
+    pub(in crate::session_playback::handoff) arrangement_cut: ArrangementQueryCut,
+}
+
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)] // Explicit old/candidate timing cut and cursor inputs.
     pub(in crate::session_playback::handoff) fn mutable_candidates_at_cut<
         T: MidiTiming + ?Sized,
     >(
-        revision: &PreparedRevision,
-        midi: crate::session_inventory::EffectiveSessionMidi<'_>,
-        track_index: usize,
-        track_id: TrackId,
-        owner: RouteOwner,
+        query: MutableCutQuery<'_>,
         previous: &Self,
-        arrangement_cut: ArrangementQueryCut,
         timing: &T,
         spans: &mut MidiSpanBuffer,
     ) -> Result<
@@ -139,6 +143,14 @@ impl SessionPlayback {
         ),
         SessionPlaybackError,
     > {
+        let MutableCutQuery {
+            revision,
+            midi,
+            track_index,
+            track_id,
+            owner,
+            arrangement_cut,
+        } = query;
         let mut candidates = [None; crate::mutable_instrument::MAX_MUTABLE_SPANS_PER_QUERY];
         let mut count = 0_usize;
         let source_frame = match owner {

@@ -249,7 +249,7 @@ impl AudioTransformPreparation {
         }))
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn compile_view(
         &self,
         target: ViewCompileTarget<'_>,

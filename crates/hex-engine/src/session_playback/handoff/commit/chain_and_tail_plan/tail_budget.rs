@@ -144,51 +144,56 @@ impl SessionPlayback {
         let old_main = &previous.revision.arrangement().main_device_chain;
         let new_main = &self.revision.arrangement().main_device_chain;
         let return_tail_plan = &mut out.return_tail_plan;
+        let mut tail_budget = crate::session_playback::return_effect_tails::ReturnTailBudget {
+            processor_count: &mut tail_processor_count,
+            runtime_bytes: &mut tail_runtime_bytes,
+            entry_count: &mut suffix_entry_count,
+        };
         ReturnEffectTailPlan::preflight_into(
-            previous.revision.arrangement().return_buses(),
-            &previous.return_chains,
-            &previous.return_effect_tails,
-            self.revision.arrangement().return_buses(),
-            &self.return_chains,
-            sample_rate,
-            &mut tail_processor_count,
-            &mut tail_runtime_bytes,
-            &mut suffix_entry_count,
-            continuation,
-            tail_policy,
+            crate::session_playback::return_effect_tails::ReturnTailPreflightContext {
+                old_buses: previous.revision.arrangement().return_buses(),
+                old_chains: &previous.return_chains,
+                old_tails: &previous.return_effect_tails,
+                new_buses: self.revision.arrangement().return_buses(),
+                new_chains: &self.return_chains,
+                sample_rate,
+                continuation,
+                tail_policy,
+            },
+            &mut tail_budget,
             return_tail_plan,
             |chain, start| validate_foreign_tail_sources(self, chain, start),
         )?;
         return_tail_plan.preflight_main(
-            &previous.main_chain,
-            &self.main_chain,
-            previous
-                .revision
-                .arrangement()
-                .signal_graph
-                .as_ref()
-                .map_or(0, |graph| graph.main_latency()),
-            sample_rate,
-            &mut tail_processor_count,
-            &mut tail_runtime_bytes,
-            &mut suffix_entry_count,
-            continuation,
-            // The passive cut or exact approved restart ended this worker's
-            // contribution. Off retains its authored ID, so the generic
-            // same-ID policy would otherwise preserve its incompatible tail.
-            if matches!(new_main.as_ref(), [off]
-                    if off.bypassed && off.definition.as_ref().is_some_and(|factory| factory.is_powered_off()))
-                && (main_pass_cut.is_some()
-                    || (confirmed_insert
-                        && self
-                            .main_chain
-                            .main_pass_removal_from(&previous.main_chain)
-                            .is_some()))
-            {
-                DeviceEditTailPolicy::Cut
-            } else {
-                tail_policy.for_chain(old_main, new_main)
+            crate::session_playback::return_effect_tails::MainTailPreflightContext {
+                old: &previous.main_chain,
+                current: &self.main_chain,
+                pre_main_arrival: previous
+                    .revision
+                    .arrangement()
+                    .signal_graph
+                    .as_ref()
+                    .map_or(0, |graph| graph.main_latency()),
+                sample_rate,
+                continuation,
+                // The passive cut or exact approved restart ended this worker's
+                // contribution. Off retains its authored ID, so the generic
+                // same-ID policy would otherwise preserve its incompatible tail.
+                tail_policy: if matches!(new_main.as_ref(), [off]
+                        if off.bypassed && off.definition.as_ref().is_some_and(|factory| factory.is_powered_off()))
+                    && (main_pass_cut.is_some()
+                        || (confirmed_insert
+                            && self
+                                .main_chain
+                                .main_pass_removal_from(&previous.main_chain)
+                                .is_some()))
+                {
+                    DeviceEditTailPolicy::Cut
+                } else {
+                    tail_policy.for_chain(old_main, new_main)
+                },
             },
+            &mut tail_budget,
             |chain, start| validate_foreign_tail_sources(self, chain, start),
         )?;
         if clock_transfer == 2
@@ -289,7 +294,9 @@ impl SessionPlayback {
             if powered_off_receivers[old_index] {
                 let cut = release.sample_frame(previous.clocks.performance_frame)?;
                 release.voice.power_off_at(cut, sample_rate);
-                release.voice.detach(&previous.analytic_continuations);
+                release
+                    .voice
+                    .detach(&previous.analytic_state.analytic_continuations);
                 release.continuation = None;
                 release.inline_tuning_owned = false;
             }
@@ -431,6 +438,7 @@ impl SessionPlayback {
                 };
                 let candidate_suffix_start = candidate_track.instrument_position();
                 let staged_reorder = self
+                    .device_transitions
                     .native_removal
                     .and_then(|pending| pending.reordered_track(previous))
                     == Some(old_route.id)
@@ -478,6 +486,7 @@ impl SessionPlayback {
                     && old_track.instrument_suffix_matrix()
                         == candidate_track.instrument_suffix_matrix();
                 let moved_receiver = self
+                    .device_transitions
                     .native_removal
                     .and_then(|pending| pending.track_move())
                     .is_some_and(|movement| movement.destination == candidate_index)
@@ -907,7 +916,10 @@ impl SessionPlayback {
             }
         }
 
-        if let Some(movement) = self.native_removal.and_then(|pending| pending.track_move())
+        if let Some(movement) = self
+            .device_transitions
+            .native_removal
+            .and_then(|pending| pending.track_move())
             && self.direct_audio_track_move_from(previous) != Some(movement)
         {
             return Err(SessionPlaybackError::DeviceRuntime);
@@ -980,7 +992,9 @@ impl SessionPlayback {
                     );
                 }
             } else {
-                release.voice.detach(&previous.analytic_continuations);
+                release
+                    .voice
+                    .detach(&previous.analytic_state.analytic_continuations);
             }
         }
         out.clock_transfer = clock_transfer;

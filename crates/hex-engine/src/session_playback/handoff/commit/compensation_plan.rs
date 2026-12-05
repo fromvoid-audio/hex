@@ -44,24 +44,41 @@ impl SessionPlayback {
         *out = Some(build().ok_or(SessionPlaybackError::DeviceRuntime)?);
         Ok(())
     }
+}
 
+struct MainPassDelayPlanInput {
+    return_pass_latency: Option<u32>,
+    main_pass_cut: Option<hex_lattice::NativeRemovalTransition>,
+    confirmed_insert: bool,
+    force_restart: bool,
+    continuous_insert: bool,
+    mapped_main_clock: bool,
+    demand_is_none: bool,
+    old_output_latency: u32,
+    new_main_latency: u32,
+    needed_floor: u32,
+}
+
+impl SessionPlayback {
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn plan_main_pass_delay_into(
         &self,
         previous: &Self,
-        return_pass_latency: Option<u32>,
-        main_pass_cut: Option<hex_lattice::NativeRemovalTransition>,
-        confirmed_insert: bool,
-        force_restart: bool,
-        continuous_insert: bool,
-        mapped_main_clock: bool,
-        demand_is_none: bool,
-        old_output_latency: u32,
-        new_main_latency: u32,
-        needed_floor: u32,
+        input: MainPassDelayPlanInput,
         out: &mut Option<hex_lattice::MainPassDelay>,
     ) -> Result<(), SessionPlaybackError> {
+        let MainPassDelayPlanInput {
+            return_pass_latency,
+            main_pass_cut,
+            confirmed_insert,
+            force_restart,
+            continuous_insert,
+            mapped_main_clock,
+            demand_is_none,
+            old_output_latency,
+            new_main_latency,
+            needed_floor,
+        } = input;
         *out = None;
         if let Some(latency) = return_pass_latency {
             if demand_is_none {
@@ -77,11 +94,16 @@ impl SessionPlayback {
                     .or_else(|| transition.foreign_return_pass_frames())
                     .or_else(|| transition.foreign_track_pass().map(|(_, frames)| frames));
                 if let Some(frames) = foreign_frames {
-                    if let Some(staged) = self.main_pass_delay.as_ref().filter(|delay| {
-                        delay.latency_frames() == needed_floor
-                            || (previous.main_pass_delay.is_none()
-                                && delay.latency_frames() == frames)
-                    }) {
+                    if let Some(staged) =
+                        self.device_transitions
+                            .main_pass_delay
+                            .as_ref()
+                            .filter(|delay| {
+                                delay.latency_frames() == needed_floor
+                                    || (previous.device_transitions.main_pass_delay.is_none()
+                                        && delay.latency_frames() == frames)
+                            })
+                    {
                         if staged.latency_frames() == needed_floor {
                             Self::write_main_pass_delay(out, || Some(*staged))?;
                         } else {
@@ -91,7 +113,9 @@ impl SessionPlayback {
                                 staged.with_additional_delay(extra)
                             })?;
                         }
-                    } else if let Some(existing) = previous.main_pass_delay.as_ref() {
+                    } else if let Some(existing) =
+                        previous.device_transitions.main_pass_delay.as_ref()
+                    {
                         let extra = needed_floor.saturating_sub(existing.latency_frames()) as usize;
                         Self::write_main_pass_delay(out, || existing.with_additional_delay(extra))?;
                     } else {
@@ -99,7 +123,7 @@ impl SessionPlayback {
                             hex_lattice::MainPassDelay::zeroed(needed_floor as usize)
                         })?;
                     }
-                } else if previous.main_pass_delay.is_none()
+                } else if previous.device_transitions.main_pass_delay.is_none()
                     && Self::write_main_pass_delay(out, || {
                         previous
                             .main_chain
@@ -109,7 +133,8 @@ impl SessionPlayback {
                     .is_ok()
                 {
                     return Ok(());
-                } else if let Some(existing) = previous.main_pass_delay.as_ref() {
+                } else if let Some(existing) = previous.device_transitions.main_pass_delay.as_ref()
+                {
                     let extra = needed_floor.saturating_sub(existing.latency_frames()) as usize;
                     Self::write_main_pass_delay(out, || existing.with_additional_delay(extra))?;
                 } else {
@@ -120,7 +145,7 @@ impl SessionPlayback {
             }
             return Ok(());
         }
-        if let Some(delay) = previous.main_pass_delay.as_ref() {
+        if let Some(delay) = previous.device_transitions.main_pass_delay.as_ref() {
             if confirmed_insert {
                 return Ok(());
             }
@@ -204,7 +229,7 @@ impl SessionPlayback {
         }
         let old_output_latency = previous.main_output_latency_frames();
         let new_main_latency = self.revision.arrangement().main_latency_frames();
-        let fits_retained_floor = previous.main_pass_delay.is_some()
+        let fits_retained_floor = previous.device_transitions.main_pass_delay.is_some()
             && !force_restart
             && mapped_main_clock
             && new_main_latency <= old_output_latency;
@@ -220,20 +245,22 @@ impl SessionPlayback {
         let needed_floor = old_output_latency.saturating_sub(new_main_latency);
         if return_pass_latency.is_some()
             || main_pass_cut.is_some()
-            || previous.main_pass_delay.is_some()
+            || previous.device_transitions.main_pass_delay.is_some()
         {
             self.plan_main_pass_delay_into(
                 previous,
-                return_pass_latency,
-                main_pass_cut,
-                confirmed_insert,
-                force_restart,
-                continuous_insert,
-                mapped_main_clock,
-                demand.is_none(),
-                old_output_latency,
-                new_main_latency,
-                needed_floor,
+                MainPassDelayPlanInput {
+                    return_pass_latency,
+                    main_pass_cut,
+                    confirmed_insert,
+                    force_restart,
+                    continuous_insert,
+                    mapped_main_clock,
+                    demand_is_none: demand.is_none(),
+                    old_output_latency,
+                    new_main_latency,
+                    needed_floor,
+                },
                 main_pass_delay_out,
             )?;
         } else {
@@ -254,7 +281,7 @@ impl SessionPlayback {
         // output to consume while its origin stamps fill. Source/instrument
         // history still passes through the complete planner below; Pause is
         // neither a reset nor a substitute for these proofs.
-        let first_compensation = self.candidate_admission_open
+        let first_compensation = self.handoff_policy.candidate_admission_open
             && mapped_main_clock
             && previous.compensation.is_none()
             && self.compensation.as_ref().is_some_and(|candidate| {
@@ -425,6 +452,7 @@ impl SessionPlayback {
                 return Some(history);
             }
             if let Some((bus, device)) = self
+                .device_transitions
                 .native_removal
                 .and_then(|pending| pending.return_power_on())
                 .filter(|&(bus, device)| {
@@ -443,6 +471,7 @@ impl SessionPlayback {
                 });
             }
             let staged_track = self
+                .device_transitions
                 .native_removal
                 .and_then(|removal| removal.staged_track_id(previous));
             history_track
@@ -536,7 +565,8 @@ impl SessionPlayback {
                 == self.periodic_tempo_at(previous.clocks.arrangement_frame)
             && donor_epoch_matches
         {
-            self.native_removal
+            self.device_transitions
+                .native_removal
                 .and_then(|pending| pending.group_reroute_track(previous))
                 .filter(|&track| {
                     compensation_pair.is_some_and(|(candidate, old)| {
@@ -547,6 +577,7 @@ impl SessionPlayback {
             None
         };
         let verified_flat_group_faders = self
+            .device_transitions
             .native_removal
             .and_then(|pending| pending.verified_flat_group_faders(previous));
         let removed_send_clock = !force_restart
@@ -653,7 +684,7 @@ impl SessionPlayback {
         // demand preview may still plan here, so the exclusion keeps that
         // preview a refusal like its commit.
         let relocate = (planned_transfer.is_none() || force_restart)
-            && !self.current_sampler_console
+            && !self.handoff_policy.current_sampler_console
             && !self.revision.requires_control_sampler_sources();
         if let Some(movement) = hosted_effect_move
             && demand.is_none()
@@ -821,7 +852,7 @@ impl SessionPlayback {
         // when timing and loop scope are unchanged.
         let paused_preserved_foreign_edit = relocate
             && !previous.clocks.playing
-            && self.require_continuous_insert
+            && self.handoff_policy.require_continuous_insert
             && foreign_handoff.requires_clock_continuity
             && !force_restart
             && source_transfer.is_none()

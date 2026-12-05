@@ -3,23 +3,28 @@
 //! and handoff into shared post-fader/send routing.
 use super::*;
 
+pub(super) struct InlineTrackInput<'a, P: MediaPages + ?Sized> {
+    pub(super) pages: Option<&'a mut P>,
+    pub(super) inputs: RenderBlockInputs<'a>,
+}
+
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_compensated_track_inline<P: MediaPages + ?Sized>(
         &mut self,
         index: usize,
         ctx: &RouteBlockContext<'_>,
-        scratch: &mut RouteBlockScratch,
-        mut pages: Option<&mut P>,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        inputs: RenderBlockInputs<'_>,
-        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
-        return_written_mask: &mut u64,
+        input: InlineTrackInput<'_, P>,
+        io: &mut RouteBlockWaveIo<'_, '_, '_, '_, '_>,
+        stage: ForeignRenderStage<'_>,
     ) -> Result<(), SessionPlaybackError> {
+        let InlineTrackInput { mut pages, inputs } = input;
+        let scratch = &mut *io.scratch;
+        let observer = &mut *io.observer;
+        let capture = &mut *io.capture;
+        let return_written_mask = &mut *io.return_written_mask;
+        let ForeignRenderStage { foreign, external } = stage;
         let count = ctx.count;
-        let work_start = self.render_work.track(index);
+        let work_start = self.telemetry.render_work.track(index);
         let inline_res: Result<(), SessionPlaybackError> = (|| {
             let route = self.scratch.routes[index];
             let generator = &mut scratch.generator[..count];
@@ -77,6 +82,7 @@ impl SessionPlayback {
             let releases = &remaining
                 [..remaining.partition_point(|entry| entry.location.track_index() == index)];
             let keyboard_track = self
+                .live_input
                 .computer_keyboard
                 .as_ref()
                 .is_some_and(|kb| !kb.is_source_input() && kb.track() == route.id);
@@ -96,7 +102,12 @@ impl SessionPlayback {
                 };
                 let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
                     && route.audio_release.is_none()
-                    && self.browser_audition.voices.for_track(&route).is_empty()
+                    && self
+                        .aux_routers
+                        .browser_audition
+                        .voices
+                        .for_track(&route)
+                        .is_empty()
                     && !ctx
                         .loop_fade
                         .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
@@ -117,7 +128,7 @@ impl SessionPlayback {
                                 .then_some(self.clocks.interactive_onset_floor)
                                 .flatten(),
                             suppressions: &self.scratch.suppressions,
-                            continuations: &self.analytic_continuations,
+                            continuations: &self.analytic_state.analytic_continuations,
                             index,
                             raw: true,
                             loop_fade: ctx.loop_fade,
@@ -129,7 +140,9 @@ impl SessionPlayback {
                         ctx.arrangement_frame,
                         audio,
                         pages.as_deref_mut(),
-                        SourceStage::audio(self.browser_audition.voices.for_track(&route)),
+                        SourceStage::audio(
+                            self.aux_routers.browser_audition.voices.for_track(&route),
+                        ),
                     )?;
                 }
             }
@@ -167,16 +180,18 @@ impl SessionPlayback {
                             .then_some(self.clocks.interactive_onset_floor)
                             .flatten(),
                         suppressions: &self.scratch.suppressions,
-                        continuations: &self.analytic_continuations,
+                        continuations: &self.analytic_state.analytic_continuations,
                         index,
                         raw: true,
                         loop_fade: None,
                         timing: &ctx.timing,
                         table: self.revision.session().sine_table(),
                     },
-                    &self.scratch.routes,
-                    self.clocks.historical_floor,
-                    &self.clocks.route_historical_floors,
+                    shared_source::SharedSourceRoutes {
+                        routes: &self.scratch.routes,
+                        historical_floor: self.clocks.historical_floor,
+                        route_floors: &self.clocks.route_historical_floors,
+                    },
                     &mut self.spans,
                     ctx.performance_frame,
                     ctx.arrangement_frame,
@@ -187,30 +202,34 @@ impl SessionPlayback {
             if ctx.source_input_receiver == Some(index) {
                 let authored = self.authored_source_voices(index)?;
                 source_live::render_source_live_input(
-                    &self.revision,
-                    self.computer_keyboard.as_deref_mut(),
-                    self.mutable_instruments[index].as_mut(),
-                    &mut self.mutable_onsets,
-                    &mut self.mutable_events,
-                    authored,
-                    ctx.performance_frame,
+                    source_live::SourceLiveInput {
+                        revision: &self.revision,
+                        keyboard: self.live_input.computer_keyboard.as_deref_mut(),
+                        source: self.mutable_instruments[index].as_mut(),
+                        onsets: &mut self.analytic_state.mutable_onsets,
+                        events: &mut self.analytic_state.mutable_events,
+                        authored,
+                        performance: ctx.performance_frame,
+                        timing: &ctx.timing,
+                        playing: true,
+                        parameter_values: None,
+                        pending: self.route_state.pending_shared_live,
+                    },
                     generator,
-                    &ctx.timing,
-                    true,
-                    None,
-                    self.route_state.pending_shared_live,
                 )?;
             }
 
             let is_pm_dest = self
+                .aux_routers
                 .processor_midi_router
                 .as_deref()
                 .is_some_and(|pm| pm.is_destination_track(index));
             let is_pm_source = self
+                .aux_routers
                 .processor_midi_router
                 .as_deref()
                 .is_some_and(|pm| pm.is_source_track(index));
-            if is_pm_dest && let Some(pm) = self.processor_midi_router.as_deref_mut() {
+            if is_pm_dest && let Some(pm) = self.aux_routers.processor_midi_router.as_deref_mut() {
                 pm.deliver_for_track(route.id.value())?;
                 if !pm.delivered.is_empty()
                     && let Some(runtime) = self
@@ -239,9 +258,9 @@ impl SessionPlayback {
                         sources: inputs.sources,
                         routes: &self.scratch.routes,
                         runtimes: &mut self.mutable_instruments,
-                        onsets: &mut self.mutable_onsets,
+                        onsets: &mut self.analytic_state.mutable_onsets,
                         suppressions: &self.scratch.suppressions,
-                        events: &mut self.mutable_events,
+                        events: &mut self.analytic_state.mutable_events,
                         spans: &mut self.spans,
                         performance_frame: ctx.performance_frame,
                         arrangement_frame: ctx.arrangement_frame,
@@ -253,7 +272,7 @@ impl SessionPlayback {
                             .then_some(self.clocks.interactive_onset_floor)
                             .flatten(),
                         pending_shared_chase: self.route_state.pending_shared_chase,
-                        loop_region: if self.linear_arrangement_export {
+                        loop_region: if self.handoff_policy.linear_arrangement_export {
                             None
                         } else {
                             ctx.region.filter(|region| region.enabled())
@@ -263,8 +282,8 @@ impl SessionPlayback {
                     index,
                     generator,
                     native_parameter_input::active_processing_mut(
-                        &mut self.native_parameter_state,
-                        &mut self.live_native_input,
+                        &mut self.native_input.native_parameter_state,
+                        &mut self.native_input.live_native_input,
                     ),
                 )?;
             }
@@ -275,8 +294,8 @@ impl SessionPlayback {
                 render_release_raw(
                     release,
                     self.revision.arrangement().shared_contexts(),
-                    &self.retained_contexts,
-                    &self.analytic_continuations,
+                    &self.analytic_state.retained_contexts,
+                    &self.analytic_state.analytic_continuations,
                     ctx.performance_frame,
                     true,
                     &mut generator[..frames],
@@ -284,6 +303,7 @@ impl SessionPlayback {
             }
 
             if let Some(keyboard) = self
+                .live_input
                 .computer_keyboard
                 .as_deref_mut()
                 .filter(|_| keyboard_track)
@@ -300,14 +320,15 @@ impl SessionPlayback {
                 let track = &self.revision.arrangement().tracks()[index];
                 let midi_route = effective_midi_route(&self.revision, &self.scratch.routes, index)?;
                 let mut pm = (is_pm_dest || is_pm_source)
-                    .then(|| self.processor_midi_router.take())
+                    .then(|| self.aux_routers.processor_midi_router.take())
                     .flatten();
                 let is_mo_source = self
+                    .aux_routers
                     .multi_output_router
                     .as_deref()
                     .is_some_and(|mo| mo.is_source_track(index));
                 let mut mo = is_mo_source
-                    .then(|| self.multi_output_router.take())
+                    .then(|| self.aux_routers.multi_output_router.take())
                     .flatten();
                 let mut routed_cursor = 0_usize;
                 let block_frames = ctx.frame_offset.saturating_add(count);
@@ -390,12 +411,14 @@ impl SessionPlayback {
                             timing: &ctx.timing,
                             spans: &mut self.spans,
                         },
-                        &mut wet,
-                        &mut self.mutable_onsets,
-                        ctx.frame_offset + i,
-                        routed,
-                        frame_foreign,
-                        &clock,
+                        foreign_arrangement::FrameRenderIo {
+                            offset: ctx.frame_offset + i,
+                            output: &mut wet,
+                            onsets: &mut self.analytic_state.mutable_onsets,
+                            routed_notes: routed,
+                            foreign: frame_foreign,
+                            clock: &clock,
+                        },
                     );
                     if let Some(err) = routing_error {
                         render_res = Err(SessionPlaybackError::ProcessorMidiRouting(err));
@@ -409,10 +432,10 @@ impl SessionPlayback {
                     dst[1] += wet[0][1];
                 }
                 if let Some(state) = mo {
-                    self.multi_output_router = Some(state);
+                    self.aux_routers.multi_output_router = Some(state);
                 }
                 if let Some(state) = pm {
-                    self.processor_midi_router = Some(state);
+                    self.aux_routers.processor_midi_router = Some(state);
                 }
                 render_res?;
             }
@@ -436,8 +459,8 @@ impl SessionPlayback {
                         &clock,
                         ctx.frame_offset,
                         native_parameter_input::active_processing_mut(
-                            &mut self.native_parameter_state,
-                            &mut self.live_native_input,
+                            &mut self.native_input.native_parameter_state,
+                            &mut self.native_input.live_native_input,
                         ),
                     )
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
@@ -471,7 +494,7 @@ impl SessionPlayback {
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             } else {
                 let mut pm = is_pm_source
-                    .then(|| self.processor_midi_router.take())
+                    .then(|| self.aux_routers.processor_midi_router.take())
                     .flatten();
                 let mut routing_error = None;
                 let block_frames = ctx.frame_offset.saturating_add(count);
@@ -507,8 +530,8 @@ impl SessionPlayback {
                                 &mut stage_window,
                                 crate::native_parameter_input::StageIo {
                                     input: native_parameter_input::active_processing_mut(
-                                        &mut self.native_parameter_state,
-                                        &mut self.live_native_input,
+                                        &mut self.native_input.native_parameter_state,
+                                        &mut self.native_input.live_native_input,
                                     ),
                                     external,
                                     foreign: stage_foreign,
@@ -519,7 +542,7 @@ impl SessionPlayback {
                             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                     }
                     track.apply_instrument_input_gain(audio);
-                    if self.device_metering {
+                    if self.telemetry.device_metering {
                         track.instrument_meter.observe_input(audio);
                     }
                     compensation
@@ -543,7 +566,7 @@ impl SessionPlayback {
                         }
                     }
                     track.apply_instrument_output_gain(audio);
-                    if self.device_metering {
+                    if self.telemetry.device_metering {
                         track.instrument_meter.observe_output(audio);
                     }
                     for stage in slot..device_count {
@@ -557,8 +580,8 @@ impl SessionPlayback {
                                 &mut stage_window,
                                 crate::native_parameter_input::StageIo {
                                     input: native_parameter_input::active_processing_mut(
-                                        &mut self.native_parameter_state,
-                                        &mut self.live_native_input,
+                                        &mut self.native_input.native_parameter_state,
+                                        &mut self.native_input.live_native_input,
                                     ),
                                     external,
                                     foreign: stage_foreign,
@@ -571,7 +594,7 @@ impl SessionPlayback {
                     Ok(())
                 })();
                 if let Some(state) = pm {
-                    self.processor_midi_router = Some(state);
+                    self.aux_routers.processor_midi_router = Some(state);
                 }
                 if let Some(err) = routing_error {
                     return Err(SessionPlaybackError::ProcessorMidiRouting(err));
@@ -588,7 +611,7 @@ impl SessionPlayback {
                 return_written_mask,
             )
         })();
-        self.render_work.finish(work_start);
+        self.telemetry.render_work.finish(work_start);
         inline_res
     }
 }

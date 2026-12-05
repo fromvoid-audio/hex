@@ -1,6 +1,13 @@
 //! Playback block rendering, paused monitors, signal observers, and streamed page paths.
 use super::*;
 
+pub(crate) struct LiveAudioRenderInputs<'a> {
+    pub(crate) track: hex_project::TrackId,
+    pub(crate) input: &'a [Frame],
+    pub(crate) sources:
+        Option<&'a crate::native_device_resources::current_sampler::CurrentSamplerSources>,
+}
+
 impl Playback {
     pub fn render(&mut self, output: &mut [Frame]) -> Result<(), Invalid> {
         self.render_with_post_node_observer(output, None)
@@ -121,7 +128,7 @@ impl Playback {
             .is_some_and(crate::PausedSourceMonitor::supports_revision_on_control)
             && let Some(runtime) = self.runtime.session_mut()
         {
-            runtime.defer_paused_source_monitor = true;
+            runtime.live_input.defer_paused_source_monitor = true;
             return true;
         }
         false
@@ -169,22 +176,33 @@ impl Playback {
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         self.render_live_audio(
-            output, track, input, pages, observer, project, None, foreign,
+            output,
+            LiveAudioRenderInputs {
+                track,
+                input,
+                sources: None,
+            },
+            pages,
+            observer,
+            project,
+            foreign,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_live_audio<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
-        track: hex_project::TrackId,
-        input: &[Frame],
+        inputs: LiveAudioRenderInputs<'_>,
         mut pages: Option<&mut P>,
         mut observer: Option<&mut crate::NodeSignalObserver<'_>>,
         mut project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        sources: Option<&crate::native_device_resources::current_sampler::CurrentSamplerSources>,
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
+        let LiveAudioRenderInputs {
+            track,
+            input,
+            sources,
+        } = inputs;
         let source_ref = sources.map(crate::native_device_resources::SamplerSourcesRef::Current);
         let valid = self.runtime.session().is_some_and(|runtime| {
             runtime
@@ -515,41 +533,31 @@ impl Playback {
     ) -> Result<(crate::StreamChunkWindow, crate::SessionHandoffReport), PlaybackHandoffError> {
         self.preview_stream_handoff_with_continuation_and_report(
             previous,
-            maximum_frames,
-            playing,
+            crate::session_playback::HandoffPreviewSpec {
+                maximum_frames,
+                playing,
+                ordinary,
+                fenced_restart,
+                continuation: None,
+                anchor: None,
+            },
             visit,
-            ordinary,
-            fenced_restart,
-            None,
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn preview_stream_handoff_with_continuation_and_report(
         &mut self,
         previous: &mut Self,
-        maximum_frames: usize,
-        playing: Option<bool>,
+        spec: crate::session_playback::HandoffPreviewSpec<'_>,
         visit: &mut impl FnMut(crate::StreamResourceExtent) -> Result<(), Invalid>,
-        ordinary: bool,
-        fenced_restart: bool,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
     ) -> Result<(crate::StreamChunkWindow, crate::SessionHandoffReport), PlaybackHandoffError> {
-        if fenced_restart && !self.live_restart_requested() {
+        if spec.fenced_restart && !self.live_restart_requested() {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         }
         let invalid = || PlaybackHandoffError::Session(crate::SessionPlaybackError::InvalidCommand);
         let next = self.runtime.session_mut().ok_or_else(invalid)?;
         let old = previous.runtime.session_mut().ok_or_else(invalid)?;
-        next.preview_stream_handoff_with_continuation_and_report(
-            old,
-            maximum_frames,
-            playing,
-            visit,
-            ordinary,
-            fenced_restart,
-            continuation,
-        )
-        .map_err(PlaybackHandoffError::Session)
+        next.preview_stream_handoff_with_continuation_and_report(old, spec, visit)
+            .map_err(PlaybackHandoffError::Session)
     }
     pub(crate) fn forecast_tempo_cut(
         &self,
@@ -591,25 +599,28 @@ impl Playback {
         let invalid = || PlaybackHandoffError::Session(crate::SessionPlaybackError::InvalidCommand);
         let next = self.runtime.session_mut().ok_or_else(invalid)?;
         let old = previous.runtime.session_mut().ok_or_else(invalid)?;
-        let Some(states) = next.foreign_continuation.take() else {
+        let Some(states) = next.handoff_policy.foreign_continuation.take() else {
             return Err(PlaybackHandoffError::RuntimeFenceChanged);
         };
         let result = match states.matcher() {
             Ok(matcher) => next
                 .preview_stream_handoff_with_continuation_and_report(
                     old,
-                    maximum_frames,
-                    playing,
+                    crate::session_playback::HandoffPreviewSpec {
+                        maximum_frames,
+                        playing,
+                        ordinary: true,
+                        fenced_restart: false,
+                        continuation: Some(&matcher),
+                        anchor: None,
+                    },
                     visit,
-                    true,
-                    false,
-                    Some(&matcher),
                 )
                 .map(|(window, _)| window)
                 .map_err(PlaybackHandoffError::Session),
             Err(_) => Err(PlaybackHandoffError::RuntimeFenceChanged),
         };
-        next.foreign_continuation = Some(states);
+        next.handoff_policy.foreign_continuation = Some(states);
         result
     }
 

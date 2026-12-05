@@ -394,7 +394,11 @@ thread_local! {
 }
 
 mod substructs;
-use substructs::{DetachedTailBank, RouteState, TransactionScratch, TransportClocks};
+use substructs::{
+    AnalyticContinuationState, AuxRoutingState, CaptureGainState, DetachedTailBank,
+    DeviceTransitionState, HandoffPolicyState, LiveInputState, NativeInputState, RouteState,
+    TelemetryState, TransactionScratch, TransportClocks,
+};
 
 /// Independent, headless mixed Arrangement/Session render kernel.
 ///
@@ -458,34 +462,14 @@ impl RenderScratch {
 }
 
 pub struct SessionPlayback {
-    pub(crate) live_expression: Option<Arc<crate::live_expression::LiveExpressionInput>>,
-    pub(crate) computer_keyboard: Option<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
-    pub(crate) paused_source_monitor: Option<Box<PausedTrackMonitor>>,
-    pub(crate) defer_paused_source_monitor: bool,
-    pub(crate) current_sampler_keyboard_epoch: u64,
-    pub(crate) current_sampler_keyboard_revoked: u64,
-    // Nontransferable constructor-owned pairs; no UI input/source owners.
-    pub(crate) current_sampler_keyboards:
-        Vec<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
-    capture_runtime: u64,
-    capture_epoch: u64,
-    gain_recording_override: Option<f32>,
-    live_gain: gain_recording::LiveGain,
-    mixer_recording: gain_recording::LiveMixerState,
-    // Optional control allocation; the callback mutates Copy contents only.
-    native_parameter_state: Option<Box<native_parameter_input::State>>,
-    live_native_input: native_parameter_input::InlineTransient,
+    pub(crate) live_input: LiveInputState,
+    capture_gain: CaptureGainState,
+    native_input: NativeInputState,
     compensation: Option<crate::signal_graph::SignalRuntime>,
-    device_metering: bool,
-    render_work: render_work::Sampler,
+    telemetry: TelemetryState,
     revision: Arc<PreparedRevision>,
-    /// Graph-local section audition; expires when the source graph is replaced.
-    pub(crate) transient_loop: Option<hex_project::LoopRegion>,
-    browser_audition: browser_audition::BrowserAudition,
+    aux_routers: AuxRoutingState,
     pub(crate) midi_admission: Option<crate::session_inventory::PreparedSessionMidiAdmission>,
-    /// Per-voice streamed page-miss fades, lent to the page view for each
-    /// render; see `crate::stream_miss_fade` for ownership and resets.
-    stream_miss_fades: crate::StreamMissFades,
     clocks: TransportClocks,
     route_state: RouteState,
     scratch: TransactionScratch,
@@ -498,47 +482,15 @@ pub struct SessionPlayback {
     /// and restored on every return path (zero per-block stack zeroing or
     /// callback allocations).
     render_scratch: Option<Box<RenderScratch>>,
-    meter_cells: Vec<meter_capture::Cell>,
     return_effect_tails: ReturnEffectTailBank,
     mutable_instruments: Vec<Option<MutableInstrumentTrackRuntime>>,
     foreign_arrangement: foreign_arrangement::ForeignArrangement,
-    processor_midi_router: Option<Box<processor_midi::ProcessorMidiState>>,
-    multi_output_router: Option<Box<multi_output::MultiOutputState>>,
-    mutable_onsets: MutableOnsetBuffer,
-    mutable_events: Vec<hex_lattice::NativeInstrumentEvent>,
-    retained_contexts: Vec<Option<Arc<crate::shared_analytic::SharedContextOwner>>>,
-    context_lease_plan: Vec<crate::shared_analytic::ContextLeasePlan>,
-    // Fixed MAX_TRACKS slots, allocated on control and indexed by immutable
-    // revision context. Actual capacities are charged in preroll accounting.
-    analytic_continuations: Vec<Option<hex_lattice::analytic::AnalyticContinuation>>,
+    analytic_state: AnalyticContinuationState,
     // Keep the fixed large span payload out of by-value constructor temporaries.
     // Its stable Box is allocated on control and retired with this runtime.
     spans: Box<MidiSpanBuffer>,
-    // Preallocated on control to keep live callback handoff planning/commit off
-    // CoreAudio's 512 KB IOThread stack without allocating during publication.
-    handoff_scratch: Option<Box<handoff::HandoffScratch>>,
-    analytic_import: analytic_import::ImportPlan,
-    // Pause/live activation admits source/FX draining. That intent survives
-    // handoffs, input removal and later Pause even after receiver removal;
-    // Stop/seek/preroll reset it. A stopped seek keeps authored history frozen
-    // until Play or live activation. False therefore permits Main-tail-only
-    // draining without ticking a fresh replacement processor's input clock.
-    monitor_source_releases: bool,
-    // Present only for the independently prepared PCM monitor. A validated
-    // rendered block keeps its private processor and delay history live.
-    stopped_input: Option<StoppedInputHistory>,
-    linear_arrangement_export: bool,
-    current_sampler_console: bool,
-    candidate_admission_open: bool,
-    pub(crate) require_continuous_insert: bool,
-    pub(crate) hosted_move: Option<crate::playback::HostedMoveRequest>,
-    pub(crate) foreign_continuation: Option<Box<crate::playback::StoredForeignContinuation>>,
-    // Control-side request that the live handoff restart at the cursor rather
-    // than carry voices or detached tails the candidate already represents.
-    live_restart: bool,
-    native_removal: Option<device_removal::PendingNativeRemoval>,
-    main_pass_delay: Option<hex_lattice::MainPassDelay>,
-    return_fade: Option<device_removal::ReturnFade>,
+    pub(crate) handoff_policy: HandoffPolicyState,
+    device_transitions: DeviceTransitionState,
 }
 
 impl fmt::Debug for SessionPlayback {
@@ -550,9 +502,15 @@ impl fmt::Debug for SessionPlayback {
             .field("performance_frame", &self.clocks.performance_frame)
             .field("arrangement_frame", &self.clocks.arrangement_frame)
             .field("playing", &self.clocks.playing)
-            .field("linear_arrangement_export", &self.linear_arrangement_export)
+            .field(
+                "linear_arrangement_export",
+                &self.handoff_policy.linear_arrangement_export,
+            )
             .field("route_state_generation", &self.route_state.generation)
-            .field("candidate_admission_open", &self.candidate_admission_open)
+            .field(
+                "candidate_admission_open",
+                &self.handoff_policy.candidate_admission_open,
+            )
             .finish()
     }
 }
@@ -729,10 +687,11 @@ impl SessionPlayback {
     /// use `active_loop_region` to respect absolute cursors after the loop.
     /// A transient section loop never changes the immutable saved revision.
     pub(crate) fn loop_region(&self) -> Option<hex_project::LoopRegion> {
-        if self.linear_arrangement_export {
+        if self.handoff_policy.linear_arrangement_export {
             None
         } else {
-            self.transient_loop
+            self.handoff_policy
+                .transient_loop
                 .or_else(|| self.revision.arrangement().loop_region())
                 .filter(|region| region.enabled())
         }
@@ -761,7 +720,7 @@ impl SessionPlayback {
     }
 
     pub(crate) const fn is_linear_arrangement_export(&self) -> bool {
-        self.linear_arrangement_export
+        self.handoff_policy.linear_arrangement_export
     }
 
     pub fn arrangement_frame(&self) -> u64 {
@@ -963,10 +922,11 @@ pub use capture::{
     OutputCaptureId, OutputCapturePlan, ProjectOutputTap, ProjectSignal, ProjectSignalObserver,
 };
 pub use stream_actions::PreparedStreamAction;
+pub(crate) use stream_demand::HandoffPreviewSpec;
 mod return_effect_tails;
 pub use preroll::{
     ArrangementPrerollError, MAX_ARRANGEMENT_PREROLL_FRAMES, MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-    PreparedPrerollPages,
+    OrdinaryPrerollRequest, PreparedPrerollPages,
 };
 use return_effect_tails::{ReturnEffectTailBank, ReturnEffectTailPlan};
 #[cfg(test)]

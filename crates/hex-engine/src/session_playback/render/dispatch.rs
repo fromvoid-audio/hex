@@ -33,10 +33,10 @@ impl SessionPlayback {
     /// transitions cannot drain by rendering (Pulse #4558).
     pub(in crate::session_playback) fn renders_no_device_chains(&self) -> bool {
         !self.clocks.playing
-            && !self.monitor_source_releases
+            && !self.handoff_policy.monitor_source_releases
             && !self.stopped_input_has_history()
-            && self.computer_keyboard.is_none()
-            && self.current_sampler_keyboards.is_empty()
+            && self.live_input.computer_keyboard.is_none()
+            && self.live_input.current_sampler_keyboards.is_empty()
             && !self.stopped_edit_tails()
             && !self.foreign_arrangement.has_started()
             && !self.foreign_arrangement.has_keyboard()
@@ -50,15 +50,17 @@ impl SessionPlayback {
     pub(in crate::session_playback) fn paused_fenced_cut_eligible(&self) -> bool {
         !self.clocks.playing
             && !self.stopped_input_has_history()
-            && self.computer_keyboard.is_none()
-            && self.current_sampler_keyboards.is_empty()
+            && self.live_input.computer_keyboard.is_none()
+            && self.live_input.current_sampler_keyboards.is_empty()
             && !self.stopped_edit_tails()
             && !self.foreign_arrangement.has_keyboard()
             && !self.has_pending_processor_midi_releases()
     }
 
     pub(in crate::session_playback) fn stopped_input_has_history(&self) -> bool {
-        self.stopped_input.is_some_and(|input| input.rendered)
+        self.handoff_policy
+            .stopped_input
+            .is_some_and(|input| input.rendered)
     }
 
     /// At Pause, an idle owned graph can leave its latency buffers for the
@@ -70,8 +72,8 @@ impl SessionPlayback {
         (self.clocks.performance_frame != 0 || self.clocks.arrangement_frame != 0)
             && !self.stopped_input_has_history()
             && self.revision.arrangement().main_latency_frames() != 0
-            && self.computer_keyboard.is_none()
-            && self.current_sampler_keyboards.is_empty()
+            && self.live_input.computer_keyboard.is_none()
+            && self.live_input.current_sampler_keyboards.is_empty()
             && self.foreign_arrangement.is_empty()
             && !self.has_pending_processor_midi_releases()
             && !self.has_analytic_release_output()
@@ -219,13 +221,13 @@ impl SessionPlayback {
             Some(pages) => {
                 // Lend the per-voice miss-fade table to the page view for this render
                 // (`crate::stream_miss_fade`); it is a plain array, so nothing allocates.
-                let mut fades = self.stream_miss_fades;
+                let mut fades = self.aux_routers.stream_miss_fades;
                 let mut faded = crate::stream_miss_fade::MissFadedPages {
                     pages,
                     fades: &mut fades,
                 };
                 let result = self.render_internal_metered(output, Some(&mut faded), host, inputs);
-                self.stream_miss_fades = fades;
+                self.aux_routers.stream_miss_fades = fades;
                 result
             }
             None => self.render_internal_metered::<P>(output, None, host, inputs),
@@ -245,12 +247,14 @@ impl SessionPlayback {
             foreign,
             wave,
         } = host;
-        self.render_work.begin(&self.revision, self.device_metering);
-        let result = if self.device_metering {
+        self.telemetry
+            .render_work
+            .begin(&self.revision, self.telemetry.device_metering);
+        let result = if self.telemetry.device_metering {
             // Keep bounded scratch outside the mutable playback borrow; the
             // revision remains owned by playback until scratch is restored.
             let revision = Arc::clone(&self.revision);
-            let mut cells = std::mem::take(&mut self.meter_cells);
+            let mut cells = std::mem::take(&mut self.telemetry.meter_cells);
             let mut meter =
                 super::super::meter_capture::MeterCapture::new(&revision, &mut cells, capture);
             let result = self.render_on_active_route(
@@ -267,7 +271,7 @@ impl SessionPlayback {
             if result.is_err() {
                 meter.invalidate();
             }
-            self.meter_cells = cells;
+            self.telemetry.meter_cells = cells;
             result
         } else {
             self.render_on_active_route(
@@ -282,7 +286,8 @@ impl SessionPlayback {
                 inputs,
             )
         };
-        self.render_work
+        self.telemetry
+            .render_work
             .publish(&self.revision, output.len(), result.is_ok());
         if result.is_err() {
             foreign.reject_callback();
@@ -300,7 +305,7 @@ impl SessionPlayback {
         capture: Option<&mut dyn CaptureSink>,
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
-        self.monitor_source_releases = true;
+        self.handoff_policy.monitor_source_releases = true;
         let pending_monitor_pcm = self
             .compensation
             .as_ref()
@@ -324,11 +329,11 @@ impl SessionPlayback {
 
     pub(in crate::session_playback) fn permits_resident_pause_source_monitor(&self) -> bool {
         !self.clocks.playing
-            && !self.linear_arrangement_export
+            && !self.handoff_policy.linear_arrangement_export
             && (self.clocks.performance_frame != 0 || self.clocks.arrangement_frame != 0)
             && self.clocks.anchor.is_none()
-            && self.transient_loop.is_none()
-            && self.current_sampler_keyboards.is_empty()
+            && self.handoff_policy.transient_loop.is_none()
+            && self.live_input.current_sampler_keyboards.is_empty()
             && self
                 .mutable_instruments
                 .iter()
@@ -357,7 +362,7 @@ impl SessionPlayback {
             foreign,
             wave,
         } = host;
-        if self.defer_paused_source_monitor
+        if self.live_input.defer_paused_source_monitor
             && !self.clocks.playing
             && (self.clocks.performance_frame != 0 || self.clocks.arrangement_frame != 0)
             && inputs.live_audio.is_none()
@@ -372,15 +377,15 @@ impl SessionPlayback {
             return Ok(());
         }
         if !output.is_empty()
-            && let Some(mut monitor) = self.paused_source_monitor.take()
+            && let Some(mut monitor) = self.live_input.paused_source_monitor.take()
         {
             if inputs.live_audio.is_none() && self.permits_resident_pause_source_monitor() {
                 let result = monitor.render_resident(self, output, observer, capture, foreign);
-                self.paused_source_monitor = Some(monitor);
+                self.live_input.paused_source_monitor = Some(monitor);
                 return result;
             }
             monitor.end_resident_interval();
-            self.paused_source_monitor = Some(monitor);
+            self.live_input.paused_source_monitor = Some(monitor);
         }
         self.render_internal_borrowed(
             output,

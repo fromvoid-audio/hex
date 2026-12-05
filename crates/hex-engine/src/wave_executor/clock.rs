@@ -248,23 +248,6 @@ impl WaveClockWindow {
         Box::new(Self::default())
     }
 
-    /// Populate from a compensated delay ring and upcoming transport stamp window
-    /// for stages with arrival delays `<= WAVE_CLOCK_HISTORY_FRAMES`.
-    #[allow(dead_code)]
-    pub(crate) fn fill_from_compensated(
-        &mut self,
-        delays: &crate::compensation::CompensationRuntime,
-        stamps: &[Option<TransportStamp>],
-        max_delay: usize,
-    ) {
-        self.fill_from_compensated_delays(
-            delays,
-            crate::compensation::IncomingStamps::Slice(stamps),
-            max_delay,
-            &mut [],
-        );
-    }
-
     /// Populate from a compensated delay ring for both low-delay stages
     /// (`<= WAVE_CLOCK_HISTORY_FRAMES`) and arbitrary high-delay stages
     /// (up to `MAX_COMPENSATION_FRAMES`) without copying unused intermediate history.

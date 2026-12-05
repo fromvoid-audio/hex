@@ -13,7 +13,7 @@ impl SessionPlayback {
     ) -> Result<(), SessionPlaybackError> {
         self.require_fresh_candidate()?;
         self.validate_legacy_transport(arrangement_frame, performance_frame)?;
-        self.candidate_admission_open = false;
+        self.handoff_policy.candidate_admission_open = false;
         self.clocks.arrangement_frame = arrangement_frame;
         self.clocks.performance_frame = performance_frame;
         self.clocks.playing = playing;
@@ -185,10 +185,10 @@ impl SessionPlayback {
         // clock from the interactive playback graph.
         if self.midi_capture_active()
             || previous.midi_capture_active()
-            || self.linear_arrangement_export
-            || previous.linear_arrangement_export
-            || self.current_sampler_console
-            || previous.current_sampler_console
+            || self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || previous.handoff_policy.current_sampler_console
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -224,10 +224,10 @@ impl SessionPlayback {
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         if self.midi_capture_active()
             || previous.midi_capture_active()
-            || self.linear_arrangement_export
-            || previous.linear_arrangement_export
-            || self.current_sampler_console
-            || previous.current_sampler_console
+            || self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || previous.handoff_policy.current_sampler_console
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -247,10 +247,10 @@ impl SessionPlayback {
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         if self.midi_capture_active()
             || previous.midi_capture_active()
-            || self.linear_arrangement_export
-            || previous.linear_arrangement_export
-            || self.current_sampler_console
-            || previous.current_sampler_console
+            || self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || previous.handoff_policy.current_sampler_console
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -265,14 +265,14 @@ impl SessionPlayback {
         &mut self,
         previous: &mut Self,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
-        if !self.live_restart
+        if !self.handoff_policy.live_restart
             || self.revision.requires_control_sampler_sources()
             || self.midi_capture_active()
             || previous.midi_capture_active()
-            || self.linear_arrangement_export
-            || previous.linear_arrangement_export
-            || self.current_sampler_console
-            || previous.current_sampler_console
+            || self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || previous.handoff_policy.current_sampler_console
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -285,10 +285,10 @@ impl SessionPlayback {
     /// In-place bounces need this: their baked PCM already contains the old
     /// instrument and effect output, so detached tails would sound twice.
     pub fn request_live_restart(&mut self) {
-        self.live_restart = true;
+        self.handoff_policy.live_restart = true;
     }
     pub fn live_restart_requested(&self) -> bool {
-        self.live_restart
+        self.handoff_policy.live_restart
     }
 
     pub(crate) fn inherit_candidate_groups(
@@ -299,10 +299,10 @@ impl SessionPlayback {
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         if self.midi_capture_active()
             || previous.midi_capture_active()
-            || self.linear_arrangement_export
-            || previous.linear_arrangement_export
-            || self.current_sampler_console
-            || previous.current_sampler_console
+            || self.handoff_policy.linear_arrangement_export
+            || previous.handoff_policy.linear_arrangement_export
+            || self.handoff_policy.current_sampler_console
+            || previous.handoff_policy.current_sampler_console
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -324,18 +324,20 @@ impl SessionPlayback {
                     previous,
                     Some(groups),
                     None,
-                    true,
-                    false,
-                    None,
-                    Some(anchor),
-                    false,
+                    handoff::preflight::AnchorHandoffOptions {
+                        live: true,
+                        fenced_restart: false,
+                        continuation: None,
+                        anchor: Some(anchor),
+                        confirmed_insert: false,
+                    },
                 )
             }
         }
     }
 
     pub(crate) fn require_fresh_candidate(&self) -> Result<(), SessionPlaybackError> {
-        if self.candidate_admission_open {
+        if self.handoff_policy.candidate_admission_open {
             Ok(())
         } else {
             Err(SessionPlaybackError::CandidateAlreadyUsed)

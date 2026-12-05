@@ -69,7 +69,7 @@ fn session_audio_track_removal_fades_the_live_route_before_handoff() {
         old.render(&mut prefix).unwrap();
         assert_eq!(prefix, [SIGNAL; 32]);
         let mut next = SessionPlayback::new(Arc::clone(&after)).unwrap();
-        next.require_continuous_insert = true;
+        next.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
             NativeRemovalProgress::Fading

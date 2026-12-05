@@ -77,7 +77,7 @@ impl SessionPlayback {
         ))
     }
     pub(super) fn current_sampler_route_track(&self, index: usize) -> bool {
-        self.current_sampler_console
+        self.handoff_policy.current_sampler_console
             && self.revision.resource_scope.is_some()
             && self
                 .mutable_instruments
@@ -138,7 +138,7 @@ impl SessionPlayback {
         let event_capacity = runtime
             .max_events_per_block()
             .min(crate::mutable_instrument::MAX_MUTABLE_NOTE_EVENTS_PER_QUERY)
-            .min(self.mutable_events.capacity());
+            .min(self.analytic_state.mutable_events.capacity());
         let mut survivors = Keys::new();
         let mut offs = Keys::new();
         for proof in runtime.transition_proofs(speculative) {
@@ -348,7 +348,7 @@ impl SessionPlayback {
         performance: u64,
         arrangement: u64,
     ) -> Result<(), SessionPlaybackError> {
-        if !self.current_sampler_console {
+        if !self.handoff_policy.current_sampler_console {
             return Ok(());
         }
         self.scratch.current_route_cut.fill(None);

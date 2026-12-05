@@ -69,6 +69,27 @@ impl From<SessionPlaybackError> for ArrangementPrerollError {
     }
 }
 
+/// Control-side parameters for preparing an ordinary Arrangement seek or
+/// section candidate against an exact device-resource set.
+pub struct OrdinaryPrerollRequest<'a> {
+    pub revision: Arc<PreparedRevision>,
+    pub resources: &'a crate::native_device_resources::PreparedDeviceResources,
+    pub destination_frame: u64,
+    pub work_budget_frames: u64,
+    pub start_playing: bool,
+    pub section: Option<hex_project::LoopRegion>,
+}
+
+struct PrerollPolicyRequest<'a> {
+    revision: Arc<PreparedRevision>,
+    destination_frame: u64,
+    work_budget_frames: u64,
+    start_playing: bool,
+    storage_budget_bytes: usize,
+    policy: PrerollRuntimePolicy,
+    resources: Option<&'a crate::native_device_resources::PreparedDeviceResources>,
+}
+
 impl SessionPlayback {
     /// Requested runtime plus peak scheduling-metadata scratch before section
     /// preparation starts. Shared note banks/factories stay in the revision.
@@ -121,13 +142,15 @@ impl SessionPlayback {
         cancelled: &AtomicBool,
     ) -> Result<Self, ArrangementPrerollError> {
         Self::prepare_arrangement_preroll_from_revision_with_policy(
-            revision,
-            region.start(),
-            work_budget_frames,
-            true,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            PrerollRuntimePolicy::SectionLoop(region, note_chase),
-            resources,
+            PrerollPolicyRequest {
+                revision,
+                destination_frame: region.start(),
+                work_budget_frames,
+                start_playing: true,
+                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                policy: PrerollRuntimePolicy::SectionLoop(region, note_chase),
+                resources,
+            },
             || cancelled.load(Ordering::Acquire),
             |candidate, output| candidate.render(output).map_err(Into::into),
         )
@@ -225,13 +248,15 @@ impl SessionPlayback {
         cancelled: &AtomicBool,
     ) -> Result<Self, ArrangementPrerollError> {
         Self::prepare_arrangement_preroll_from_revision_with_policy(
-            revision,
-            destination_frame,
-            work_budget_frames,
-            start_playing,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            PrerollRuntimePolicy::Interactive(note_chase),
-            None,
+            PrerollPolicyRequest {
+                revision,
+                destination_frame,
+                work_budget_frames,
+                start_playing,
+                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                policy: PrerollRuntimePolicy::Interactive(note_chase),
+                resources: None,
+            },
             || cancelled.load(Ordering::Acquire),
             |candidate, output| candidate.render(output).map_err(Into::into),
         )
@@ -258,13 +283,15 @@ impl SessionPlayback {
         cancelled: &AtomicBool,
     ) -> Result<Self, ArrangementPrerollError> {
         Self::prepare_arrangement_preroll_from_revision_with_policy(
-            revision,
-            destination_frame,
-            work_budget_frames,
-            start_playing,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            PrerollRuntimePolicy::HistoryPreservingInteractive,
-            resources,
+            PrerollPolicyRequest {
+                revision,
+                destination_frame,
+                work_budget_frames,
+                start_playing,
+                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                policy: PrerollRuntimePolicy::HistoryPreservingInteractive,
+                resources,
+            },
             || cancelled.load(Ordering::Acquire),
             |candidate, output| candidate.render(output).map_err(Into::into),
         )
@@ -298,13 +325,15 @@ impl SessionPlayback {
         is_cancelled: impl FnMut() -> bool,
     ) -> Result<Self, ArrangementPrerollError> {
         Self::prepare_arrangement_preroll_from_revision_with_policy(
-            revision,
-            destination_frame,
-            work_budget_frames,
-            start_playing,
-            storage_budget_bytes,
-            PrerollRuntimePolicy::LinearExport,
-            None,
+            PrerollPolicyRequest {
+                revision,
+                destination_frame,
+                work_budget_frames,
+                start_playing,
+                storage_budget_bytes,
+                policy: PrerollRuntimePolicy::LinearExport,
+                resources: None,
+            },
             is_cancelled,
             |candidate, output| candidate.render(output).map_err(Into::into),
         )
@@ -348,13 +377,15 @@ impl SessionPlayback {
         cancelled: &AtomicBool,
     ) -> Result<Self, ArrangementPrerollError> {
         Self::prepare_arrangement_preroll_from_revision_with_policy(
-            revision,
-            destination_frame,
-            work_budget_frames,
-            start_playing,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            PrerollRuntimePolicy::Interactive(note_chase),
-            Some(resources),
+            PrerollPolicyRequest {
+                revision,
+                destination_frame,
+                work_budget_frames,
+                start_playing,
+                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                policy: PrerollRuntimePolicy::Interactive(note_chase),
+                resources: Some(resources),
+            },
             || cancelled.load(Ordering::Acquire),
             |candidate, output| candidate.render(output).map_err(Into::into),
         )
@@ -364,24 +395,13 @@ impl SessionPlayback {
     /// exact ordinary compiler scope and page view. The interactive law renders
     /// no prefix, so no pages are demanded unless a private control-sampler
     /// owner forces replay. Storage/cancellation limits and route fences apply.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_ordinary_arrangement_preroll_with_pages<P: PreparedPrerollPages>(
-        revision: Arc<PreparedRevision>,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        destination_frame: u64,
-        work_budget_frames: u64,
-        start_playing: bool,
-        section: Option<hex_project::LoopRegion>,
+        request: OrdinaryPrerollRequest<'_>,
         cancelled: &AtomicBool,
         pages: &mut P,
     ) -> Result<Self, ArrangementPrerollError> {
         Self::prepare_ordinary_arrangement_preroll_with_pages_and_note_chase(
-            revision,
-            resources,
-            destination_frame,
-            work_budget_frames,
-            start_playing,
-            section,
+            request,
             crate::NoteChase::On,
             cancelled,
             pages,
@@ -390,35 +410,39 @@ impl SessionPlayback {
 
     /// Prepare an ordinary seek or section with pages and a captured note policy.
     /// Off refuses private control-sampler replay before construction or page demand.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_ordinary_arrangement_preroll_with_pages_and_note_chase<
         P: PreparedPrerollPages,
     >(
-        revision: Arc<PreparedRevision>,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        destination_frame: u64,
-        work_budget_frames: u64,
-        start_playing: bool,
-        section: Option<hex_project::LoopRegion>,
+        request: OrdinaryPrerollRequest<'_>,
         note_chase: crate::NoteChase,
         cancelled: &AtomicBool,
         pages: &mut P,
     ) -> Result<Self, ArrangementPrerollError> {
+        let OrdinaryPrerollRequest {
+            revision,
+            resources,
+            destination_frame,
+            work_budget_frames,
+            start_playing,
+            section,
+        } = request;
         if section.is_some_and(|region| {
             !region.enabled() || region.start() != destination_frame || !start_playing
         }) {
             return Err(ArrangementPrerollError::CandidatePositionMismatch);
         }
         Self::prepare_arrangement_preroll_from_revision_with_policy(
-            revision,
-            destination_frame,
-            work_budget_frames,
-            start_playing,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            section.map_or(PrerollRuntimePolicy::Interactive(note_chase), |region| {
-                PrerollRuntimePolicy::SectionLoop(region, note_chase)
-            }),
-            Some(resources),
+            PrerollPolicyRequest {
+                revision,
+                destination_frame,
+                work_budget_frames,
+                start_playing,
+                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                policy: section.map_or(PrerollRuntimePolicy::Interactive(note_chase), |region| {
+                    PrerollRuntimePolicy::SectionLoop(region, note_chase)
+                }),
+                resources: Some(resources),
+            },
             || cancelled.load(Ordering::Acquire),
             |candidate, output| render_preroll_pages(candidate, output, cancelled, pages),
         )
@@ -440,30 +464,34 @@ impl SessionPlayback {
         pages: &mut P,
     ) -> Result<Self, ArrangementPrerollError> {
         Self::prepare_arrangement_preroll_from_revision_with_policy(
-            revision,
-            destination_frame,
-            work_budget_frames,
-            start_playing,
-            MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            PrerollRuntimePolicy::HistoryPreservingInteractive,
-            resources,
+            PrerollPolicyRequest {
+                revision,
+                destination_frame,
+                work_budget_frames,
+                start_playing,
+                storage_budget_bytes: MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+                policy: PrerollRuntimePolicy::HistoryPreservingInteractive,
+                resources,
+            },
             || cancelled.load(Ordering::Acquire),
             |candidate, output| render_preroll_pages(candidate, output, cancelled, pages),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn prepare_arrangement_preroll_from_revision_with_policy(
-        revision: Arc<PreparedRevision>,
-        destination_frame: u64,
-        work_budget_frames: u64,
-        start_playing: bool,
-        storage_budget_bytes: usize,
-        policy: PrerollRuntimePolicy,
-        resources: Option<&crate::native_device_resources::PreparedDeviceResources>,
+        request: PrerollPolicyRequest<'_>,
         mut is_cancelled: impl FnMut() -> bool,
         mut render_chunk: impl FnMut(&mut Self, &mut [Frame]) -> Result<(), ArrangementPrerollError>,
     ) -> Result<Self, ArrangementPrerollError> {
+        let PrerollPolicyRequest {
+            revision,
+            destination_frame,
+            work_budget_frames,
+            start_playing,
+            storage_budget_bytes,
+            policy,
+            resources,
+        } = request;
         if is_cancelled() {
             return Err(ArrangementPrerollError::Cancelled);
         }
@@ -578,9 +606,9 @@ impl SessionPlayback {
         // A control-only override prevents replay from wrapping before it can
         // reach an absolute post-loop cursor. Restore it before publication;
         // the final cursor itself determines whether the saved loop participates.
-        let transient_loop = candidate.transient_loop;
+        let transient_loop = candidate.handoff_policy.transient_loop;
         if linear_cursor_history {
-            candidate.transient_loop = revision
+            candidate.handoff_policy.transient_loop = revision
                 .arrangement()
                 .loop_region()
                 .map(|region| hex_project::LoopRegion::new(region.start(), region.end(), false))
@@ -614,13 +642,13 @@ impl SessionPlayback {
         {
             return Err(ArrangementPrerollError::CandidatePositionMismatch);
         }
-        candidate.transient_loop = transient_loop;
+        candidate.handoff_policy.transient_loop = transient_loop;
         if !start_playing {
             // Restore stopped transport without performing the user Pause
             // discontinuity: preroll history must remain frozen until Play or
             // an admitted live input releases the primed clip gates.
             candidate.clocks.playing = false;
-            candidate.monitor_source_releases = false;
+            candidate.handoff_policy.monitor_source_releases = false;
         }
         if !Arc::ptr_eq(&candidate.revision, &revision) {
             return Err(ArrangementPrerollError::CandidatePositionMismatch);
@@ -630,19 +658,20 @@ impl SessionPlayback {
 
     pub(crate) fn accounted_runtime_storage_bytes(&self) -> Option<usize> {
         RuntimeStorage {
-            live_expression: self.live_expression.is_some(),
-            computer_keyboard: self.computer_keyboard.as_deref(),
-            native_parameter_state: self.native_parameter_state.is_some(),
+            live_expression: self.live_input.live_expression.is_some(),
+            computer_keyboard: self.live_input.computer_keyboard.as_deref(),
+            native_parameter_state: self.native_input.native_parameter_state.is_some(),
             scalar_automation: self
+                .native_input
                 .native_parameter_state
                 .as_deref()
                 .is_some_and(|state| state.scalar.is_some()),
             compensation: self.compensation.as_ref(),
             main_chain: &self.main_chain,
-            current_sampler_keyboards: &self.current_sampler_keyboards,
+            current_sampler_keyboards: &self.live_input.current_sampler_keyboards,
             revision: &self.revision,
             midi_admission: self.midi_admission.as_ref(),
-            analytic_import: &self.analytic_import,
+            analytic_import: &self.analytic_state.analytic_import,
             source_effects: &self.source_effects,
             device_chains: &self.device_chains,
             return_chains: &self.return_chains,
@@ -660,34 +689,37 @@ impl SessionPlayback {
                 .render_scratch
                 .as_ref()
                 .map_or(0, |s| s.grouped_tail.capacity()),
-            meter_cells: self.meter_cells.capacity(),
-            mutable_events: self.mutable_events.capacity(),
+            meter_cells: self.telemetry.meter_cells.capacity(),
+            mutable_events: self.analytic_state.mutable_events.capacity(),
             tail_mixes: self.tails.mixes.capacity(),
             tail_suffix_starts: self.tails.suffix_starts.capacity(),
             tail_suffix_matrices: self.tails.suffix_matrices.capacity(),
             releases: self.route_state.releases.capacity(),
             release_scratch: self.scratch.releases.capacity(),
-            retained_contexts: self.retained_contexts.capacity(),
-            context_lease_plan: self.context_lease_plan.capacity(),
-            analytic_continuations: self.analytic_continuations.capacity(),
+            retained_contexts: self.analytic_state.retained_contexts.capacity(),
+            context_lease_plan: self.analytic_state.context_lease_plan.capacity(),
+            analytic_continuations: self.analytic_state.analytic_continuations.capacity(),
             analytic_continuation_scratch: self.scratch.analytic_continuations.capacity(),
             suppressions: self.route_state.suppressions.capacity(),
             suppression_scratch: self.scratch.suppressions.capacity(),
         }
         .bytes()?
-        .checked_add(self.browser_audition.retained_bytes()?)?
+        .checked_add(self.aux_routers.browser_audition.retained_bytes()?)?
         .checked_add(
-            self.paused_source_monitor
+            self.live_input
+                .paused_source_monitor
                 .as_deref()
                 .map_or(Some(0), PausedTrackMonitor::runtime_storage_bytes)?,
         )?
         .checked_add(
-            self.processor_midi_router
+            self.aux_routers
+                .processor_midi_router
                 .as_deref()
                 .map_or(Some(0), processor_midi::ProcessorMidiState::storage_bytes)?,
         )?
         .checked_add(
-            self.multi_output_router
+            self.aux_routers
+                .multi_output_router
                 .as_deref()
                 .map_or(Some(0), multi_output::MultiOutputState::storage_bytes)?,
         )

@@ -57,7 +57,10 @@ impl SessionPlayback {
         let ranges = &compensation.graph.tracks[index].group_output_mutes;
         let recording_track = self.revision.gain_recording_track() == Some(route.id);
         let mixer_recording_track = self.scratch.mixer_recording.affects_track(route.id);
-        let override_gain = self.gain_recording_override.filter(|_| recording_track);
+        let override_gain = self
+            .capture_gain
+            .gain_recording_override
+            .filter(|_| recording_track);
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
         if !recording_track
@@ -251,7 +254,10 @@ impl SessionPlayback {
         let ranges = &compensation.graph.tracks[index].group_output_mutes;
         let recording_track = self.revision.gain_recording_track() == Some(route.id);
         let mixer_recording_track = self.scratch.mixer_recording.affects_track(route.id);
-        let override_gain = self.gain_recording_override.filter(|_| recording_track);
+        let override_gain = self
+            .capture_gain
+            .gain_recording_override
+            .filter(|_| recording_track);
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
         if !recording_track
@@ -539,24 +545,24 @@ impl SessionPlayback {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_compensated_return_inline(
         &mut self,
         index: usize,
         ctx: &RouteBlockContext<'_>,
-        scratch: &mut RouteBlockScratch,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
-        return_written_mask: &mut u64,
+        io: &mut RouteBlockWaveIo<'_, '_, '_, '_, '_>,
+        stage: ForeignRenderStage<'_>,
     ) -> Result<(), SessionPlaybackError> {
+        let scratch = &mut *io.scratch;
+        let observer = &mut *io.observer;
+        let capture = &mut *io.capture;
+        let return_written_mask = &mut *io.return_written_mask;
+        let ForeignRenderStage { foreign, external } = stage;
         let count = ctx.count;
         if index < 64 && (*return_written_mask & (1_u64 << index)) == 0 {
             self.scratch.returns[index][..count].fill([0.0; 2]);
             *return_written_mask |= 1_u64 << index;
         }
-        let work_start = self.render_work.return_bus(index);
+        let work_start = self.telemetry.render_work.return_bus(index);
         let inline_res: Result<(), SessionPlaybackError> = (|| {
             let has_feeds = !self
                 .compensation
@@ -591,8 +597,8 @@ impl SessionPlayback {
                             &mut stage_window,
                             crate::native_parameter_input::StageIo {
                                 input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
+                                    &mut self.native_input.native_parameter_state,
+                                    &mut self.native_input.live_native_input,
                                 ),
                                 external,
                                 foreign,
@@ -635,8 +641,8 @@ impl SessionPlayback {
                             &mut stage_window,
                             crate::native_parameter_input::StageIo {
                                 input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
+                                    &mut self.native_input.native_parameter_state,
+                                    &mut self.native_input.live_native_input,
                                 ),
                                 external,
                                 foreign,
@@ -657,7 +663,7 @@ impl SessionPlayback {
                 Ok(())
             }
         })();
-        self.render_work.finish(work_start);
+        self.telemetry.render_work.finish(work_start);
         inline_res
     }
 
@@ -693,7 +699,7 @@ impl SessionPlayback {
                 };
                 edge
             };
-            let work_start = self.render_work.track(index);
+            let work_start = self.telemetry.render_work.track(index);
             let compensation = self
                 .compensation
                 .as_mut()
@@ -725,7 +731,7 @@ impl SessionPlayback {
                 }
                 add_main_track(output, routed);
             }
-            self.render_work.finish(work_start);
+            self.telemetry.render_work.finish(work_start);
         }
         for scratch in &self.scratch.returns {
             add_main_track(output, &scratch[..count]);

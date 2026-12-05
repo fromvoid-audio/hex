@@ -11,12 +11,12 @@ impl SessionPlayback {
             || previous.compensation.is_some()
             || self.revision.contains_streamed_sources()
             || previous.revision.contains_streamed_sources()
-            || self.computer_keyboard.is_some()
-            || previous.computer_keyboard.is_some()
-            || self.live_expression.is_some()
-            || previous.live_expression.is_some()
-            || !self.current_sampler_keyboards.is_empty()
-            || !previous.current_sampler_keyboards.is_empty()
+            || self.live_input.computer_keyboard.is_some()
+            || previous.live_input.computer_keyboard.is_some()
+            || self.live_input.live_expression.is_some()
+            || previous.live_input.live_expression.is_some()
+            || !self.live_input.current_sampler_keyboards.is_empty()
+            || !previous.live_input.current_sampler_keyboards.is_empty()
             || !self.foreign_arrangement.is_empty()
             || !previous.foreign_arrangement.is_empty()
             || self.revision.source_routing().has_shared_sources()
@@ -73,10 +73,10 @@ impl SessionPlayback {
             || previous.compensation.is_some()
             || self.revision.contains_streamed_sources()
             || previous.revision.contains_streamed_sources()
-            || self.live_expression.is_some()
-            || previous.live_expression.is_some()
-            || !self.current_sampler_keyboards.is_empty()
-            || !previous.current_sampler_keyboards.is_empty()
+            || self.live_input.live_expression.is_some()
+            || previous.live_input.live_expression.is_some()
+            || !self.live_input.current_sampler_keyboards.is_empty()
+            || !previous.live_input.current_sampler_keyboards.is_empty()
             || !self.foreign_arrangement.is_empty()
             || !previous.foreign_arrangement.is_empty()
             || self.revision.source_routing().has_shared_sources()
@@ -147,6 +147,7 @@ impl SessionPlayback {
         removed_track: hex_project::TrackId,
     ) -> Option<bool> {
         if self
+            .live_input
             .computer_keyboard
             .as_ref()
             .is_some_and(|keyboard| keyboard.track() == removed_track)
@@ -154,8 +155,8 @@ impl SessionPlayback {
             return None;
         }
         match (
-            previous.computer_keyboard.as_ref(),
-            self.computer_keyboard.as_ref(),
+            previous.live_input.computer_keyboard.as_ref(),
+            self.live_input.computer_keyboard.as_ref(),
         ) {
             (None, None) => Some(false),
             (Some(old_kb), None) if old_kb.track() == removed_track => Some(true),
@@ -307,7 +308,7 @@ mod tests {
         next.route_state.routes[0].owner = RouteOwner::Silence;
         assert!(next.direct_instrument_removal_from(&old).is_none());
         next.route_state.routes[0].owner = RouteOwner::Arrangement;
-        next.require_continuous_insert = true;
+        next.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
             super::super::NativeRemovalProgress::Fading
@@ -454,7 +455,7 @@ mod tests {
 
         let mut next = SessionPlayback::new(after).unwrap();
         assert_eq!(next.direct_instrument_removal_from(&old), Some(1));
-        next.require_continuous_insert = true;
+        next.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
             super::super::NativeRemovalProgress::Fading
@@ -541,7 +542,7 @@ mod tests {
             62,
         )
         .unwrap();
-        old.computer_keyboard = Some(Box::new(keyboard));
+        old.live_input.computer_keyboard = Some(Box::new(keyboard));
         old.apply(SessionPlaybackCommand::Play).unwrap();
         let mut sounding = [[0.0; 2]; 256];
         old.render(&mut sounding).unwrap();
@@ -549,7 +550,7 @@ mod tests {
 
         let mut next = SessionPlayback::new(after).unwrap();
         assert_eq!(next.direct_instrument_removal_from(&old), Some(0));
-        next.require_continuous_insert = true;
+        next.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             next.advance_native_removal_from(&mut old).unwrap(),
             super::super::NativeRemovalProgress::Fading

@@ -119,9 +119,11 @@ impl AudioCandidatePreparation {
                             source_generation,
                             context,
                             &mut self.bank,
-                            sampler,
-                            effects,
-                            native_input,
+                            crate::audio_preparation::EffectRevisionResources {
+                                sampler,
+                                effects,
+                                native_input,
+                            },
                         )
                     } else {
                         custody.begin_effect_revision_in_place_on_control(

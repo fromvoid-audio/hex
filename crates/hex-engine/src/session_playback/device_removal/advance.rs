@@ -8,7 +8,7 @@ impl SessionPlayback {
         &mut self,
         previous: &mut Self,
     ) -> Result<NativeRemovalProgress, SessionPlaybackError> {
-        if self.native_removal.is_some() {
+        if self.device_transitions.native_removal.is_some() {
             return self.advance_planned_native_removal_from(previous);
         }
         if self.revision.contains_streamed_sources()
@@ -28,7 +28,7 @@ impl SessionPlayback {
         match preview {
             Ok((_, report)) if !report.running_audio_restart => {}
             result => {
-                self.native_removal = None;
+                self.device_transitions.native_removal = None;
                 return Err(result
                     .err()
                     .unwrap_or(SessionPlaybackError::DeviceInsertNeedsConfirmation));
@@ -44,14 +44,17 @@ impl SessionPlayback {
         &mut self,
         previous: &Self,
     ) -> Result<bool, SessionPlaybackError> {
-        if let Some(pending) = self.native_removal {
+        if let Some(pending) = self.device_transitions.native_removal {
             return if pending.matches(previous) {
                 Ok(true)
             } else {
                 Err(SessionPlaybackError::InvalidCommand)
             };
         }
-        if !self.require_continuous_insert || !previous.clocks.playing || self.live_restart {
+        if !self.handoff_policy.require_continuous_insert
+            || !previous.clocks.playing
+            || self.handoff_policy.live_restart
+        {
             return Ok(false);
         }
         let before_main = previous.revision.arrangement().main_latency_frames();
@@ -59,19 +62,28 @@ impl SessionPlayback {
         let old_floor = previous.main_output_latency_frames();
         let same_latency = after_main == before_main;
         let fits_existing_pass_floor = after_main <= old_floor && after_main >= before_main;
-        let transition = if matches!(self.hosted_move, Some(HostedMoveRequest::Instrument(_))) {
+        let transition = if matches!(
+            self.handoff_policy.hosted_move,
+            Some(HostedMoveRequest::Instrument(_))
+        ) {
             let movement = self
                 .direct_hosted_track_cut_from(previous)
                 .ok_or(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)?;
             Some(RemovalTransition::Move(StagedTrackMove::Hosted(movement)))
-        } else if matches!(self.hosted_move, Some(HostedMoveRequest::Effect(_))) {
+        } else if matches!(
+            self.handoff_policy.hosted_move,
+            Some(HostedMoveRequest::Effect(_))
+        ) {
             let movement = self
                 .direct_hosted_effect_cut_from(previous)
                 .ok_or(SessionPlaybackError::DeviceInsertNeedsConfirmation)?;
             Some(RemovalTransition::Move(StagedTrackMove::HostedEffect(
                 movement,
             )))
-        } else if matches!(self.hosted_move, Some(HostedMoveRequest::Reorder(_))) {
+        } else if matches!(
+            self.handoff_policy.hosted_move,
+            Some(HostedMoveRequest::Reorder(_))
+        ) {
             let (index, _) = self
                 .direct_hosted_effect_reorder_from(previous)
                 .ok_or(SessionPlaybackError::DeviceInsertNeedsConfirmation)?;
@@ -140,10 +152,10 @@ impl SessionPlayback {
         let Some(transition) = transition else {
             return Ok(false);
         };
-        self.native_removal = Some(PendingNativeRemoval {
+        self.device_transitions.native_removal = Some(PendingNativeRemoval {
             transition,
-            runtime: previous.capture_runtime,
-            epoch: previous.capture_epoch,
+            runtime: previous.capture_gain.capture_runtime,
+            epoch: previous.capture_gain.capture_epoch,
             started_at: None,
         });
         Ok(true)
@@ -153,7 +165,7 @@ impl SessionPlayback {
         &mut self,
         previous: &mut Self,
     ) -> Result<NativeRemovalProgress, SessionPlaybackError> {
-        let Some(pending) = self.native_removal.as_mut() else {
+        let Some(pending) = self.device_transitions.native_removal.as_mut() else {
             return Ok(NativeRemovalProgress::NotApplicable);
         };
         if !pending.matches(previous) {
@@ -187,10 +199,13 @@ impl SessionPlayback {
                 RemovalTransition::Return { id, .. }
                 | RemovalTransition::ReturnPowerOn { id, .. } => {
                     let rate = previous.revision.arrangement().sample_rate();
-                    let fade = previous.return_fade.get_or_insert_with(|| ReturnFade {
-                        id,
-                        fader: super::super::track_fader::TrackFader::new([1.0; 2]),
-                    });
+                    let fade = previous
+                        .device_transitions
+                        .return_fade
+                        .get_or_insert_with(|| ReturnFade {
+                            id,
+                            fader: super::super::track_fader::TrackFader::new([1.0; 2]),
+                        });
                     if fade.id == id {
                         fade.fader.begin_removal(rate);
                         true
@@ -228,7 +243,7 @@ impl SessionPlayback {
                 }
             };
             if !started {
-                self.native_removal = None;
+                self.device_transitions.native_removal = None;
                 return Err(SessionPlaybackError::DeviceRuntime);
             }
             pending.started_at = Some(started_at);
@@ -241,16 +256,17 @@ impl SessionPlayback {
     }
 
     pub(crate) fn native_removal_started(&self) -> bool {
-        self.native_removal
+        self.device_transitions
+            .native_removal
             .is_some_and(|pending| pending.started_at.is_some())
     }
 
     pub(crate) fn native_removal_pending(&self) -> bool {
-        self.native_removal.is_some()
+        self.device_transitions.native_removal.is_some()
     }
 
     pub(crate) fn pending_hosted_track_effect_deadline(&self) -> Option<u64> {
-        let pending = self.native_removal?;
+        let pending = self.device_transitions.native_removal?;
         pending.hosted_effect_move()?;
         let started = pending.started_at?.get() - 1;
         let fade = u64::from(super::super::track_fader::TrackFader::fade_frames(
@@ -264,7 +280,8 @@ impl SessionPlayback {
     pub(crate) fn pending_foreign_main_pass(
         &self,
     ) -> Option<(hex_lattice_contract::ForeignProcessorBinding, u32)> {
-        self.native_removal
+        self.device_transitions
+            .native_removal
             .filter(|pending| pending.started_at.is_some())?
             .main_pass_transition()?
             .foreign_main_pass()
@@ -278,7 +295,7 @@ impl SessionPlayback {
         if self.pending_foreign_main_pass() != Some((binding, delay.latency_frames())) {
             return false;
         }
-        self.main_pass_delay = Some(delay);
+        self.device_transitions.main_pass_delay = Some(delay);
         true
     }
 
@@ -290,6 +307,7 @@ impl SessionPlayback {
         u32,
     )> {
         let transition = self
+            .device_transitions
             .native_removal
             .filter(|pending| pending.started_at.is_some())?
             .main_pass_transition()?;
@@ -310,6 +328,7 @@ impl SessionPlayback {
             .pending_foreign_return_pass()
             .is_some_and(|(id, b, _)| id == identity && b == binding)
             || !self
+                .device_transitions
                 .native_removal
                 .is_some_and(|pending| pending.matches(previous) && pending.ready_on(previous))
         {
@@ -326,7 +345,7 @@ impl SessionPlayback {
         else {
             return false;
         };
-        self.main_pass_delay = Some(delay);
+        self.device_transitions.main_pass_delay = Some(delay);
         true
     }
 
@@ -338,6 +357,7 @@ impl SessionPlayback {
         u32,
     )> {
         let transition = self
+            .device_transitions
             .native_removal
             .filter(|pending| pending.started_at.is_some())?
             .main_pass_transition()?;
@@ -355,6 +375,7 @@ impl SessionPlayback {
             .pending_foreign_track_pass()
             .is_some_and(|(id, b, _)| id == identity && b == binding)
             || !self
+                .device_transitions
                 .native_removal
                 .is_some_and(|pending| pending.matches(previous) && pending.ready_on(previous))
         {
@@ -370,7 +391,7 @@ impl SessionPlayback {
         let Some(delay) = previous.committed_return_main_pass(needed_floor) else {
             return false;
         };
-        self.main_pass_delay = Some(delay);
+        self.device_transitions.main_pass_delay = Some(delay);
         true
     }
 
@@ -426,14 +447,15 @@ impl SessionPlayback {
     /// Return a pending removal and restore the original stage from its
     /// current wet/dry mix, including after a transport command invalidates it.
     pub fn cancel_native_removal_from(&mut self, previous: &mut Self) {
-        let Some(pending) = self.native_removal.take() else {
+        let Some(pending) = self.device_transitions.native_removal.take() else {
             return;
         };
         if pending.main_pass_transition().is_some() {
             // A refused candidate must discard its uninstalled PCM snapshot.
-            self.main_pass_delay = None;
+            self.device_transitions.main_pass_delay = None;
         }
-        if pending.started_at.is_some() && pending.runtime == previous.capture_runtime {
+        if pending.started_at.is_some() && pending.runtime == previous.capture_gain.capture_runtime
+        {
             match pending.transition {
                 RemovalTransition::Move(movement) => {
                     let arrangement = previous.revision.arrangement();
@@ -457,7 +479,12 @@ impl SessionPlayback {
                 }
                 RemovalTransition::Return { id, .. }
                 | RemovalTransition::ReturnPowerOn { id, .. } => {
-                    if let Some(fade) = previous.return_fade.as_mut().filter(|fade| fade.id == id) {
+                    if let Some(fade) = previous
+                        .device_transitions
+                        .return_fade
+                        .as_mut()
+                        .filter(|fade| fade.id == id)
+                    {
                         fade.fader.cancel_removal(
                             [1.0; 2],
                             previous.revision.arrangement().sample_rate(),
@@ -496,7 +523,7 @@ impl SessionPlayback {
         &mut self,
         previous: &Self,
     ) -> Result<bool, SessionPlaybackError> {
-        if let Some(pending) = self.native_removal {
+        if let Some(pending) = self.device_transitions.native_removal {
             if !pending.is_mute_fade() {
                 return Ok(false);
             }
@@ -506,7 +533,10 @@ impl SessionPlayback {
                 Err(SessionPlaybackError::InvalidCommand)
             };
         }
-        if !previous.clocks.playing || self.live_restart || previous.return_fade.is_some() {
+        if !previous.clocks.playing
+            || self.handoff_policy.live_restart
+            || previous.device_transitions.return_fade.is_some()
+        {
             return Ok(false);
         }
         let old = previous.revision.arrangement();
@@ -547,10 +577,10 @@ impl SessionPlayback {
         if mask.is_empty() {
             return Ok(false);
         }
-        self.native_removal = Some(PendingNativeRemoval {
+        self.device_transitions.native_removal = Some(PendingNativeRemoval {
             transition: RemovalTransition::Mute(mask),
-            runtime: previous.capture_runtime,
-            epoch: previous.capture_epoch,
+            runtime: previous.capture_gain.capture_runtime,
+            epoch: previous.capture_gain.capture_epoch,
             started_at: None,
         });
         Ok(true)
@@ -562,7 +592,7 @@ impl SessionPlayback {
         &mut self,
         previous: &mut Self,
     ) -> Result<NativeRemovalProgress, SessionPlaybackError> {
-        if let Some(pending) = self.native_removal {
+        if let Some(pending) = self.device_transitions.native_removal {
             if !pending.is_mute_fade() {
                 return Ok(NativeRemovalProgress::NotApplicable);
             }

@@ -3,6 +3,20 @@
 use super::{CompiledSend, InstrumentTrack, PreparedTrackMix, Track};
 use crate::{Clip, Frame, GainEnvelopeKnot, Invalid, clip_index, gain_envelope, shared_analytic};
 
+pub(crate) struct TrackBuildConfig {
+    pub(crate) clips: Vec<Clip>,
+    pub(crate) has_streamed_clips: bool,
+    pub(crate) gain: f32,
+    pub(crate) muted: bool,
+    pub(crate) balance: f32,
+    pub(crate) instrument: Option<InstrumentTrack>,
+    pub(crate) instrument_position: usize,
+    pub(crate) effects: Option<hex_lattice::StereoMatrix>,
+    pub(crate) ordered_prefix: Option<hex_lattice::StereoMatrix>,
+    pub(crate) ordered_suffix: Option<hex_lattice::StereoMatrix>,
+    pub(crate) device_chain: Vec<hex_lattice::PreparedRuntimeInstance>,
+}
+
 impl Track {
     /// Overlapping clips are summed.
     pub fn new(clips: Vec<Clip>, gain: f32, muted: bool) -> Result<Self, Invalid> {
@@ -56,20 +70,22 @@ impl Track {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_audio_instrument_and_effects(
-        clips: Vec<Clip>,
-        has_streamed_clips: bool,
-        gain: f32,
-        muted: bool,
-        balance: f32,
-        instrument: Option<InstrumentTrack>,
-        instrument_position: usize,
-        effects: Option<hex_lattice::StereoMatrix>,
-        ordered_prefix: Option<hex_lattice::StereoMatrix>,
-        ordered_suffix: Option<hex_lattice::StereoMatrix>,
-        device_chain: Vec<hex_lattice::PreparedRuntimeInstance>,
+        config: TrackBuildConfig,
     ) -> Result<Self, Invalid> {
+        let TrackBuildConfig {
+            clips,
+            has_streamed_clips,
+            gain,
+            muted,
+            balance,
+            instrument,
+            instrument_position,
+            effects,
+            ordered_prefix,
+            ordered_suffix,
+            device_chain,
+        } = config;
         let stateful = !device_chain.is_empty();
         let ordered = instrument_position != 0;
         let segmented =

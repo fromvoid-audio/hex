@@ -169,7 +169,7 @@ fn paused_handoff_preview_does_not_settle_the_live_predecessor() {
             0,
             "preview must not settle the predecessor"
         );
-        assert!(candidate.candidate_admission_open);
+        assert!(candidate.handoff_policy.candidate_admission_open);
     }
     assert_eq!(
         (previous.performance_frame(), previous.arrangement_frame()),

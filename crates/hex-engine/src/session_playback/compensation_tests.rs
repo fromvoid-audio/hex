@@ -3257,11 +3257,11 @@ fn ordinary_stopped_compensation_preview_is_pure_and_retains_candidate_admission
     let mut candidate = SessionPlayback::new(Arc::clone(&revision)).unwrap();
     assert!(candidate.compensation.is_some());
     let before = (
-        old.capture_epoch,
-        candidate.capture_epoch,
+        old.capture_gain.capture_epoch,
+        candidate.capture_gain.capture_epoch,
         old.clocks.performance_frame,
         candidate.clocks.performance_frame,
-        candidate.candidate_admission_open,
+        candidate.handoff_policy.candidate_admission_open,
     );
     let mut pages = Vec::new();
     let (window, report) = candidate
@@ -3282,11 +3282,11 @@ fn ordinary_stopped_compensation_preview_is_pure_and_retains_candidate_admission
     assert!(pages.is_empty());
     assert_eq!(
         (
-            old.capture_epoch,
-            candidate.capture_epoch,
+            old.capture_gain.capture_epoch,
+            candidate.capture_gain.capture_epoch,
             old.clocks.performance_frame,
             candidate.clocks.performance_frame,
-            candidate.candidate_admission_open
+            candidate.handoff_policy.candidate_admission_open
         ),
         before
     );
@@ -3296,11 +3296,11 @@ fn ordinary_stopped_compensation_preview_is_pure_and_retains_candidate_admission
     assert_eq!(running.frames, 64);
     assert_eq!(
         (
-            old.capture_epoch,
-            candidate.capture_epoch,
+            old.capture_gain.capture_epoch,
+            candidate.capture_gain.capture_epoch,
             old.clocks.performance_frame,
             candidate.clocks.performance_frame,
-            candidate.candidate_admission_open
+            candidate.handoff_policy.candidate_admission_open
         ),
         before
     );

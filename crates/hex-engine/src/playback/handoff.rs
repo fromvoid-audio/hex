@@ -99,7 +99,7 @@ impl Playback {
     /// preflight and callback commit. Only Session graphs support that proof.
     pub fn require_continuous_device_insert(&mut self) {
         if let Some(runtime) = self.runtime.session_mut() {
-            runtime.require_continuous_insert = true;
+            runtime.handoff_policy.require_continuous_insert = true;
         }
     }
 
@@ -125,7 +125,7 @@ impl Playback {
             .runtime
             .session_mut()
             .ok_or(Invalid("hosted move has no session runtime"))?;
-        runtime.hosted_move = Some(HostedMoveRequest::Instrument(movement));
+        runtime.handoff_policy.hosted_move = Some(HostedMoveRequest::Instrument(movement));
         Ok(())
     }
 
@@ -156,7 +156,7 @@ impl Playback {
             .runtime
             .session_mut()
             .ok_or(Invalid("hosted effect move has no session runtime"))?;
-        runtime.hosted_move = Some(HostedMoveRequest::Effect(movement));
+        runtime.handoff_policy.hosted_move = Some(HostedMoveRequest::Effect(movement));
         Ok(())
     }
 
@@ -190,7 +190,7 @@ impl Playback {
             .runtime
             .session_mut()
             .ok_or(Invalid("hosted reorder has no session runtime"))?;
-        runtime.hosted_move = Some(HostedMoveRequest::Reorder(reorder));
+        runtime.handoff_policy.hosted_move = Some(HostedMoveRequest::Reorder(reorder));
         Ok(())
     }
 
@@ -478,11 +478,11 @@ impl Playback {
         let preserve_keyboard = match (
             self.runtime
                 .session()
-                .and_then(|runtime| runtime.computer_keyboard.as_ref()),
+                .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref()),
             previous
                 .runtime
                 .session()
-                .and_then(|runtime| runtime.computer_keyboard.as_ref()),
+                .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref()),
         ) {
             (Some(next), Some(old)) if next.requests_preservation_from(old) => {
                 let exact_revision = self
@@ -536,7 +536,7 @@ impl Playback {
             (Some(next), Some(old)) => (if fenced_restart {
                 next.try_inherit_state_fenced_restart_from(old)
             } else if use_stored_continuation {
-                let Some(states) = next.foreign_continuation.take() else {
+                let Some(states) = next.handoff_policy.foreign_continuation.take() else {
                     return Err(PlaybackHandoffError::RuntimeFenceChanged);
                 };
                 let result = match states.matcher() {
@@ -545,7 +545,7 @@ impl Playback {
                     }
                     Err(_) => Err(crate::SessionPlaybackError::DeviceRuntime),
                 };
-                next.foreign_continuation = Some(states);
+                next.handoff_policy.foreign_continuation = Some(states);
                 result
             } else if let Some(anchor) = tempo_anchor {
                 next.try_inherit_state_with_tempo_anchor(old, anchor)
@@ -659,11 +659,11 @@ impl Playback {
             if let (Some(next), Some(old)) = (
                 self.runtime
                     .session_mut()
-                    .and_then(|runtime| runtime.computer_keyboard.as_mut()),
+                    .and_then(|runtime| runtime.live_input.computer_keyboard.as_mut()),
                 previous
                     .runtime
                     .session_mut()
-                    .and_then(|runtime| runtime.computer_keyboard.as_mut()),
+                    .and_then(|runtime| runtime.live_input.computer_keyboard.as_mut()),
             ) {
                 next.preserve_from(old).map_err(|_| {
                     PlaybackHandoffError::Session(crate::SessionPlaybackError::DeviceRuntime)
@@ -691,19 +691,19 @@ impl Playback {
         }
         self.runtime
             .session()
-            .and_then(|runtime| runtime.computer_keyboard.as_ref())
+            .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref())
             .zip(
                 previous
                     .runtime
                     .session()
-                    .and_then(|runtime| runtime.computer_keyboard.as_ref()),
+                    .and_then(|runtime| runtime.live_input.computer_keyboard.as_ref()),
             )
             .is_some_and(|(next, old)| next.can_rebind_input_from(old))
     }
     pub(super) fn detach_rebound_keyboard_input(&mut self) {
         if let Some(runtime) = self.runtime.session_mut() {
             runtime.detach_foreign_keyboard();
-            if let Some(keyboard) = runtime.computer_keyboard.as_mut() {
+            if let Some(keyboard) = runtime.live_input.computer_keyboard.as_mut() {
                 keyboard.detach_rebound_input();
             }
         }

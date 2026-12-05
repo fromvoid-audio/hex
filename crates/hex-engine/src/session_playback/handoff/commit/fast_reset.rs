@@ -18,7 +18,7 @@ impl SessionPlayback {
             && (comp.paused_cursor.is_some()
                 || comp.preserve_restart_clock
                 || comp.running_relocate
-                || (!previous.monitor_source_releases
+                || (!previous.handoff_policy.monitor_source_releases
                     && previous.clocks.performance_frame == 0
                     && previous.clocks.arrangement_frame == 0))
             && self.main_chain.can_inherit_from(&previous.main_chain)
@@ -51,10 +51,12 @@ impl SessionPlayback {
         let running_relocate = comp.running_relocate;
 
         let recipient_epoch = self
+            .capture_gain
             .capture_epoch
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         let donor_epoch = previous
+            .capture_gain
             .capture_epoch
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
@@ -231,17 +233,18 @@ impl SessionPlayback {
         self.route_state
             .routes
             .copy_from_slice(&self.scratch.routes);
-        self.capture_epoch = recipient_epoch;
+        self.capture_gain.capture_epoch = recipient_epoch;
         self.clocks.authored_epoch = authored_clock_epoch;
-        previous.capture_epoch = donor_epoch;
-        self.candidate_admission_open = false;
+        previous.capture_gain.capture_epoch = donor_epoch;
+        self.handoff_policy.candidate_admission_open = false;
         self.main_chain
             .transfer_history_from(&mut previous.main_chain);
         if let Some((frame, beat)) = cursor {
             // Admitted paused monitoring keeps rendering at the cursor.
-            let monitoring = self.monitor_source_releases || previous.monitor_source_releases;
+            let monitoring = self.handoff_policy.monitor_source_releases
+                || previous.handoff_policy.monitor_source_releases;
             self.install_seek(frame, beat);
-            self.monitor_source_releases = monitoring;
+            self.handoff_policy.monitor_source_releases = monitoring;
             // Notes sounding at the cursor are chased when play resumes
             // (or on the next block when relocating while playing).
             self.clocks.interactive_start_frame = Some(frame);
@@ -254,7 +257,8 @@ impl SessionPlayback {
             self.clocks.anchor = previous.clocks.anchor;
             self.clocks.historical_floor = previous.clocks.historical_floor;
             self.clocks.route_historical_floors = previous.clocks.route_historical_floors;
-            self.monitor_source_releases |= previous.monitor_source_releases;
+            self.handoff_policy.monitor_source_releases |=
+                previous.handoff_policy.monitor_source_releases;
             self.clocks.interactive_onset_floor = restart_floor;
             self.restart_audio_history(&retained_instruments);
             self.clocks.interactive_start_frame = Some(self.clocks.performance_frame);

@@ -124,14 +124,18 @@ impl SessionPlayback {
         if let Some(groups) = groups.as_mut() {
             // Closed chain owners and compensation swaps use the same actual
             // origin journal. Analytic/instrument fanout remains unsupported.
-            if !self.context_lease_plan.is_empty()
+            if !self.analytic_state.context_lease_plan.is_empty()
                 || previous.mutable_instruments.iter().any(Option::is_some)
                 || previous
                     .tails
                     .mutable_instruments
                     .iter()
                     .any(Option::is_some)
-                || previous.retained_contexts.iter().any(Option::is_some)
+                || previous
+                    .analytic_state
+                    .retained_contexts
+                    .iter()
+                    .any(Option::is_some)
             {
                 return Err(SessionPlaybackError::DeviceRuntime);
             }

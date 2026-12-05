@@ -16,12 +16,13 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::DeviceRuntime);
         };
         let mut scalar = self
+            .native_input
             .native_parameter_state
             .as_deref_mut()
             .and_then(|state| state.scalar.take());
         let result = f(self, &mut render_scratch, scalar.as_deref_mut());
         self.render_scratch = Some(render_scratch);
-        if let Some(state) = self.native_parameter_state.as_deref_mut() {
+        if let Some(state) = self.native_input.native_parameter_state.as_deref_mut() {
             state.scalar = scalar;
         }
         result
@@ -221,7 +222,7 @@ impl SessionPlayback {
                 (arrangement_frame, arrangement_loop_pass) =
                     normalize_loop_cursor(arrangement_frame, region, arrangement_loop_pass)?;
             }
-            self.browser_audition.voices.settle(
+            self.aux_routers.browser_audition.voices.settle(
                 performance_frame,
                 arrangement_frame,
                 arrangement_loop_pass,
@@ -241,7 +242,7 @@ impl SessionPlayback {
                 }
                 timing_run = Some((output_offset, arrangement_frame));
             }
-            let (captured_release, applied_route) = if self.current_sampler_console
+            let (captured_release, applied_route) = if self.handoff_policy.current_sampler_console
                 || next_route.is_some_and(|next| next <= performance_frame)
             {
                 self.stage_due_scene_follow(performance_frame);
@@ -293,26 +294,32 @@ impl SessionPlayback {
                     };
                     span_limit = span_limit.min(usize::try_from(until_wrap).unwrap_or(usize::MAX));
                 }
-                if let Some(keyboard) = self.computer_keyboard.as_ref() {
+                if let Some(keyboard) = self.live_input.computer_keyboard.as_ref() {
                     span_limit = keyboard.source_input_span(span_limit);
                 }
                 if scalar.is_none()
-                    && self.multi_output_router.is_none()
+                    && self.aux_routers.multi_output_router.is_none()
                     && span_limit >= 3 * 256
                     && let Some(pipelined_frames) = self.try_render_pipelined_compensated_blocks(
-                        &revision,
-                        performance_frame,
-                        arrangement_frame,
-                        arrangement_loop_pass,
                         output,
-                        output_offset,
-                        span_limit,
-                        pages.as_deref_mut(),
-                        observer,
-                        capture,
-                        wave,
-                        inputs,
-                        render_scratch,
+                        &mut compensated::PipelinedBlocksCall {
+                            revision: &revision,
+                            timing: RouteChunkTiming {
+                                performance_frame,
+                                arrangement_frame,
+                                arrangement_loop_pass,
+                                frame_offset: output_offset,
+                            },
+                            max_span: span_limit,
+                            pages: pages.as_deref_mut(),
+                            inputs,
+                            render_scratch: &mut *render_scratch,
+                        },
+                        &mut RenderSinks {
+                            observer: &mut *observer,
+                            capture: &mut *capture,
+                            wave: &mut *wave,
+                        },
                     )?
                 {
                     let chunk = u64::try_from(pipelined_frames)
@@ -336,6 +343,7 @@ impl SessionPlayback {
                     continue;
                 }
                 let block_count = self
+                    .aux_routers
                     .browser_audition
                     .voices
                     .block_span(performance_frame, span_limit.min(256));
@@ -354,20 +362,28 @@ impl SessionPlayback {
                         .as_deref()
                         .map(|state| state as &dyn hex_lattice::NativeExternalAutomationSet);
                     let rendered = self.render_compensated_route_block(
-                        &revision,
-                        performance_frame,
-                        arrangement_frame,
-                        arrangement_loop_pass,
                         &mut output[output_offset..chunk_end],
-                        pages.as_deref_mut(),
-                        output_offset,
-                        observer,
-                        capture,
-                        wave,
-                        inputs,
-                        foreign,
-                        external,
-                        render_scratch,
+                        compensated::CompensatedBlockCall {
+                            revision: &revision,
+                            timing: RouteChunkTiming {
+                                performance_frame,
+                                arrangement_frame,
+                                arrangement_loop_pass,
+                                frame_offset: output_offset,
+                            },
+                            pages: pages.as_deref_mut(),
+                            inputs,
+                            render_scratch: &mut *render_scratch,
+                        },
+                        &mut RenderSinks {
+                            observer: &mut *observer,
+                            capture: &mut *capture,
+                            wave: &mut *wave,
+                        },
+                        ForeignRenderStage {
+                            foreign: &mut *foreign,
+                            external,
+                        },
                     );
                     rendered?;
                     let chunk = u64::try_from(block_count)
@@ -399,11 +415,11 @@ impl SessionPlayback {
             }
             let use_resident_sources = upstream_frame_routing
                 && self.clocks.playing
-                && self.multi_output_router.is_none()
+                && self.aux_routers.multi_output_router.is_none()
                 && !self.scratch.resident_sources.is_empty()
-                && self.computer_keyboard.is_none()
-                && self.current_sampler_keyboards.is_empty()
-                && !self.current_sampler_console
+                && self.live_input.computer_keyboard.is_none()
+                && self.live_input.current_sampler_keyboards.is_empty()
+                && !self.handoff_policy.current_sampler_console
                 && live_source_batch_safe;
             if use_resident_sources && resident_source_index == resident_source_end {
                 let mut count =
@@ -433,8 +449,8 @@ impl SessionPlayback {
                     && live_audio.is_none()
                     && self.scratch.releases.is_empty()
                     && !native_parameter_input::has_active_processing(
-                        &self.native_parameter_state,
-                        &self.live_native_input,
+                        &self.native_input.native_parameter_state,
+                        &self.native_input.live_native_input,
                     )
                     && !self.scratch.mixer_recording.is_active()
                     && self
@@ -526,15 +542,15 @@ impl SessionPlayback {
             let mut chunk_frames = if upstream_frame_routing {
                 1
             } else {
-                self.browser_audition.voices.block_span(
+                self.aux_routers.browser_audition.voices.block_span(
                     performance_frame,
                     self.span_before_block_routing((output.len() - output_offset).min(256)),
                 )
             };
-            if let Some(keyboard) = self.computer_keyboard.as_ref() {
+            if let Some(keyboard) = self.live_input.computer_keyboard.as_ref() {
                 chunk_frames = keyboard.source_input_span(chunk_frames);
             }
-            let current_first_frame = self.current_sampler_console
+            let current_first_frame = self.handoff_policy.current_sampler_console
                 && self.scratch.routes.iter().any(|r| r.current_first_frame);
             if current_first_frame {
                 chunk_frames = chunk_frames.min(1);
@@ -576,31 +592,39 @@ impl SessionPlayback {
                 .map(|state| state as &dyn hex_lattice::NativeExternalAutomationSet);
             if upstream_frame_routing {
                 self.render_compensated_route_frame(
-                    &revision,
-                    performance_frame,
-                    arrangement_frame,
-                    arrangement_loop_pass,
                     &mut output[output_offset..chunk_end],
-                    pages.as_deref_mut(),
-                    output_offset,
-                    observer,
-                    capture,
-                    sources,
-                    foreign,
-                    external,
-                    use_resident_sources.then(|| compensated::BatchedSources {
-                        index: resident_source_index,
-                        audio: &resident_source_eligible,
-                        instrument: &resident_instrument_eligible,
-                        stamps: projected_history
-                            .map(|_| &render_scratch.stamps[..resident_source_end]),
-                        aligned: &aligned,
-                        passthrough: &passthrough,
-                        batched_sends,
-                        main: main_is_batched
-                            .then(|| render_scratch.aligned_main[resident_source_index]),
-                    }),
-                    live_audio,
+                    compensated::CompensatedFrameCall {
+                        revision: &revision,
+                        timing: RouteChunkTiming {
+                            performance_frame,
+                            arrangement_frame,
+                            arrangement_loop_pass,
+                            frame_offset: output_offset,
+                        },
+                        pages: pages.as_deref_mut(),
+                        observer: &mut *observer,
+                        capture: &mut *capture,
+                        sources,
+                        resident_source: use_resident_sources.then(|| {
+                            compensated::BatchedSources {
+                                index: resident_source_index,
+                                audio: &resident_source_eligible,
+                                instrument: &resident_instrument_eligible,
+                                stamps: projected_history
+                                    .map(|_| &render_scratch.stamps[..resident_source_end]),
+                                aligned: &aligned,
+                                passthrough: &passthrough,
+                                batched_sends,
+                                main: main_is_batched
+                                    .then(|| render_scratch.aligned_main[resident_source_index]),
+                            }
+                        }),
+                        live_audio,
+                    },
+                    ForeignRenderStage {
+                        foreign: &mut *foreign,
+                        external,
+                    },
                 )?;
                 if use_resident_sources {
                     resident_source_index += 1;
@@ -652,13 +676,17 @@ impl SessionPlayback {
                 )?;
                 self.render_compensated_main_block(
                     &mut output[output_offset..chunk_end],
-                    output_offset,
-                    stamps,
-                    stamp_summary,
-                    &mut render_scratch.route.key,
-                    foreign,
+                    compensated::CompensatedMainWindow {
+                        frame_offset: output_offset,
+                        stamps,
+                        stamp_summary,
+                        key_buf: &mut render_scratch.route.key,
+                    },
                     observer,
-                    external,
+                    ForeignRenderStage {
+                        foreign: &mut *foreign,
+                        external,
+                    },
                 )?;
             } else if self.compensation.is_some() && !upstream_frame_routing {
                 // During pre-roll each stage must silence frames whose content
@@ -681,8 +709,8 @@ impl SessionPlayback {
                             index,
                             crate::native_parameter_input::StageIo {
                                 input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
+                                    &mut self.native_input.native_parameter_state,
+                                    &mut self.native_input.live_native_input,
                                 ),
                                 external,
                                 foreign,
@@ -714,8 +742,8 @@ impl SessionPlayback {
                             output_offset,
                             crate::native_parameter_input::StageIo {
                                 input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
+                                    &mut self.native_input.native_parameter_state,
+                                    &mut self.native_input.live_native_input,
                                 ),
                                 external,
                                 foreign,
@@ -738,8 +766,8 @@ impl SessionPlayback {
                         output_offset,
                         Some(&main_clock),
                         native_parameter_input::active_processing_mut(
-                            &mut self.native_parameter_state,
-                            &mut self.live_native_input,
+                            &mut self.native_input.native_parameter_state,
+                            &mut self.native_input.live_native_input,
                         ),
                         external,
                         observer,
@@ -797,7 +825,7 @@ impl SessionPlayback {
             );
         }
         self.main_chain.commit_block();
-        if let Some(delay) = self.main_pass_delay.as_mut() {
+        if let Some(delay) = self.device_transitions.main_pass_delay.as_mut() {
             delay.process(output);
         }
         self.revision.arrangement().master_mix().apply(output);

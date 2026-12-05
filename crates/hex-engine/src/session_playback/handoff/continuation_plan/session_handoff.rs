@@ -10,17 +10,16 @@ pub(in crate::session_playback::handoff) struct SessionMidiRouteHandoff<'a> {
     pub(in crate::session_playback::handoff) releases: &'a mut Vec<ReleaseEntry>,
     pub(in crate::session_playback::handoff) suppressions: &'a mut Vec<MidiOccurrenceSuppression>,
     pub(in crate::session_playback::handoff) capacity: usize,
+    pub(in crate::session_playback::handoff) midi_route_changed: &'a [bool; MAX_TRACKS],
+    pub(in crate::session_playback::handoff) track_map: &'a [usize; MAX_TRACKS],
+    pub(in crate::session_playback::handoff) powered_off_receivers: &'a [bool; MAX_TRACKS],
+    pub(in crate::session_playback::handoff) analytic_owner_matches: &'a [bool; MAX_TRACKS],
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
     candidate: SessionMidiRouteHandoff<'_>,
     previous: &SessionPlayback,
-    midi_route_changed: &[bool; MAX_TRACKS],
-    track_map: &[usize; MAX_TRACKS],
-    powered_off_receivers: &[bool; MAX_TRACKS],
-    analytic_owner_matches: &[bool; MAX_TRACKS],
     old_clock: &SessionTimingView<'_>,
     candidate_timing: &SessionTimingView<'_>,
     next_order: &mut u64,
@@ -32,6 +31,10 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
         releases,
         suppressions,
         capacity,
+        midi_route_changed,
+        track_map,
+        powered_off_receivers,
+        analytic_owner_matches,
     } = candidate;
     for (old_index, _) in previous.route_state.routes.iter().enumerate() {
         let old_route =
@@ -142,7 +145,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                     .analytic_context_for_track(old_route.id)
                     .is_some_and(|index| analytic_owner_matches[usize::from(index)]);
                 if !matches || !compatible_owner {
-                    voice.detach(&previous.analytic_continuations);
+                    voice.detach(&previous.analytic_state.analytic_continuations);
                 }
                 if releases.len() >= capacity {
                     return Err(SessionPlaybackError::ReleaseBankFull);
@@ -162,7 +165,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                     old_track,
                     previous.clocks.arrangement_frame,
                     previous.revision.gain_recording_track(),
-                    previous.live_gain.audible(),
+                    previous.capture_gain.live_gain.audible(),
                 );
                 let continuation = matches.then_some(SessionContinuation {
                     key,
@@ -335,8 +338,8 @@ pub(in crate::session_playback::handoff) fn arrangement_voices_finish_before_loo
     candidate: &SessionPlayback,
     previous: &SessionPlayback,
 ) -> bool {
-    if previous.computer_keyboard.is_some()
-        || candidate.computer_keyboard.is_some()
+    if previous.live_input.computer_keyboard.is_some()
+        || candidate.live_input.computer_keyboard.is_some()
         || candidate.revision.arrangement().main_latency_frames() != 0
         || previous.revision.arrangement().main_latency_frames() != 0
         || previous

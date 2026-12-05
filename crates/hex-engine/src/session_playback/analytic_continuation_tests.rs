@@ -324,7 +324,11 @@ fn compatible_held_and_released_notes_use_actual_boundary_and_partition_independ
                 assert_eq!(*frame, signal(216 + offset as u64, gate, gain));
             }
             assert!(
-                enabled.analytic_continuations.iter().all(Option::is_none),
+                enabled
+                    .analytic_state
+                    .analytic_continuations
+                    .iter()
+                    .all(Option::is_none),
                 "completed ramps must retire at their committed endpoint",
             );
             let endpoint = render_checkpoint_partitioned(&mut enabled, &[1, 17], 127);
@@ -369,7 +373,13 @@ fn detached_scene_tail_snapshots_ramp_and_keeps_context_lease_across_later_enabl
             enabled.route_state.releases[0].voice.sampler().context_id(),
             detached_id
         );
-        assert!(enabled.retained_contexts.iter().any(Option::is_some));
+        assert!(
+            enabled
+                .analytic_state
+                .retained_contexts
+                .iter()
+                .any(Option::is_some)
+        );
         let actual = render_checkpoint_partitioned(&mut enabled, &[17, 64], 520);
         for (offset, frame) in actual.iter().enumerate() {
             let absolute = 177 + offset as u64;
@@ -394,11 +404,29 @@ fn incompatible_law_keeps_old_held_sampler_and_refused_handoff_keeps_both_owners
         );
         assert_eq!(old.performance_frame(), 96);
         assert_eq!(candidate.performance_frame(), 0);
-        assert!(candidate.analytic_continuations.iter().all(Option::is_none));
-        assert!(candidate.retained_contexts.iter().all(Option::is_none));
+        assert!(
+            candidate
+                .analytic_state
+                .analytic_continuations
+                .iter()
+                .all(Option::is_none)
+        );
+        assert!(
+            candidate
+                .analytic_state
+                .retained_contexts
+                .iter()
+                .all(Option::is_none)
+        );
         let incompatible = edited(&on, 0, 1, 0);
         let mut changed = handoff(&mut old, &incompatible);
-        assert!(changed.analytic_continuations.iter().all(Option::is_none));
+        assert!(
+            changed
+                .analytic_state
+                .analytic_continuations
+                .iter()
+                .all(Option::is_none)
+        );
         let actual = render_checkpoint_prefix(&mut changed, 16);
         for (offset, frame) in actual.iter().enumerate() {
             assert_eq!(*frame, signal(96 + offset as u64, 192_000, 1.0));
@@ -415,7 +443,7 @@ fn provider_render_refusal_rolls_back_absolute_clock_and_seek_resets_transition(
         render_checkpoint_prefix(&mut old, 96);
         let mut disabled = handoff(&mut old, &off);
         let routes = disabled.route_state.routes.clone();
-        let before = disabled.analytic_continuations.clone();
+        let before = disabled.analytic_state.analytic_continuations.clone();
         let mut output = [[9.0; 2]; 512];
         if session {
             assert!(disabled.render(&mut output).is_err());
@@ -440,9 +468,15 @@ fn provider_render_refusal_rolls_back_absolute_clock_and_seek_resets_transition(
         assert_eq!(output, [[0.0; 2]; 512]);
         assert_eq!(disabled.performance_frame(), 96);
         assert_eq!(disabled.route_state.routes, routes);
-        assert_eq!(disabled.analytic_continuations, before);
+        assert_eq!(disabled.analytic_state.analytic_continuations, before);
         disabled.apply(SessionPlaybackCommand::Seek(0)).unwrap();
-        assert!(disabled.analytic_continuations.iter().all(Option::is_none));
+        assert!(
+            disabled
+                .analytic_state
+                .analytic_continuations
+                .iter()
+                .all(Option::is_none)
+        );
         disabled.render(&mut output).unwrap();
         assert_eq!(output, [[0.0; 2]; 512]);
     }
@@ -455,16 +489,22 @@ fn continuation_storage_preserves_sampler_footprint_and_preroll_cap() {
         std::mem::size_of::<crate::midi_note_bank::PreparedMidiNote>(),
         352
     );
-    assert_eq!(runtime.analytic_continuations.len(), MAX_TRACKS);
-    assert_eq!(runtime.analytic_continuations.capacity(), MAX_TRACKS);
+    assert_eq!(
+        runtime.analytic_state.analytic_continuations.len(),
+        MAX_TRACKS
+    );
+    assert_eq!(
+        runtime.analytic_state.analytic_continuations.capacity(),
+        MAX_TRACKS
+    );
     assert_eq!(runtime.scratch.analytic_continuations.len(), MAX_TRACKS);
     assert_eq!(
         runtime.scratch.analytic_continuations.capacity(),
         MAX_TRACKS
     );
     let actual = runtime.accounted_runtime_storage_bytes().unwrap();
-    let seeds = std::mem::take(&mut runtime.analytic_import.seeds);
-    let proofs = std::mem::take(&mut runtime.analytic_import.proofs);
+    let seeds = std::mem::take(&mut runtime.analytic_state.analytic_import.seeds);
+    let proofs = std::mem::take(&mut runtime.analytic_state.analytic_import.proofs);
     let without_import = runtime.accounted_runtime_storage_bytes().unwrap();
     assert_eq!(
         actual - without_import,
@@ -472,8 +512,8 @@ fn continuation_storage_preserves_sampler_footprint_and_preroll_cap() {
             + proofs.capacity()
                 * std::mem::size_of::<Option<crate::mutable_instrument::MutableOccurrence>>()
     );
-    runtime.analytic_import.seeds = seeds;
-    runtime.analytic_import.proofs = proofs;
+    runtime.analytic_state.analytic_import.seeds = seeds;
+    runtime.analytic_state.analytic_import.proofs = proofs;
     let admitted =
         super::super::preroll::arrangement_runtime_storage_preflight_bytes(&runtime.revision)
             .unwrap();
@@ -481,9 +521,9 @@ fn continuation_storage_preserves_sampler_footprint_and_preroll_cap() {
         "enable storage: sampler={} continuation_slot={} current_capacity={} scratch_capacity={} table_payload_bytes={} actual={} admitted={} cap={}",
         std::mem::size_of::<crate::midi_note_bank::PreparedMidiNote>(),
         std::mem::size_of::<Option<hex_lattice::analytic::AnalyticContinuation>>(),
-        runtime.analytic_continuations.capacity(),
+        runtime.analytic_state.analytic_continuations.capacity(),
         runtime.scratch.analytic_continuations.capacity(),
-        (runtime.analytic_continuations.capacity()
+        (runtime.analytic_state.analytic_continuations.capacity()
             + runtime.scratch.analytic_continuations.capacity())
             * std::mem::size_of::<Option<hex_lattice::analytic::AnalyticContinuation>>(),
         actual,
@@ -510,6 +550,7 @@ fn unrelated_recreated_context_keeps_original_clock_and_skipped_desired_target_i
     let mut disabled = handoff(&mut same, &off);
     render_checkpoint_prefix(&mut disabled, 80);
     let before = disabled
+        .analytic_state
         .analytic_continuations
         .iter()
         .flatten()
@@ -518,6 +559,7 @@ fn unrelated_recreated_context_keeps_original_clock_and_skipped_desired_target_i
         .unwrap();
     let mut unrelated = handoff(&mut disabled, &off);
     let after = unrelated
+        .analytic_state
         .analytic_continuations
         .iter()
         .flatten()
@@ -608,7 +650,13 @@ fn deleted_owner_mid_ramp_retains_target_context_until_original_release_expires(
         );
         assert_eq!(deleted.release_voice_count(), 1);
         assert!(!deleted.route_state.releases[0].voice.sampler().is_current());
-        assert!(deleted.retained_contexts.iter().any(Option::is_some));
+        assert!(
+            deleted
+                .analytic_state
+                .retained_contexts
+                .iter()
+                .any(Option::is_some)
+        );
         let actual = render_checkpoint_prefix(&mut deleted, 520);
         for (offset, frame) in actual.iter().enumerate() {
             let absolute = 176 + offset as u64;

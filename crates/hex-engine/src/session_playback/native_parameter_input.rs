@@ -76,7 +76,7 @@ impl crate::SessionPlayback {
         &self,
         target: crate::NativeParameterInputTarget,
     ) -> bool {
-        if self.linear_arrangement_export {
+        if self.handoff_policy.linear_arrangement_export {
             return false;
         }
         if self.revision.native_parameter_input_target() == Some(target) {
@@ -138,7 +138,7 @@ impl crate::SessionPlayback {
         target: crate::NativeParameterInputTarget,
         operation: NativeTransientOperation,
     ) -> Result<(), Invalid> {
-        if self.linear_arrangement_export || target.target() != operation.target() {
+        if self.handoff_policy.linear_arrangement_export || target.target() != operation.target() {
             return Err(Invalid("native parameter input target does not match"));
         }
         if self.revision.native_parameter_input_target() == Some(target) {
@@ -161,9 +161,9 @@ impl crate::SessionPlayback {
             {
                 return Err(Invalid("native instrument input is invalid or unsupported"));
             }
-            self.live_native_input.target = Some(target);
-            self.live_native_input.input = Some(input);
-            self.live_native_input.application = None;
+            self.native_input.live_native_input.target = Some(target);
+            self.native_input.live_native_input.input = Some(input);
+            self.native_input.live_native_input.application = None;
             return Ok(());
         }
         let chain = self
@@ -175,9 +175,9 @@ impl crate::SessionPlayback {
         {
             return Err(Invalid("native parameter input target is not current"));
         }
-        self.live_native_input.target = Some(target);
-        self.live_native_input.input = Some(input);
-        self.live_native_input.application = None;
+        self.native_input.live_native_input.target = Some(target);
+        self.native_input.live_native_input.input = Some(input);
+        self.native_input.live_native_input.application = None;
         Ok(())
     }
     /// Validate one inline request against the actual armed current runtime.
@@ -191,7 +191,7 @@ impl crate::SessionPlayback {
             .revision
             .native_parameter_input_target()
             .filter(|target| target.target() == operation.target())
-            .filter(|_| !self.linear_arrangement_export)
+            .filter(|_| !self.handoff_policy.linear_arrangement_export)
             .ok_or(Invalid("native parameter input target is not armed"))?;
         let input = NativeTransientInput {
             identity: target.identity(),
@@ -211,6 +211,7 @@ impl crate::SessionPlayback {
                 return Err(Invalid("native instrument input is invalid or unsupported"));
             }
             let state = self
+                .native_input
                 .native_parameter_state
                 .as_deref_mut()
                 .ok_or(Invalid("native parameter input state is not prepared"))?;
@@ -251,6 +252,7 @@ impl crate::SessionPlayback {
             return Err(Invalid("native parameter input target is not current"));
         }
         let state = self
+            .native_input
             .native_parameter_state
             .as_deref_mut()
             .ok_or(Invalid("native parameter input state is not prepared"))?;
@@ -279,7 +281,7 @@ impl crate::SessionPlayback {
         use hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
         for target in [
             self.native_parameter_input_target(),
-            self.live_native_input.target,
+            self.native_input.live_native_input.target,
         ]
         .into_iter()
         .flatten()
@@ -320,22 +322,23 @@ impl crate::SessionPlayback {
     /// Retire the request after delivery of Clear. Its already admitted
     /// release continues in the output stage until it reaches the fallback.
     pub fn finish_native_parameter_input(&mut self) {
-        if let Some(state) = self.native_parameter_state.as_deref_mut() {
+        if let Some(state) = self.native_input.native_parameter_state.as_deref_mut() {
             state.input = None;
             state.processing = None;
             state.application = None;
         }
-        self.live_native_input.target = None;
-        self.live_native_input.input = None;
-        self.live_native_input.processing = None;
-        self.live_native_input.application = None;
+        self.native_input.live_native_input.target = None;
+        self.native_input.live_native_input.input = None;
+        self.native_input.live_native_input.processing = None;
+        self.native_input.live_native_input.application = None;
     }
 
     pub fn take_native_parameter_application(&mut self) -> Option<NativeParameterApplication> {
-        self.native_parameter_state
+        self.native_input
+            .native_parameter_state
             .as_deref_mut()
             .and_then(|state| state.application.take())
-            .or_else(|| self.live_native_input.application.take())
+            .or_else(|| self.native_input.live_native_input.application.take())
     }
 }
 
@@ -480,8 +483,11 @@ pub(super) mod tests {
             ] {
                 let target = DeviceAutomationTarget::Parameter(id);
                 let (mut runtime, editor) = fixture(owner, target, None);
-                let state_address =
-                    runtime.native_parameter_state.as_deref().unwrap() as *const State;
+                let state_address = runtime
+                    .native_input
+                    .native_parameter_state
+                    .as_deref()
+                    .unwrap() as *const State;
                 let actual = runtime.accounted_runtime_storage_bytes().unwrap();
                 assert!(
                     actual
@@ -521,13 +527,18 @@ pub(super) mod tests {
                 runtime.invalidate_native_parameter_input();
                 assert!(
                     runtime
+                        .native_input
                         .native_parameter_state
                         .as_deref()
                         .unwrap()
                         .is_empty()
                 );
                 assert_eq!(
-                    runtime.native_parameter_state.as_deref().unwrap() as *const State,
+                    runtime
+                        .native_input
+                        .native_parameter_state
+                        .as_deref()
+                        .unwrap() as *const State,
                     state_address
                 );
                 assert_eq!(runtime.accounted_runtime_storage_bytes().unwrap(), actual);

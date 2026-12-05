@@ -1,10 +1,18 @@
 //! Audio, streamed-page, and resident-clip rendering for compiled tracks.
 
-use super::{PreparedTrackMix, Track};
+use super::{PreparedTrackMix, Track, TrackInstrumentContext};
 use crate::{
-    Clip, Frame, Invalid, MediaPages, clip_index, loop_seam, midi_template, prepared_tempo,
+    Clip, Frame, Invalid, MediaPages, clip_index, loop_seam, prepared_tempo,
     render_streamed_page_span_captured,
 };
+
+#[derive(Clone, Copy)]
+pub(crate) struct AudioRangeMix<'a> {
+    pub(crate) start_frame: u64,
+    pub(crate) end_frame: u64,
+    pub(crate) source_mix: PreparedTrackMix,
+    pub(crate) excluded: &'a [Option<u64>],
+}
 
 impl Track {
     /// Add only this track's finite Arrangement source to an existing mix buffer.
@@ -63,19 +71,14 @@ impl Track {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_additive_with_suppressions_and_pages(
         &self,
         start_frame: u64,
-        performance_frame: u64,
         output: &mut [Frame],
-        suppressions: &[midi_template::MidiOccurrenceSuppression],
         pages: Option<&mut (impl MediaPages + ?Sized)>,
-        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
-        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
-        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+        instrument: TrackInstrumentContext<'_>,
     ) -> Result<(), Invalid> {
-        self.require_volume_timing(timing)?;
+        self.require_volume_timing(instrument.timing)?;
         let length = u64::try_from(output.len()).map_err(|_| Invalid("render length overflow"))?;
         let end_frame = start_frame
             .checked_add(length)
@@ -90,12 +93,8 @@ impl Track {
                 (start_frame, end_frame),
                 output,
                 None,
-                performance_frame,
-                suppressions,
                 None,
-                continuations,
-                timing,
-                interactive_onset_floor,
+                instrument,
             )?;
         }
         Ok(())
@@ -141,21 +140,16 @@ impl Track {
 
     // The direct Main fast path taps each existing source addition once. It
     // does not regroup sources into a track buffer (which changes rounding).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_additive_captured<P: MediaPages + ?Sized>(
         &self,
         start_frame: u64,
-        performance_frame: u64,
         output: &mut [Frame],
-        suppressions: &[midi_template::MidiOccurrenceSuppression],
-        pages: Option<&mut P>,
         capture: &mut [Frame],
-        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
-        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
+        pages: Option<&mut P>,
         loop_fade: Option<loop_seam::LoopEndFade>,
-        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+        instrument: TrackInstrumentContext<'_>,
     ) -> Result<(), Invalid> {
-        self.require_volume_timing(timing)?;
+        self.require_volume_timing(instrument.timing)?;
         let end_frame = start_frame
             .checked_add(
                 u64::try_from(output.len()).map_err(|_| Invalid("render length overflow"))?,
@@ -204,13 +198,9 @@ impl Track {
             self.render_instrument_range_with_suppressions(
                 (start_frame, end_frame),
                 output,
-                None,
-                performance_frame,
-                suppressions,
                 Some(capture),
-                continuations,
-                timing,
-                interactive_onset_floor,
+                None,
+                instrument,
             )?;
         }
         Ok(())
@@ -293,13 +283,15 @@ impl Track {
             .checked_add(output.len() as u64)
             .ok_or(Invalid("raw source range overflow"))?;
         self.render_audio_range_captured_with_mix(
-            start,
-            end,
+            AudioRangeMix {
+                start_frame: start,
+                end_frame: end,
+                source_mix: PreparedTrackMix::identity(),
+                excluded,
+            },
             output,
             pages,
             None,
-            PreparedTrackMix::identity(),
-            excluded,
         );
         Ok(())
     }
@@ -347,39 +339,35 @@ impl Track {
         capture: Option<&mut [Frame]>,
     ) {
         self.render_audio_range_captured_with_mix(
-            start_frame,
-            end_frame,
+            AudioRangeMix {
+                start_frame,
+                end_frame,
+                source_mix: self.source_mix,
+                excluded: &[],
+            },
             output,
             pages,
             capture,
-            self.source_mix,
-            &[],
         );
     }
 
-    #[allow(clippy::too_many_arguments)] // Existing mix/capture sinks with one fixed occurrence exclusion.
     pub(crate) fn render_audio_range_captured_with_mix<P: MediaPages + ?Sized>(
         &self,
-        start_frame: u64,
-        end_frame: u64,
+        mix: AudioRangeMix<'_>,
         output: &mut [Frame],
         pages: Option<&mut P>,
         mut capture: Option<&mut [Frame]>,
-        source_mix: PreparedTrackMix,
-        excluded: &[Option<u64>],
     ) {
         if let Some(pages) = pages {
-            self.render_audio_range_with_pages_captured_with_mix(
-                start_frame,
-                end_frame,
-                output,
-                pages,
-                capture,
-                source_mix,
-                excluded,
-            );
+            self.render_audio_range_with_pages_captured_with_mix(mix, output, pages, capture);
             return;
         }
+        let AudioRangeMix {
+            start_frame,
+            end_frame,
+            source_mix,
+            excluded,
+        } = mix;
         clip_index::visit(
             &self.clip_index,
             &self.clips,
@@ -439,27 +427,31 @@ impl Track {
         capture: Option<&mut [Frame]>,
     ) {
         self.render_audio_range_with_pages_captured_with_mix(
-            start_frame,
-            end_frame,
+            AudioRangeMix {
+                start_frame,
+                end_frame,
+                source_mix: self.source_mix,
+                excluded: &[],
+            },
             output,
             pages,
             capture,
-            self.source_mix,
-            &[],
         );
     }
 
-    #[allow(clippy::too_many_arguments)] // Same track audio mix plus the borrowed page provider.
     pub(crate) fn render_audio_range_with_pages_captured_with_mix(
         &self,
-        start_frame: u64,
-        end_frame: u64,
+        mix: AudioRangeMix<'_>,
         output: &mut [Frame],
         pages: &mut (impl MediaPages + ?Sized),
         mut capture: Option<&mut [Frame]>,
-        source_mix: PreparedTrackMix,
-        excluded: &[Option<u64>],
     ) {
+        let AudioRangeMix {
+            start_frame,
+            end_frame,
+            source_mix,
+            excluded,
+        } = mix;
         clip_index::visit(
             &self.clip_index,
             &self.clips,

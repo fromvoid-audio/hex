@@ -89,7 +89,7 @@ impl SessionPlayback {
         Expected {
             // Reuse the existing nontransferable runtime incarnation; addresses
             // may be recycled while callers still retain a move-only plan.
-            runtime: self.capture_runtime,
+            runtime: self.capture_gain.capture_runtime,
             revision: Arc::as_ptr(&self.revision).addr(),
             performance: self.clocks.performance_frame,
             arrangement: self.clocks.arrangement_frame,
@@ -174,7 +174,9 @@ impl SessionPlayback {
         action: PlaybackAction,
         ordinary: bool,
     ) -> Result<PreparedStreamAction, SessionPlaybackError> {
-        if (!ordinary && !self.supports_closed_stream_demand()) || self.linear_arrangement_export {
+        if (!ordinary && !self.supports_closed_stream_demand())
+            || self.handoff_policy.linear_arrangement_export
+        {
             return Err(SessionPlaybackError::InvalidCommand);
         }
         let resolved = match action {
@@ -382,7 +384,7 @@ impl SessionPlayback {
         visit: &mut impl FnMut(StreamResourceExtent) -> Result<(), Invalid>,
     ) -> Result<usize, crate::playback::StreamQuantumProjectionError> {
         use crate::playback::StreamQuantumProjectionError as Error;
-        let ordinary = ordinary || self.linear_arrangement_export;
+        let ordinary = ordinary || self.handoff_policy.linear_arrangement_export;
         if !ordinary && !self.supports_closed_stream_demand() {
             return Err(Error::Unsupported);
         }

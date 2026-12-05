@@ -419,8 +419,8 @@ impl<'a, 'samples> OutputCapture<'a, 'samples> {
         if !runtime.capture_cut_supported() {
             return Err(OutputCaptureError::UnsupportedRuntime);
         }
-        if self.plan.runtime != runtime.capture_runtime
-            || self.plan.epoch != runtime.capture_epoch
+        if self.plan.runtime != runtime.capture_gain.capture_runtime
+            || self.plan.epoch != runtime.capture_gain.capture_epoch
             || !Arc::ptr_eq(&self.plan.revision, &runtime.revision)
         {
             return Err(OutputCaptureError::StalePlan);
@@ -530,8 +530,8 @@ impl SessionPlayback {
         }
         Ok(OutputCapturePlan {
             revision: Arc::clone(&self.revision),
-            runtime: self.capture_runtime,
-            epoch: self.capture_epoch,
+            runtime: self.capture_gain.capture_runtime,
+            epoch: self.capture_gain.capture_epoch,
             ids: selected,
             by_id,
             frame_capacity,
@@ -590,7 +590,7 @@ impl SessionPlayback {
     // An explicit control-side cut in the existing canonical runtime. No
     // conversion, history reset or alternate scheduler is introduced.
     fn capture_cut_supported(&self) -> bool {
-        (self.linear_arrangement_export
+        (self.handoff_policy.linear_arrangement_export
             || !self.loop_region().is_some_and(|region| region.enabled()))
             && self.route_state.routes.iter().all(|route| {
                 route.owner == super::RouteOwner::Arrangement && route.pending.is_none()

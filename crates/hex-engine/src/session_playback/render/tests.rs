@@ -90,7 +90,7 @@ mod observed_page_tests {
         assert_eq!(observed, 0);
         assert_eq!(Arc::strong_count(&revision), owners);
         assert!(
-            !runtime.candidate_admission_open,
+            !runtime.handoff_policy.candidate_admission_open,
             "existing render-attempt admission closure remains"
         );
     }

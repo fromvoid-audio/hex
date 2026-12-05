@@ -7,15 +7,6 @@ use hex_project::{AudioDomainClock, AudioViewProjection, MAX_AUDIO_DOMAIN_FRAMES
 mod read_map;
 const MAX_CONTENT_OCCURRENCES: u64 = 8_192;
 impl AudioTransformPreparation {
-    #[allow(dead_code)]
-    pub(super) fn compile_content(
-        &self,
-        target: super::view::ViewCompileTarget<'_>,
-        source: PreparedAudioSourceRef<'_>,
-    ) -> Result<Clip, Invalid> {
-        self.compile_content_with_window(target, source, 0)
-    }
-
     pub(super) fn compile_content_with_window(
         &self,
         target: super::view::ViewCompileTarget<'_>,

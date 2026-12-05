@@ -269,6 +269,7 @@ impl SessionPlayback {
                 .owner(old_context_index)
                 .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
             let prior = previous
+                .analytic_state
                 .analytic_continuations
                 .get(usize::from(old_context_index))
                 .copied()
@@ -337,23 +338,26 @@ impl SessionPlayback {
             &mut out.reenabled_release_receivers,
         )?;
         let instrument_move = self
+            .device_transitions
             .native_removal
             .and_then(|pending| pending.instrument_track_move());
         let retiring_mutable_source = instrument_move
             .filter(|movement| matches!(movement.kind, InstrumentMoveKind::Mutable { .. }))
             .map(|movement| movement.source);
         SharedSourceHandoff::prepare_into(
-            &self.revision,
-            &self.mutable_instruments,
-            &self.route_state.routes,
-            self.midi_admission.as_ref(),
-            &self.route_state.source_voice_envelopes,
-            self.loop_region().is_some(),
-            previous,
-            timing_changed,
-            cut_arrangement_mutable_gates,
-            arrangement_loop_continuity,
-            retiring_mutable_source,
+            super::super::super::shared_sources::SharedSourcePrepareInput {
+                revision: &self.revision,
+                runtimes: &self.mutable_instruments,
+                routes: &self.route_state.routes,
+                admission: self.midi_admission.as_ref(),
+                source_voice_envelopes: &self.route_state.source_voice_envelopes,
+                looping: self.loop_region().is_some(),
+                previous,
+                timing_changed,
+                arrangement_tempo_remap: cut_arrangement_mutable_gates,
+                arrangement_loop_continuity,
+                retiring_source: retiring_mutable_source,
+            },
             &mut self.spans,
             &mut out.source_handoff,
         )?;
@@ -554,13 +558,17 @@ impl SessionPlayback {
         };
         self.plan_analytic_and_harmonic_imports_into(
             previous,
-            timing_changed,
-            old_loop,
-            new_loop,
-            &old_clock,
-            &mut out.harmonic_import_old,
-            &mut out.analytic_imported_old,
-            &mut out.analytic_import_new_for_old,
+            super::super::analytic_import::AnalyticImportTiming {
+                timing_changed,
+                old_loop,
+                new_loop,
+                old_clock: &old_clock,
+            },
+            super::super::analytic_import::AnalyticImportOutputs {
+                harmonic_import_old: &mut out.harmonic_import_old,
+                analytic_imported_old: &mut out.analytic_imported_old,
+                analytic_import_new_for_old: &mut out.analytic_import_new_for_old,
+            },
         )?;
         out.old_loop = old_loop;
         out.new_loop = new_loop;

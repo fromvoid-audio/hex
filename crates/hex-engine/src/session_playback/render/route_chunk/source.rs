@@ -144,13 +144,15 @@ pub(in crate::session_playback::render) fn render_route_source_chunk<
         let frames = &mut scratch[..count];
         frames.fill([0.0; 2]);
         render_session_audio_clip(
-            revision,
-            route.id,
-            release.clip,
-            release.launch_frame,
-            start,
+            SessionAudioClipRender {
+                revision,
+                track: route.id,
+                clip: release.clip,
+                launch_frame: release.launch_frame,
+                performance_frame: start,
+                source_mix,
+            },
             frames,
-            source_mix,
             pages.as_deref_mut(),
         )?;
         for (step, (frame, sample)) in output[offset..offset + count]
@@ -255,12 +257,14 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                     track
                         .render_instrument_additive_with_suppressions(
                             arrangement_frame,
-                            performance_frame,
                             output,
-                            suppressions,
-                            continuations,
-                            Some(revision.session().timing()),
-                            interactive_onset_floor,
+                            crate::track::TrackInstrumentContext {
+                                performance_frame,
+                                suppressions,
+                                continuations,
+                                timing: Some(revision.session().timing()),
+                                interactive_onset_floor,
+                            },
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
@@ -297,13 +301,15 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                     {
                         track.render_additive_with_suppressions_and_pages(
                             arrangement_frame,
-                            performance_frame,
                             output,
-                            suppressions,
                             pages.as_deref_mut(),
-                            continuations,
-                            Some(revision.session().timing()),
-                            interactive_onset_floor,
+                            crate::track::TrackInstrumentContext {
+                                performance_frame,
+                                suppressions,
+                                continuations,
+                                timing: Some(revision.session().timing()),
+                                interactive_onset_floor,
+                            },
                         )
                     } else if let Some(page_provider) = pages.as_deref_mut() {
                         track.render_additive_with_pages(
@@ -337,12 +343,14 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                 }
                 SourceStage::Instrument => track.render_instrument_additive_with_suppressions(
                     arrangement_frame,
-                    performance_frame,
                     output,
-                    suppressions,
-                    continuations,
-                    Some(revision.session().timing()),
-                    interactive_onset_floor,
+                    crate::track::TrackInstrumentContext {
+                        performance_frame,
+                        suppressions,
+                        continuations,
+                        timing: Some(revision.session().timing()),
+                        interactive_onset_floor,
+                    },
                 ),
             }
             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
@@ -384,13 +392,15 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
                 return Ok(());
             }
             render_session_audio_clip(
-                revision,
-                route.id,
-                clip,
-                launch_frame,
-                performance_frame,
+                SessionAudioClipRender {
+                    revision,
+                    track: route.id,
+                    clip,
+                    launch_frame,
+                    performance_frame,
+                    source_mix,
+                },
                 output,
-                source_mix,
                 pages,
             )?;
         }
@@ -398,18 +408,30 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::session_playback::render) struct SessionAudioClipRender<'a> {
+    pub(in crate::session_playback::render) revision: &'a PreparedRevision,
+    pub(in crate::session_playback::render) track: TrackId,
+    pub(in crate::session_playback::render) clip: ClipId,
+    pub(in crate::session_playback::render) launch_frame: u64,
+    pub(in crate::session_playback::render) performance_frame: u64,
+    pub(in crate::session_playback::render) source_mix: crate::PreparedTrackMix,
+}
+
 /// Adds one Session audio clip on its launch clock to `output`.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::session_playback::render) fn render_session_audio_clip<P: MediaPages + ?Sized>(
-    revision: &PreparedRevision,
-    track: TrackId,
-    clip: ClipId,
-    launch_frame: u64,
-    performance_frame: u64,
+    render: SessionAudioClipRender<'_>,
     output: &mut [Frame],
-    source_mix: crate::PreparedTrackMix,
     pages: Option<&mut P>,
 ) -> Result<(), SessionPlaybackError> {
+    let SessionAudioClipRender {
+        revision,
+        track,
+        clip,
+        launch_frame,
+        performance_frame,
+        source_mix,
+    } = render;
     let prepared = revision
         .session()
         .audio_clip(clip)
@@ -487,18 +509,31 @@ pub(in crate::session_playback::render) fn render_session_audio_clip<P: MediaPag
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(in crate::session_playback::render) struct ReleaseRenderContext<'a> {
+    pub(in crate::session_playback::render) contexts:
+        &'a crate::shared_analytic::SharedAnalyticContextTable,
+    pub(in crate::session_playback::render) retained:
+        &'a [Option<Arc<crate::shared_analytic::SharedContextOwner>>],
+    pub(in crate::session_playback::render) continuations:
+        &'a [Option<hex_lattice::analytic::AnalyticContinuation>],
+    pub(in crate::session_playback::render) performance_frame: u64,
+    pub(in crate::session_playback::render) parameters_running: bool,
+}
+
 pub(in crate::session_playback::render) fn render_release_captured(
     release: &ReleaseEntry,
-    _table: &hex_devices::SineTable,
-    contexts: &crate::shared_analytic::SharedAnalyticContextTable,
-    retained: &[Option<Arc<crate::shared_analytic::SharedContextOwner>>],
-    continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
-    performance_frame: u64,
-    parameters_running: bool,
+    ctx: ReleaseRenderContext<'_>,
     output: &mut [Frame],
     mut capture: Option<&mut [Frame]>,
 ) -> Result<(), SessionPlaybackError> {
+    let ReleaseRenderContext {
+        contexts,
+        retained,
+        continuations,
+        performance_frame,
+        parameters_running,
+    } = ctx;
     for (offset, frame) in output.iter_mut().enumerate() {
         let relative =
             u64::try_from(offset).map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;

@@ -175,13 +175,15 @@ fn detached_fm4_freezes_latest_target_across_pause_bypass_removal_and_revision()
                                 runtime
                                     .with_frozen_parameters(|runtime, values| {
                                         runtime.process_frozen_tail_segment(
-                                            Some(track),
-                                            frame,
+                                            crate::mutable_instrument::FrozenTailContext {
+                                                track: Some(track),
+                                                performance: frame,
+                                                clock: None,
+                                                values,
+                                            },
                                             frames,
                                             &mut onsets,
                                             &mut events,
-                                            None,
-                                            values,
                                         )
                                     })
                                     .map_err(|error| error.render_error())?

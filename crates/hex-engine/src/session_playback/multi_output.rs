@@ -544,7 +544,7 @@ impl SessionPlayback {
             .compensation
             .as_ref()
             .map(|runtime| runtime.graph.as_ref());
-        self.multi_output_router =
+        self.aux_routers.multi_output_router =
             MultiOutputState::prepare(table, tracks, return_buses, signal_graph)?;
         Ok(())
     }
@@ -567,7 +567,8 @@ impl SessionPlayback {
         device_id: u64,
         bus_index: u16,
     ) -> Option<MultiOutputBusMeter> {
-        self.multi_output_router
+        self.aux_routers
+            .multi_output_router
             .as_deref()?
             .meter(device_id, bus_index)
     }
@@ -575,7 +576,10 @@ impl SessionPlayback {
     /// Control-computed PDC alignment delay (in frames) applied to routed
     /// auxiliary buses of `device_id`.
     pub fn multi_output_pdc_frames(&self, device_id: u64) -> Option<usize> {
-        self.multi_output_router.as_deref()?.pdc_frames(device_id)
+        self.aux_routers
+            .multi_output_router
+            .as_deref()?
+            .pdc_frames(device_id)
     }
 
     /// Route all staged multi-output instrument buses for the current chunk of
@@ -590,7 +594,7 @@ impl SessionPlayback {
         capture: &mut Option<&mut dyn CaptureSink>,
         check_preroll_stamps: bool,
     ) -> Result<(), SessionPlaybackError> {
-        let Some(mut state) = self.multi_output_router.take() else {
+        let Some(mut state) = self.aux_routers.multi_output_router.take() else {
             return Ok(());
         };
         let result = self.flush_multi_output_routes_inner(
@@ -601,7 +605,7 @@ impl SessionPlayback {
             capture,
             check_preroll_stamps,
         );
-        self.multi_output_router = Some(state);
+        self.aux_routers.multi_output_router = Some(state);
         result
     }
 

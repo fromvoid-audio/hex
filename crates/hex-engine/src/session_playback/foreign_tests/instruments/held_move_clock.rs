@@ -50,15 +50,18 @@ fn prepare_move(duration: BeatTime) -> ([ResidentRevision; 3], HostedInstrumentM
             &cancel,
         )
         .unwrap();
+        let transforms = Default::default();
         let prepared = PreparedRevision::prepare_with_device_resources_and_effect_registry(
             project,
             &Default::default(),
-            Arc::new(SineTable::new()),
-            None,
-            &Default::default(),
-            &resources,
-            resources.compiler_scan_work_on_control(project).unwrap(),
-            &cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: resources.compiler_scan_work_on_control(project).unwrap(),
+                cancel: &cancel,
+            },
             &registry,
             None,
         )
@@ -143,11 +146,11 @@ fn fresh_hosted_track_cut_accepts_direct_arrangement_with_or_without_a_held_gate
         }
         let mut candidate =
             SessionPlayback::new_with_device_resources(new.prepared, &new.resources).unwrap();
-        candidate.require_continuous_insert = true;
-        candidate.hosted_move = Some(HostedMoveRequest::Instrument(movement));
+        candidate.handoff_policy.require_continuous_insert = true;
+        candidate.handoff_policy.hosted_move = Some(HostedMoveRequest::Instrument(movement));
         assert!(candidate.direct_hosted_track_cut_from(&original).is_some());
         movement.receiver_binding.epoch += 1;
-        candidate.hosted_move = Some(HostedMoveRequest::Instrument(movement));
+        candidate.handoff_policy.hosted_move = Some(HostedMoveRequest::Instrument(movement));
         let clock = original.performance_frame();
         let gain = original.route_state.track_faders[0].current();
         assert!(matches!(
@@ -177,8 +180,8 @@ fn hosted_track_move_releases_the_donor_and_reverse_needs_a_third_binding() {
             .render(&mut original, &mut [[0.0; 2]; 256])
             .unwrap();
     }
-    moved.require_continuous_insert = true;
-    moved.hosted_move = Some(HostedMoveRequest::Instrument(forward));
+    moved.handoff_policy.require_continuous_insert = true;
+    moved.handoff_policy.hosted_move = Some(HostedMoveRequest::Instrument(forward));
     assert_eq!(
         moved.advance_native_removal_from(&mut original),
         Ok(NativeRemovalProgress::Fading)
@@ -217,15 +220,15 @@ fn hosted_track_move_releases_the_donor_and_reverse_needs_a_third_binding() {
     };
     let mut returned =
         SessionPlayback::new_with_device_resources(back.prepared, &back.resources).unwrap();
-    returned.require_continuous_insert = true;
+    returned.handoff_policy.require_continuous_insert = true;
     assert_ne!(inverse.receiver_binding, forward.donor_binding);
     let wrong = HostedInstrumentMove {
         receiver_binding: forward.donor_binding,
         ..inverse
     };
-    returned.hosted_move = Some(HostedMoveRequest::Instrument(wrong));
+    returned.handoff_policy.hosted_move = Some(HostedMoveRequest::Instrument(wrong));
     assert!(returned.direct_hosted_track_cut_from(&moved).is_none());
-    returned.hosted_move = Some(HostedMoveRequest::Instrument(inverse));
+    returned.handoff_policy.hosted_move = Some(HostedMoveRequest::Instrument(inverse));
     assert!(returned.direct_hosted_track_cut_from(&moved).is_some());
     assert_eq!(
         returned.advance_native_removal_from(&mut moved),

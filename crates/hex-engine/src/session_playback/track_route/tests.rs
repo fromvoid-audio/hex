@@ -111,7 +111,7 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
     let mut old = SessionPlayback::new(Arc::clone(&streamed_before)).unwrap();
     old.clocks.playing = true;
     let mut next = SessionPlayback::new(Arc::clone(&streamed_after)).unwrap();
-    next.require_continuous_insert = true;
+    next.handoff_policy.require_continuous_insert = true;
     assert_eq!(next.group_reroute_from(&old), Some(2));
     assert!(next.plan_native_removal_from(&old).unwrap());
     assert_eq!(old.group_reroute_from(&next), Some(2));
@@ -130,7 +130,7 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
         let mut old = SessionPlayback::new(Arc::clone(old)).unwrap();
         old.clocks.playing = true;
         let mut next = SessionPlayback::new(Arc::clone(next)).unwrap();
-        next.require_continuous_insert = true;
+        next.handoff_policy.require_continuous_insert = true;
         assert_eq!(next.group_reroute_from(&old), None);
         assert_eq!(old.group_reroute_from(&next), None);
         assert!(!next.plan_native_removal_from(&old).unwrap());

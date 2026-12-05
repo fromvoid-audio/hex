@@ -1,5 +1,11 @@
 //! Synchronous borrowing facade for the actual native CURRENT source root.
 use super::*;
+
+pub(super) struct LiveTrackAudioInput<'a> {
+    pub(super) track: hex_project::TrackId,
+    pub(super) input: &'a [crate::Frame],
+}
+
 impl RuntimeOwner {
     pub(super) fn sampler_console_available(&self) -> bool {
         self.sampler_sources.is_some()
@@ -85,12 +91,10 @@ impl RuntimeOwner {
                 .render_with_signal_observers_and_wave(output, observer, project, wave)
         }
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_with_live_track_audio(
         &mut self,
         output: &mut [crate::Frame],
-        track: hex_project::TrackId,
-        input: &[crate::Frame],
+        live: LiveTrackAudioInput<'_>,
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
@@ -101,7 +105,16 @@ impl RuntimeOwner {
             .as_ref()
             .map(|(sources, _)| &***sources);
         self.playback.render_live_audio(
-            output, track, input, pages, observer, project, sources, foreign,
+            output,
+            crate::playback::LiveAudioRenderInputs {
+                track: live.track,
+                input: live.input,
+                sources,
+            },
+            pages,
+            observer,
+            project,
+            foreign,
         )
     }
     #[cfg(test)]

@@ -276,7 +276,7 @@ fn fitting_return_power_on_fades_drains_and_keeps_the_native_bed_sample_exact() 
         }
 
         let mut candidate = SessionPlayback::new(Arc::clone(&on_revision)).unwrap();
-        candidate.require_continuous_insert = true;
+        candidate.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             candidate.advance_native_removal_from(&mut old).unwrap(),
             NativeRemovalProgress::Fading
@@ -451,7 +451,7 @@ fn incompatible_zero_latency_return_power_on_still_requires_consent() {
     old.apply(SessionPlaybackCommand::Play).unwrap();
     old.render(&mut [[0.0; 2]; 256]).unwrap();
     let mut candidate = SessionPlayback::new(on_revision).unwrap();
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     assert_eq!(
         candidate.advance_native_removal_from(&mut old).unwrap(),
         NativeRemovalProgress::NotApplicable

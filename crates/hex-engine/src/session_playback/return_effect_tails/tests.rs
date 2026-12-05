@@ -244,7 +244,7 @@ fn main_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_and_
             };
             let mut candidate =
                 prepare_playback(f.editor.project(), &f.media, candidate_instances.clone());
-            candidate.require_continuous_insert = true;
+            candidate.handoff_policy.require_continuous_insert = true;
 
             match mode {
                 Mode::StoppedOrigin | Mode::PausedMidSong => {
@@ -269,7 +269,7 @@ fn main_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_and_
                 Mode::PlayingConfirmedCut => {
                     let mut unapproved =
                         prepare_playback(f.editor.project(), &f.media, candidate_instances);
-                    unapproved.require_continuous_insert = true;
+                    unapproved.handoff_policy.require_continuous_insert = true;
                     assert_eq!(
                         unapproved.try_inherit_state_live_from(&mut predecessor),
                         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -410,7 +410,7 @@ fn return_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_an
             };
             let mut candidate =
                 prepare_playback(f.editor.project(), &f.media, candidate_instances.clone());
-            candidate.require_continuous_insert = true;
+            candidate.handoff_policy.require_continuous_insert = true;
 
             match mode {
                 Mode::StoppedOrigin | Mode::PausedMidSong => {
@@ -435,7 +435,7 @@ fn return_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_an
                 Mode::PlayingConfirmedCut => {
                     let mut unapproved =
                         prepare_playback(f.editor.project(), &f.media, candidate_instances);
-                    unapproved.require_continuous_insert = true;
+                    unapproved.handoff_policy.require_continuous_insert = true;
                     assert_eq!(
                         unapproved.try_inherit_state_live_from(&mut predecessor),
                         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -522,7 +522,7 @@ fn main_insert_before_existing_vst3_reusing_stale_downstream_binding_refuses() {
         &f.media,
         vec![(id_inserted, 3, 2), (id_existing, 3, 1)],
     );
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     assert_eq!(
         candidate.try_inherit_state_live_from(&mut predecessor),
         Err(SessionPlaybackError::LatencyLayoutChanged)

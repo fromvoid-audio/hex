@@ -90,7 +90,7 @@ impl Playback {
             .runtime
             .session_mut()
             .ok_or(Invalid("paused source monitor requires a session runtime"))?;
-        runtime.paused_source_monitor = Some(Box::new(monitor));
+        runtime.live_input.paused_source_monitor = Some(Box::new(monitor));
         Ok(())
     }
     /// Reuse a checked tuning-only family and its exact physical lease. The
@@ -120,6 +120,7 @@ impl Playback {
     ) -> Option<crate::computer_keyboard::ComputerKeyboardTuningHint> {
         self.runtime
             .session()?
+            .live_input
             .computer_keyboard
             .as_ref()?
             .tuning_hint()
@@ -254,18 +255,19 @@ impl Playback {
         {
             candidate.validate_source_tuning_lease(family, hint)?;
         }
-        let previous = runtime.computer_keyboard.replace(candidate);
+        let previous = runtime.live_input.computer_keyboard.replace(candidate);
         if runtime.validate_candidate_runtime_storage(0).is_err() {
-            runtime.computer_keyboard = previous;
+            runtime.live_input.computer_keyboard = previous;
             return Err(Invalid("computer keyboard exceeds graph storage budget"));
         }
         if runtime
+            .live_input
             .computer_keyboard
             .as_ref()
             .is_some_and(|keyboard| keyboard.is_source_input())
             && runtime.activate_source_monitor_on_control().is_err()
         {
-            runtime.computer_keyboard = previous;
+            runtime.live_input.computer_keyboard = previous;
             return Err(Invalid("source monitoring could not release clip notes"));
         }
         if let Some(input) = previous
@@ -289,7 +291,7 @@ impl Playback {
         if let Some(keyboard) = self
             .runtime
             .session_mut()
-            .and_then(|runtime| runtime.computer_keyboard.as_mut())
+            .and_then(|runtime| runtime.live_input.computer_keyboard.as_mut())
         {
             keyboard.request_controller_handoff_preservation();
         }
@@ -305,7 +307,7 @@ impl Playback {
         if let Some(keyboard) = self
             .runtime
             .session_mut()
-            .and_then(|runtime| runtime.computer_keyboard.as_mut())
+            .and_then(|runtime| runtime.live_input.computer_keyboard.as_mut())
         {
             keyboard.cancel();
         }

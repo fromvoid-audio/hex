@@ -155,19 +155,24 @@ impl AudioPreparationCustody {
         effects: &hex_lattice::NativeDeviceRegistry<'_>,
     ) -> Result<AudioPreparationToken, Box<AudioArrangementStartRefusal>> {
         self.begin_effect_revision_with_input_in_place_on_control(
-            project, generation, context, inputs, sampler, effects, None,
+            project,
+            generation,
+            context,
+            inputs,
+            EffectRevisionResources {
+                sampler,
+                effects,
+                native_input: None,
+            },
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn begin_effect_revision_with_input_in_place_on_control(
         &mut self,
         project: &hex_project::Project,
         generation: u64,
         context: AudioSourceContext,
         inputs: &mut Option<OwnedAudioInputs>,
-        sampler: Option<(u64, &std::sync::atomic::AtomicBool)>,
-        effects: &hex_lattice::NativeDeviceRegistry<'_>,
-        native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+        resources: EffectRevisionResources<'_>,
     ) -> Result<AudioPreparationToken, Box<AudioArrangementStartRefusal>> {
         self.begin_prepared_revision_with_resources(
             project,
@@ -175,9 +180,9 @@ impl AudioPreparationCustody {
             context,
             inputs,
             ConstructorResources {
-                sampler,
-                effects: Some(effects),
-                native_input,
+                sampler: resources.sampler,
+                effects: Some(resources.effects),
+                native_input: resources.native_input,
             },
             || {},
         )

@@ -32,6 +32,7 @@ impl Import {
                 .continuation_id()
                 .map_err(|_| SessionPlaybackError::SharedAnalyticContext)?,
             transition: previous
+                .analytic_state
                 .analytic_continuations
                 .get(usize::from(self.context))
                 .copied()
@@ -40,28 +41,53 @@ impl Import {
             voices: &self.voices[..self.len],
         })
     }
-    #[allow(clippy::too_many_arguments)]
+}
+
+struct HarmonicVoiceSample {
+    route: TrackRoute,
+    loop_pass: u64,
+    sampler: PreparedMidiNote,
+    start: u64,
+    gate: u64,
+    end: u64,
+    cut: u64,
+    clip: hex_project::ClipId,
+    note: hex_project::NoteId,
+    iteration: u64,
+    onset_beat: hex_project::BeatTime,
+    gate_end_beat: hex_project::BeatTime,
+    pitch: u8,
+    channel: u8,
+    velocity: u8,
+    honor_suppression: bool,
+    gain_override: Option<f64>,
+}
+
+impl Import {
     fn push(
         &mut self,
         previous: &SessionPlayback,
-        route: TrackRoute,
-        loop_pass: u64,
-        sampler: PreparedMidiNote,
-        start: u64,
-        gate: u64,
-        end: u64,
-        cut: u64,
-        clip: hex_project::ClipId,
-        note: hex_project::NoteId,
-        iteration: u64,
-        onset_beat: hex_project::BeatTime,
-        gate_end_beat: hex_project::BeatTime,
-        pitch: u8,
-        channel: u8,
-        velocity: u8,
-        honor_suppression: bool,
-        gain_override: Option<f64>,
+        sample: HarmonicVoiceSample,
     ) -> Result<(), SessionPlaybackError> {
+        let HarmonicVoiceSample {
+            route,
+            loop_pass,
+            sampler,
+            start,
+            gate,
+            end,
+            cut,
+            clip,
+            note,
+            iteration,
+            onset_beat,
+            gate_end_beat,
+            pitch,
+            channel,
+            velocity,
+            honor_suppression,
+            gain_override,
+        } = sample;
         if start >= cut
             || end <= cut
             || (honor_suppression
@@ -193,17 +219,22 @@ pub(super) fn at_cut(
     } else {
         append_track(&mut out, previous, index, spans)?;
     }
-    if let Some(keyboard) = previous.computer_keyboard.as_ref().filter(|keyboard| {
-        keyboard.has_active_analytic_source_voices()
-            && previous
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == keyboard.track())
-                .is_some_and(|keyboard_index| {
-                    routing.source(keyboard_index) == routing.source(index)
-                })
-    }) {
+    if let Some(keyboard) = previous
+        .live_input
+        .computer_keyboard
+        .as_ref()
+        .filter(|keyboard| {
+            keyboard.has_active_analytic_source_voices()
+                && previous
+                    .route_state
+                    .routes
+                    .iter()
+                    .position(|route| route.id == keyboard.track())
+                    .is_some_and(|keyboard_index| {
+                        routing.source(keyboard_index) == routing.source(index)
+                    })
+        })
+    {
         let (voices, len) = keyboard
             .analytic_source_voices()
             .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
@@ -270,23 +301,25 @@ fn append_track(
                         failure = out
                             .push(
                                 previous,
-                                route,
-                                previous.clocks.arrangement_loop_pass,
-                                sampler,
-                                span.start,
-                                span.gate_end,
-                                span.end,
-                                previous.clocks.arrangement_frame,
-                                span.clip,
-                                span.note,
-                                span.iteration,
-                                span.onset_beat,
-                                span.gate_end_beat,
-                                span.pitch,
-                                span.channel,
-                                span.velocity,
-                                true,
-                                None,
+                                HarmonicVoiceSample {
+                                    route,
+                                    loop_pass: previous.clocks.arrangement_loop_pass,
+                                    sampler,
+                                    start: span.start,
+                                    gate: span.gate_end,
+                                    end: span.end,
+                                    cut: previous.clocks.arrangement_frame,
+                                    clip: span.clip,
+                                    note: span.note,
+                                    iteration: span.iteration,
+                                    onset_beat: span.onset_beat,
+                                    gate_end_beat: span.gate_end_beat,
+                                    pitch: span.pitch,
+                                    channel: span.channel,
+                                    velocity: span.velocity,
+                                    honor_suppression: true,
+                                    gain_override: None,
+                                },
                             )
                             .err();
                     })
@@ -341,27 +374,30 @@ fn append_track(
                         .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
                     out.push(
                         previous,
-                        route,
-                        if previous.revision.source_routing().source(index).is_some() {
-                            route.current_incarnation
-                        } else {
-                            0
+                        HarmonicVoiceSample {
+                            route,
+                            loop_pass: if previous.revision.source_routing().source(index).is_some()
+                            {
+                                route.current_incarnation
+                            } else {
+                                0
+                            },
+                            sampler,
+                            start: span.start_frame,
+                            gate: span.gate_end_frame,
+                            end: span.end_frame,
+                            cut: frame,
+                            clip: span.clip,
+                            note: span.note,
+                            iteration: span.iteration,
+                            onset_beat: span.onset_beat,
+                            gate_end_beat: span.gate_end_beat,
+                            pitch: span.pitch,
+                            channel: span.channel,
+                            velocity: span.velocity,
+                            honor_suppression: true,
+                            gain_override: None,
                         },
-                        sampler,
-                        span.start_frame,
-                        span.gate_end_frame,
-                        span.end_frame,
-                        frame,
-                        span.clip,
-                        span.note,
-                        span.iteration,
-                        span.onset_beat,
-                        span.gate_end_beat,
-                        span.pitch,
-                        span.channel,
-                        span.velocity,
-                        true,
-                        None,
                     )?;
                 }
             }
@@ -382,29 +418,31 @@ fn append_track(
         // now supplies the actual age, gate and sampler instead of a fresh chase.
         out.push(
             previous,
-            route,
-            match route.owner {
-                RouteOwner::Arrangement => previous.clocks.arrangement_loop_pass,
-                _ if previous.revision.source_routing().source(index).is_some() => {
-                    route.current_incarnation
-                }
-                _ => 0,
+            HarmonicVoiceSample {
+                route,
+                loop_pass: match route.owner {
+                    RouteOwner::Arrangement => previous.clocks.arrangement_loop_pass,
+                    _ if previous.revision.source_routing().source(index).is_some() => {
+                        route.current_incarnation
+                    }
+                    _ => 0,
+                },
+                sampler: entry.voice.sampler(),
+                start: entry.voice.start_frame(),
+                gate: entry.voice.gate_end_frame(),
+                end: entry.voice.end_frame(),
+                cut: entry.sample_frame(previous.clocks.performance_frame)?,
+                clip: c.key.clip,
+                note: c.key.note,
+                iteration: c.key.iteration,
+                onset_beat: c.onset_beat,
+                gate_end_beat: c.gate_end_beat,
+                pitch: c.pitch,
+                channel: c.channel,
+                velocity: c.velocity,
+                honor_suppression: false,
+                gain_override: Some(entry.clip_gain),
             },
-            entry.voice.sampler(),
-            entry.voice.start_frame(),
-            entry.voice.gate_end_frame(),
-            entry.voice.end_frame(),
-            entry.sample_frame(previous.clocks.performance_frame)?,
-            c.key.clip,
-            c.key.note,
-            c.key.iteration,
-            c.onset_beat,
-            c.gate_end_beat,
-            c.pitch,
-            c.channel,
-            c.velocity,
-            false,
-            Some(entry.clip_gain),
         )?;
     }
     Ok(())

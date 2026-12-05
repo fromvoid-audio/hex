@@ -47,8 +47,11 @@ impl SessionPlayback {
             continuation,
             anchor,
         } = input;
-        if self.stopped_input.map(|scope| scope.track)
-            != previous.stopped_input.map(|scope| scope.track)
+        if self.handoff_policy.stopped_input.map(|scope| scope.track)
+            != previous
+                .handoff_policy
+                .stopped_input
+                .map(|scope| scope.track)
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
@@ -57,9 +60,9 @@ impl SessionPlayback {
         {
             return Err(SessionPlaybackError::MutableInstrumentChase);
         }
-        if let Some(old_keyboard) = previous.computer_keyboard.as_ref()
+        if let Some(old_keyboard) = previous.live_input.computer_keyboard.as_ref()
             && old_keyboard.has_muted_source_onset()
-            && self.computer_keyboard.is_some()
+            && self.live_input.computer_keyboard.is_some()
         {
             let unchanged = previous
                 .route_state
@@ -97,15 +100,19 @@ impl SessionPlayback {
             restart,
             Restart::Ordinary | Restart::Baked | Restart::ConfirmedInsert { force: true }
         );
-        let continuous_insert = self.require_continuous_insert && previous.clocks.playing;
+        let continuous_insert =
+            self.handoff_policy.require_continuous_insert && previous.clocks.playing;
         let main_pass_cut = self
+            .device_transitions
             .native_removal
             .and_then(|pending| pending.main_pass_transition());
         let return_pass_latency = self
+            .device_transitions
             .native_removal
             .and_then(|pending| pending.return_pass_latency());
         let keeps_pass_clock = main_pass_cut.is_some() || return_pass_latency.is_some();
         let tail_policy = if let Some(removal) = self
+            .device_transitions
             .native_removal
             .filter(|pending| !pending.is_mute_fade())
         {
@@ -142,7 +149,11 @@ impl SessionPlayback {
                     })
             }
         } else {
-            if let Some(removal) = self.native_removal.filter(|pending| pending.is_mute_fade()) {
+            if let Some(removal) = self
+                .device_transitions
+                .native_removal
+                .filter(|pending| pending.is_mute_fade())
+            {
                 if !removal.matches(previous) {
                     return Err(SessionPlaybackError::InvalidCommand);
                 }
@@ -153,7 +164,8 @@ impl SessionPlayback {
             if continuous_insert {
                 DeviceEditTailPolicy::RequireConfirmation
             } else if confirmed_insert
-                || (self.require_continuous_insert && previous.paused_fenced_cut_eligible())
+                || (self.handoff_policy.require_continuous_insert
+                    && previous.paused_fenced_cut_eligible())
             {
                 // A fenced device edit on a paused/silent predecessor can cut
                 // the obsolete changed chain immediately without detaching a
@@ -205,7 +217,8 @@ impl SessionPlayback {
         let hosted_cut = match (
             !has_groups,
             continuous_insert,
-            confirmed_insert || (!previous.clocks.playing && self.require_continuous_insert),
+            confirmed_insert
+                || (!previous.clocks.playing && self.handoff_policy.require_continuous_insert),
         ) {
             (true, _, true) => foreign_arrangement::HeldInstrumentCut::Confirmed,
             (true, true, false) => foreign_arrangement::HeldInstrumentCut::Offer,
@@ -216,8 +229,12 @@ impl SessionPlayback {
         } else {
             foreign_arrangement::held_removal::candidate(self, previous)
         };
-        let hosted_move = if matches!(self.hosted_move, Some(HostedMoveRequest::Instrument(_))) {
+        let hosted_move = if matches!(
+            self.handoff_policy.hosted_move,
+            Some(HostedMoveRequest::Instrument(_))
+        ) {
             let staged = self
+                .device_transitions
                 .native_removal
                 .and_then(|pending| pending.hosted_track_move())
                 .ok_or(foreign_arrangement::INCOMPATIBLE_HANDOFF)?;
@@ -231,8 +248,12 @@ impl SessionPlayback {
         } else {
             None
         };
-        let hosted_effect_move = if matches!(self.hosted_move, Some(HostedMoveRequest::Effect(_))) {
+        let hosted_effect_move = if matches!(
+            self.handoff_policy.hosted_move,
+            Some(HostedMoveRequest::Effect(_))
+        ) {
             let staged = self
+                .device_transitions
                 .native_removal
                 .and_then(|pending| pending.hosted_effect_move())
                 .ok_or(SessionPlaybackError::LatencyLayoutChanged)?;
@@ -248,49 +269,53 @@ impl SessionPlayback {
         } else {
             None
         };
-        let hosted_reorder = if let Some(HostedMoveRequest::Reorder(request)) = self.hosted_move {
-            if !continuous_insert
-                || restart != Restart::None
-                || has_groups
-                || demand.as_ref().is_some_and(|demand| !demand.ordinary)
-                || self
-                    .native_removal
-                    .and_then(|pending| pending.reordered_track(previous))
-                    != Some(request.track)
-            {
-                return Err(SessionPlaybackError::LatencyLayoutChanged);
-            }
-            Some(
-                self.direct_hosted_effect_reorder_from(previous)
-                    .ok_or(SessionPlaybackError::LatencyLayoutChanged)?,
-            )
-        } else {
-            None
-        };
+        let hosted_reorder =
+            if let Some(HostedMoveRequest::Reorder(request)) = self.handoff_policy.hosted_move {
+                if !continuous_insert
+                    || restart != Restart::None
+                    || has_groups
+                    || demand.as_ref().is_some_and(|demand| !demand.ordinary)
+                    || self
+                        .device_transitions
+                        .native_removal
+                        .and_then(|pending| pending.reordered_track(previous))
+                        != Some(request.track)
+                {
+                    return Err(SessionPlaybackError::LatencyLayoutChanged);
+                }
+                Some(
+                    self.direct_hosted_effect_reorder_from(previous)
+                        .ok_or(SessionPlaybackError::LatencyLayoutChanged)?,
+                )
+            } else {
+                None
+            };
         self.foreign_arrangement.plan_handoff_into(
             &previous.foreign_arrangement,
-            [&self.revision, &previous.revision],
-            foreign_arrangement::FrameContext {
-                performance: previous.clocks.performance_frame,
-                arrangement: previous.clocks.arrangement_frame,
-                loop_pass: previous.clocks.arrangement_loop_pass,
-                playing: previous.clocks.playing,
-                chase: false,
-                interactive_onset_floor: previous.interactive_note_onset_floor(),
+            foreign_arrangement::HandoffPlanRequest {
+                revisions: [&self.revision, &previous.revision],
+                cut: foreign_arrangement::FrameContext {
+                    performance: previous.clocks.performance_frame,
+                    arrangement: previous.clocks.arrangement_frame,
+                    loop_pass: previous.clocks.arrangement_loop_pass,
+                    playing: previous.clocks.playing,
+                    chase: false,
+                    interactive_onset_floor: previous.interactive_note_onset_floor(),
+                },
+                fresh,
+                may_offer_device_cut: continuous_insert,
+                hosted_cut,
+                held_removal,
+                hosted_move,
+                loops: [old_loop_region, new_loop_region],
+                tempo_cut,
+                parameter_continuation: continuation,
             },
-            fresh,
-            continuous_insert,
-            hosted_cut,
-            held_removal,
-            hosted_move,
-            [old_loop_region, new_loop_region],
-            tempo_cut,
-            continuation,
             foreign_handoff_out,
         )?;
-        if self.analytic_continuations.len() != MAX_TRACKS
+        if self.analytic_state.analytic_continuations.len() != MAX_TRACKS
             || self.scratch.analytic_continuations.len() != MAX_TRACKS
-            || previous.analytic_continuations.len() != MAX_TRACKS
+            || previous.analytic_state.analytic_continuations.len() != MAX_TRACKS
         {
             return Err(SessionPlaybackError::SharedAnalyticContext);
         }

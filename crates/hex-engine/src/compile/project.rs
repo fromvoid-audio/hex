@@ -672,23 +672,23 @@ pub(super) fn compile_project_inner<'a>(
             snapshot.tempo_map(),
         )?;
         tracks.push(
-            Track::with_audio_instrument_and_effects(
+            Track::with_audio_instrument_and_effects(crate::track::TrackBuildConfig {
                 clips,
                 has_streamed_clips,
-                track.gain(),
+                gain: track.gain(),
                 muted,
-                track.balance(),
+                balance: track.balance(),
                 instrument,
-                if is_frozen {
+                instrument_position: if is_frozen {
                     0
                 } else {
                     track.instrument_position().unwrap_or(0)
                 },
-                effect_plan.fused,
-                effect_plan.prefix,
-                effect_plan.suffix,
+                effects: effect_plan.fused,
+                ordered_prefix: effect_plan.prefix,
+                ordered_suffix: effect_plan.suffix,
                 device_chain,
-            )?
+            })?
             .with_track_id(track.id())
             .with_input_monitoring(track.input_monitoring())
             .with_source_audio_receiver(track.receives_source_audio())

@@ -26,9 +26,31 @@ use hex_project::{
     AssetId, Device, DeviceId, MAX_CLIPS, MAX_DEVICES_PER_TRACK, MAX_TRACKS, MidiSourceIdentity,
     Project, TrackId,
 };
+#[cfg(test)]
+pub(crate) use prepare::RegistrySamplerPrepareInputs;
 use prepare::prepare_mutable_track_revisions;
 use queries::keyboard_source_facts_match;
 use std::{collections::BTreeMap, num::NonZeroU64, sync::Arc};
+
+/// Verified audio source catalog plus separately verified full-source pitch
+/// metadata and their shared positive stream generation.
+#[derive(Clone, Copy)]
+pub struct PreparedPitchSources<'a> {
+    pub sources: &'a BTreeMap<AssetId, PreparedAudioSource>,
+    pub pitched: &'a BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
+    pub expected_generation: u64,
+}
+
+/// Borrowed control-side preparation inputs shared by registered
+/// device-resource revision compilers.
+pub struct PreparedDeviceResourcesInputs<'a> {
+    pub sine_table: Arc<SineTable>,
+    pub previous_session: Option<&'a PreparedSessionInventory>,
+    pub transforms: &'a crate::audio_transform::AudioTransformPreparation,
+    pub resources: &'a crate::native_device_resources::PreparedDeviceResources,
+    pub max_scan_frames: u64,
+    pub cancel: &'a std::sync::atomic::AtomicBool,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct PreparedDeviceIdentity {

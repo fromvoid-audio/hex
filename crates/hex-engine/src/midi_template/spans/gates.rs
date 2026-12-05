@@ -41,6 +41,17 @@ pub(super) struct SpanQueryView<'a> {
     bank: Option<&'a crate::midi_note_bank::PreparedMidiNoteBank>,
     event_source: bool,
 }
+struct IntervalTreeSlice<'a> {
+    spans: &'a [VoiceSpan],
+    nodes: &'a [IntervalNode],
+    root: Option<usize>,
+}
+struct IntervalQueryWindow {
+    base: u128,
+    low: u128,
+    high: u128,
+    iteration: u64,
+}
 impl PreparedMidiInstrumentTemplate {
     pub(crate) fn gate_capture_quote(&self) -> Option<usize> {
         std::mem::size_of::<PreparedMidiGateTemplate>()
@@ -250,13 +261,17 @@ impl SpanQueryView<'_> {
             cached_gate_beat: None,
         };
         self.append_intervals(
-            self.intro,
-            self.intro_nodes,
-            self.intro_root,
-            0,
-            low,
-            high,
-            self.intro_iteration,
+            IntervalTreeSlice {
+                spans: self.intro,
+                nodes: self.intro_nodes,
+                root: self.intro_root,
+            },
+            IntervalQueryWindow {
+                base: 0,
+                low,
+                high,
+                iteration: self.intro_iteration,
+            },
             &mut context,
         )?;
         if let Some(period) = self.period {
@@ -323,13 +338,17 @@ impl SpanQueryView<'_> {
                 .checked_add(self.repeat_iteration)
                 .ok_or(MidiTemplateError::BeatDomainExhausted)?;
             self.append_intervals(
-                self.repeats,
-                self.repeat_nodes,
-                self.repeat_root,
-                base,
-                low,
-                high,
-                repeat_number,
+                IntervalTreeSlice {
+                    spans: self.repeats,
+                    nodes: self.repeat_nodes,
+                    root: self.repeat_root,
+                },
+                IntervalQueryWindow {
+                    base,
+                    low,
+                    high,
+                    iteration: repeat_number,
+                },
                 context,
             )?;
             iteration = iteration
@@ -339,18 +358,19 @@ impl SpanQueryView<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn append_intervals<T: MidiTiming + ?Sized>(
         &self,
-        spans: &[VoiceSpan],
-        nodes: &[IntervalNode],
-        root: Option<usize>,
-        base: u128,
-        low: u128,
-        high: u128,
-        iteration: u64,
+        tree: IntervalTreeSlice<'_>,
+        window: IntervalQueryWindow,
         context: &mut QueryContext<'_, T>,
     ) -> Result<(), MidiTemplateError> {
+        let IntervalTreeSlice { spans, nodes, root } = tree;
+        let IntervalQueryWindow {
+            base,
+            low,
+            high,
+            iteration,
+        } = window;
         let Some(root) = root else {
             return Ok(());
         };

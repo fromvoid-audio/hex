@@ -122,12 +122,15 @@ fn pressure_case(queued_play: bool) {
                         project,
                         &sources,
                         11,
-                        Arc::new(hex_engine::SineTable::new()),
-                        None,
-                        &hex_engine::audio_transform::AudioTransformPreparation::default(),
-                        &f.resources,
-                        100_000,
-                        &AtomicBool::new(false),
+                        hex_engine::PreparedDeviceResourcesInputs {
+                            sine_table: Arc::new(hex_engine::SineTable::new()),
+                            previous_session: None,
+                            transforms:
+                                &hex_engine::audio_transform::AudioTransformPreparation::default(),
+                            resources: &f.resources,
+                            max_scan_frames: 100_000,
+                            cancel: &AtomicBool::new(false),
+                        },
                         None,
                     )
                 },

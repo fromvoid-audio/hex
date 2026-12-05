@@ -247,12 +247,12 @@ fn swap_pause_sources(private: &mut SessionPlayback, arrangement: &mut SessionPl
     use std::mem::swap;
 
     swap(
-        &mut private.computer_keyboard,
-        &mut arrangement.computer_keyboard,
+        &mut private.live_input.computer_keyboard,
+        &mut arrangement.live_input.computer_keyboard,
     );
     swap(
-        &mut private.live_expression,
-        &mut arrangement.live_expression,
+        &mut private.live_input.live_expression,
+        &mut arrangement.live_input.live_expression,
     );
     swap(
         &mut private.route_state.releases,
@@ -275,14 +275,17 @@ fn swap_pause_sources(private: &mut SessionPlayback, arrangement: &mut SessionPl
         &mut arrangement.scratch.releases,
     );
     swap(
-        &mut private.retained_contexts,
-        &mut arrangement.retained_contexts,
+        &mut private.analytic_state.retained_contexts,
+        &mut arrangement.analytic_state.retained_contexts,
     );
     swap(
-        &mut private.analytic_continuations,
-        &mut arrangement.analytic_continuations,
+        &mut private.analytic_state.analytic_continuations,
+        &mut arrangement.analytic_state.analytic_continuations,
     );
-    swap(&mut private.render_work, &mut arrangement.render_work);
+    swap(
+        &mut private.telemetry.render_work,
+        &mut arrangement.telemetry.render_work,
+    );
 }
 
 impl PausedKeyboardMonitor {
@@ -340,7 +343,7 @@ impl PausedKeyboardMonitor {
             .map_err(Preparation)?;
         let keyboard = ComputerKeyboardRuntime::prepare(project, track, input)
             .map_err(|error| Preparation(SessionPlaybackError::Arrangement(error.0)))?;
-        monitor.playback.computer_keyboard = Some(Box::new(keyboard));
+        monitor.playback.live_input.computer_keyboard = Some(Box::new(keyboard));
         monitor._admission_lifetime = Some(Arc::clone(&hold.lifetime));
         Ok((Self(monitor), hold))
     }
@@ -431,7 +434,7 @@ impl Cursor {
             arrangement: playback.clocks.arrangement_frame,
             loop_pass: playback.clocks.arrangement_loop_pass,
             routes: playback.route_state.generation,
-            capture_epoch: playback.capture_epoch,
+            capture_epoch: playback.capture_gain.capture_epoch,
         }
     }
 }
@@ -622,7 +625,7 @@ impl PausedTrackMonitor {
         limit: usize,
     ) -> Result<Self, SessionPlaybackError> {
         let mut monitor = Self::construct(revision, resources, track, bindings, limit)?;
-        monitor.playback.stopped_input = Some(StoppedInputHistory {
+        monitor.playback.handoff_policy.stopped_input = Some(StoppedInputHistory {
             track,
             rendered: false,
         });
@@ -864,9 +867,9 @@ impl PausedTrackMonitor {
         let cursor = Cursor::of(arrangement);
         if !Arc::ptr_eq(&self.playback.revision, &arrangement.revision)
             || !arrangement.renders_no_device_chains()
-            || arrangement.linear_arrangement_export
+            || arrangement.handoff_policy.linear_arrangement_export
             || arrangement.clocks.anchor.is_some()
-            || arrangement.transient_loop.is_some()
+            || arrangement.handoff_policy.transient_loop.is_some()
             || self.cursor.is_some_and(|bound| bound != cursor)
         {
             output.fill([0.0; 2]);

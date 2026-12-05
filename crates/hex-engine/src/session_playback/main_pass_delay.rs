@@ -17,10 +17,12 @@ impl SessionPlayback {
     pub(crate) fn main_output_latency_frames(&self) -> u32 {
         self.revision.arrangement().main_latency_frames()
             + self
+                .device_transitions
                 .main_pass_delay
                 .as_ref()
                 .filter(|_| {
-                    self.native_removal
+                    self.device_transitions
+                        .native_removal
                         .is_none_or(|pending| pending.is_mute_fade())
                 })
                 .map_or(0, |delay| delay.latency_frames())
@@ -95,8 +97,8 @@ impl SessionPlayback {
         if self.revision.contains_streamed_sources()
             || old.revision.contains_streamed_sources()
             || before.master_mix() != after.master_mix()
-            || old.stopped_input.is_some()
-            || self.stopped_input.is_some()
+            || old.handoff_policy.stopped_input.is_some()
+            || self.handoff_policy.stopped_input.is_some()
             || old
                 .return_effect_tails
                 .slots()
@@ -156,13 +158,13 @@ impl SessionPlayback {
     pub(super) fn committed_return_main_pass(&self, latency: u32) -> Option<MainPassDelay> {
         let len = usize::try_from(latency).ok()?;
         let tracks = self.revision.arrangement().tracks().len();
-        if self.main_pass_delay.is_none()
+        if self.device_transitions.main_pass_delay.is_none()
             && let Some(signal) = self.committed_return_pass_signal()
             && let Some(summed) = signal.committed_resident_main_sum(tracks, latency)
         {
             return Some(summed);
         }
-        if let Some(existing) = self.main_pass_delay {
+        if let Some(existing) = self.device_transitions.main_pass_delay {
             let existing_frames = existing.latency_frames();
             return if latency == existing_frames {
                 Some(existing)
@@ -198,10 +200,10 @@ impl SessionPlayback {
         if self.revision.contains_streamed_sources()
             || old.revision.contains_streamed_sources()
             || before.master_mix() != after.master_mix()
-            || old.stopped_input.is_some()
-            || self.stopped_input.is_some()
-            || old.return_fade.is_some()
-            || old.live_gain.audible().is_some()
+            || old.handoff_policy.stopped_input.is_some()
+            || self.handoff_policy.stopped_input.is_some()
+            || old.device_transitions.return_fade.is_some()
+            || old.capture_gain.live_gain.audible().is_some()
             || old.route_state.track_faders[..old.route_state.routes.len()]
                 .iter()
                 .any(|fader| fader.active())
@@ -298,7 +300,7 @@ impl SessionPlayback {
         latency: u32,
     ) -> Option<MainPassDelay> {
         let arrangement = self.revision.arrangement();
-        if self.main_pass_delay.is_none()
+        if self.device_transitions.main_pass_delay.is_none()
             && let [track] = arrangement.tracks()
             && let [bus] = arrangement.return_buses()
             && let [send] = track.sends()

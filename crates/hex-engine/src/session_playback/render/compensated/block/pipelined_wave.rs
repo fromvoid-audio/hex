@@ -30,6 +30,15 @@ enum PipelinedStageOwner {
     Main,
 }
 
+pub(in crate::session_playback::render) struct PipelinedBlocksCall<'a, 'p, P: MediaPages + ?Sized> {
+    pub(in crate::session_playback::render) revision: &'a PreparedRevision,
+    pub(in crate::session_playback::render) timing: RouteChunkTiming,
+    pub(in crate::session_playback::render) max_span: usize,
+    pub(in crate::session_playback::render) pages: Option<&'p mut P>,
+    pub(in crate::session_playback::render) inputs: RenderBlockInputs<'a>,
+    pub(in crate::session_playback::render) render_scratch: &'a mut RenderScratch,
+}
+
 impl SessionPlayback {
     /// Attempt to execute `blocks` consecutive compensated blocks (`blocks >= 3`)
     /// using cross-block software pipelining over `wave`.
@@ -38,94 +47,73 @@ impl SessionPlayback {
     /// the span/graph qualifies, runs wide blocks (`OFFLINE_WIDE_WAVE_FRAMES`) to
     /// amortize cross-core barriers and PDC transactions; otherwise runs standard
     /// `WAVE_MAX_FRAMES` (`256`) blocks.
-    #[allow(clippy::too_many_arguments)]
-    pub(in super::super::super) fn try_render_pipelined_compensated_blocks<
+    pub(in crate::session_playback::render) fn try_render_pipelined_compensated_blocks<
         P: MediaPages + ?Sized,
     >(
         &mut self,
-        revision: &PreparedRevision,
-        performance_frame: u64,
-        arrangement_frame: u64,
-        loop_pass: u64,
         output: &mut [Frame],
-        output_offset: usize,
-        max_span: usize,
-        mut pages: Option<&mut P>,
-        observer: &Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
-        inputs: RenderBlockInputs<'_>,
-        render_scratch: &mut RenderScratch,
+        call: &mut PipelinedBlocksCall<'_, '_, P>,
+        sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
     ) -> Result<Option<usize>, SessionPlaybackError> {
         // Pipelining reads the authored track audio directly. The ordinary
         // compensated block renderer can substitute a live audition source.
-        if !self.browser_audition.voices.is_empty() {
+        if !self.aux_routers.browser_audition.voices.is_empty() {
             return Ok(None);
         }
-        let try_wide = wave.as_deref().is_some_and(|exec| {
+        let try_wide = sinks.wave.as_deref().is_some_and(|exec| {
             exec.worker_count() > 0
                 && exec.slot_capacity() > 0
                 && exec.max_wave_frames() >= OFFLINE_WIDE_WAVE_FRAMES
-                && max_span / OFFLINE_WIDE_WAVE_FRAMES >= MIN_PIPELINED_BLOCKS
+                && call.max_span / OFFLINE_WIDE_WAVE_FRAMES >= MIN_PIPELINED_BLOCKS
         });
         if try_wide
             && let Some(rendered) = self
                 .try_render_pipelined_compensated_blocks_width::<OFFLINE_WIDE_WAVE_FRAMES, true, P>(
-                    revision,
-                    performance_frame,
-                    arrangement_frame,
-                    loop_pass,
-                    output,
-                    output_offset,
-                    max_span,
-                    pages.as_deref_mut(),
-                    observer,
-                    capture,
-                    wave,
-                    inputs,
-                    render_scratch,
+                    output, call, sinks,
                 )?
         {
             return Ok(Some(rendered));
         }
         self.try_render_pipelined_compensated_blocks_width::<WAVE_MAX_FRAMES, false, P>(
-            revision,
-            performance_frame,
-            arrangement_frame,
-            loop_pass,
-            output,
-            output_offset,
-            max_span,
-            pages,
-            observer,
-            capture,
-            wave,
-            inputs,
-            render_scratch,
+            output, call, sinks,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn try_render_pipelined_compensated_blocks_width<
         const BLOCK_FRAMES: usize,
         const WIDE: bool,
         P: MediaPages + ?Sized,
     >(
         &mut self,
-        revision: &PreparedRevision,
-        performance_frame: u64,
-        arrangement_frame: u64,
-        loop_pass: u64,
         output: &mut [Frame],
-        output_offset: usize,
-        max_span: usize,
-        mut pages: Option<&mut P>,
-        observer: &Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
-        inputs: RenderBlockInputs<'_>,
-        render_scratch: &mut RenderScratch,
+        call: &mut PipelinedBlocksCall<'_, '_, P>,
+        sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
     ) -> Result<Option<usize>, SessionPlaybackError> {
+        let PipelinedBlocksCall {
+            revision,
+            timing:
+                RouteChunkTiming {
+                    performance_frame,
+                    arrangement_frame,
+                    arrangement_loop_pass: loop_pass,
+                    frame_offset: output_offset,
+                },
+            max_span,
+            pages,
+            inputs,
+            render_scratch,
+        } = call;
+        let revision = *revision;
+        let performance_frame = *performance_frame;
+        let arrangement_frame = *arrangement_frame;
+        let loop_pass = *loop_pass;
+        let output_offset = *output_offset;
+        let max_span = *max_span;
+        let inputs = *inputs;
+        let render_scratch = &mut **render_scratch;
+        let observer = &*sinks.observer;
+        let capture = &mut *sinks.capture;
+        let wave = &mut *sinks.wave;
         let planned_blocks = max_span / BLOCK_FRAMES;
         if planned_blocks < MIN_PIPELINED_BLOCKS {
             return Ok(None);
@@ -142,7 +130,7 @@ impl SessionPlayback {
         if observer.is_some()
             || inputs.live_audio.is_some()
             || inputs.sources.is_some()
-            || self.computer_keyboard.is_some()
+            || self.live_input.computer_keyboard.is_some()
             || self.source_input_receiver().is_some()
             || !self.scratch.releases.is_empty()
             || self.tails.group_limit != 0
@@ -152,12 +140,13 @@ impl SessionPlayback {
                 .iter()
                 .any(|route| route.audio_release.is_some())
             || native_parameter_input::has_active_processing(
-                &self.native_parameter_state,
-                &self.live_native_input,
+                &self.native_input.native_parameter_state,
+                &self.native_input.live_native_input,
             )
             || self.scratch.mixer_recording.is_active()
             || self.return_effect_tails.slots().iter().any(Option::is_some)
             || self
+                .aux_routers
                 .processor_midi_router
                 .as_deref()
                 .is_some_and(|pm| pm.has_pending_releases())
@@ -224,6 +213,7 @@ impl SessionPlayback {
                     || track.foreign_instrument.is_some()
                     || self.source_effects.has_chain(index)
                     || self
+                        .aux_routers
                         .processor_midi_router
                         .as_deref()
                         .is_some_and(|pm| pm.participates_in_routing(index))
@@ -333,7 +323,7 @@ impl SessionPlayback {
                         && !has_mutable
                         && !self.revision.source_routing().is_shared(index)
                         && t_graph.generator_merge.is_none()
-                        && !self.device_metering;
+                        && !self.telemetry.device_metering;
             }
             for index in 0..return_count {
                 let devices = &compensation.graph.returns[index].devices;
@@ -737,7 +727,7 @@ impl SessionPlayback {
                             if wave_err.is_some() {
                                 return;
                             }
-                            let work_start = self.render_work.return_bus(index);
+                            let work_start = self.telemetry.render_work.return_bus(index);
                             return_res = (|| {
                                 let compensation = self
                                     .compensation
@@ -755,7 +745,7 @@ impl SessionPlayback {
                                 add_main_track(&mut pending_main_in[b_r & 1], buf);
                                 Ok(())
                             })();
-                            self.render_work.finish(work_start);
+                            self.telemetry.render_work.finish(work_start);
                         });
                     self.return_chains[index] = chain;
                     if wave_err.is_none() {
@@ -806,7 +796,7 @@ impl SessionPlayback {
                             if wave_err.is_some() {
                                 return;
                             }
-                            let work_start = self.render_work.track(index);
+                            let work_start = self.telemetry.render_work.track(index);
                             track_res = (|| {
                                 let (send_buf, ret_accum): (&mut [Frame], Option<&mut [Frame]>) =
                                     if WIDE {
@@ -859,7 +849,7 @@ impl SessionPlayback {
                                 }
                                 Ok(())
                             })();
-                            self.render_work.finish(work_start);
+                            self.telemetry.render_work.finish(work_start);
                         });
                     self.device_chains[index] = chain;
                     if wave_err.is_none() {

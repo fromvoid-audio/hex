@@ -46,9 +46,11 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_effects(
             project,
-            sources,
-            pitched,
-            generation,
+            crate::PreparedPitchSources {
+                sources,
+                pitched,
+                expected_generation: generation,
+            },
             table,
             previous,
             None,
@@ -58,22 +60,17 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
 
     /// Compile the same editor revision using verified original/pitch metadata
     /// and a caller-owned transform cache/window scope.
-    #[allow(clippy::too_many_arguments)] // Existing semantic source compiler inputs.
     pub fn prepare_semantic_streamed_revision_with_audio_transforms(
         &self,
         project: &Project,
-        sources: &BTreeMap<AssetId, crate::compile::PreparedAudioSource>,
-        pitched: &BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
-        generation: u64,
+        pitch_sources: crate::PreparedPitchSources<'_>,
         table: Arc<crate::SineTable>,
         previous: Option<&crate::PreparedSessionInventory>,
         transforms: &crate::audio_transform::AudioTransformPreparation,
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         crate::PreparedRevision::prepare_with_prepared_pitch_sources_and_effects(
             project,
-            sources,
-            pitched,
-            generation,
+            pitch_sources,
             table,
             previous,
             Some(transforms),
@@ -124,40 +121,31 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
         self.prepare_registered_revision_with_external_inputs(
             project,
             media,
-            table,
-            previous,
-            transforms,
-            resources,
-            scan_frames,
-            cancel,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: table,
+                previous_session: previous,
+                transforms,
+                resources,
+                max_scan_frames: scan_frames,
+                cancel,
+            },
             native_input,
             &[],
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_registered_revision_with_external_inputs(
         &self,
         project: &Project,
         media: &BTreeMap<AssetId, crate::Audio>,
-        table: Arc<crate::SineTable>,
-        previous: Option<&crate::PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: crate::PreparedDeviceResourcesInputs<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
         external_inputs: &[crate::NativeParameterInputTarget],
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         crate::PreparedRevision::prepare_with_device_resources_and_effect_registry_and_inputs(
             project,
             media,
-            table,
-            previous,
-            transforms,
-            resources,
-            scan_frames,
-            cancel,
+            inputs,
             self.registry,
             native_input,
             external_inputs,
@@ -166,108 +154,66 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
 
     /// Same ordinary resource preparation with verified file-source metadata.
     /// The host still supplies actual pages and native endpoints at publication.
-    #[allow(clippy::too_many_arguments)] // Existing mixed-file/resource inputs.
     pub fn prepare_registered_source_revision(
         &self,
         project: &Project,
         sources: &BTreeMap<AssetId, crate::compile::PreparedAudioSource>,
         generation: u64,
-        table: Arc<crate::SineTable>,
-        previous: Option<&crate::PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: crate::PreparedDeviceResourcesInputs<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         self.prepare_registered_source_revision_with_external_inputs(
             project,
             sources,
             generation,
-            table,
-            previous,
-            transforms,
-            resources,
-            scan_frames,
-            cancel,
+            inputs,
             native_input,
             &[],
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_registered_source_revision_with_external_inputs(
         &self,
         project: &Project,
         sources: &BTreeMap<AssetId, crate::compile::PreparedAudioSource>,
         generation: u64,
-        table: Arc<crate::SineTable>,
-        previous: Option<&crate::PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: crate::PreparedDeviceResourcesInputs<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
         external_inputs: &[crate::NativeParameterInputTarget],
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         crate::PreparedRevision::prepare_with_prepared_audio_sources_device_resources_and_effect_registry_and_inputs(
-            project, sources, generation, table, previous, transforms, resources,
-            scan_frames, cancel, self.registry, native_input, external_inputs,
+            project, sources, generation, inputs, self.registry, native_input, external_inputs,
         )
     }
 
     /// Same resource/effect preparation with exact separately verified pitch
     /// metadata. Page and native source custody remain with the host.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_registered_pitch_source_revision(
         &self,
         project: &Project,
-        sources: &BTreeMap<AssetId, crate::compile::PreparedAudioSource>,
-        pitched: &BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
-        generation: u64,
-        table: Arc<crate::SineTable>,
-        previous: Option<&crate::PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        pitch_sources: crate::PreparedPitchSources<'_>,
+        inputs: crate::PreparedDeviceResourcesInputs<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         self.prepare_registered_pitch_source_revision_with_external_inputs(
             project,
-            sources,
-            pitched,
-            generation,
-            table,
-            previous,
-            transforms,
-            resources,
-            scan_frames,
-            cancel,
+            pitch_sources,
+            inputs,
             native_input,
             &[],
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_registered_pitch_source_revision_with_external_inputs(
         &self,
         project: &Project,
-        sources: &BTreeMap<AssetId, crate::compile::PreparedAudioSource>,
-        pitched: &BTreeMap<crate::StreamSourceKey, Arc<crate::StreamedSourceMetadata>>,
-        generation: u64,
-        table: Arc<crate::SineTable>,
-        previous: Option<&crate::PreparedSessionInventory>,
-        transforms: &crate::audio_transform::AudioTransformPreparation,
-        resources: &crate::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        pitch_sources: crate::PreparedPitchSources<'_>,
+        inputs: crate::PreparedDeviceResourcesInputs<'_>,
         native_input: Option<crate::NativeParameterInputTarget>,
         external_inputs: &[crate::NativeParameterInputTarget],
     ) -> Result<crate::PreparedRevision, crate::Invalid> {
         crate::PreparedRevision::prepare_with_prepared_pitch_sources_device_resources_and_effect_registry_and_inputs(
-            project, sources, pitched, generation, table, previous, transforms, resources,
-            scan_frames, cancel, self.registry, native_input, external_inputs,
+            project, pitch_sources, inputs, self.registry, native_input, external_inputs,
         )
     }
 

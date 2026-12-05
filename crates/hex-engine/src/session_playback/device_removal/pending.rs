@@ -90,7 +90,8 @@ impl StagedTrackMove {
 
 impl PendingNativeRemoval {
     pub(in crate::session_playback) fn matches(self, previous: &SessionPlayback) -> bool {
-        self.runtime == previous.capture_runtime && self.epoch == previous.capture_epoch
+        self.runtime == previous.capture_gain.capture_runtime
+            && self.epoch == previous.capture_gain.capture_epoch
     }
 
     pub(in crate::session_playback) fn group_reroute_track(
@@ -318,10 +319,12 @@ impl PendingNativeRemoval {
                 previous.native_removal_ready(transition)
             }
             RemovalTransition::Return { id, .. } => previous
+                .device_transitions
                 .return_fade
                 .is_some_and(|fade| fade.id == id && fade.fader.removal_ready()),
             RemovalTransition::ReturnPowerOn { id, device } => {
                 previous
+                    .device_transitions
                     .return_fade
                     .is_some_and(|fade| fade.id == id && fade.fader.removal_ready())
                     && previous.compensation.as_ref().is_some_and(|compensation| {

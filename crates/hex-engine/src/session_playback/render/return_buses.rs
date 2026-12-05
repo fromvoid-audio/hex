@@ -16,22 +16,22 @@ fn apply_return_fade(
 }
 
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_return_buses(
         &mut self,
         output: &mut [Frame],
         frame_offset: usize,
         effect_clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
+        sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
         stage: ForeignRenderStage<'_>,
     ) -> Result<(), SessionPlaybackError> {
+        let observer = &mut *sinks.observer;
+        let capture = &mut *sinks.capture;
+        let wave = &mut *sinks.wave;
         let ForeignRenderStage { foreign, external } = stage;
         let arrangement = self.revision.arrangement();
         if !arrangement.return_feed_plan.is_empty() {
             for &index in arrangement.return_feed_plan.order() {
-                let work_start = self.render_work.return_bus(index);
+                let work_start = self.telemetry.render_work.return_bus(index);
                 let bus = &arrangement.return_buses()[index];
                 let frames = &mut self.scratch.returns[index][..output.len()];
                 let chain = self
@@ -49,8 +49,8 @@ impl SessionPlayback {
                     ),
                     crate::native_parameter_input::StageIo {
                         input: native_parameter_input::active_processing_mut(
-                            &mut self.native_parameter_state,
-                            &mut self.live_native_input,
+                            &mut self.native_input.native_parameter_state,
+                            &mut self.native_input.live_native_input,
                         ),
                         external,
                         foreign,
@@ -83,7 +83,7 @@ impl SessionPlayback {
                     &mut self.scratch.returns,
                     output.len(),
                 );
-                self.render_work.finish(work_start);
+                self.telemetry.render_work.finish(work_start);
             }
             let count = output.len();
             for frames in &self.scratch.returns {
@@ -102,8 +102,8 @@ impl SessionPlayback {
         let bus_count = self.revision.arrangement().return_buses().len();
         let can_parallel_returns = external.is_none()
             && !native_parameter_input::has_active_processing(
-                &self.native_parameter_state,
-                &self.live_native_input,
+                &self.native_input.native_parameter_state,
+                &self.native_input.live_native_input,
             )
             && output.len() <= crate::wave_executor::WAVE_MAX_FRAMES
             && (crate::wave_executor::PARALLEL_WAVE_MIN_TASKS
@@ -188,7 +188,7 @@ impl SessionPlayback {
                     .iter()
                     .enumerate()
                 {
-                    let work_start = self.render_work.return_bus(index);
+                    let work_start = self.telemetry.render_work.return_bus(index);
                     let frames = self
                         .scratch
                         .returns
@@ -211,8 +211,8 @@ impl SessionPlayback {
                             ),
                             crate::native_parameter_input::StageIo {
                                 input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
+                                    &mut self.native_input.native_parameter_state,
+                                    &mut self.native_input.live_native_input,
                                 ),
                                 external,
                                 foreign,
@@ -232,7 +232,7 @@ impl SessionPlayback {
                             destination[1] += source[1] * bus.gain;
                         }
                     }
-                    if capture.is_some() || self.device_metering {
+                    if capture.is_some() || self.telemetry.device_metering {
                         for frame in frames.iter_mut() {
                             *frame = if bus.muted {
                                 [0.0; 2]
@@ -244,7 +244,7 @@ impl SessionPlayback {
                     if let Some(capture) = capture.as_mut() {
                         capture.add(OutputCaptureId::Return(bus.id), frame_offset, frames)?;
                     }
-                    self.render_work.finish(work_start);
+                    self.telemetry.render_work.finish(work_start);
                 }
                 if self.clocks.playing {
                     self.return_effect_tails.render_chunk(
@@ -264,7 +264,7 @@ impl SessionPlayback {
             .iter()
             .enumerate()
         {
-            let work_start = self.render_work.return_bus(index);
+            let work_start = self.telemetry.render_work.return_bus(index);
             let frames = self
                 .scratch
                 .returns
@@ -286,8 +286,8 @@ impl SessionPlayback {
                 ),
                 crate::native_parameter_input::StageIo {
                     input: native_parameter_input::active_processing_mut(
-                        &mut self.native_parameter_state,
-                        &mut self.live_native_input,
+                        &mut self.native_input.native_parameter_state,
+                        &mut self.native_input.live_native_input,
                     ),
                     external,
                     foreign,
@@ -306,7 +306,7 @@ impl SessionPlayback {
                     destination[1] += source[1] * bus.gain;
                 }
             }
-            if capture.is_some() || self.device_metering {
+            if capture.is_some() || self.telemetry.device_metering {
                 for frame in frames.iter_mut() {
                     *frame = if bus.muted {
                         [0.0; 2]
@@ -318,7 +318,7 @@ impl SessionPlayback {
             if let Some(capture) = capture.as_mut() {
                 capture.add(OutputCaptureId::Return(bus.id), frame_offset, frames)?;
             }
-            self.render_work.finish(work_start);
+            self.telemetry.render_work.finish(work_start);
         }
         if self.clocks.playing {
             self.return_effect_tails

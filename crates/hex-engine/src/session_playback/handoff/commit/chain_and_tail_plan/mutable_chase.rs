@@ -395,16 +395,18 @@ impl SessionPlayback {
                     candidate_owner,
                 );
             let (candidates, candidate_count, source_frame) = Self::mutable_candidates_at_cut(
-                &self.revision,
-                crate::session_inventory::EffectiveSessionMidi::new(
-                    self.revision.session(),
-                    self.midi_admission.as_ref(),
-                ),
-                new_index,
-                new_route.id,
-                candidate_owner,
+                super::super::super::continuation_plan::prefix::MutableCutQuery {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    track_index: new_index,
+                    track_id: new_route.id,
+                    owner: candidate_owner,
+                    arrangement_cut: arrangement_query_cut,
+                },
                 previous,
-                arrangement_query_cut,
                 &candidate_timing,
                 &mut self.spans,
             )?;
@@ -464,9 +466,14 @@ impl SessionPlayback {
                         && old_index.is_some_and(|index| {
                             !previous.revision.arrangement().tracks()[index].source_input_enabled()
                         })
-                        && previous.computer_keyboard.as_ref().is_some_and(|keyboard| {
-                            keyboard.track() == new_route.id && keyboard.has_muted_source_onset()
-                        }))
+                        && previous
+                            .live_input
+                            .computer_keyboard
+                            .as_ref()
+                            .is_some_and(|keyboard| {
+                                keyboard.track() == new_route.id
+                                    && keyboard.has_muted_source_onset()
+                            }))
                     && !(newly_authored_notes[new_index]
                         && previous.revision.newly_authored_mutable_note(
                             &self.revision,
@@ -516,8 +523,8 @@ impl SessionPlayback {
         }
 
         if let (Some(old_keyboard), Some(_)) = (
-            previous.computer_keyboard.as_ref(),
-            self.computer_keyboard.as_ref(),
+            previous.live_input.computer_keyboard.as_ref(),
+            self.live_input.computer_keyboard.as_ref(),
         ) && old_keyboard.has_muted_source_onset()
             && let Some(old_index) = previous
                 .route_state
@@ -557,8 +564,8 @@ impl SessionPlayback {
         }
         let mut pending_shared_live = None;
         if let (Some(old_keyboard), Some(next_keyboard)) = (
-            previous.computer_keyboard.as_ref(),
-            self.computer_keyboard.as_ref(),
+            previous.live_input.computer_keyboard.as_ref(),
+            self.live_input.computer_keyboard.as_ref(),
         ) && previous.clocks.playing
             && let Some(new_index) = self
                 .route_state

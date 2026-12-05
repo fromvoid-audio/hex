@@ -308,8 +308,10 @@ fn sampler_constructor_case(grouped: bool) {
         .unwrap()
         .render_with_live_track_audio(
             &mut live_output,
-            track,
-            &[[0.125, -0.25]; 16],
+            crate::audio_candidate::current_sampler::LiveTrackAudioInput {
+                track,
+                input: &[[0.125, -0.25]; 16],
+            },
             None,
             None,
             None,
@@ -349,8 +351,10 @@ fn sampler_constructor_case(grouped: bool) {
     runtime
         .render_with_live_track_audio(
             &mut faded,
-            track,
-            &[[0.125, -0.25]; 96],
+            crate::audio_candidate::current_sampler::LiveTrackAudioInput {
+                track,
+                input: &[[0.125, -0.25]; 96],
+            },
             None,
             None,
             None,

@@ -9,7 +9,7 @@
 //! full-file resident PCM fallback or process-RSS/deadline claim is made.
 #[cfg(all(test, feature = "allocation-probe"))]
 use hex_engine::{BorrowedMediaPage, MediaPages};
-use hex_engine::{SessionPlayback, StreamSourceKey};
+use hex_engine::{OrdinaryPrerollRequest, SessionPlayback, StreamSourceKey};
 #[cfg(all(test, feature = "allocation-probe"))]
 use hex_export::{ExportControl, PreparedExportPages};
 use hex_export::{ExportError, ExportReport, ForeignBounceRenderer};
@@ -241,12 +241,14 @@ fn prepare_file_seek_runtime<'a>(
         )?
     } else {
         SessionPlayback::prepare_ordinary_arrangement_preroll_with_pages_and_note_chase(
-            Arc::clone(&spec.prepared_revision),
-            resources,
-            spec.destination_frame,
-            spec.work_budget_frames,
-            spec.start_playing,
-            section,
+            OrdinaryPrerollRequest {
+                revision: Arc::clone(&spec.prepared_revision),
+                resources,
+                destination_frame: spec.destination_frame,
+                work_budget_frames: spec.work_budget_frames,
+                start_playing: spec.start_playing,
+                section,
+            },
             spec.note_chase,
             cancelled,
             &mut pages,

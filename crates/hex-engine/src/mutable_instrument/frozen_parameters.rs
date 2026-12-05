@@ -174,49 +174,64 @@ impl MutableInstrumentTrackRuntime {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FrozenTailContext<'a> {
+    pub(crate) track: Option<TrackId>,
+    pub(crate) performance: u64,
+    pub(crate) clock: Option<&'a dyn hex_lattice::NativeInstrumentClock>,
+    pub(crate) values: Option<&'a dyn NativeParameterAutomation>,
+}
+
 impl MutableInstrumentTrackRuntime {
     /// Tail subdivision shares the ordinary event/gain transaction but has no
     /// new clip-volume lookup. Existing left-limit occurrence gains stay frozen.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn process_frozen_tail_segment(
         &mut self,
-        track: Option<TrackId>,
-        performance: u64,
+        context: FrozenTailContext<'_>,
         frames: &mut [[f32; 2]],
         onsets: &mut MutableOnsetBuffer,
         events: &mut Vec<NativeInstrumentEvent>,
-        clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
-        values: Option<&dyn NativeParameterAutomation>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
+        let FrozenTailContext {
+            track,
+            performance,
+            clock,
+            values,
+        } = context;
         let gain = self.output_trim.map(|trim| trim.committed.linear());
         let mut render = |frames: &mut [[f32; 2]]| {
+            let span = render::SegmentSpan {
+                track,
+                performance_start: performance,
+                source_start: performance,
+            };
             if values.is_none() {
                 self.process_segment_inner(
-                    track,
-                    performance,
-                    performance,
+                    span,
                     frames,
                     onsets,
-                    &[],
                     events,
-                    clock,
-                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                    None,
+                    render::SegmentHostInputs {
+                        suppressions: &[],
+                        clock,
+                        resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                        automation: None,
+                    },
                     None,
                 )
             } else {
                 self.process_volume_scope(
-                    track,
-                    performance,
-                    performance,
+                    span,
                     frames,
                     onsets,
-                    &[],
                     events,
-                    clock,
-                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    render::SegmentHostInputs {
+                        suppressions: &[],
+                        clock,
+                        resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                        automation: values,
+                    },
                     None,
-                    values,
                 )
             }
         };

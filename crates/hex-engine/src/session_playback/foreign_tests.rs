@@ -1050,11 +1050,11 @@ fn stopped_zero_foreign_main_replacement_uses_full_handoff_and_pure_stream_previ
     let mut candidate =
         SessionPlayback::new(prepared_with_latency(2, false, 4, Some(2)).0).unwrap();
     let before = (
-        old.capture_epoch,
-        candidate.capture_epoch,
+        old.capture_gain.capture_epoch,
+        candidate.capture_gain.capture_epoch,
         old.clocks.performance_frame,
         candidate.clocks.performance_frame,
-        candidate.candidate_admission_open,
+        candidate.handoff_policy.candidate_admission_open,
     );
     let mut extents = Vec::new();
     let window = candidate
@@ -1073,11 +1073,11 @@ fn stopped_zero_foreign_main_replacement_uses_full_handoff_and_pure_stream_previ
     assert!(extents.is_empty());
     assert_eq!(
         (
-            old.capture_epoch,
-            candidate.capture_epoch,
+            old.capture_gain.capture_epoch,
+            candidate.capture_gain.capture_epoch,
             old.clocks.performance_frame,
             candidate.clocks.performance_frame,
-            candidate.candidate_admission_open
+            candidate.handoff_policy.candidate_admission_open
         ),
         before
     );
@@ -1090,7 +1090,7 @@ fn stopped_zero_foreign_main_replacement_uses_full_handoff_and_pure_stream_previ
         (0, 0)
     );
     assert!(!candidate.clocks.playing);
-    assert!(!candidate.candidate_admission_open);
+    assert!(!candidate.handoff_policy.candidate_admission_open);
 }
 
 #[test]
@@ -1352,7 +1352,7 @@ fn verify_latency_edit_worker_clock(location: usize, reorder: bool) {
         render(&mut donor, &mut worker, &mut [[0.0; 2]; CUT]);
         let original_binding = binding(&donor);
         let mut unapproved = SessionPlayback::new(Arc::clone(&after)).unwrap();
-        unapproved.require_continuous_insert = true;
+        unapproved.handoff_policy.require_continuous_insert = true;
         let offer = unapproved.try_inherit_state_live_from(&mut donor);
         assert!(
             matches!(
@@ -1386,7 +1386,7 @@ fn verify_latency_edit_worker_clock(location: usize, reorder: bool) {
                 // can take the shorter input clock after the reset.
                 donor.apply(SessionPlaybackCommand::Stop).unwrap();
                 let mut candidate = SessionPlayback::new(after).unwrap();
-                candidate.require_continuous_insert = true;
+                candidate.handoff_policy.require_continuous_insert = true;
                 candidate.try_inherit_state_live_from(&mut donor).unwrap();
                 assert_eq!(candidate.clocks.arrangement_frame, 0);
                 assert_eq!(binding(&candidate), original_binding);
@@ -1507,7 +1507,7 @@ fn fitting_native_removal_keeps_a_running_hosted_return_on_one_route() {
         .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(eq)))
         .unwrap();
     let mut candidate = prepare(f.editor.project());
-    candidate.require_continuous_insert = true;
+    candidate.handoff_policy.require_continuous_insert = true;
     let mut endpoint = Borrowed::new(owner, hosted.value());
     let mut oracle = Borrowed::new(owner, hosted.value());
     old.apply(SessionPlaybackCommand::Play).unwrap();
@@ -1707,7 +1707,7 @@ fn removing_compensated_track_keeps_the_hosted_return_worker_and_its_input_clock
         let mut worker = endpoint();
         let mut running = SessionPlayback::new(Arc::clone(&old)).unwrap();
         let mut candidate = SessionPlayback::new(Arc::clone(&next)).unwrap();
-        candidate.require_continuous_insert = true;
+        candidate.handoff_policy.require_continuous_insert = true;
         running.apply(SessionPlaybackCommand::Play).unwrap();
         let mut before = [[0.0; 2]; CUT];
         render(&mut running, &mut worker, &mut before);
@@ -1739,7 +1739,7 @@ fn removing_compensated_track_keeps_the_hosted_return_worker_and_its_input_clock
 
     let mut running = SessionPlayback::new(old).unwrap();
     let mut replaced = SessionPlayback::new(prepare(f.editor.project(), &f.media, 2)).unwrap();
-    replaced.require_continuous_insert = true;
+    replaced.handoff_policy.require_continuous_insert = true;
     running.apply(SessionPlaybackCommand::Play).unwrap();
     render(&mut running, &mut endpoint(), &mut [[0.0; 2]; CUT]);
     assert_eq!(
@@ -1865,7 +1865,7 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
             candidate.try_inherit_state_live_from(&mut predecessor),
             Err(SessionPlaybackError::ForeignTailSourceBusy)
         );
-        candidate.require_continuous_insert = true;
+        candidate.handoff_policy.require_continuous_insert = true;
         candidate
             .preview_stream_handoff_with_policy_and_report(
                 &mut predecessor,
@@ -1885,7 +1885,7 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
         candidate.apply(SessionPlaybackCommand::Play).unwrap();
     } else {
         let mut unapproved = prepare(f.editor.project());
-        unapproved.require_continuous_insert = true;
+        unapproved.handoff_policy.require_continuous_insert = true;
         assert_eq!(
             unapproved.try_inherit_state_live_from(&mut predecessor),
             Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -2816,12 +2816,15 @@ fn exact_foreign_continuation_keeps_track_return_and_main_tail_in_the_running_ch
         let paused_refusal = refused
             .preview_stream_handoff_with_continuation_and_report(
                 &mut old,
-                8,
-                None,
+                HandoffPreviewSpec {
+                    maximum_frames: 8,
+                    playing: None,
+                    ordinary: true,
+                    fenced_restart: false,
+                    continuation: None,
+                    anchor: None,
+                },
                 &mut |_| Ok(()),
-                true,
-                false,
-                None,
             )
             .unwrap_err();
         assert_eq!(
@@ -2883,12 +2886,15 @@ fn exact_foreign_continuation_keeps_track_return_and_main_tail_in_the_running_ch
         .unwrap();
         next.preview_stream_handoff_with_continuation_and_report(
             &mut old,
-            8,
-            None,
+            HandoffPreviewSpec {
+                maximum_frames: 8,
+                playing: None,
+                ordinary: true,
+                fenced_restart: false,
+                continuation: Some(&proof),
+                anchor: None,
+            },
             &mut |_| Ok(()),
-            true,
-            false,
-            Some(&proof),
         )
         .unwrap();
         assert_eq!(old.clocks.performance_frame, old_frame);
@@ -3844,7 +3850,7 @@ fn confirmed_return_latency_append_keeps_surviving_return_vst3_and_rejects_shift
             .unwrap();
 
         let mut unapproved = SessionPlayback::new(Arc::clone(&after)).unwrap();
-        unapproved.require_continuous_insert = true;
+        unapproved.handoff_policy.require_continuous_insert = true;
         assert!(matches!(
             unapproved.try_inherit_state_live_from(&mut donor),
             Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)

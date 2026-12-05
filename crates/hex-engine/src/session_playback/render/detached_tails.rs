@@ -27,21 +27,42 @@ pub(super) fn add_detached_source_sends(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct DetachedTailSource<'a> {
+    pub(super) graph: Option<&'a crate::signal_graph::SignalGraph>,
+    pub(super) owner: Option<TrackId>,
+    pub(super) mix: crate::PreparedTrackMix,
+    pub(super) offset: usize,
+    pub(super) allow_sends: bool,
+}
+
+pub(super) struct DetachedTailDestination<'a, 'cap, 'r, 'rs> {
+    pub(super) output: &'a mut [Frame],
+    pub(super) capture: &'a mut Option<&'cap mut dyn CaptureSink>,
+    pub(super) routed: &'a mut Option<&'r mut [Frame]>,
+    pub(super) routed_sends: &'a mut Option<&'rs mut [Frame]>,
+}
+
 /// A retained suffix is post-fader. Grouped rendering adds it to its original
 /// default route and, only with a retained graph proof, its sends and feeds.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_detached_tail(
-    graph: Option<&crate::signal_graph::SignalGraph>,
-    owner: Option<TrackId>,
-    mix: crate::PreparedTrackMix,
+    source: DetachedTailSource<'_>,
     tail: &mut [Frame],
-    output: &mut [Frame],
-    offset: usize,
-    capture: &mut Option<&mut dyn CaptureSink>,
-    routed: &mut Option<&mut [Frame]>,
-    routed_sends: &mut Option<&mut [Frame]>,
-    allow_sends: bool,
+    dest: DetachedTailDestination<'_, '_, '_, '_>,
 ) -> Result<(), SessionPlaybackError> {
+    let DetachedTailSource {
+        graph,
+        owner,
+        mix,
+        offset,
+        allow_sends,
+    } = source;
+    let DetachedTailDestination {
+        output,
+        capture,
+        routed,
+        routed_sends,
+    } = dest;
     if let Some(destinations) = routed.as_deref_mut() {
         let owner = owner.ok_or(SessionPlaybackError::DeviceRuntime)?;
         let index = graph
@@ -110,28 +131,32 @@ pub(super) fn process_mutable_tail<T: MidiTiming + ?Sized>(
                             .map_err(|error| error.render_error())?;
                         runtime
                             .process_frozen_tail_segment(
-                                None,
-                                performance_frame,
+                                crate::mutable_instrument::FrozenTailContext {
+                                    track: None,
+                                    performance: performance_frame,
+                                    clock: Some(&clock),
+                                    values,
+                                },
                                 output,
                                 onsets,
                                 events,
-                                Some(&clock),
-                                values,
                             )
                             .map_err(|error| error.render_error())
                     } else {
                         runtime
                             .process_frozen_tail_segment(
-                                Some(track),
-                                performance_frame,
+                                crate::mutable_instrument::FrozenTailContext {
+                                    track: Some(track),
+                                    performance: performance_frame,
+                                    clock: Some(&InstrumentClock {
+                                        timing,
+                                        start: performance_frame,
+                                    }),
+                                    values,
+                                },
                                 output,
                                 onsets,
                                 events,
-                                Some(&InstrumentClock {
-                                    timing,
-                                    start: performance_frame,
-                                }),
-                                values,
                             )
                             .map_err(|error| error.render_error())
                     }
@@ -170,7 +195,6 @@ impl SessionPlayback {
             self.periodic_tempo(),
             self.clocks.anchor,
         );
-        let table = self.revision.session().sine_table().as_ref();
         let graph = routed
             .as_ref()
             .and_then(|_| self.revision.arrangement().signal_graph.as_deref());
@@ -193,12 +217,13 @@ impl SessionPlayback {
                 if let Some(destinations) = routed.as_deref_mut() {
                     render_release_captured(
                         release,
-                        table,
-                        self.revision.arrangement().shared_contexts(),
-                        &self.retained_contexts,
-                        &self.analytic_continuations,
-                        performance_frame,
-                        self.clocks.playing,
+                        route_chunk::ReleaseRenderContext {
+                            contexts: self.revision.arrangement().shared_contexts(),
+                            retained: &self.analytic_state.retained_contexts,
+                            continuations: &self.analytic_state.analytic_continuations,
+                            performance_frame,
+                            parameters_running: self.clocks.playing,
+                        },
                         &mut captured[..output.len()],
                         None,
                     )?;
@@ -212,12 +237,13 @@ impl SessionPlayback {
                 } else {
                     render_release_captured(
                         release,
-                        table,
-                        self.revision.arrangement().shared_contexts(),
-                        &self.retained_contexts,
-                        &self.analytic_continuations,
-                        performance_frame,
-                        self.clocks.playing,
+                        route_chunk::ReleaseRenderContext {
+                            contexts: self.revision.arrangement().shared_contexts(),
+                            retained: &self.analytic_state.retained_contexts,
+                            continuations: &self.analytic_state.analytic_continuations,
+                            performance_frame,
+                            parameters_running: self.clocks.playing,
+                        },
                         output,
                         capture
                             .as_ref()
@@ -259,8 +285,8 @@ impl SessionPlayback {
                 render_release_raw(
                     release,
                     self.revision.arrangement().shared_contexts(),
-                    &self.retained_contexts,
-                    &self.analytic_continuations,
+                    &self.analytic_state.retained_contexts,
+                    &self.analytic_state.analytic_continuations,
                     performance_frame,
                     self.clocks.playing,
                     tail_output,
@@ -279,8 +305,8 @@ impl SessionPlayback {
                 if !tail.speculative_is_quiescent() {
                     process_mutable_tail(
                         tail,
-                        &mut self.mutable_onsets,
-                        &mut self.mutable_events,
+                        &mut self.analytic_state.mutable_onsets,
+                        &mut self.analytic_state.mutable_events,
                         performance_frame,
                         tail_output,
                         &timing,
@@ -341,16 +367,20 @@ impl SessionPlayback {
                 )?;
             }
             emit_detached_tail(
-                graph,
-                self.tails.track_ids[group_index],
-                mix,
+                DetachedTailSource {
+                    graph,
+                    owner: self.tails.track_ids[group_index],
+                    mix,
+                    offset: frame_offset,
+                    allow_sends: self.tails.route_sends[group_index],
+                },
                 tail_output,
-                output,
-                frame_offset,
-                capture,
-                &mut routed,
-                &mut routed_sends,
-                self.tails.route_sends[group_index],
+                DetachedTailDestination {
+                    output: &mut *output,
+                    capture: &mut *capture,
+                    routed: &mut routed,
+                    routed_sends: &mut routed_sends,
+                },
             )?;
         }
         for group_index in 0..self.tails.group_limit {
@@ -376,8 +406,8 @@ impl SessionPlayback {
             let tail_output = &mut tail_buffer[..output.len()];
             process_mutable_tail(
                 tail,
-                &mut self.mutable_onsets,
-                &mut self.mutable_events,
+                &mut self.analytic_state.mutable_onsets,
+                &mut self.analytic_state.mutable_events,
                 performance_frame,
                 tail_output,
                 &timing,
@@ -440,16 +470,20 @@ impl SessionPlayback {
                 tail_output,
             )?;
             emit_detached_tail(
-                graph,
-                self.tails.track_ids[group_index],
-                mix,
+                DetachedTailSource {
+                    graph,
+                    owner: self.tails.track_ids[group_index],
+                    mix,
+                    offset: frame_offset,
+                    allow_sends: self.tails.route_sends[group_index],
+                },
                 tail_output,
-                output,
-                frame_offset,
-                capture,
-                &mut routed,
-                &mut routed_sends,
-                self.tails.route_sends[group_index],
+                DetachedTailDestination {
+                    output: &mut *output,
+                    capture: &mut *capture,
+                    routed: &mut routed,
+                    routed_sends: &mut routed_sends,
+                },
             )?;
         }
         // Once an old source has stopped, its committed effect history still
@@ -519,16 +553,20 @@ impl SessionPlayback {
                 .copied()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             emit_detached_tail(
-                graph,
-                self.tails.track_ids[group_index],
-                mix,
+                DetachedTailSource {
+                    graph,
+                    owner: self.tails.track_ids[group_index],
+                    mix,
+                    offset: frame_offset,
+                    allow_sends: self.tails.route_sends[group_index],
+                },
                 tail_output,
-                output,
-                frame_offset,
-                capture,
-                &mut routed,
-                &mut routed_sends,
-                self.tails.route_sends[group_index],
+                DetachedTailDestination {
+                    output: &mut *output,
+                    capture: &mut *capture,
+                    routed: &mut routed,
+                    routed_sends: &mut routed_sends,
+                },
             )?;
         }
         Ok(())

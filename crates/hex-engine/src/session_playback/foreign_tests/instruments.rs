@@ -328,7 +328,7 @@ fn staged_native_to_hosted_replacement_requests_a_cut_without_touching_the_sine(
         Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
     ));
     let mut staged = SessionPlayback::new(prepared).unwrap();
-    staged.require_continuous_insert = true;
+    staged.handoff_policy.require_continuous_insert = true;
     assert!(matches!(
         staged.try_inherit_state_live_from(&mut playing),
         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -1958,7 +1958,7 @@ fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() 
         .unwrap();
     let after_remove = prepare(&editor, identity, true).unwrap();
     let mut removed = SessionPlayback::new(Arc::clone(&after_remove)).unwrap();
-    removed.require_continuous_insert = true;
+    removed.handoff_policy.require_continuous_insert = true;
     assert_eq!(
         removed.try_inherit_state_live_from(&mut bypassed_again),
         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation),
@@ -3072,17 +3072,20 @@ fn timed_mixed_pages_and_foreign_instrument_keep_offsets_and_refusal() {
     let definitions: [&dyn NativeDeviceDefinition; 2] =
         [&definition, &hex_devices::utility::UTILITY_DEFINITION];
     let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let transforms = crate::audio_transform::AudioTransformPreparation::default();
     let revision = Arc::new(
         PreparedRevision::prepare_with_prepared_audio_sources_device_resources_and_effect_registry(
             editor.project(),
             &media,
             23,
-            Arc::new(SineTable::new()),
-            None,
-            &crate::audio_transform::AudioTransformPreparation::default(),
-            &resources,
-            100_000,
-            &cancelled,
+            crate::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: 100_000,
+                cancel: &cancelled,
+            },
             &registry,
             None,
         )
@@ -4142,7 +4145,7 @@ fn confirmed_track_and_return_latency_inserts_keep_playing_vst3_instrument_gates
         assert!(endpoint.notes[0].1.kind == On);
 
         let mut unapproved = SessionPlayback::new(Arc::clone(&after)).unwrap();
-        unapproved.require_continuous_insert = true;
+        unapproved.handoff_policy.require_continuous_insert = true;
         assert!(matches!(
             unapproved.try_inherit_state_live_from(&mut playing),
             Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -4257,7 +4260,7 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
         playing.render(&mut [[0.0; 2]; 64]).unwrap();
 
         let mut unapproved = SessionPlayback::new(Arc::clone(&after)).unwrap();
-        unapproved.require_continuous_insert = true;
+        unapproved.handoff_policy.require_continuous_insert = true;
         assert!(
             matches!(
                 unapproved.try_inherit_state_live_from(&mut playing),
@@ -4443,7 +4446,7 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
                 .unwrap();
 
             let mut offer = SessionPlayback::new(Arc::clone(after)).unwrap();
-            offer.require_continuous_insert = true;
+            offer.handoff_policy.require_continuous_insert = true;
             assert!(
                 matches!(
                     offer.try_inherit_state_live_from(&mut playing),
@@ -4483,7 +4486,7 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
     ));
 
     let mut fenced = SessionPlayback::new(removed_rev).unwrap();
-    fenced.require_continuous_insert = true;
+    fenced.handoff_policy.require_continuous_insert = true;
     fenced
         .try_inherit_state_live_from(&mut paused)
         .expect("paused fenced VST3 instrument removal must succeed");
@@ -4634,7 +4637,7 @@ fn upstream_effect_insert_before_vst3_effect_with_vst3_instrument_succeeds_playi
     assert_eq!(endpoint.notes.len(), 1);
 
     let mut offer = SessionPlayback::new(Arc::clone(&after_zero)).unwrap();
-    offer.require_continuous_insert = true;
+    offer.handoff_policy.require_continuous_insert = true;
     assert!(matches!(
         offer.try_inherit_state_live_from(&mut playing),
         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -4665,7 +4668,7 @@ fn upstream_effect_insert_before_vst3_effect_with_vst3_instrument_succeeds_playi
     paused.apply(SessionPlaybackCommand::Pause).unwrap();
 
     let mut fenced = SessionPlayback::new(after_lat).unwrap();
-    fenced.require_continuous_insert = true;
+    fenced.handoff_policy.require_continuous_insert = true;
     fenced
         .try_inherit_state_live_from(&mut paused)
         .expect("paused fenced upstream effect insert must preserve VST3 instrument gate");
@@ -4841,7 +4844,7 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
     assert_eq!(endpoint.notes.len(), 1);
 
     let mut remove_offer = SessionPlayback::new(Arc::clone(&rev_removed)).unwrap();
-    remove_offer.require_continuous_insert = true;
+    remove_offer.handoff_policy.require_continuous_insert = true;
     assert!(matches!(
         remove_offer.try_inherit_state_live_from(&mut playing),
         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -4855,7 +4858,7 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
     endpoint.render(&mut removed, &mut [[0.0; 2]; 32]).unwrap();
 
     let mut undo_offer = SessionPlayback::new(Arc::clone(&rev_undone)).unwrap();
-    undo_offer.require_continuous_insert = true;
+    undo_offer.handoff_policy.require_continuous_insert = true;
     assert!(matches!(
         undo_offer.try_inherit_state_live_from(&mut removed),
         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -4875,7 +4878,7 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
     endpoint.render(&mut paused, &mut [[0.0; 2]; 32]).unwrap();
     paused.apply(SessionPlaybackCommand::Pause).unwrap();
     let mut paused_restored = SessionPlayback::new(rev_undone).unwrap();
-    paused_restored.require_continuous_insert = true;
+    paused_restored.handoff_policy.require_continuous_insert = true;
     paused_restored
         .try_inherit_state_live_from(&mut paused)
         .expect("paused fenced undo of VST3 instrument removal must succeed");

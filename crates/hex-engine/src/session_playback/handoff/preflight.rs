@@ -1,6 +1,15 @@
 //! Handoff entrypoints, shared-context lease preflight, and device-transition checks.
 use super::*;
 
+pub(in crate::session_playback) struct AnchorHandoffOptions<'a> {
+    pub(in crate::session_playback) live: bool,
+    pub(in crate::session_playback) fenced_restart: bool,
+    pub(in crate::session_playback) continuation:
+        Option<&'a hex_lattice::ForeignConfigurationContinuation<'a>>,
+    pub(in crate::session_playback) anchor: Option<&'a PreparedTempoAnchor>,
+    pub(in crate::session_playback) confirmed_insert: bool,
+}
+
 // This comparison does not authenticate publication or transfer custody.
 pub(in crate::session_playback) fn configuration_matches_continuation(
     old: &hex_lattice::NativeRuntimeChain,
@@ -95,7 +104,16 @@ impl SessionPlayback {
         demand: Option<&mut super::stream_demand::HandoffDemand<'_>>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         self.inherit_state_planned_with_anchor(
-            previous, groups, demand, true, false, None, None, true,
+            previous,
+            groups,
+            demand,
+            AnchorHandoffOptions {
+                live: true,
+                fenced_restart: false,
+                continuation: None,
+                anchor: None,
+                confirmed_insert: true,
+            },
         )
     }
     /// With `live`, a transition the strict planner cannot prove (an unproven
@@ -122,27 +140,33 @@ impl SessionPlayback {
             previous,
             groups,
             demand,
-            live,
-            fenced_restart,
-            continuation,
-            None,
-            false,
+            AnchorHandoffOptions {
+                live,
+                fenced_restart,
+                continuation,
+                anchor: None,
+                confirmed_insert: false,
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // The borrowed anchor and continuation are distinct proofs.
     pub(in crate::session_playback) fn inherit_state_planned_with_anchor(
         &mut self,
         previous: &mut Self,
         groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
         mut demand: Option<&mut super::stream_demand::HandoffDemand<'_>>,
-        live: bool,
-        fenced_restart: bool,
-        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
-        anchor: Option<&PreparedTempoAnchor>,
-        confirmed_insert: bool,
+        options: AnchorHandoffOptions<'_>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
-        if continuation.is_some() && (fenced_restart || self.live_restart || anchor.is_some()) {
+        let AnchorHandoffOptions {
+            live,
+            fenced_restart,
+            continuation,
+            anchor,
+            confirmed_insert,
+        } = options;
+        if continuation.is_some()
+            && (fenced_restart || self.handoff_policy.live_restart || anchor.is_some())
+        {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
         let source_effect_handoff =
@@ -153,7 +177,7 @@ impl SessionPlayback {
             );
             if groups.is_some()
                 || fenced_restart
-                || (live && self.live_restart)
+                || (live && self.handoff_policy.live_restart)
                 || self.revision.arrangement().tempo_map
                     != previous.revision.arrangement().tempo_map
             {
@@ -162,6 +186,7 @@ impl SessionPlayback {
             use crate::source_effect_stage::SourceEffectRetirement;
             use hex_lattice::ProcessorChainOwner;
             let source_removal = self
+                .device_transitions
                 .native_removal
                 .and_then(|removal| removal.device_transition())
                 .filter(|transition| {
@@ -172,7 +197,10 @@ impl SessionPlayback {
                 });
             let retirement = if let Some(removal) = source_removal {
                 SourceEffectRetirement::Staged(removal)
-            } else if live && !previous.clocks.playing && !previous.monitor_source_releases {
+            } else if live
+                && !previous.clocks.playing
+                && !previous.handoff_policy.monitor_source_releases
+            {
                 SourceEffectRetirement::Quiet
             } else {
                 SourceEffectRetirement::Keep
@@ -218,7 +246,10 @@ impl SessionPlayback {
             None
         };
         if !(retained_path_roles_match(&previous.revision, &self.revision)
-            || fenced_restart && live && self.live_restart && self.candidate_admission_open)
+            || fenced_restart
+                && live
+                && self.handoff_policy.live_restart
+                && self.handoff_policy.candidate_admission_open)
         {
             return Err(SessionPlaybackError::Arrangement(
                 "retained source path changes require stopped graph replacement",
@@ -234,7 +265,8 @@ impl SessionPlayback {
         if shared_sources::compensated_long_source_bypass(self, previous) {
             return Err(SessionPlaybackError::DetachedReceiverHistoryUnavailable);
         }
-        if live && self.live_restart && self.candidate_admission_open {
+        if live && self.handoff_policy.live_restart && self.handoff_policy.candidate_admission_open
+        {
             if anchor.is_some() {
                 return Err(SessionPlaybackError::InvalidCommand);
             }
@@ -242,15 +274,17 @@ impl SessionPlayback {
                 previous,
                 None,
                 demand,
-                true,
-                if fenced_restart {
-                    Restart::Baked
-                } else {
-                    Restart::Ordinary
+                commit::PlannedHandoffOptions {
+                    live: true,
+                    restart: if fenced_restart {
+                        Restart::Baked
+                    } else {
+                        Restart::Ordinary
+                    },
+                    source_transfer: None,
+                    continuation: None,
+                    anchor: None,
                 },
-                None,
-                None,
-                None,
             );
         }
         if anchor.is_some() {
@@ -261,11 +295,13 @@ impl SessionPlayback {
                 previous,
                 groups,
                 demand,
-                live,
-                Restart::None,
-                None,
-                None,
-                anchor,
+                commit::PlannedHandoffOptions {
+                    live,
+                    restart: Restart::None,
+                    source_transfer: None,
+                    continuation: None,
+                    anchor,
+                },
             );
         }
         let is_preview = demand.is_some();
@@ -273,15 +309,17 @@ impl SessionPlayback {
             previous,
             groups,
             demand.as_deref_mut(),
-            live,
-            if confirmed_insert {
-                Restart::ConfirmedInsert { force: false }
-            } else {
-                Restart::None
+            commit::PlannedHandoffOptions {
+                live,
+                restart: if confirmed_insert {
+                    Restart::ConfirmedInsert { force: false }
+                } else {
+                    Restart::None
+                },
+                source_transfer: source_transfer.as_ref(),
+                continuation,
+                anchor: None,
             },
-            source_transfer.as_ref(),
-            continuation,
-            None,
         ) {
             // An open admission proves the refusal came from the pure
             // preflight: neither runtime changed, so the reset handoff may
@@ -289,7 +327,7 @@ impl SessionPlayback {
             Err(SessionPlaybackError::MutableInstrumentActive)
                 if live
                     && previous.clocks.playing
-                    && self.candidate_admission_open
+                    && self.handoff_policy.candidate_admission_open
                     && shared_sources::short_source_release_blocks_reenable(
                         &self.revision,
                         previous,
@@ -301,22 +339,24 @@ impl SessionPlayback {
                 if live
                     && continuation.is_none()
                     && !source_effect_handoff
-                    && self.candidate_admission_open
+                    && self.handoff_policy.candidate_admission_open
                     && restartable(error) =>
             {
                 self.inherit_state_planned_once(
                     previous,
                     None,
                     demand,
-                    true,
-                    if confirmed_insert {
-                        Restart::ConfirmedInsert { force: true }
-                    } else {
-                        Restart::Ordinary
+                    commit::PlannedHandoffOptions {
+                        live: true,
+                        restart: if confirmed_insert {
+                            Restart::ConfirmedInsert { force: true }
+                        } else {
+                            Restart::Ordinary
+                        },
+                        source_transfer: None,
+                        continuation: None,
+                        anchor: None,
                     },
-                    None,
-                    None,
-                    None,
                 )
             }
             result => result,
@@ -415,7 +455,7 @@ impl SessionPlayback {
         use crate::midi_note_bank::SharedContextRef;
         use crate::shared_analytic::{ContextLeasePlan, ContextLeaseSource};
 
-        self.context_lease_plan.clear();
+        self.analytic_state.context_lease_plan.clear();
         let old_contexts = previous.revision.arrangement().shared_contexts();
         let new_contexts = self.revision.arrangement().shared_contexts();
         for release in &self.scratch.releases {
@@ -435,6 +475,7 @@ impl SessionPlayback {
                     return Err(SessionPlaybackError::SharedAnalyticContext);
                 };
                 let owner = previous
+                    .analytic_state
                     .retained_contexts
                     .get(usize::from(index))
                     .and_then(Option::as_deref)
@@ -442,19 +483,23 @@ impl SessionPlayback {
                     .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
                 (ContextLeaseSource::Retained(index), owner.declared_bytes())
             };
-            if self.context_lease_plan.len() >= self.context_lease_plan.capacity() {
+            if self.analytic_state.context_lease_plan.len()
+                >= self.analytic_state.context_lease_plan.capacity()
+            {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             }
-            self.context_lease_plan.push(ContextLeasePlan {
-                id,
-                source,
-                target: 0,
-                bytes,
-            });
+            self.analytic_state
+                .context_lease_plan
+                .push(ContextLeasePlan {
+                    id,
+                    source,
+                    target: 0,
+                    bytes,
+                });
         }
         crate::shared_analytic::preflight_context_lease_plan(
-            &mut self.context_lease_plan,
-            &self.retained_contexts,
+            &mut self.analytic_state.context_lease_plan,
+            &self.analytic_state.retained_contexts,
         )
         .map_err(|_| SessionPlaybackError::ReleaseBankFull)?;
 
@@ -469,10 +514,11 @@ impl SessionPlayback {
                 continue;
             }
             let plan = self
+                .analytic_state
                 .context_lease_plan
                 .binary_search_by_key(&id, |plan| plan.id)
                 .ok()
-                .and_then(|index| self.context_lease_plan.get(index))
+                .and_then(|index| self.analytic_state.context_lease_plan.get(index))
                 .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
             release
                 .voice
@@ -489,7 +535,7 @@ impl SessionPlayback {
 
         // Source roots remain in the previous playback throughout staging and
         // retirement. Even an invariant refusal can only drop non-final clones.
-        for (staged, plan) in self.context_lease_plan.iter().enumerate() {
+        for (staged, plan) in self.analytic_state.context_lease_plan.iter().enumerate() {
             let source = match plan.source {
                 ContextLeaseSource::Revision(index) => previous
                     .revision
@@ -497,19 +543,26 @@ impl SessionPlayback {
                     .shared_contexts()
                     .clone_owner(index),
                 ContextLeaseSource::Retained(index) => previous
+                    .analytic_state
                     .retained_contexts
                     .get(usize::from(index))
                     .and_then(Option::as_ref)
                     .map(Arc::clone),
             };
-            let destination = self.retained_contexts.get_mut(usize::from(plan.target));
+            let destination = self
+                .analytic_state
+                .retained_contexts
+                .get_mut(usize::from(plan.target));
             match (source, destination) {
                 (Some(owner), Some(destination)) if destination.is_none() => {
                     *destination = Some(owner);
                 }
                 _ => {
-                    for plan in &self.context_lease_plan[..staged] {
-                        if let Some(slot) = self.retained_contexts.get_mut(usize::from(plan.target))
+                    for plan in &self.analytic_state.context_lease_plan[..staged] {
+                        if let Some(slot) = self
+                            .analytic_state
+                            .retained_contexts
+                            .get_mut(usize::from(plan.target))
                         {
                             // Previous still owns the same context, so this
                             // release of a staged handle cannot destroy storage.

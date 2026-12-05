@@ -1,7 +1,7 @@
 //! Voice continuation, mutable prefix/release remapping, and arrangement cut projection.
 
 mod arrangement_handoff;
-mod prefix;
+pub(super) mod prefix;
 mod remap;
 mod session_handoff;
 

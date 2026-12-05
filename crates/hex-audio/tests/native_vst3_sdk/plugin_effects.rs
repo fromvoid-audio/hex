@@ -1273,14 +1273,16 @@ fn sampler_with_native_effect_on_control() {
         hex_engine::PreparedRevision::prepare_with_device_resources_and_effect_registry(
             f.editor.project(),
             &f.media,
-            Arc::new(hex_engine::SineTable::new()),
-            None,
-            &transforms,
-            &resources,
-            resources
-                .compiler_scan_work_on_control(f.editor.project())
-                .unwrap(),
-            &cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_engine::SineTable::new()),
+                previous_session: None,
+                transforms: &transforms,
+                resources: &resources,
+                max_scan_frames: resources
+                    .compiler_scan_work_on_control(f.editor.project())
+                    .unwrap(),
+                cancel: &cancel,
+            },
             &effects,
             None,
         )

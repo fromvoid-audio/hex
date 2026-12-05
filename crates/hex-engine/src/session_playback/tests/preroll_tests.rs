@@ -733,7 +733,7 @@ fn skipped_unsupported_operator_edit_uses_actual_source_law() {
         from_applied_b.try_inherit_state_from(&mut applied_b),
         Err(SessionPlaybackError::SourceHistoryUnavailable)
     );
-    assert!(from_applied_b.candidate_admission_open);
+    assert!(from_applied_b.handoff_policy.candidate_admission_open);
 }
 
 #[test]

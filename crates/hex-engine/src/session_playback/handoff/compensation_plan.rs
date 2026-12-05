@@ -667,14 +667,14 @@ pub(super) fn single_track_latency_edit(
         || !previous.source_effects.is_empty()
         // A live audition still owns source timing. Its retained grid alone
         // has no effect on a handoff after both voices have settled.
-        || !previous.browser_audition.voices.is_empty()
+        || !previous.aux_routers.browser_audition.voices.is_empty()
         || [candidate, previous].iter().any(|runtime| {
             runtime.revision.gain_recording_track().is_some()
                 || runtime.revision.native_parameter_input_target().is_some()
         })
-        || previous.computer_keyboard.is_some()
-        || !previous.current_sampler_keyboards.is_empty()
-        || previous.monitor_source_releases
+        || previous.live_input.computer_keyboard.is_some()
+        || !previous.live_input.current_sampler_keyboards.is_empty()
+        || previous.handoff_policy.monitor_source_releases
         || !previous.route_state.releases.is_empty()
         || !previous.foreign_arrangement.is_empty()
         || !candidate

@@ -147,7 +147,7 @@ pub(in crate::session_playback::handoff) fn cut_arrangement_voices_for_remap(
                         span.start,
                         span.gate_end,
                         span.end,
-                        sampler.detach(&previous.analytic_continuations),
+                        sampler.detach(&previous.analytic_state.analytic_continuations),
                         old_cut,
                         performance,
                     ) {
@@ -175,7 +175,7 @@ pub(in crate::session_playback::handoff) fn cut_arrangement_voices_for_remap(
                                 old_track,
                                 old_cut,
                                 previous.revision.gain_recording_track(),
-                                previous.live_gain.audible(),
+                                previous.capture_gain.live_gain.audible(),
                             ),
                             clip_gain: super::super::clip_gain::at_cut(
                                 previous,

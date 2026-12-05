@@ -8,10 +8,10 @@ use std::sync::Weak;
 
 mod commit;
 mod compensation_plan;
-mod continuation_plan;
+pub(super) mod continuation_plan;
 mod loop_gate_continuation;
-mod preflight;
-mod shared_sources;
+pub(super) mod preflight;
+pub(super) mod shared_sources;
 mod tempo_anchor;
 
 pub(super) use commit::HandoffScratch;

@@ -2,25 +2,41 @@
 //! (used during startup pre-roll and for sources requiring frame-by-frame routing).
 use super::*;
 
+pub(in super::super) struct CompensatedFrameCall<'a, 'obs, 'obs_in, 'cap, P: MediaPages + ?Sized> {
+    pub(in super::super) revision: &'a PreparedRevision,
+    pub(in super::super) timing: RouteChunkTiming,
+    pub(in super::super) pages: Option<&'a mut P>,
+    pub(in super::super) observer: &'a mut Option<&'obs mut crate::NodeSignalObserver<'obs_in>>,
+    pub(in super::super) capture: &'a mut Option<&'cap mut dyn CaptureSink>,
+    pub(in super::super) sources: Option<crate::native_device_resources::SamplerSourcesRef<'a>>,
+    pub(in super::super) resident_source: Option<BatchedSources<'a>>,
+    pub(in super::super) live_audio: Option<LiveTrackAudio<'a>>,
+}
+
 impl SessionPlayback {
-    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn render_compensated_route_frame<P: MediaPages + ?Sized>(
         &mut self,
-        revision: &PreparedRevision,
-        performance_frame: u64,
-        arrangement_frame: u64,
-        loop_pass: u64,
         output: &mut [Frame],
-        mut pages: Option<&mut P>,
-        frame_offset: usize,
-        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
-        capture: &mut Option<&mut dyn CaptureSink>,
-        sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
-        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
-        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
-        resident_source: Option<BatchedSources<'_>>,
-        live_audio: Option<LiveTrackAudio<'_>>,
+        call: CompensatedFrameCall<'_, '_, '_, '_, P>,
+        stage: ForeignRenderStage<'_>,
     ) -> Result<(), SessionPlaybackError> {
+        let CompensatedFrameCall {
+            revision,
+            timing:
+                RouteChunkTiming {
+                    performance_frame,
+                    arrangement_frame,
+                    arrangement_loop_pass: loop_pass,
+                    frame_offset,
+                },
+            mut pages,
+            observer,
+            capture,
+            sources,
+            resident_source,
+            live_audio,
+        } = call;
+        let ForeignRenderStage { foreign, external } = stage;
         let loop_fade = self
             .active_loop_region_at(arrangement_frame)
             .and_then(|region| {
@@ -90,13 +106,14 @@ impl SessionPlayback {
             compensation.inputs.fill([0.0; 2]);
             compensation.main.fill([0.0; 2]);
         }
-        if let Some(mo) = self.multi_output_router.as_deref_mut() {
+        if let Some(mo) = self.aux_routers.multi_output_router.as_deref_mut() {
             mo.begin_chunk();
         }
-        let use_pm_order = self.processor_midi_router.is_some();
+        let use_pm_order = self.aux_routers.processor_midi_router.is_some();
         let owner_count = if batched_main.is_none() || batched_sends {
             if use_pm_order {
-                self.processor_midi_router
+                self.aux_routers
+                    .processor_midi_router
                     .as_deref()
                     .map_or(0, |pm| pm.owner_order.len())
             } else {
@@ -107,7 +124,8 @@ impl SessionPlayback {
         };
         for order in 0..owner_count {
             let owner = if use_pm_order {
-                self.processor_midi_router
+                self.aux_routers
+                    .processor_midi_router
                     .as_deref()
                     .and_then(|pm| pm.owner_order.get(order).copied())
                     .ok_or(SessionPlaybackError::DeviceRuntime)?
@@ -122,15 +140,15 @@ impl SessionPlayback {
                 crate::signal_graph::Owner::Track(index) => {
                     let track = &self.revision.arrangement().tracks()[index];
                     if let Some(batch) = resident_source.filter(|batch| batch.main.is_some()) {
-                        if self.device_metering {
-                            let work_start = self.render_work.track(index);
+                        if self.telemetry.device_metering {
+                            let work_start = self.telemetry.render_work.track(index);
                             resident_return_track_taps(
                                 track,
                                 self.scratch.resident_sources[index][batch.index],
                                 batch.passthrough[index],
                                 true,
                             );
-                            self.render_work.finish(work_start);
+                            self.telemetry.render_work.finish(work_start);
                         }
                         continue;
                     }
@@ -152,7 +170,7 @@ impl SessionPlayback {
                         }
                         continue;
                     }
-                    let work_start = self.render_work.track(index);
+                    let work_start = self.telemetry.render_work.track(index);
                     let mixed = if let Some(batch) = resident_source
                         .filter(|batch| batch.passthrough[index] != ResidentRoute::Scalar)
                     {
@@ -161,7 +179,7 @@ impl SessionPlayback {
                             track,
                             self.scratch.resident_sources[index][batch.index],
                             route,
-                            self.device_metering,
+                            self.telemetry.device_metering,
                         );
                         if route == ResidentRoute::Unity {
                             frame
@@ -178,14 +196,18 @@ impl SessionPlayback {
                         let mut audio = [[0.0; 2]];
                         let mut generator = [[0.0; 2]];
                         let is_pm_dest = self
+                            .aux_routers
                             .processor_midi_router
                             .as_deref()
                             .is_some_and(|pm| pm.is_destination_track(index));
                         let is_pm_source = self
+                            .aux_routers
                             .processor_midi_router
                             .as_deref()
                             .is_some_and(|pm| pm.is_source_track(index));
-                        if is_pm_dest && let Some(pm) = self.processor_midi_router.as_deref_mut() {
+                        if is_pm_dest
+                            && let Some(pm) = self.aux_routers.processor_midi_router.as_deref_mut()
+                        {
                             pm.deliver_for_track(route.id.value())?;
                             if !pm.delivered.is_empty()
                                 && let Some(runtime) = self
@@ -233,7 +255,7 @@ impl SessionPlayback {
                                             .then_some(self.clocks.interactive_onset_floor)
                                             .flatten(),
                                         suppressions: &self.scratch.suppressions,
-                                        continuations: &self.analytic_continuations,
+                                        continuations: &self.analytic_state.analytic_continuations,
                                         index,
                                         // Retained Main history can keep this path active
                                         // after the current graph returns to a fused mix.
@@ -249,7 +271,7 @@ impl SessionPlayback {
                                     &mut audio,
                                     pages.as_deref_mut(),
                                     SourceStage::audio(
-                                        self.browser_audition.voices.for_track(&route),
+                                        self.aux_routers.browser_audition.voices.for_track(&route),
                                     ),
                                 )?;
                             }
@@ -286,16 +308,18 @@ impl SessionPlayback {
                                             .then_some(self.clocks.interactive_onset_floor)
                                             .flatten(),
                                         suppressions: &self.scratch.suppressions,
-                                        continuations: &self.analytic_continuations,
+                                        continuations: &self.analytic_state.analytic_continuations,
                                         index,
                                         raw: true,
                                         loop_fade: None,
                                         timing: &timing,
                                         table: self.revision.session().sine_table(),
                                     },
-                                    &self.scratch.routes,
-                                    self.clocks.historical_floor,
-                                    &self.clocks.route_historical_floors,
+                                    shared_source::SharedSourceRoutes {
+                                        routes: &self.scratch.routes,
+                                        historical_floor: self.clocks.historical_floor,
+                                        route_floors: &self.clocks.route_historical_floors,
+                                    },
                                     &mut self.spans,
                                     performance_frame,
                                     arrangement_frame,
@@ -305,18 +329,24 @@ impl SessionPlayback {
                             if self.source_input_receiver() == Some(index) {
                                 let authored = self.authored_source_voices(index)?;
                                 source_live::render_source_live_input(
-                                    &self.revision,
-                                    self.computer_keyboard.as_mut().map(Box::as_mut),
-                                    self.mutable_instruments[index].as_mut(),
-                                    &mut self.mutable_onsets,
-                                    &mut self.mutable_events,
-                                    authored,
-                                    performance_frame,
+                                    source_live::SourceLiveInput {
+                                        revision: &self.revision,
+                                        keyboard: self
+                                            .live_input
+                                            .computer_keyboard
+                                            .as_mut()
+                                            .map(Box::as_mut),
+                                        source: self.mutable_instruments[index].as_mut(),
+                                        onsets: &mut self.analytic_state.mutable_onsets,
+                                        events: &mut self.analytic_state.mutable_events,
+                                        authored,
+                                        performance: performance_frame,
+                                        timing: &timing,
+                                        playing: true,
+                                        parameter_values: None,
+                                        pending: None,
+                                    },
                                     &mut generator,
-                                    &timing,
-                                    true,
-                                    None,
-                                    None,
                                 )?;
                             }
                             if instrument_index.is_none()
@@ -336,9 +366,9 @@ impl SessionPlayback {
                                         sources,
                                         routes: &self.scratch.routes,
                                         runtimes: &mut self.mutable_instruments,
-                                        onsets: &mut self.mutable_onsets,
+                                        onsets: &mut self.analytic_state.mutable_onsets,
                                         suppressions: &self.scratch.suppressions,
-                                        events: &mut self.mutable_events,
+                                        events: &mut self.analytic_state.mutable_events,
                                         spans: &mut self.spans,
                                         performance_frame,
                                         arrangement_frame,
@@ -350,7 +380,10 @@ impl SessionPlayback {
                                             .then_some(self.clocks.interactive_onset_floor)
                                             .flatten(),
                                         pending_shared_chase: self.route_state.pending_shared_chase,
-                                        loop_region: if self.linear_arrangement_export {
+                                        loop_region: if self
+                                            .handoff_policy
+                                            .linear_arrangement_export
+                                        {
                                             None
                                         } else {
                                             region.filter(|region| region.enabled())
@@ -360,8 +393,8 @@ impl SessionPlayback {
                                     index,
                                     &mut generator,
                                     native_parameter_input::active_processing_mut(
-                                        &mut self.native_parameter_state,
-                                        &mut self.live_native_input,
+                                        &mut self.native_input.native_parameter_state,
+                                        &mut self.native_input.live_native_input,
                                     ),
                                 )?;
                             }
@@ -373,8 +406,8 @@ impl SessionPlayback {
                                 render_release_raw(
                                     release,
                                     self.revision.arrangement().shared_contexts(),
-                                    &self.retained_contexts,
-                                    &self.analytic_continuations,
+                                    &self.analytic_state.retained_contexts,
+                                    &self.analytic_state.analytic_continuations,
                                     performance_frame,
                                     self.clocks.playing,
                                     &mut generator,
@@ -397,26 +430,32 @@ impl SessionPlayback {
                                     )?;
                                 let parameter_block = parameter_context.block();
                                 source_live::render_source_live_input(
-                                    &self.revision,
-                                    self.computer_keyboard.as_mut().map(Box::as_mut),
-                                    self.mutable_instruments[index].as_mut(),
-                                    &mut self.mutable_onsets,
-                                    &mut self.mutable_events,
-                                    0,
-                                    performance_frame,
+                                    source_live::SourceLiveInput {
+                                        revision: &self.revision,
+                                        keyboard: self
+                                            .live_input
+                                            .computer_keyboard
+                                            .as_mut()
+                                            .map(Box::as_mut),
+                                        source: self.mutable_instruments[index].as_mut(),
+                                        onsets: &mut self.analytic_state.mutable_onsets,
+                                        events: &mut self.analytic_state.mutable_events,
+                                        authored: 0,
+                                        performance: performance_frame,
+                                        timing: &timing,
+                                        playing: false,
+                                        parameter_values: parameter_block.as_ref().map(|values| {
+                                            values as &dyn hex_lattice::NativeParameterAutomation
+                                        }),
+                                        pending: None,
+                                    },
                                     &mut generator,
-                                    &timing,
-                                    false,
-                                    parameter_block.as_ref().map(|values| {
-                                        values as &dyn hex_lattice::NativeParameterAutomation
-                                    }),
-                                    None,
                                 )?;
                             } else if let Some(runtime) = self.mutable_instruments[index]
                                 .as_mut()
                                 .filter(|runtime| runtime.is_source_owner())
                             {
-                                self.mutable_onsets.clear();
+                                self.analytic_state.mutable_onsets.clear();
                                 let source_clock = runtime
                                     .source_monitor_clock(
                                         timing
@@ -446,22 +485,28 @@ impl SessionPlayback {
                                     .process_source_segment(
                                         performance_frame,
                                         &mut generator,
-                                        &mut self.mutable_onsets,
-                                        &[],
-                                        &mut self.mutable_events,
-                                        Some(&source_clock),
-                                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                        &mut self.analytic_state.mutable_onsets,
+                                        &mut self.analytic_state.mutable_events,
+                                        crate::mutable_instrument::SegmentHostInputs {
+                                            clock: Some(&source_clock),
+                                            automation: parameter_block.as_ref().map(|values| {
+                                                values as &dyn hex_lattice::NativeParameterAutomation
+                                            }),
+                                            ..Default::default()
+                                        },
                                         None,
-                                        parameter_block.as_ref().map(|values| {
-                                            values as &dyn hex_lattice::NativeParameterAutomation
-                                        }),
                                     )
                                     .map_err(|error| error.render_error())?;
                             }
                         }
-                        if let Some(keyboard) = self.computer_keyboard.as_mut().filter(|keyboard| {
-                            !keyboard.is_source_input() && keyboard.track() == route.id
-                        }) {
+                        if let Some(keyboard) =
+                            self.live_input
+                                .computer_keyboard
+                                .as_mut()
+                                .filter(|keyboard| {
+                                    !keyboard.is_source_input() && keyboard.track() == route.id
+                                })
+                        {
                             let clock = keyboard
                                 .musical_clock(&timing, performance_frame, self.clocks.playing)
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
@@ -470,6 +515,7 @@ impl SessionPlayback {
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                         }
                         for keyboard in self
+                            .live_input
                             .current_sampler_keyboards
                             .iter_mut()
                             .filter(|keyboard| keyboard.track() == route.id)
@@ -491,14 +537,15 @@ impl SessionPlayback {
                             let clock = crate::signal_graph::OriginClock(stamp0.as_ref());
                             let mut wet = [[0.0; 2]];
                             let mut pm = (is_pm_dest || is_pm_source)
-                                .then(|| self.processor_midi_router.take())
+                                .then(|| self.aux_routers.processor_midi_router.take())
                                 .flatten();
                             let is_mo_source = self
+                                .aux_routers
                                 .multi_output_router
                                 .as_deref()
                                 .is_some_and(|mo| mo.is_source_track(index));
                             let mut mo = is_mo_source
-                                .then(|| self.multi_output_router.take())
+                                .then(|| self.aux_routers.multi_output_router.take())
                                 .flatten();
                             let mut routing_error = None;
                             let block_frames = frame_offset.saturating_add(1);
@@ -573,18 +620,20 @@ impl SessionPlayback {
                                     timing: &timing,
                                     spans: &mut self.spans,
                                 },
-                                &mut wet,
-                                &mut self.mutable_onsets,
-                                frame_offset,
-                                routed,
-                                frame_foreign,
-                                &clock,
+                                foreign_arrangement::FrameRenderIo {
+                                    offset: frame_offset,
+                                    output: &mut wet,
+                                    onsets: &mut self.analytic_state.mutable_onsets,
+                                    routed_notes: routed,
+                                    foreign: frame_foreign,
+                                    clock: &clock,
+                                },
                             );
                             if let Some(state) = mo {
-                                self.multi_output_router = Some(state);
+                                self.aux_routers.multi_output_router = Some(state);
                             }
                             if let Some(state) = pm {
-                                self.processor_midi_router = Some(state);
+                                self.aux_routers.processor_midi_router = Some(state);
                             }
                             if let Some(err) = routing_error {
                                 return Err(SessionPlaybackError::ProcessorMidiRouting(err));
@@ -603,8 +652,8 @@ impl SessionPlayback {
                                     &clock,
                                     frame_offset,
                                     native_parameter_input::active_processing_mut(
-                                        &mut self.native_parameter_state,
-                                        &mut self.live_native_input,
+                                        &mut self.native_input.native_parameter_state,
+                                        &mut self.native_input.live_native_input,
                                     ),
                                 )
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
@@ -623,7 +672,7 @@ impl SessionPlayback {
                             audio[0][1] += source[1];
                         }
                         let mut pm = is_pm_source
-                            .then(|| self.processor_midi_router.take())
+                            .then(|| self.aux_routers.processor_midi_router.take())
                             .flatten();
                         let mut routing_error = None;
                         let block_frames = frame_offset.saturating_add(1);
@@ -650,12 +699,12 @@ impl SessionPlayback {
                                         audio: audio[0],
                                         generator: generator[0],
                                         offset: frame_offset,
-                                        metered: self.device_metering,
+                                        metered: self.telemetry.device_metering,
                                     },
                                     crate::native_parameter_input::StageIo {
                                         input: native_parameter_input::active_processing_mut(
-                                            &mut self.native_parameter_state,
-                                            &mut self.live_native_input,
+                                            &mut self.native_input.native_parameter_state,
+                                            &mut self.native_input.live_native_input,
                                         ),
                                         external,
                                         foreign: track_foreign,
@@ -666,7 +715,7 @@ impl SessionPlayback {
                                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))
                         };
                         if let Some(state) = pm {
-                            self.processor_midi_router = Some(state);
+                            self.aux_routers.processor_midi_router = Some(state);
                         }
                         if let Some(err) = routing_error {
                             return Err(SessionPlaybackError::ProcessorMidiRouting(err));
@@ -676,8 +725,10 @@ impl SessionPlayback {
                             self.revision.gain_recording_track() == Some(route.id);
                         let mixer_recording_track =
                             self.scratch.mixer_recording.affects_track(route.id);
-                        let override_gain =
-                            self.gain_recording_override.filter(|_| recording_track);
+                        let override_gain = self
+                            .capture_gain
+                            .gain_recording_override
+                            .filter(|_| recording_track);
                         let sample_rate = self.revision.arrangement().sample_rate();
                         let live_gain = if recording_track {
                             compensation.fader_content_frame(index).and_then(|frame| {
@@ -827,10 +878,10 @@ impl SessionPlayback {
                             self.scratch.returns[target][return_offset][1] += send_mixed[1] * gain;
                         }
                     }
-                    self.render_work.finish(work_start);
+                    self.telemetry.render_work.finish(work_start);
                 }
                 crate::signal_graph::Owner::Return(index) => {
-                    let work_start = self.render_work.return_bus(index);
+                    let work_start = self.telemetry.render_work.return_bus(index);
                     let compensation = self
                         .compensation
                         .as_mut()
@@ -847,8 +898,8 @@ impl SessionPlayback {
                             frame_offset,
                             crate::native_parameter_input::StageIo {
                                 input: native_parameter_input::active_processing_mut(
-                                    &mut self.native_parameter_state,
-                                    &mut self.live_native_input,
+                                    &mut self.native_input.native_parameter_state,
+                                    &mut self.native_input.live_native_input,
                                 ),
                                 external,
                                 foreign,
@@ -905,7 +956,7 @@ impl SessionPlayback {
                             main,
                         )?;
                     }
-                    self.render_work.finish(work_start);
+                    self.telemetry.render_work.finish(work_start);
                 }
             }
         }

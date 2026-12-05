@@ -330,7 +330,7 @@ fn shared_analytic_release_through_receiver_suffix(
                     if message == super::super::COMPENSATED_TAILS_CHANGED
             ));
             assert!(
-                candidate.candidate_admission_open,
+                candidate.handoff_policy.candidate_admission_open,
                 "refusal commits nothing"
             );
             return;
@@ -1936,6 +1936,7 @@ fn shared_source_rejects_live_key_at_capacity_without_fault_or_stuck_input() {
             muted_selected
                 .session_runtime_mut_for_stream_action()
                 .unwrap()
+                .live_input
                 .computer_keyboard
                 .as_ref()
                 .unwrap()
@@ -1954,6 +1955,7 @@ fn shared_source_rejects_live_key_at_capacity_without_fault_or_stuck_input() {
             muted
                 .session_runtime_mut_for_stream_action()
                 .unwrap()
+                .live_input
                 .computer_keyboard
                 .as_ref()
                 .unwrap()
@@ -2874,7 +2876,7 @@ fn source_owned_removal_fades_once_and_keeps_the_held_generator() {
                 runtime.apply(SessionPlaybackCommand::Play).unwrap();
                 runtime.render(&mut [[0.0; 2]; 129]).unwrap();
             }
-            next.require_continuous_insert = true;
+            next.handoff_policy.require_continuous_insert = true;
             assert_eq!(
                 next.advance_native_removal_from(&mut old),
                 Ok(NativeRemovalProgress::Fading)
@@ -4439,6 +4441,7 @@ fn keyboard_tracks_only_a_held_press_suppressed_by_source_mute() {
             playback
                 .session_runtime_mut_for_stream_action()
                 .unwrap()
+                .live_input
                 .computer_keyboard
                 .as_ref()
                 .unwrap()
@@ -4464,6 +4467,7 @@ fn keyboard_tracks_only_a_held_press_suppressed_by_source_mute() {
         let keyboard = next
             .session_runtime_mut_for_stream_action()
             .unwrap()
+            .live_input
             .computer_keyboard
             .as_mut()
             .unwrap();
@@ -4575,6 +4579,7 @@ fn muted_live_key_continuation_refuses_source_replacement_and_multiple_keys() {
             assert!(
                 old.session_runtime_mut_for_stream_action()
                     .unwrap()
+                    .live_input
                     .computer_keyboard
                     .as_ref()
                     .unwrap()

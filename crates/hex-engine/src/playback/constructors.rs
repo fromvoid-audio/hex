@@ -40,17 +40,22 @@ impl Playback {
             .test_current_sampler_route_proofs(index)
     }
     pub(crate) fn current_sampler_keyboard_epoch(&self) -> Option<u64> {
-        let epoch = self.runtime.session()?.current_sampler_keyboard_epoch;
+        let epoch = self
+            .runtime
+            .session()?
+            .live_input
+            .current_sampler_keyboard_epoch;
         (epoch != 0).then_some(epoch)
     }
     pub(crate) fn current_sampler_keyboard_rejected_epoch(&self) -> Option<u64> {
         let runtime = self.runtime.session()?;
-        (runtime.current_sampler_keyboard_epoch != 0
+        (runtime.live_input.current_sampler_keyboard_epoch != 0
             && runtime
+                .live_input
                 .current_sampler_keyboards
                 .iter()
                 .any(|k| k.current_rejected()))
-        .then_some(runtime.current_sampler_keyboard_epoch)
+        .then_some(runtime.live_input.current_sampler_keyboard_epoch)
     }
     pub(crate) fn apply_current_sampler_keyboard(
         &mut self,

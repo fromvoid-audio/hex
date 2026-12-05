@@ -270,7 +270,7 @@ mod tests {
                 let mut old = SessionPlayback::new(Arc::clone(old)).unwrap();
                 old.apply(SessionPlaybackCommand::Play).unwrap();
                 let mut next = SessionPlayback::new(Arc::clone(next)).unwrap();
-                next.require_continuous_insert = true;
+                next.handoff_policy.require_continuous_insert = true;
                 // This shared planner is called before the streamed page/workspace
                 // proof; the resident-only Group class must never begin a fade.
                 assert!(!next.plan_native_removal_from(&old).unwrap());
@@ -380,7 +380,7 @@ mod tests {
                     assert!(old.route_state.routes[track_index].audio_release.is_some());
                 }
                 let mut next = SessionPlayback::new(Arc::clone(&after)).unwrap();
-                next.require_continuous_insert = true;
+                next.handoff_policy.require_continuous_insert = true;
                 assert_eq!(
                     next.advance_native_removal_from(&mut old).unwrap(),
                     NativeRemovalProgress::NotApplicable
@@ -409,7 +409,7 @@ mod tests {
                 .flatten()
             {
                 let mut changed = SessionPlayback::new(Arc::clone(changed)).unwrap();
-                changed.require_continuous_insert = true;
+                changed.handoff_policy.require_continuous_insert = true;
                 assert_eq!(
                     changed.advance_native_removal_from(&mut old).unwrap(),
                     NativeRemovalProgress::NotApplicable
@@ -418,7 +418,7 @@ mod tests {
             }
             for refused in &group_refusals {
                 let mut refused = SessionPlayback::new(Arc::clone(refused)).unwrap();
-                refused.require_continuous_insert = true;
+                refused.handoff_policy.require_continuous_insert = true;
                 assert_eq!(refused.direct_audio_track_reorder_from(&old), None);
                 assert_eq!(
                     refused.advance_native_removal_from(&mut old).unwrap(),
@@ -427,7 +427,7 @@ mod tests {
                 assert!(!old.route_state.track_faders[track_index].active());
             }
             let mut next = SessionPlayback::new(Arc::clone(&after)).unwrap();
-            next.require_continuous_insert = true;
+            next.handoff_policy.require_continuous_insert = true;
             assert_eq!(
                 next.advance_native_removal_from(&mut old).unwrap(),
                 NativeRemovalProgress::Fading

@@ -184,7 +184,7 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
         )
         .unwrap();
         let mut stopped = SessionPlayback::new(Arc::clone(&revisions[0])).unwrap();
-        assert!(!stopped.monitor_source_releases);
+        assert!(!stopped.handoff_policy.monitor_source_releases);
         let mut attached = SessionPlayback::new(Arc::clone(&revisions[1])).unwrap();
         let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 100, 1))).unwrap();
@@ -197,13 +197,13 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
             64,
         )
         .unwrap();
-        attached.computer_keyboard = Some(Box::new(keyboard));
+        attached.live_input.computer_keyboard = Some(Box::new(keyboard));
         attached.activate_source_monitor_on_control().unwrap();
         // Different foreign bindings force the full handoff. A compatible
         // stopped PDC graph would instead take its separate fresh-reset path.
         attached.try_inherit_state_from(&mut stopped).unwrap();
         assert!(
-            attached.monitor_source_releases,
+            attached.handoff_policy.monitor_source_releases,
             "attachment activation survives full handoff"
         );
         let mut foreign = EpochEndpoints::default();
@@ -247,8 +247,8 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
         // rather than taking the pristine stopped-graph reset shortcut.
         let mut removed = SessionPlayback::new(Arc::clone(&revisions[1])).unwrap();
         removed.try_inherit_state_from(&mut attached).unwrap();
-        assert!(removed.computer_keyboard.is_none());
-        assert!(removed.monitor_source_releases);
+        assert!(removed.live_input.computer_keyboard.is_none());
+        assert!(removed.handoff_policy.monitor_source_releases);
         assert!(
             removed.mutable_instruments[0]
                 .as_ref()
@@ -271,8 +271,8 @@ fn stopped_foreign_main_and_paused_shared_source_releases_advance_once_together(
         // independently requested source NoteOff still belongs at frame zero.
         let mut candidate = SessionPlayback::new(Arc::clone(&revisions[2])).unwrap();
         candidate.try_inherit_state_from(&mut removed).unwrap();
-        assert!(candidate.computer_keyboard.is_none());
-        assert!(candidate.monitor_source_releases);
+        assert!(candidate.live_input.computer_keyboard.is_none());
+        assert!(candidate.handoff_policy.monitor_source_releases);
         assert_eq!(candidate.mutable_instruments.iter().flatten().count(), 1);
         assert!(
             candidate
