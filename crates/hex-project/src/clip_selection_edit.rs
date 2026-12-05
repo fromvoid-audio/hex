@@ -605,7 +605,8 @@ impl Command {
                 | ClipCommand::MakeClipsUnique(_)
                 | ClipCommand::ApplyClipSettingsToAliases(_)
                 | ClipCommand::DuplicateSessionCell { .. }
-                | ClipCommand::ReverseClips(_) => ClipCommandScope::Explicit,
+                | ClipCommand::ReverseClips(_)
+                | ClipCommand::RemoveClipSilence { .. } => ClipCommandScope::Explicit,
                 ClipCommand::ImportAudioTrack { .. }
                 | ClipCommand::CommitArrangementBounce { .. }
                 | ClipCommand::ImportPreparedAudioTrack { .. }

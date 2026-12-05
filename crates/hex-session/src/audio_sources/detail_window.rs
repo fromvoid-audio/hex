@@ -110,6 +110,136 @@ impl VerifiedAudioFile {
         summarize_detail_frames(self.project_rate(), frames, cancelled)
     }
 
+    /// Stream verified project-rate stereo PCM over `[start..end)` in bounded
+    /// chunks without allocating whole-file PCM. Uses the local playback cache
+    /// when available and falls back to the verified WAV reader/resampler.
+    pub(crate) fn for_each_playback_chunk(
+        &self,
+        start: u64,
+        end: u64,
+        cancelled: &mut impl FnMut() -> bool,
+        on_chunk: &mut impl FnMut(&[[f32; 2]]) -> Result<(), SessionError>,
+    ) -> Result<(), SessionError> {
+        if start > end || end > self.playback_frames() {
+            return Err(SessionError::Invalid(
+                "audio scan window outside playback range",
+            ));
+        }
+        if start == end {
+            return Ok(());
+        }
+        if cancelled() {
+            return Err(SessionError::Invalid("audio scan cancelled"));
+        }
+
+        let mut buffer = Vec::new();
+        buffer
+            .try_reserve_exact(DETAIL_READ_CHUNK_FRAMES)
+            .map_err(|_| SessionError::Allocation)?;
+        buffer.resize(DETAIL_READ_CHUNK_FRAMES, [0.0; 2]);
+
+        let mut cursor = start;
+        if let Some((_, cache)) = &self.playback_cache {
+            let mut cache_ok = true;
+            while cursor < end {
+                if cancelled() {
+                    return Err(SessionError::Invalid("audio scan cancelled"));
+                }
+                let take = usize::try_from((end - cursor).min(DETAIL_READ_CHUNK_FRAMES as u64))
+                    .map_err(|_| SessionError::Invalid("audio scan chunk overflow"))?;
+                if cache.read(cursor, &mut buffer[..take]).is_err() {
+                    cache_ok = false;
+                    break;
+                }
+                on_chunk(&buffer[..take])?;
+                cursor += take as u64;
+            }
+            if cache_ok {
+                return Ok(());
+            }
+        }
+
+        let mut reader = self.open_waveform_reader(cancelled)?;
+        if self.source_rate() == self.project_rate() {
+            let chunk_size = reader.max_window_frames().min(DETAIL_READ_CHUNK_FRAMES);
+            if chunk_size == 0 {
+                return Err(SessionError::Invalid(
+                    "audio scan source window exceeds reservation",
+                ));
+            }
+            while cursor < end {
+                if cancelled() {
+                    return Err(SessionError::Invalid("audio scan cancelled"));
+                }
+                let take = usize::try_from((end - cursor).min(chunk_size as u64))
+                    .map_err(|_| SessionError::Invalid("audio scan chunk overflow"))?;
+                let read = reader.read_frames_into_with_cancel(
+                    cursor,
+                    &mut buffer[..take],
+                    &mut *cancelled,
+                )?;
+                if read != take {
+                    return Err(SessionError::Invalid("audio scan source window incomplete"));
+                }
+                on_chunk(&buffer[..take])?;
+                cursor += take as u64;
+            }
+            return Ok(());
+        }
+
+        let kernel = ResampleKernel::with_version(
+            self.source_rate(),
+            self.project_rate(),
+            ResampleVersion::for_conversion(self.conversion_version())?,
+        )?;
+        let plan = ResamplePlan::with_kernel(
+            kernel,
+            self.source_frames(),
+            self.source_frames(),
+            self.playback_frames(),
+            DETAIL_READ_CHUNK_FRAMES,
+        )?;
+        let scratch_count = reader.max_window_frames().min(DETAIL_MAX_SCRATCH_FRAMES);
+        let mut scratch = Vec::new();
+        scratch
+            .try_reserve_exact(scratch_count)
+            .map_err(|_| SessionError::Allocation)?;
+        scratch.resize(scratch_count, [0.0; 2]);
+
+        while cursor < end {
+            if cancelled() {
+                return Err(SessionError::Invalid("audio scan cancelled"));
+            }
+            let mut take = usize::try_from((end - cursor).min(DETAIL_READ_CHUNK_FRAMES as u64))
+                .map_err(|_| SessionError::Invalid("audio scan chunk overflow"))?;
+            loop {
+                let (first, last) = plan.required_source_range(cursor, take)?;
+                if last
+                    .checked_sub(first)
+                    .is_some_and(|count| count <= scratch_count as u64)
+                {
+                    break;
+                }
+                if take == 1 {
+                    return Err(SessionError::Invalid(
+                        "audio scan source window exceeds reservation",
+                    ));
+                }
+                take /= 2;
+            }
+            plan.render_verified_wav_window_with_cancel(
+                &mut reader,
+                cursor,
+                &mut buffer[..take],
+                &mut scratch,
+                &mut *cancelled,
+            )?;
+            on_chunk(&buffer[..take])?;
+            cursor += take as u64;
+        }
+        Ok(())
+    }
+
     fn read_original_detail_frames(
         &self,
         mut reader: VerifiedWavReader,

@@ -139,6 +139,7 @@ impl Project {
                 crate::clip_consolidate::event_range(self, clip, start, end)
             }
             ClipCommand::ReverseClips(clips) => crate::clip_reverse::apply(self, clips),
+            ClipCommand::RemoveClipSilence { clips } => crate::clip_silence::apply(self, clips),
             ClipCommand::DuplicateClip(clip) => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 let start = original

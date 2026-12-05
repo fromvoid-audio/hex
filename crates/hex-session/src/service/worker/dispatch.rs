@@ -314,6 +314,7 @@ impl WorkerLoop {
                 | Request::BounceArrangement { .. }
                 | Request::CommitMidiTake { .. }
                 | Request::ConvertClip { .. }
+                | Request::RemoveClipSilence { .. }
                 | Request::CopyArrangementClipToConsoleTrack { .. }
                 | Request::CopyClips(..)
                 | Request::CutClips(..)

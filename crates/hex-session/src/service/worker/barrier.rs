@@ -529,6 +529,13 @@ impl WorkerLoop {
             } if *expected_generation != project_generation || *expected_revision != revision => {
                 Some("clip conversion canceled · project changed".into())
             }
+            Request::RemoveClipSilence {
+                project_generation: expected_generation,
+                revision: expected_revision,
+                ..
+            } if *expected_generation != project_generation || *expected_revision != revision => {
+                Some("remove silence cancelled · project changed".into())
+            }
             Request::ChangeProjectSampleRate {
                 project_generation: captured,
                 revision: captured_revision,

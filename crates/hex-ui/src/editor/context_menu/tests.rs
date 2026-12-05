@@ -1087,3 +1087,253 @@ fn alias_menu_applies_local_settings_and_refuses_captured_stale_action(cx: &mut 
         );
     });
 }
+
+fn write_mono_wav(path: &std::path::Path, rate: u32, samples: &[i16]) {
+    let data_bytes = (samples.len() * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for &sample in samples {
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+    std::fs::write(path, wav).unwrap();
+}
+
+#[gpui::test]
+fn remove_silence_context_menu_processes_multi_clip_selection_and_undoes(cx: &mut TestAppContext) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    let (files, handle, editor, originals) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let rate = 48_000_u32;
+    let ms = |n: usize| (rate as usize * n) / 1000;
+
+    let silent_path = files.root().join("silent.wav");
+    write_mono_wav(&silent_path, rate, &vec![0_i16; ms(500)]);
+
+    let mut gapped_samples = Vec::new();
+    gapped_samples.extend(vec![12_000_i16; ms(200)]);
+    gapped_samples.extend(vec![0_i16; ms(300)]);
+    gapped_samples.extend(vec![12_000_i16; ms(200)]);
+    let gapped_path = files.root().join("gapped.wav");
+    write_mono_wav(&gapped_path, rate, &gapped_samples);
+
+    let track = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::ImportToTrack {
+            path: silent_path.clone(),
+            track,
+            start: 400_000,
+        }));
+        assert!(view.enqueue(Request::ImportToTrack {
+            path: gapped_path.clone(),
+            track,
+            start: 500_000,
+        }));
+    });
+    pump(&editor, &mut visual);
+
+    let (silent_clip, gapped_clip) = editor.read_with(&visual, |view, _| {
+        let clips = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .clips();
+        let silent = clips.iter().find(|c| c.start() == 400_000).unwrap().id();
+        let gapped = clips.iter().find(|c| c.start() == 500_000).unwrap().id();
+        (silent, gapped)
+    });
+
+    // Multi-select the silent clip and gapped clip, leaving `originals` unselected.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_clip_header(track, silent_clip, Modifiers::default(), window, cx);
+            view.select_clip_header(
+                track,
+                gapped_clip,
+                Modifiers {
+                    platform: true,
+                    ..Modifiers::default()
+                },
+                window,
+                cx,
+            );
+        })
+    });
+    visual.run_until_parked();
+
+    // Verify "remove silence" appears on both the clip context menu and the track context menu.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_clip_context_menu(point(px(400.0), px(120.0)), track, gapped_clip, window, cx)
+        })
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let menu = view.interaction.context_menu.as_ref().unwrap();
+        assert!(menu.items.iter().any(|item| item.label == "remove silence"));
+    });
+
+    let track_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_context_menu(point(px(120.0), px(120.0)), Some(track), window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "remove silence")
+                .expect("track context menu must offer remove silence for selected audio clips")
+                .action
+                .clone()
+        })
+    });
+
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(track_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(
+            view.status.contains("removed silence"),
+            "unexpected status: {}",
+            view.status
+        );
+        let project = &view.state.as_ref().unwrap().project;
+        // Silent clip was removed completely.
+        assert!(project.clip(silent_clip).is_none());
+        // Gapped clip was split into 2 audible clips within [500_000, 500_000 + 700ms).
+        let gapped_parts: Vec<_> = project
+            .track(track)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() >= 500_000)
+            .collect();
+        assert_eq!(gapped_parts.len(), 2);
+        // Unselected original clips remain untouched.
+        for original in &originals {
+            assert!(project.clip(*original).is_some());
+        }
+    });
+
+    // Single undo restores both the removed silent clip and the unsplit gapped clip.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.clip(silent_clip).is_some());
+        let restored_gapped = project.clip(gapped_clip).unwrap();
+        assert_eq!(restored_gapped.start(), 500_000);
+        assert_eq!(restored_gapped.duration(), ms(700) as u64);
+    });
+}
+
+#[gpui::test]
+fn remove_silence_refuses_stale_context_menu_action_and_omits_midi_clips(cx: &mut TestAppContext) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    let (_files, handle, editor, originals) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let track = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    let stale_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_clip_context_menu(
+                point(px(400.0), px(120.0)),
+                track,
+                originals[0],
+                window,
+                cx,
+            );
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "remove silence")
+                .unwrap()
+                .action
+                .clone()
+        })
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "renamed".into(),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let before = editor.read_with(&visual, |view, _| {
+        (
+            view.state.as_ref().unwrap().revision,
+            view.state.as_ref().unwrap().project.clone(),
+        )
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(stale_action, window, cx)
+        })
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.worker_requests_pending, 0);
+        assert_eq!(
+            (
+                view.state.as_ref().unwrap().revision,
+                view.state.as_ref().unwrap().project.clone()
+            ),
+            before
+        );
+    });
+
+    // MIDI clip context menu must NOT offer "remove silence".
+    let (midi_project, midi_track, _, midi_clip) = super::super::clip_drag_ui_test::midi_project();
+    let preview = Arc::new(
+        hex_engine::compile::project_with_midi_preview(&midi_project, &Default::default())
+            .expect("midi preview")
+            .1,
+    );
+    let (midi_handle, midi_editor) = editor_window(cx, midi_project, preview);
+    let mut midi_visual = VisualTestContext::from_window(midi_handle, cx);
+    midi_visual.run_until_parked();
+    midi_visual.update(|window, cx| {
+        midi_editor.update(cx, |view, cx| {
+            view.open_clip_context_menu(
+                point(px(300.0), px(100.0)),
+                midi_track,
+                midi_clip,
+                window,
+                cx,
+            );
+        })
+    });
+    midi_editor.read_with(&midi_visual, |view, _| {
+        let menu = view.interaction.context_menu.as_ref().unwrap();
+        assert!(!menu.items.iter().any(|item| item.label == "remove silence"));
+    });
+}

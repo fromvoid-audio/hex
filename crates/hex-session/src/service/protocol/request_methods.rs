@@ -130,6 +130,7 @@ impl Request {
                 | Request::ExportRange { .. }
                 | Request::BounceArrangement { .. }
                 | Request::ConvertClip { .. }
+                | Request::RemoveClipSilence { .. }
                 | Request::TuningLibrary { .. }
         )
     }

@@ -677,6 +677,13 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("convert_clip"; ["project_generation" => project_generation, "revision" => revision, "clip" => clip.value(), "to_audio" => to_audio]; omitted="")
         }
+        Request::RemoveClipSilence {
+            project_generation,
+            revision,
+            clips,
+        } => {
+            describe!("remove_clip_silence"; ["project_generation" => project_generation, "revision" => revision, "clips_count" => clips.len()]; omitted="")
+        }
         Request::CopyTimeRange(_) => describe!("copy_time_range"; []; omitted="value0"),
         Request::CopyClips(value0) => {
             describe!("copy_clips"; ["value0_count" => value0.len()]; omitted="")

@@ -1145,6 +1145,80 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
+        Request::RemoveClipSilence {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            clips,
+        } => {
+            if expected_generation != ctx.worker.doc.project_generation
+                || super::reconcile_barrier_revision(
+                    expected_revision,
+                    ctx.meta.revision_before_request,
+                    ctx.worker.doc.revision,
+                ) != ctx.worker.doc.revision
+            {
+                ctx.outcome.error = Some("remove silence cancelled · project changed".into());
+            } else {
+                let cancellation = RequestCancellation::new(
+                    Arc::clone(&ctx.worker.doc.session.shutdown),
+                    Arc::clone(&ctx.worker.doc.document_intent),
+                    ctx.meta.request_document_intent,
+                );
+                let planned = ctx.worker.doc.session.plan_remove_clip_silence(
+                    &clips,
+                    crate::remove_silence::SilenceScanConfig::default(),
+                    || cancellation.is_cancelled(),
+                );
+                match planned {
+                    Ok(plans) => {
+                        let summary = crate::remove_silence::summarize_plans(
+                            ctx.worker.doc.session.project(),
+                            &plans,
+                        );
+                        if !summary.changed() {
+                            ctx.outcome.status = Some(summary.status_message());
+                        } else {
+                            match resident_audio::execute_command(
+                                &mut ctx.worker.doc.session,
+                                Command::from(hex_project::ClipCommand::RemoveClipSilence {
+                                    clips: plans,
+                                }),
+                                ctx.worker
+                                    .media
+                                    .compiled
+                                    .as_ref()
+                                    .map(|(_, artifact)| artifact.as_ref()),
+                                hex_engine::AudioSourceContext {
+                                    project_generation: ctx.worker.doc.project_generation,
+                                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                                },
+                                &mut ctx.worker.io.events,
+                                &mut ctx.worker.media.resident_snapshot,
+                                ctx.worker.io.export_lane.admission_with_resident_owners(
+                                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                                        hex_engine::native_device_resources::ControlSamplerSelection {
+                                            sources: ctx.worker.media.current_sources.as_ref(),
+                                            prepared: Some(prepared),
+                                        }
+                                    }),
+                                    ctx.worker.media.resident_seek.as_ref(),
+                                    ctx.worker.media.resident_preview.as_ref(),
+                                ),
+                            ) {
+                                Ok((_, prepared)) => {
+                                    ctx.worker.doc.unsaved = true;
+                                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                                    ctx.outcome.status = Some(summary.status_message());
+                                }
+                                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                            }
+                        }
+                    }
+                    Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                }
+            }
+        }
+
         Request::EditArrangementSection {
             project_generation: captured_generation,
             revision: captured_revision,

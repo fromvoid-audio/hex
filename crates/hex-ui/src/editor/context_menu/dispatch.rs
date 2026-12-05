@@ -139,6 +139,11 @@ impl EditorView {
                 self.bounce_tracks_in_place(tracks.ids(), generation, revision);
                 cx.notify();
             }
+            EditorContextAction::RemoveClipSilence {
+                generation,
+                revision,
+                clips,
+            } => self.perform_remove_clip_silence(generation, revision, clips, window, cx),
             EditorContextAction::TrackClipboard {
                 generation,
                 revision,
@@ -288,6 +293,47 @@ impl EditorView {
         }
     }
 
+    pub(in super::super) fn perform_remove_clip_silence(
+        &mut self,
+        generation: u64,
+        revision: u64,
+        clips: Vec<ClipId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.track_reorder_active()
+            || self.track_resize_active()
+            || self.interaction.active_clip_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.interaction.time_selection_gesture.is_some()
+        {
+            self.error = Some("finish the current edit before removing silence".into());
+            cx.notify();
+            return;
+        }
+        if !clips.is_empty()
+            && generation == self.project_generation
+            && self.state.as_ref().is_some_and(|state| {
+                state.revision == revision
+                    && clips.iter().all(|id| state.project.clip(*id).is_some())
+            })
+            && !self.edit_pending()
+            && device_panel::finalize_controls(self, cx)
+        {
+            self.focus.focus(window);
+            self.enqueue(Request::RemoveClipSilence {
+                project_generation: generation,
+                revision,
+                clips,
+            });
+            cx.notify();
+        }
+    }
+
     pub(in super::super) fn perform_track_group(
         &mut self,
         generation: u64,
@@ -414,6 +460,17 @@ impl EditorView {
                                     .ids()
                                     .iter()
                                     .any(|track| s.project.track(*track).is_none())
+                        })
+                }
+                EditorContextAction::RemoveClipSilence {
+                    generation,
+                    revision,
+                    clips,
+                } => {
+                    *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| {
+                            s.revision != *revision
+                                || clips.iter().any(|clip| s.project.clip(*clip).is_none())
                         })
                 }
                 EditorContextAction::TrackClipboard {
