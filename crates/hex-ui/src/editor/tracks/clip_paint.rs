@@ -108,7 +108,7 @@ pub(super) fn clip_fade_layer(
                     if let Some(path) = path
                         && let Ok(path) = path.build()
                     {
-                        window.paint_path(path, rgba(0x000000e0));
+                        window.paint_path(path, rgba(theme::CLIP_FADE_STROKE));
                     }
                 },
             )

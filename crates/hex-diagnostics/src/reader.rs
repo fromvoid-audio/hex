@@ -831,6 +831,69 @@ mod tests {
         assert!(compiled.matches_with_scratch(&line, &mut scratch));
         assert_eq!(scratch.as_ptr(), initial_ptr);
     }
+
+    #[test]
+    fn list_session_logs_orders_by_stamp_filters_segments_and_includes_active() {
+        let dir =
+            std::env::temp_dir().join(format!("hex-diag-list-sessions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let older = dir.join("session-100-7.log");
+        let newer = dir.join("session-200-8.log");
+        let segment = dir.join("session-100-7.1.log");
+        let unrelated = dir.join("notes.txt");
+        let active = dir.join("session-300-9.log");
+        std::fs::write(&older, "").unwrap();
+        std::fs::write(&newer, "").unwrap();
+        std::fs::write(&segment, "").unwrap();
+        std::fs::write(&unrelated, "").unwrap();
+
+        let listed = super::list_session_logs(&active).unwrap();
+        assert_eq!(listed, vec![older, newer, active]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Discover bounded per-session log files (`session-<stamp>-<pid>.log`) in
+/// `active`'s parent directory, sorted oldest-to-newest and always containing
+/// `active`. Control-side filesystem operation; never call from audio or UI paint.
+pub fn list_session_logs(active: &Path) -> io::Result<Vec<PathBuf>> {
+    let Some(directory) = active.parent() else {
+        return Ok(vec![active.to_owned()]);
+    };
+    let mut sessions = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some((stamp, pid)) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("session-"))
+            .and_then(|name| name.strip_suffix(".log"))
+            .and_then(|name| name.split_once('-'))
+        else {
+            continue;
+        };
+        if !pid.is_empty()
+            && stamp.bytes().all(|b| b.is_ascii_digit())
+            && pid.bytes().all(|b| b.is_ascii_digit())
+        {
+            if let Ok(stamp) = stamp.parse::<u128>() {
+                sessions.push((stamp, entry.path()));
+            }
+            if sessions.len() > 1_000 {
+                return Err(io::Error::other("too many sessions"));
+            }
+        }
+    }
+    sessions.sort_by_key(|(stamp, _)| *stamp);
+    let mut paths: Vec<_> = sessions.into_iter().map(|(_, path)| path).collect();
+    if !paths.iter().any(|path| path == active) {
+        paths.push(active.to_owned());
+    }
+    Ok(paths)
 }
 
 #[cfg(test)]

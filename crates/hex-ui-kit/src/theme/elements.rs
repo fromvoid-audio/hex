@@ -184,6 +184,9 @@ pub(super) fn muted_clip_fill(accent: u32) -> u32 {
 /// canonical and projected clip layers use it independently of curve/handle ink.
 pub const CLIP_FADE_SHADE: u32 = 0x00000066;
 
+/// High-contrast dark stroke outlining a clip's fade envelope curve.
+pub const CLIP_FADE_STROKE: u32 = 0x000000e0;
+
 const CLIP_SELECTION_LIFT: u32 = 22;
 
 /// Additional white mixed into selected Arrangement bodies after the ordinary

@@ -119,6 +119,41 @@ def hardcoded_color_call_errors(stream: list[Token], label: str) -> list[str]:
     return errors
 
 
+def editor_rgba_literal_errors(stream: list[Token], label: str) -> list[str]:
+    """Reject raw hardcoded `rgba(0x...)` literals across `hex-ui/src/editor/**`."""
+    prod_stream = strip_cfg_test_items(stream)
+    errors: list[str] = []
+    n = len(prod_stream)
+    for index, token in enumerate(prod_stream):
+        following = prod_stream[index + 1].text if index + 1 < n else ""
+        previous = prod_stream[index - 1].text if index else ""
+        if token.text == "rgba" and following == "(" and previous != "fn":
+            depth = 1
+            j = index + 2
+            arg_tokens: list[Token] = []
+            while j < n and depth:
+                t = prod_stream[j].text
+                if t == "(":
+                    depth += 1
+                elif t == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                arg_tokens.append(prod_stream[j])
+                j += 1
+            if (
+                len(arg_tokens) == 1
+                and arg_tokens[0].text.startswith("0x")
+            ) or any(
+                t.text.startswith("0x") and len(t.text.replace("_", "")) >= 8
+                for t in arg_tokens
+            ):
+                errors.append(
+                    f"{label}:{token.line}: hardcoded non-theme rgba(0x...) color literal; use a semantic theme role"
+                )
+    return errors
+
+
 def subdirectory_style_errors(stream: list[Token], label: str) -> list[str]:
     """Check non-panel device_panel/ files and subdirectories for hardcoded colors and style structs."""
     prod_stream = strip_cfg_test_items(stream)
@@ -344,6 +379,18 @@ def analyze(root: Path, *, gallery: bool = True) -> list[str]:
             if rel in strict_checked:
                 continue
             errors.extend(subdirectory_style_errors(read(rel), str(rel)))
+
+    # Guard the rest of crates/hex-ui/src/editor/** against raw rgba(0x...) literals.
+    editor_dir = root / UI / "editor"
+    if editor_dir.is_dir():
+        for absolute in sorted(editor_dir.rglob("*.rs")):
+            rel_to_editor = absolute.relative_to(editor_dir)
+            if is_test_only_panel_file(rel_to_editor):
+                continue
+            rel = absolute.relative_to(root)
+            if rel.is_relative_to(PANEL):
+                continue
+            errors.extend(editor_rgba_literal_errors(read(rel), str(rel)))
 
     if gallery:
         # The sandbox target must import the production owner crate, not a local copy or #[path] shim.
